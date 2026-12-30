@@ -168,7 +168,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 	}
 	date := entry.CreatedAt
 	if date.IsZero() {
-		date = time.Now()
+		date = s.pgTime(time.Now())
 	}
 	date = localDate(date)
 
@@ -178,20 +178,22 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 	} else {
 		failureCount = 1
 	}
-	metricUpdates := func() map[string]any {
+	// PostgreSQL 的 ON CONFLICT DO UPDATE 要求表达式里的目标列带表名限定，
+	// 否则与 excluded 的同名列冲突报 ambiguous（MySQL/SQLite 也接受限定写法）。
+	metricUpdates := func(table string) map[string]any {
 		return map[string]any{
-			"request_count":             gorm.Expr("request_count + 1"),
-			"success_count":             gorm.Expr("success_count + ?", successCount),
-			"failure_count":             gorm.Expr("failure_count + ?", failureCount),
-			"prompt_tokens":             gorm.Expr("prompt_tokens + ?", entry.PromptTokens),
-			"completion_tokens":         gorm.Expr("completion_tokens + ?", entry.CompletionTokens),
-			"total_tokens":              gorm.Expr("total_tokens + ?", entry.TotalTokens),
-			"prompt_cache_read_tokens":  gorm.Expr("prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
-			"prompt_cache_write_tokens": gorm.Expr("prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
+			"request_count":             gorm.Expr(table + ".request_count + 1"),
+			"success_count":             gorm.Expr(table+".success_count + ?", successCount),
+			"failure_count":             gorm.Expr(table+".failure_count + ?", failureCount),
+			"prompt_tokens":             gorm.Expr(table+".prompt_tokens + ?", entry.PromptTokens),
+			"completion_tokens":         gorm.Expr(table+".completion_tokens + ?", entry.CompletionTokens),
+			"total_tokens":              gorm.Expr(table+".total_tokens + ?", entry.TotalTokens),
+			"prompt_cache_read_tokens":  gorm.Expr(table+".prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
+			"prompt_cache_write_tokens": gorm.Expr(table+".prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
 			// 当前每笔记账都记录延迟，timed_requests 与 request_count 同步累加。
-			"latency_sum_ms":      gorm.Expr("latency_sum_ms + ?", entry.Latency),
-			"timed_requests":      gorm.Expr("timed_requests + 1"),
-			"cost_platform_nanos": gorm.Expr("cost_platform_nanos + ?", entry.CostPlatformNanos),
+			"latency_sum_ms":      gorm.Expr(table+".latency_sum_ms + ?", entry.Latency),
+			"timed_requests":      gorm.Expr(table + ".timed_requests + 1"),
+			"cost_platform_nanos": gorm.Expr(table+".cost_platform_nanos + ?", entry.CostPlatformNanos),
 		}
 	}
 	upsert := func(db *gorm.DB, row any, columns []string, updates map[string]any, table string) error {
@@ -222,7 +224,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 				CostPlatformNanos: entry.CostPlatformNanos,
 			},
 			[]string{"date", "provider_model_id", "service_model_id", "endpoint"},
-			metricUpdates(), "daily_usage_models",
+			metricUpdates("daily_usage_models"), "daily_usage_models",
 		); err != nil {
 			return err
 		}
@@ -238,7 +240,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 				CostPlatformNanos: entry.CostPlatformNanos,
 			},
 			[]string{"date", "api_key_id", "endpoint"},
-			metricUpdates(), "daily_usage_keys",
+			metricUpdates("daily_usage_keys"), "daily_usage_keys",
 		); err != nil {
 			return err
 		}
@@ -254,7 +256,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 				CostPlatformNanos: entry.CostPlatformNanos,
 			},
 			[]string{"date", "user_id", "endpoint"},
-			metricUpdates(), "daily_usage_users",
+			metricUpdates("daily_usage_users"), "daily_usage_users",
 		); err != nil {
 			return err
 		}
@@ -270,7 +272,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 				CostPlatformNanos: entry.CostPlatformNanos,
 			},
 			[]string{"date", "group_id", "endpoint"},
-			metricUpdates(), "daily_usage_groups",
+			metricUpdates("daily_usage_groups"), "daily_usage_groups",
 		); err != nil {
 			return err
 		}
@@ -286,7 +288,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 				CostPlatformNanos: entry.CostPlatformNanos,
 			},
 			[]string{"date", "agent", "endpoint"},
-			metricUpdates(), "daily_usage_agents",
+			metricUpdates("daily_usage_agents"), "daily_usage_agents",
 		); err != nil {
 			return err
 		}
@@ -297,7 +299,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 					Date: date, Endpoint: entry.Endpoint, StatusCode: entry.StatusCode, RequestCount: 1,
 				},
 				[]string{"date", "endpoint", "status_code"},
-				map[string]any{"request_count": gorm.Expr("request_count + 1")}, "daily_usage_errors",
+				map[string]any{"request_count": gorm.Expr("daily_usage_errors.request_count + 1")}, "daily_usage_errors",
 			); err != nil {
 				return err
 			}

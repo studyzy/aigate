@@ -493,6 +493,10 @@ func run() error {
 	proxyHandler.StartResponseRetention(time.Duration(cfg.ResponseRetentionDays) * 24 * time.Hour)
 	defer proxyHandler.StopResponseRetention()
 	proxyHandler.Register(mux)
+	// 供应商前缀的批处理别名用独立 mux 装配：首段通配模式与 /admin/ 等子树冲突，
+	// 由根兜底 handler 按匹配到的 pattern 分发，具体 pattern 仍由根 mux 优先接管。
+	batchAliases := http.NewServeMux()
+	proxyHandler.RegisterBatchProviderAliases(batchAliases)
 	// 路由策略目录与预览由数据面实现、管理面暴露：在此桥接，避免管理面依赖数据面内部结构。
 	admin.SetServiceModelStrategies(proxyHandler)
 	admin.SetServiceModelPreviewer(proxyHandler)
@@ -558,12 +562,16 @@ func run() error {
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
 	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
 
-	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；供应商前缀 Files 由根兜底分派，
+	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底分发供应商前缀的批处理别名与 Files 路由，
 	// 其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
 			http.Redirect(w, r, "/ui/", http.StatusFound)
+			return
+		}
+		if _, pattern := batchAliases.Handler(r); pattern != "" {
+			batchAliases.ServeHTTP(w, r)
 			return
 		}
 		if proxyHandler.HandleFilesPrefixed(w, r) {

@@ -70,18 +70,22 @@ func (s *Store) upsertSessionRow(ctx context.Context, row Session) error {
 	if row.LastSeenAt.IsZero() {
 		row.LastSeenAt = row.CreatedAt
 	}
+	row.CreatedAt = s.pgTime(row.CreatedAt)
+	row.LastSeenAt = s.pgTime(row.LastSeenAt)
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "session_key"}},
 		DoUpdates: clause.Assignments(map[string]any{
-			"session_id":        gorm.Expr("CASE WHEN session_id = '' THEN ? ELSE session_id END", row.SessionID),
-			"parent_session_id": gorm.Expr("CASE WHEN parent_session_id = '' THEN ? ELSE parent_session_id END", row.ParentSessionID),
-			"api_key_id":        gorm.Expr("CASE WHEN api_key_id = 0 THEN ? ELSE api_key_id END", row.APIKeyID),
-			"user_id":           gorm.Expr("CASE WHEN user_id = 0 THEN ? ELSE user_id END", row.UserID),
-			"group_id":          gorm.Expr("CASE WHEN group_id = 0 THEN ? ELSE group_id END", row.GroupID),
-			"agent":             gorm.Expr("CASE WHEN agent = '' THEN ? ELSE agent END", row.Agent),
-			"work_dir":          gorm.Expr("CASE WHEN work_dir = '' THEN ? ELSE work_dir END", row.WorkDir),
-			"created_at":        gorm.Expr("CASE WHEN created_at > ? THEN ? ELSE created_at END", row.CreatedAt, row.CreatedAt),
-			"last_seen_at":      gorm.Expr("CASE WHEN last_seen_at < ? THEN ? ELSE last_seen_at END", row.LastSeenAt, row.LastSeenAt),
+			// ON CONFLICT DO UPDATE 的目标列在 PostgreSQL 上必须带表名限定，否则与 excluded 歧义；
+			// MySQL / SQLite / openGauss 改写路径同样接受表限定列。
+			"session_id":        gorm.Expr("CASE WHEN sessions.session_id = '' THEN ? ELSE sessions.session_id END", row.SessionID),
+			"parent_session_id": gorm.Expr("CASE WHEN sessions.parent_session_id = '' THEN ? ELSE sessions.parent_session_id END", row.ParentSessionID),
+			"api_key_id":        gorm.Expr("CASE WHEN sessions.api_key_id = 0 THEN ? ELSE sessions.api_key_id END", row.APIKeyID),
+			"user_id":           gorm.Expr("CASE WHEN sessions.user_id = 0 THEN ? ELSE sessions.user_id END", row.UserID),
+			"group_id":          gorm.Expr("CASE WHEN sessions.group_id = 0 THEN ? ELSE sessions.group_id END", row.GroupID),
+			"agent":             gorm.Expr("CASE WHEN sessions.agent = '' THEN ? ELSE sessions.agent END", row.Agent),
+			"work_dir":          gorm.Expr("CASE WHEN sessions.work_dir = '' THEN ? ELSE sessions.work_dir END", row.WorkDir),
+			"created_at":        gorm.Expr("CASE WHEN sessions.created_at > ? THEN ? ELSE sessions.created_at END", row.CreatedAt, row.CreatedAt),
+			"last_seen_at":      gorm.Expr("CASE WHEN sessions.last_seen_at < ? THEN ? ELSE sessions.last_seen_at END", row.LastSeenAt, row.LastSeenAt),
 		}),
 	}).Create(&row).Error
 	if err != nil {
@@ -127,6 +131,8 @@ func (s *Store) EnsureSessionWorkdir(ctx context.Context, row Session) (bool, er
 	if row.LastSeenAt.IsZero() {
 		row.LastSeenAt = now
 	}
+	row.CreatedAt = s.pgTime(row.CreatedAt)
+	row.LastSeenAt = s.pgTime(row.LastSeenAt)
 	res := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if res.Error != nil {
 		return false, fmt.Errorf("create session: %w", res.Error)

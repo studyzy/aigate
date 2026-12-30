@@ -324,10 +324,10 @@ func waitMCPAuditRow(t *testing.T, db *sql.DB, namespaced, errorKind string) mcp
 	var got mcpAuditRow
 	waitFor(t, "mcp_tool_calls 落库 "+namespaced, mcpAuditPollTimeout, func() error {
 		row := mcpAuditRow{}
-		err := db.QueryRow(
+		err := db.QueryRow(rebind(
 			"SELECT api_key_id, user_id, mcp_server_id, mcp_server_name, tool_name, "+
-				"namespaced_tool_name, is_error, error_kind FROM `mcp_tool_calls` "+
-				"WHERE namespaced_tool_name = ? AND error_kind = ? ORDER BY id DESC LIMIT 1",
+				"namespaced_tool_name, CASE WHEN is_error THEN 1 ELSE 0 END, error_kind FROM `mcp_tool_calls` "+
+				"WHERE namespaced_tool_name = ? AND error_kind = ? ORDER BY id DESC LIMIT 1"),
 			namespaced, errorKind,
 		).Scan(&row.APIKeyID, &row.UserID, &row.ServerID, &row.ServerName,
 			&row.ToolName, &row.NamespacedToolName, &row.IsError, &row.ErrorKind)

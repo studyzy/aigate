@@ -337,9 +337,9 @@ func TestE2E_DecisionModels_BothIngests(t *testing.T) {
 		waitFor(t, "decision usage row to land", 10*time.Second, func() error {
 			db := openE2EDB(t, dsn)
 			var prompt, completion, total int
-			err := db.QueryRow(
+			err := db.QueryRow(rebind(
 				"SELECT prompt_tokens, completion_tokens, total_tokens FROM llm_usage_logs "+
-					"WHERE model = ? ORDER BY id DESC LIMIT 1", decisionSystemOneModelID).
+					"WHERE model = ? ORDER BY id DESC LIMIT 1"), decisionSystemOneModelID).
 				Scan(&prompt, &completion, &total)
 			if err != nil {
 				return err

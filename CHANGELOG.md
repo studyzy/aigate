@@ -34,6 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   flag or `aigatectl` command (existing `--data` commands pass the new protocol and price fields
   through); docs (`API*.md`, `CLI*.md`, `deploy*.md`, `openapi.yaml` and the embedded OpenAPI snapshot)
   and this changelog are updated. No version bump.
+
+- **Batch API passthrough.** Adds four OpenAI-compatible batch endpoints — `POST /v1/batches`,
+  `GET /v1/batches`, `GET /v1/batches/{batch_id}` and `POST /v1/batches/{batch_id}/cancel` — each
+  with the unversioned `/batches` and provider-segment `/{provider}/v1/batches` aliases (4 endpoints ×
+  3 prefixes, 12 routes). `sk-ag-` Bearer auth plus `model` (create body or `?model=`) or the `provider`
+  path segment selects one upstream; only `openai-completions` / `openai-responses` upstreams are
+  allowed (otherwise 400 `unsupported upstream protocol for batches`). Create strips the routing-only
+  `model` / `custom_llm_provider` keys; list forwards only a whitelisted `after` / `limit`; upstream
+  status codes and bodies (including 4xx/5xx) pass through byte-for-byte. No local batch state, no
+  batch ID encoding, no file hosting (`/v1/files` is not supported), and no quota, rate limiting,
+  guardrails, fallback, usage accounting, request log or callback. Docs (`API*.md`, `openapi.yaml`)
+  and the embedded OpenAPI snapshot are updated; no database schema change, no `aigatectl` command
+  and no new flag or environment variable.
 - **YAML configuration file and GM crypto provider.** Adds `-config <path>` / `AIGATE_CONFIG`
   selecting a YAML master configuration file (top-level flat keys equal flag names without `-`;
   env = `AIGATE_` + upper-case key with `-`→`_`; precedence flag > env > YAML > built-in default;
@@ -53,6 +66,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `crypto-provider` globally, that pre-v3 `-migrate-encrypt` and pre-v3 binaries must never touch
   `enc:v3:` rows, and that webhook subscribers must be notified before the switch and rollback;
   no API, route, CLI or schema change.
+- **Built-in provider Chinese names.** Built-in catalog providers carry optional `name_zh`
+  (Chinese display name, display only — match providers by `key`), populated for 14 domestic
+  providers; the console built-in provider select shows `<name_zh> · <name>` and provider rows
+  show `name_zh` after the provider key (included in list search).
+
 - **Image edits ingress.** Adds `POST /v1/images/edits`, a `multipart/form-data` OpenAI-compatible
   passthrough for the existing `openai-images` upstream protocol family (`<url>/images/edits`).
   The ingress reuses the `/v1/images/generations` admission chain (API key auth, service-model
@@ -89,6 +107,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   absent from the external model listing come from a committed supplement table
   (`provider_catalog_extra_models.json`, generator flag `--extra-models`). No API, CLI or
   schema change.
+- **PostgreSQL protocol-family database support (`kingbase` / `opengauss` / `postgres`).**
+  Adds two new `-db-type` / `AIGATE_DB_TYPE` values, `kingbase` (KingbaseES) and `opengauss`
+  (openGauss), plus `postgres` for official PostgreSQL (used by the CI/e2e matrix). All three share
+  the PostgreSQL dialect path over the pure-Go `gorm.io/driver/postgres` (pgx) driver while
+  `CGO_ENABLED=0` stays enforced, with a dialect capability layer replacing scattered driver-name
+  checks (row locks, upsert expressions, advisory locks, internal SQL). Ships `sql/init-postgres.sql`,
+  the idempotent fresh-install DDL for the whole schema (60 tables and the seeded `settings` row),
+  guarded against the GORM models by schema-parity tests; like MySQL, these databases are not
+  auto-migrated and the schema must be imported before the first start. openGauss does not accept
+  PostgreSQL `ON CONFLICT`, so GORM upsert clauses are rewritten to the `ON DUPLICATE KEY UPDATE`
+  form for `opengauss`. Extends `test/e2e` and the CI matrix with a `postgres` run against
+  PostgreSQL 16 as the CI fallback for this dialect path. No API, OpenAPI or `aigatectl`/CLI changes,
+  and no change for existing SQLite/MySQL deployments. KingbaseES and openGauss have not yet been
+  accepted on real instances; until that acceptance is recorded in `docs/deploy*.md`, do not present
+  them as validated production support.
 - **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
   `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
   returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model

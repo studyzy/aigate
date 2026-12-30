@@ -185,7 +185,7 @@ func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error 
 	// 聚合日期取明细 CreatedAt 的业务日，避免异步落库跨零点错日；零值（调用方未设置）回落当前时刻。
 	date := entry.CreatedAt
 	if date.IsZero() {
-		date = time.Now()
+		date = s.pgTime(time.Now())
 	}
 	row := DailyUsageSummary{
 		Date:                   localDate(date),
@@ -210,15 +210,17 @@ func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error 
 			{Name: "provider_model_id"}, {Name: "service_model_id"}, {Name: "group_id"},
 		},
 		// currency 不在累加列里：聚合键已含 provider_model_id，同一行币种唯一，首写即定。
+		// PostgreSQL 的 ON CONFLICT DO UPDATE 要求表达式里的目标列带表名限定，
+		// 否则与 excluded 的同名列冲突报 ambiguous（MySQL/SQLite 也接受限定写法）。
 		DoUpdates: clause.Assignments(map[string]any{
-			"prompt_tokens":             gorm.Expr("prompt_tokens + ?", entry.PromptTokens),
-			"completion_tokens":         gorm.Expr("completion_tokens + ?", entry.CompletionTokens),
-			"total_tokens":              gorm.Expr("total_tokens + ?", entry.TotalTokens),
-			"prompt_cache_read_tokens":  gorm.Expr("prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
-			"prompt_cache_write_tokens": gorm.Expr("prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
-			"request_count":             gorm.Expr("request_count + 1"),
-			"cost_vendor_nanos":         gorm.Expr("cost_vendor_nanos + ?", entry.CostVendorNanos),
-			"cost_platform_nanos":       gorm.Expr("cost_platform_nanos + ?", entry.CostPlatformNanos),
+			"prompt_tokens":             gorm.Expr("daily_usage_summaries.prompt_tokens + ?", entry.PromptTokens),
+			"completion_tokens":         gorm.Expr("daily_usage_summaries.completion_tokens + ?", entry.CompletionTokens),
+			"total_tokens":              gorm.Expr("daily_usage_summaries.total_tokens + ?", entry.TotalTokens),
+			"prompt_cache_read_tokens":  gorm.Expr("daily_usage_summaries.prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
+			"prompt_cache_write_tokens": gorm.Expr("daily_usage_summaries.prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
+			"request_count":             gorm.Expr("daily_usage_summaries.request_count + 1"),
+			"cost_vendor_nanos":         gorm.Expr("daily_usage_summaries.cost_vendor_nanos + ?", entry.CostVendorNanos),
+			"cost_platform_nanos":       gorm.Expr("daily_usage_summaries.cost_platform_nanos + ?", entry.CostPlatformNanos),
 		}),
 	}).Create(&row).Error
 	if err != nil {
@@ -313,10 +315,10 @@ func (s *Store) SumUserTokensInWindow(
 
 // SumKeyTokensInWindow 统计指定密钥在 [from, to) 的 token 总量（密钥级配额检查用）。
 func (s *Store) SumKeyTokensInWindow(ctx context.Context, apiKeyID uint, from time.Time, to *time.Time) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("api_key_id = ? AND created_at >= ?", apiKeyID, from)
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("api_key_id = ? AND created_at >= ?", apiKeyID, s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", *to)
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -332,10 +334,10 @@ func (s *Store) SumGroupTokensInWindow(
 	from time.Time,
 	to *time.Time,
 ) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("group_id = ? AND created_at >= ?", groupID, from)
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("group_id = ? AND created_at >= ?", groupID, s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", *to)
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -346,10 +348,10 @@ func (s *Store) SumGroupTokensInWindow(
 
 // SumGlobalTokensInWindow 统计全站在 [from, to) 的 token 总量。
 func (s *Store) SumGlobalTokensInWindow(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("created_at >= ?", from)
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("created_at >= ?", s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", *to)
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -380,10 +382,10 @@ func (s *Store) SumModelDailyTokens(ctx context.Context, providerModelID uint) (
 // 但不消耗用户配额（见 count_toward_quota 字段注释）。
 func (s *Store) SumUsageCostNanosInWindow(ctx context.Context, f UsageFilter, from time.Time, to *time.Time) (int64, error) {
 	q := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
-		Where("created_at >= ?", from).
+		Where("created_at >= ?", s.pgTime(from)).
 		Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", *to)
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(cost_platform_nanos), 0)").Scan(&total).Error; err != nil {
@@ -596,7 +598,7 @@ func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, grou
 func (s *Store) ListUsageLogsInWindow(ctx context.Context, from, to time.Time) ([]LLMUsageLog, error) {
 	var logs []LLMUsageLog
 	err := s.db.WithContext(ctx).Model(&LLMUsageLog{}).
-		Where("created_at >= ? AND created_at <= ?", from, to).
+		Where("created_at >= ? AND created_at <= ?", s.pgTime(from), s.pgTime(to)).
 		Order("created_at ASC").Find(&logs).Error
 	if err != nil {
 		return nil, fmt.Errorf("list usage logs in window: %w", err)

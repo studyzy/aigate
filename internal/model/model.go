@@ -25,7 +25,9 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -35,11 +37,18 @@ const (
 	DBTypeSQLite = "sqlite"
 	// DBTypeMySQL 生产部署。
 	DBTypeMySQL = "mysql"
+	// DBTypePostgres PostgreSQL 族数据库（含 openGauss / 人大金仓等兼容协议）。
+	DBTypePostgres = "postgres"
+	// DBTypeKingbase 人大金仓（PostgreSQL 兼容协议）。
+	DBTypeKingbase = "kingbase"
+	// DBTypeOpenGauss openGauss（PostgreSQL 兼容协议）。
+	DBTypeOpenGauss = "opengauss"
 )
 
 // Store 数据访问入口。
 type Store struct {
-	db *gorm.DB
+	db      *gorm.DB
+	dialect Dialect
 }
 
 // Open 按类型打开数据库连接。
@@ -50,16 +59,12 @@ func Open(dbType, dsn string) (*Store, error) {
 		dialector = sqlite.Open(sqliteDSNWithPragmas(dsn))
 	case DBTypeMySQL:
 		dialector = mysql.Open(dsn)
+	case DBTypeKingbase, DBTypeOpenGauss, DBTypePostgres:
+		dialector = postgres.Open(dsn)
 	default:
 		return nil, fmt.Errorf("unsupported db type %q", dbType)
 	}
-	db, err := gorm.Open(dialector, &gorm.Config{
-		Logger: newDBLogger(),
-		// TranslateError 把驱动级错误翻译成 gorm 的可判定哨兵（如 gorm.ErrDuplicatedKey）。
-		// 没有它，唯一键冲突只是一句 "UNIQUE constraint failed" 文本，调用方无法与真正的
-		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
-		TranslateError: true,
-	})
+	db, err := gorm.Open(dialector, openConfig(dbType))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -68,7 +73,30 @@ func Open(dbType, dsn string) (*Store, error) {
 		sqlDB.SetMaxIdleConns(10)
 		sqlDB.SetConnMaxLifetime(time.Hour)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dialect: dialectOfDB(db)}, nil
+}
+
+// openConfig 返回 GORM 配置：PostgreSQL 族把 GORM 自动时间统一为 UTC（timestamp 列只存墙上时钟），
+// openGauss 改写 GORM 的 ON CONFLICT 子句。
+func openConfig(dbType string) *gorm.Config {
+	cfg := &gorm.Config{
+		Logger: newDBLogger(),
+		// TranslateError 把驱动级错误翻译成 gorm 的可判定哨兵（如 gorm.ErrDuplicatedKey）。
+		// 没有它，唯一键冲突只是一句 "UNIQUE constraint failed" 文本，调用方无法与真正的
+		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
+		TranslateError: true,
+	}
+	switch dbType {
+	case DBTypeKingbase, DBTypeOpenGauss, DBTypePostgres:
+		// PostgreSQL 族的时间列是 timestamp without time zone，pgx 只保留墙上时钟字段并丢弃时区；
+		// GORM 自动时间统一按 UTC 写入，避免进程本地时区（如 Asia/Shanghai）导致时间偏移。
+		cfg.NowFunc = func() time.Time { return time.Now().UTC() }
+	}
+	if dbType == DBTypeOpenGauss {
+		// openGauss 不支持 PostgreSQL 的 ON CONFLICT 语法，改写成 ON DUPLICATE KEY UPDATE。
+		cfg.ClauseBuilders = openGaussClauseBuilders()
+	}
+	return cfg
 }
 
 // newDBLogger 构造 GORM 日志器：警告级别、忽略 record-not-found 噪声，并开启
@@ -184,7 +212,7 @@ func (s *Store) UnscopedDB() *gorm.DB { return s.db.Unscoped() }
 // WithTx 在事务内执行 fn；fn 拿到的 Store 的所有方法都运行在同一事务上。
 func (s *Store) WithTx(ctx context.Context, fn func(tx *Store) error) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return fn(&Store{db: tx})
+		return fn(&Store{db: tx, dialect: s.dialect})
 	})
 }
 
@@ -214,12 +242,17 @@ func IsNotFound(err error) bool {
 // IsDuplicated 判定是否为唯一键冲突（调用方据此映射 409）。
 //
 // 依赖 Open 开启 gorm.Config.TranslateError（把驱动错误翻译成 gorm.ErrDuplicatedKey）；
-// 同时保留驱动原文兜底，使关闭该开关时也不会把冲突误报成 500。
+// 同时保留驱动原文兜底与 PostgreSQL 错误码分类，使关闭该开关时也不会把冲突误报成 500。
 func IsDuplicated(err error) bool {
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	// PostgreSQL 族（含兼容协议）的唯一约束冲突使用 SQLSTATE 23505。
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return true
 	}
 	msg := err.Error()
@@ -276,4 +309,40 @@ func LocalDate(t time.Time) time.Time { return localDate(t) }
 // LocalToday 返回业务时区「今天」的日期标签。
 func LocalToday() time.Time {
 	return localDate(time.Now())
+}
+
+// pgTimeForDialect 仅对 PostgreSQL 族把绝对时间归一为 UTC：PG 的 timestamp without time zone
+// 只保留墙上时钟字段，调用方传入本地时间会与 UTC 约定错位；SQLite/MySQL 既有代码按调用方
+// 原表示写入与比较，转换会破坏其文本时间比较与本地日期语义，因此保持原样。
+func pgTimeForDialect(d Dialect, t time.Time) time.Time {
+	if d == DialectPostgres {
+		return t.UTC()
+	}
+	return t
+}
+
+func (s *Store) pgTime(t time.Time) time.Time { return pgTimeForDialect(s.dialect, t) }
+
+func (s *Store) pgTimePtr(t *time.Time) *time.Time {
+	if t == nil || s.dialect != DialectPostgres {
+		return t
+	}
+	v := t.UTC()
+	return &v
+}
+
+// normalizeTimeFields 仅对 PostgreSQL 族把字段 map 中的绝对时间归一为 UTC（仅处理 time.Time 与 *time.Time），
+// 供 Updates(map) 类写库入口复用，避免调用方传入带本地偏移的时间导致 PostgreSQL 落库偏移。
+func (s *Store) normalizeTimeFields(fields map[string]any) {
+	if s.dialect != DialectPostgres {
+		return
+	}
+	for k, v := range fields {
+		switch tv := v.(type) {
+		case time.Time:
+			fields[k] = s.pgTime(tv)
+		case *time.Time:
+			fields[k] = s.pgTimePtr(tv)
+		}
+	}
 }

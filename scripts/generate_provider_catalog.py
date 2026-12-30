@@ -66,6 +66,7 @@ PROVIDERS = [
     {
         "key": "deepseek",
         "name": "DeepSeek",
+        "name_zh": "深度求索",
         "default_url": "https://api.deepseek.com/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -73,6 +74,7 @@ PROVIDERS = [
     {
         "key": "moonshot",
         "name": "Moonshot (Kimi)",
+        "name_zh": "月之暗面",
         "default_url": "https://api.moonshot.cn/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -80,6 +82,7 @@ PROVIDERS = [
     {
         "key": "dashscope",
         "name": "Alibaba DashScope",
+        "name_zh": "阿里云百炼",
         "default_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -87,6 +90,7 @@ PROVIDERS = [
     {
         "key": "zai",
         "name": "Z.AI",
+        "name_zh": "智谱",
         "default_url": "https://open.bigmodel.cn/api/paas/v4",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -94,6 +98,7 @@ PROVIDERS = [
     {
         "key": "volcengine",
         "name": "Volcengine",
+        "name_zh": "火山引擎",
         "default_url": "https://ark.cn-beijing.volces.com/api/v3",
         "protocols": ["openai-completions"],
         "modes": ["chat", "embedding"],
@@ -101,6 +106,7 @@ PROVIDERS = [
     {
         "key": "tencent",
         "name": "Tencent Hunyuan",
+        "name_zh": "腾讯混元",
         "default_url": "https://api.hunyuan.cloud.tencent.com/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -115,6 +121,7 @@ PROVIDERS = [
     {
         "key": "baidu",
         "name": "Baidu Qianfan",
+        "name_zh": "百度千帆",
         "default_url": "https://qianfan.baidubce.com/v2",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -122,6 +129,7 @@ PROVIDERS = [
     {
         "key": "iflytek",
         "name": "iFlytek Spark",
+        "name_zh": "讯飞星火",
         "default_url": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -129,6 +137,7 @@ PROVIDERS = [
     {
         "key": "stepfun",
         "name": "StepFun",
+        "name_zh": "阶跃星辰",
         "default_url": "https://api.stepfun.com/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -136,6 +145,7 @@ PROVIDERS = [
     {
         "key": "sensenova",
         "name": "SenseNova",
+        "name_zh": "商汤日日新",
         "default_url": "https://token.sensenova.cn/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -143,6 +153,7 @@ PROVIDERS = [
     {
         "key": "siliconflow",
         "name": "SiliconFlow",
+        "name_zh": "硅基流动",
         "default_url": "https://api.siliconflow.cn/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -150,6 +161,7 @@ PROVIDERS = [
     {
         "key": "longcat",
         "name": "LongCat",
+        "name_zh": "美团龙猫",
         "default_url": "https://api.longcat.chat/openai",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -171,6 +183,7 @@ PROVIDERS = [
     {
         "key": "streamlake",
         "name": "StreamLake",
+        "name_zh": "快手万擎",
         "default_url": "https://wanqing.streamlakeapi.com/api/gateway/v1/endpoints",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -178,6 +191,7 @@ PROVIDERS = [
     {
         "key": "modelscope",
         "name": "ModelScope",
+        "name_zh": "魔搭",
         "default_url": "https://api-inference.modelscope.cn/v1",
         "protocols": ["openai-completions"],
         "modes": ["chat"],
@@ -796,15 +810,17 @@ def build_catalog(
             (model for _, model in candidates[provider["key"]].values()),
             key=lambda m: m["id"],
         )
-        providers.append(
+        entry = {"key": provider["key"], "name": provider["name"]}
+        if provider.get("name_zh"):
+            entry["name_zh"] = provider["name_zh"]
+        entry.update(
             {
-                "key": provider["key"],
-                "name": provider["name"],
                 "default_url": provider["default_url"],
                 "protocols": list(provider["protocols"]),
                 "models": models,
             }
         )
+        providers.append(entry)
     catalog = {"version": version, "providers": providers}
     if extra_models is not None:
         merge_extra_models(catalog, extra_models)

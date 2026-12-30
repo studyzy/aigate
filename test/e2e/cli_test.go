@@ -120,7 +120,7 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 		modelRowID = created.ID
 
 		var stored string
-		if err := db.QueryRow(`SELECT model_id FROM ai_model WHERE id = ?`, modelRowID).Scan(&stored); err != nil {
+		if err := db.QueryRow(rebind(`SELECT model_id FROM ai_model WHERE id = ?`), modelRowID).Scan(&stored); err != nil {
 			t.Fatalf("failed to read ai_model row %d directly: %v", modelRowID, err)
 		}
 		if stored != cliModelID {
@@ -230,8 +230,8 @@ func TestE2E_CLI_ClosedLoop(t *testing.T) {
 			usagePollTimeout,
 			func() error {
 				var rows int
-				if err := db.QueryRow(
-					`SELECT COUNT(*) FROM llm_usage_logs WHERE api_key_id = ? AND total_tokens > 0`, keyRowID,
+				if err := db.QueryRow(rebind(
+					`SELECT COUNT(*) FROM llm_usage_logs WHERE api_key_id = ? AND total_tokens > 0`), keyRowID,
 				).Scan(&rows); err != nil {
 					return err
 				}

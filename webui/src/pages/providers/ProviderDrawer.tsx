@@ -14,7 +14,7 @@ import { CredentialFormDialog } from "@/pages/credentials/CredentialFormDialog";
 
 import { BuiltinModels } from "./BuiltinModels";
 import { runBatch } from "./batch";
-import { catalogModelFields, catalogPriceBase, catalogProviderByKey } from "./builtin";
+import { catalogModelFields, catalogPriceBase, catalogProviderByKey, catalogProviderLabel } from "./builtin";
 import { CapabilityFields, EMPTY_CAPABILITIES, type CapabilityValues } from "./capabilities";
 import { groupProviderModels, uniqueCredentialIds, type ProviderGroup } from "./groups";
 
@@ -633,7 +633,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                 <option value="">{t("provider.builtinProviderCustom")}</option>
                 {catalogProviders.map((provider) => (
                   <option key={provider.key} value={provider.key}>
-                    {provider.name}
+                    {catalogProviderLabel(provider)}
                   </option>
                 ))}
               </Select>

@@ -34,6 +34,12 @@ func (UserSession) TableName() string { return "user_sessions" }
 
 // CreateUserSession 创建登录会话。
 func (s *Store) CreateUserSession(ctx context.Context, session *UserSession) error {
+	if !session.ExpiresAt.IsZero() {
+		session.ExpiresAt = s.pgTime(session.ExpiresAt)
+	}
+	if !session.CreatedAt.IsZero() {
+		session.CreatedAt = s.pgTime(session.CreatedAt)
+	}
 	if err := s.db.WithContext(ctx).Create(session).Error; err != nil {
 		return fmt.Errorf("create user session: %w", err)
 	}
@@ -75,7 +81,7 @@ func (s *Store) DeleteUserSessionsExcept(ctx context.Context, userID, keepID uin
 
 // DeleteExpiredUserSessions 清理 expires_at 不晚于 now 的会话。
 func (s *Store) DeleteExpiredUserSessions(ctx context.Context, now time.Time) error {
-	if err := s.db.WithContext(ctx).Where("expires_at <= ?", now).Delete(&UserSession{}).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("expires_at <= ?", s.pgTime(now)).Delete(&UserSession{}).Error; err != nil {
 		return fmt.Errorf("delete expired user sessions: %w", err)
 	}
 	return nil

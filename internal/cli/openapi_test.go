@@ -327,6 +327,117 @@ func TestOpenAPIRerankContract(t *testing.T) {
 	}
 }
 
+// TestOpenAPIBatchesContract 钉住批处理 API 的规格链：3 个规范 path 块共 4 个操作
+// （/v1/batches 的 post/get、/{batch_id} 的 get、/{batch_id}/cancel 的 post），
+// 每个操作都带 tags: [data-plane] 与 bearerAuth、200/400/401/502 响应，
+// 带路径模板的 path 块声明必填 batch_id 路径参数，且描述覆盖三套前缀别名、
+// 选路/协议守卫与边界口径。只按缩进解析 YAML 片段（不引入解析依赖），
+// 与 TestOpenAPIImageContract 同风格。
+func TestOpenAPIBatchesContract(t *testing.T) {
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	lines := strings.Split(string(data), "\n")
+
+	// 按缩进切出 path 块（2 空格）与操作块（4 空格方法行）；
+	// 路径级 parameters: 归入 path 块，方法行之后的归入该操作块。
+	pathBlocks := map[string][]string{}
+	opBlocks := map[string][]string{}
+	curPath, curOp := "", ""
+	for _, line := range lines {
+		if line != "" && !strings.HasPrefix(line, " ") {
+			curPath, curOp = "", ""
+			continue
+		}
+		if m := openapiPathRe.FindStringSubmatch(line); m != nil {
+			curPath, curOp = m[1], ""
+			pathBlocks[curPath] = nil
+			continue
+		}
+		if curPath == "" {
+			continue
+		}
+		pathBlocks[curPath] = append(pathBlocks[curPath], line)
+		if m := openapiOpRe.FindStringSubmatch(line); m != nil {
+			curOp = strings.ToUpper(m[1]) + " " + curPath
+			opBlocks[curOp] = nil
+			continue
+		}
+		if curOp != "" {
+			opBlocks[curOp] = append(opBlocks[curOp], line)
+		}
+	}
+
+	wantOps := []string{
+		http.MethodPost + " /v1/batches",
+		http.MethodGet + " /v1/batches",
+		http.MethodGet + " /v1/batches/{batch_id}",
+		http.MethodPost + " /v1/batches/{batch_id}/cancel",
+	}
+	for _, op := range wantOps {
+		if _, ok := opBlocks[op]; !ok {
+			t.Errorf("docs/openapi.yaml 缺少规范操作 %s", op)
+		}
+	}
+	// 别名只在描述中记录（与 /v1/decisions 的既有惯例一致），不得另立 path 块。
+	batchOps := 0
+	for op := range opBlocks {
+		path := strings.SplitN(op, " ", 2)[1]
+		if strings.HasPrefix(path, "/v1/batches") || strings.HasPrefix(path, "/batches") {
+			batchOps++
+		}
+	}
+	if batchOps != len(wantOps) {
+		t.Errorf("批处理规范操作数 = %d, 期望 %d（别名不另立 path 块）", batchOps, len(wantOps))
+	}
+
+	descriptions := ""
+	for _, op := range wantOps {
+		block := strings.Join(opBlocks[op], "\n")
+		descriptions += block + "\n"
+		if !strings.Contains(block, "      tags: [data-plane]") {
+			t.Errorf("操作 %s 缺少 tags: [data-plane]", op)
+		}
+		if !strings.Contains(block, "        - bearerAuth: []") {
+			t.Errorf("操作 %s 缺少 - bearerAuth: []", op)
+		}
+		for _, code := range []string{"'200':", "'400':", "'401':", "'502':"} {
+			if !strings.Contains(block, "        "+code) {
+				t.Errorf("操作 %s 缺少 %s 响应", op, code)
+			}
+		}
+	}
+
+	// 带 {batch_id} 的 path 块必须在路径级 parameters 声明必填 string 路径参数。
+	for _, path := range []string{"/v1/batches/{batch_id}", "/v1/batches/{batch_id}/cancel"} {
+		block := strings.Join(pathBlocks[path], "\n")
+		if idx := strings.Index(block, "\n    get:"); idx >= 0 {
+			block = block[:idx]
+		}
+		if idx := strings.Index(block, "\n    post:"); idx >= 0 {
+			block = block[:idx]
+		}
+		for _, want := range []string{"parameters:", "- name: batch_id", "in: path", "required: true", "type: string"} {
+			if !strings.Contains(block, want) {
+				t.Errorf("path 块 %s 的路径级参数缺少 %q", path, want)
+			}
+		}
+	}
+
+	// 描述覆盖三套前缀别名、选路/协议守卫与边界口径。
+	for _, token := range []string{
+		"/v1/batches", "/batches", "/{provider}/v1/batches",
+		"unsupported upstream protocol for batches",
+		"openai-completions", "openai-responses", "sk-ag-", "?model=",
+		"after", "limit", "12 条路由", "不落批次状态", "不代管文件",
+	} {
+		if !strings.Contains(descriptions, token) {
+			t.Errorf("批处理操作的 description 未覆盖 %q", token)
+		}
+	}
+}
+
 // TestOpenAPIRealtimeContract 钉住实时语音入口的规格链：3 条 WebSocket get: 路径、
 // 6 处 protocol_types + 1 处 model_type 枚举含两个实时协议、3 处内部模型 mode
 // 枚举含 realtime（发现接口的 mode 枚举保持不变）、info.version 与网关版本号一致。

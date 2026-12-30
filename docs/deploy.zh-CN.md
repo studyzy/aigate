@@ -5,8 +5,9 @@
 本文档说明如何运行 Tencent Cloud AIGate、完整的配置项参考、密钥加密、Docker 镜像、上游
 SSRF 策略、可选的 MemoryCore 集成以及日常运维要点。项目概览见 [README](../README.zh-CN.md)。
 
-网关是单二进制（内置 `/ui/` 管理台）。它需要一个数据库（本地用 SQLite，生产用 MySQL），以及到
-其转发目标模型端点的网络连通性（如配置了 webhook，还需要到投递接收端的连通性）。
+网关是单二进制（内置 `/ui/` 管理台）。它需要一个数据库（本地用 SQLite，生产可用 MySQL、
+PostgreSQL、人大金仓或 openGauss），以及到其转发目标模型端点的网络连通性（如配置了 webhook，
+还需要到投递接收端的连通性）。
 
 ## 本地：SQLite
 
@@ -32,8 +33,8 @@ token，不是生产默认凭据；不传 `-init-admin-token` 时网关会自动
 
 ## 生产：MySQL
 
-本地体验之外的场景一律使用 MySQL。Schema 由外部显式管理：网关**不会**对 MySQL
-做自动迁移，因此必须先导入 `sql/init.sql`。
+MySQL 是默认的生产数据库；PostgreSQL 协议族（PostgreSQL、人大金仓、openGauss）见下一节。
+Schema 由外部显式管理：网关**不会**对 MySQL 做自动迁移，因此必须先导入 `sql/init.sql`。
 
 ```bash
 # 1) 建库
@@ -44,7 +45,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 59 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 60 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
@@ -52,7 +53,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
-`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`sessions`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
+`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`sessions`、`turns`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
@@ -110,6 +111,78 @@ AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_
 （`pricing_mode`、`unit_price_nanos`、`usage_field`、`usage_aggregate`）并为 `llm_usage_logs` 增加
 `usage_quantity` 列（高流量表不加 `AFTER`），仅用于升级、不可重复执行，与其它 `20261230` 脚本无顺序依赖。
 
+## 生产：人大金仓 / openGauss
+
+人大金仓（`-db-type kingbase`）与 openGauss（`-db-type opengauss`）属于 PostgreSQL 协议族，
+共用基于纯 Go 驱动 `gorm.io/driver/postgres`（pgx）的同一套 GORM 方言路径；`-db-type postgres`
+选择官方 PostgreSQL（e2e/CI 矩阵以 PostgreSQL 16 验证），供 CI 与直连 PostgreSQL 使用。
+
+Schema 由外部显式管理：网关**不会**对人大金仓、openGauss 或 PostgreSQL 做自动迁移，因此必须
+先导入 `sql/init-postgres.sql`。它是 PostgreSQL 协议族全新安装的单一事实源：以幂等
+`CREATE TABLE IF NOT EXISTS` 创建全部 60 张表并写入单例 `settings` 行。不要把 MySQL 的
+`sql/init.sql` 导入这些数据库。
+
+```bash
+# 人大金仓（PostgreSQL 兼容模式）
+ksql -h 127.0.0.1 -p 54321 -U system -d test -c "CREATE DATABASE aigate;"
+ksql -h 127.0.0.1 -p 54321 -U system -d aigate -f sql/init-postgres.sql
+
+# openGauss（A 兼容模式）
+gsql -h 127.0.0.1 -p 5432 -U gaussdb -d postgres -c "CREATE DATABASE aigate;"
+gsql -h 127.0.0.1 -p 5432 -U gaussdb -d aigate -f sql/init-postgres.sql
+```
+
+然后用 PostgreSQL DSN 启动网关（URL 形式 `postgres://user:password@host:port/database?sslmode=disable`，
+也支持键值形式 `host=... port=... user=... password=... dbname=... sslmode=disable`）：
+
+```bash
+bin/aigate \
+  -db-type kingbase \
+  -db-dsn 'postgres://user:password@127.0.0.1:54321/aigate?sslmode=disable' \
+  -timezone Asia/Shanghai \
+  -init-admin-token '<引导管理员 token>' \
+  -master-key '<64 hex 或 base64 主密钥>'
+
+bin/aigate \
+  -db-type opengauss \
+  -db-dsn 'postgres://user:password@127.0.0.1:5432/aigate?sslmode=disable' \
+  -timezone Asia/Shanghai \
+  -init-admin-token '<引导管理员 token>' \
+  -master-key '<64 hex 或 base64 主密钥>'
+```
+
+**支持基线。** 人大金仓使用 PostgreSQL 兼容模式，openGauss 使用 A 兼容模式，各自主流稳定版；
+实际验收版本记录在下方「真机验收」表中。CI 的 e2e 矩阵用官方 PostgreSQL 16 兜底该方言路径，
+不等于对国产库的真机验收。真机验收命令：
+
+```bash
+AIGATE_E2E_DB_TYPE=kingbase AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh
+```
+
+**已知差异。**
+
+- **大小写敏感。** 人大金仓 / openGauss 按各自默认的大小写敏感排序规则运行，与 MySQL 的
+  `utf8mb4_unicode_ci` 大小写不敏感语义不同（与 SQLite 开发库一致）。因此 `Foo@example.com`
+  与 `foo@example.com` 可并存为两个用户，重名判定也与 MySQL 不同；需要与 MySQL 完全一致的
+  大小写语义不在本轮支持范围内。
+- **UPSERT。** openGauss 不支持 PostgreSQL 的 `ON CONFLICT`；网关把 GORM 的 UPSERT 子句改写为
+  openGauss 支持的 `ON DUPLICATE KEY UPDATE` 形式（人大金仓走标准 PostgreSQL 路径）。
+- **软删唯一性。** 与 MySQL 一样使用生成列（`users.active_username_key`、`ai_model.active_name_key`）
+  上的唯一约束，定义在 `sql/init-postgres.sql` 中。
+
+### 真机验收
+
+人大金仓与 openGauss 必须在真实实例上用全量 e2e 验收
+（`AIGATE_E2E_DB_TYPE=kingbase|opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh`），
+并把版本、兼容模式、日期与结果写入下表。在结果填写前，这两种 `-db-type` **不是**已验收的
+生产支持目标，不得对外表述为已验收支持；CI 的 PostgreSQL 16 覆盖的只是 PostgreSQL 方言路径。
+
+| 数据库 | 版本 | 兼容模式 | 日期 | 结果 |
+|--------|------|----------|------|------|
+| 人大金仓 | — | PostgreSQL 兼容模式 | — | 待真机验收 |
+| openGauss | — | A 模式 | — | 待真机验收 |
+
 ## 配置项
 
 每项配置都同时提供命令行 flag、`AIGATE_*` 环境变量与 YAML 配置键，优先级为：
@@ -124,8 +197,8 @@ AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_
 |------|----------|--------|-------------|
 | `-config` | `AIGATE_CONFIG` | （空） | YAML 总配置文件路径；为空则不解析任何配置文件（不隐式发现 `aigate.yaml` 等）。指定后文件缺失/不可读、YAML 语法错误、未知键（含值为 `null` 的未知键）、已知键值为 `null` 或类型不符都会拒绝启动；`config` 不能写入 YAML。见「YAML 配置文件」。 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址，不能为空。 |
-| `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite` 或 `mysql`。 |
-| `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径或 MySQL DSN，不能为空。 |
+| `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite`、`mysql`、`postgres`、`kingbase` 或 `opengauss`。 |
+| `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径、MySQL DSN 或 PostgreSQL DSN（`postgres`、`kingbase`、`opengauss`），不能为空。 |
 | `-dev` | `AIGATE_DEV` | `false` | 开发模式。只放宽两项默认值：允许缺主密钥（明文存储 + 启动告警），`-allow-private-upstreams` 默认 `true`；其余一律严格，显式 flag/环境变量仍优先。不要用于生产。 |
 | `-timezone` | `AIGATE_TIMEZONE` | `Asia/Shanghai` | IANA 名称，用于配额窗口与日聚合标签；必须可加载。 |
 | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | `256` | 已废弃（no-op），仅为向后兼容保留。仍会解析并校验 >= 1；用量已改为同步记账，不再使用该队列。 |

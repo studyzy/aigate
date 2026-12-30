@@ -275,8 +275,11 @@ func (s *Store) CreateProviderModelPrice(ctx context.Context, p *AIModelPrice, r
 	if err := ValidatePricePricing(p, rates); err != nil {
 		return err
 	}
+	p.EffectiveAt = s.pgTime(p.EffectiveAt)
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
+	} else {
+		p.CreatedAt = s.pgTime(p.CreatedAt)
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(p).Error; err != nil {
@@ -450,8 +453,11 @@ func (s *Store) DeleteBillingCalendarDay(ctx context.Context, date time.Time) er
 
 // CreateCurrencyRate 追加一条汇率快照（同一币种对同一 effective_at 唯一）。
 func (s *Store) CreateCurrencyRate(ctx context.Context, r *CurrencyRate) error {
+	r.EffectiveAt = s.pgTime(r.EffectiveAt)
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now().UTC()
+	} else {
+		r.CreatedAt = s.pgTime(r.CreatedAt)
 	}
 	if err := s.db.WithContext(ctx).Create(r).Error; err != nil {
 		return fmt.Errorf("create currency rate: %w", err)
@@ -489,11 +495,11 @@ func (s *Store) DeleteCurrencyRate(ctx context.Context, id uint) error {
 
 // ---- 价目纠错事务方法 ----
 
-// GetProviderModelPriceForUpdate 按 ID 读取价目快照规则头并加行锁（MySQL 用 SELECT ... FOR UPDATE；
-// SQLite 依赖单写事务，不加锁子句）。查不到返回包装后的 gorm.ErrRecordNotFound。
+// GetProviderModelPriceForUpdate 按 ID 读取价目快照规则头并加行锁（支持行锁的 MySQL / PostgreSQL 族
+// 用 SELECT ... FOR UPDATE；SQLite 依赖单写事务，不加锁子句）。查不到返回包装后的 gorm.ErrRecordNotFound。
 func (s *Store) GetProviderModelPriceForUpdate(ctx context.Context, id uint) (AIModelPrice, error) {
 	q := s.db.WithContext(ctx)
-	if s.db.Dialector.Name() == "mysql" {
+	if s.hasRowLock() {
 		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	var price AIModelPrice
@@ -688,6 +694,8 @@ func (s *Store) InsertAIModelPriceCorrection(ctx context.Context, rec *AIModelPr
 	}
 	if rec.CorrectedAt.IsZero() {
 		rec.CorrectedAt = time.Now().UTC()
+	} else {
+		rec.CorrectedAt = s.pgTime(rec.CorrectedAt)
 	}
 	if err := s.db.WithContext(ctx).Create(rec).Error; err != nil {
 		return fmt.Errorf("insert ai model price correction: %w", err)

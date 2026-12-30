@@ -27,6 +27,8 @@ const (
 	chatCompletionsPath = "/chat/completions"
 	chatResponsesPath   = "/responses"
 	chatMessagesPath    = "/messages"
+	// batchesPath 是 OpenAI 兼容批次接口归一版本段后的尾路径。
+	batchesPath = "/batches"
 	// realtimeOpenAIPath 是 openai-realtime 归一版本段后的尾路径。
 	realtimeOpenAIPath = "/realtime"
 	// geminiLivePath 是 gemini-live 的 BidiGenerateContent WebSocket 尾路径。
@@ -89,6 +91,13 @@ func ChatEndpoint(rawBaseURL, protocolType string) string {
 		return ""
 	}
 	return NormalizeChatBaseURL(rawBaseURL) + tail
+}
+
+// BatchEndpoint 返回批次接口的上游端点 <base>/batches。
+// <base> 与 ChatEndpoint 共用 NormalizeChatBaseURL 的版本段归一：裸 host 或无版本
+// 前缀补 /v1，已带 /v<数字> 版本段则直接沿用。
+func BatchEndpoint(rawBaseURL string) string {
+	return NormalizeChatBaseURL(rawBaseURL) + batchesPath
 }
 
 // RealtimeEndpoint 推导实时协议的上游 WebSocket URL 与供 ValidateOutboundURL 使用的

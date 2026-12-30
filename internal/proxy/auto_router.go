@@ -59,6 +59,9 @@ func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candida
 // protocolMatchesKind 判定协议集合里是否有协议属于入口 kind 的候选口径。
 func protocolMatchesKind(protocols []string, kind IngressKind) bool {
 	switch kind {
+	case KindBatch:
+		// 批次入口不收窄候选：协议守卫在拿到 Resolved 后统一判定（设计 §6.3）。
+		return true
 	case KindDecision:
 		return provider.HasProtocolFamily(protocols, provider.FamilyDecision)
 	case KindEmbedding:

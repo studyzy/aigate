@@ -7,9 +7,9 @@ reference, secret encryption, the Docker image, the upstream SSRF policy, and
 day-to-day operations. For a project overview see the [README](../README.md).
 
 The gateway is a single binary with an embedded `/ui/` console. It needs a database
-(SQLite for local use, MySQL for production) and network access to the upstream
-model endpoints it forwards to (and, if webhooks are configured, to the
-receivers it delivers to).
+(SQLite for local use; MySQL, PostgreSQL, Kingbase or openGauss for production) and
+network access to the upstream model endpoints it forwards to (and, if webhooks are
+configured, to the receivers it delivers to).
 
 ## Local: SQLite
 
@@ -40,8 +40,9 @@ time and Go version, without touching the database.
 
 ## Production: MySQL
 
-Use MySQL for anything beyond local evaluation. Schema management is explicit:
-the gateway does **not** auto-migrate MySQL, so import `sql/init.sql` first.
+MySQL is the default production database; for the PostgreSQL protocol family
+(PostgreSQL, KingbaseES, openGauss) see the next section. Schema management is
+explicit: the gateway does **not** auto-migrate MySQL, so import `sql/init.sql` first.
 
 ```bash
 # 1) Create the database.
@@ -52,7 +53,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (59 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
+`sql/init.sql` creates every table (60 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `quota_buckets`, `quota_reservations`,
 `quota_reservation_items`, `usage_outbox`, `daily_usage_summaries`,
 `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -64,7 +65,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
-`agent_ua_samples`, `agent_profiles`, `sessions`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
+`agent_ua_samples`, `agent_profiles`, `sessions`, `turns`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
 `assistant_sessions`, `assistant_runs`, `assistant_session_events`, `assistant_run_events`,
 `assistant_approvals`) and seeds the
 singleton `settings` row used for global defaults.
@@ -140,6 +141,89 @@ backfilled; SQLite creates it through AutoMigrate); `sql/20261230-custom-api-pas
 `usage_aggregate`) and `llm_usage_logs.usage_quantity` (no `AFTER` clause on the high-traffic table), is
 upgrade-only and non-idempotent, and has no ordering dependency with the other `20261230` scripts).
 
+## Production: Kingbase / openGauss
+
+KingbaseES (`-db-type kingbase`) and openGauss (`-db-type opengauss`) belong to the
+PostgreSQL protocol family and share one GORM dialect path through the pure-Go
+`gorm.io/driver/postgres` (pgx) driver. `-db-type postgres` selects official PostgreSQL
+on the same path (verified with PostgreSQL 16 in the e2e/CI matrix) for CI and
+direct PostgreSQL connections.
+
+Schema management is explicit: the gateway does **not** auto-migrate KingbaseES,
+openGauss or PostgreSQL, so import `sql/init-postgres.sql` first. It is the single
+source of truth for a fresh install on the PostgreSQL protocol family: it creates all
+60 tables with idempotent `CREATE TABLE IF NOT EXISTS` statements and seeds the
+singleton `settings` row. Do not run `sql/init.sql` (MySQL DDL) against these
+databases.
+
+```bash
+# KingbaseES (PostgreSQL compatibility mode)
+ksql -h 127.0.0.1 -p 54321 -U system -d test -c "CREATE DATABASE aigate;"
+ksql -h 127.0.0.1 -p 54321 -U system -d aigate -f sql/init-postgres.sql
+
+# openGauss (A compatibility mode)
+gsql -h 127.0.0.1 -p 5432 -U gaussdb -d postgres -c "CREATE DATABASE aigate;"
+gsql -h 127.0.0.1 -p 5432 -U gaussdb -d aigate -f sql/init-postgres.sql
+```
+
+Then start the gateway with a PostgreSQL DSN (`postgres://user:password@host:port/database?sslmode=disable`,
+or the key-value form `host=... port=... user=... password=... dbname=... sslmode=disable`):
+
+```bash
+bin/aigate \
+  -db-type kingbase \
+  -db-dsn 'postgres://user:password@127.0.0.1:54321/aigate?sslmode=disable' \
+  -timezone Asia/Shanghai \
+  -init-admin-token '<bootstrap-admin-token>' \
+  -master-key '<64-hex-or-base64-key>'
+
+bin/aigate \
+  -db-type opengauss \
+  -db-dsn 'postgres://user:password@127.0.0.1:5432/aigate?sslmode=disable' \
+  -timezone Asia/Shanghai \
+  -init-admin-token '<bootstrap-admin-token>' \
+  -master-key '<64-hex-or-base64-key>'
+```
+
+**Support baseline.** KingbaseES runs in PostgreSQL compatibility mode and openGauss in
+A compatibility mode, each on its mainstream stable releases; the versions actually
+accepted are recorded in "Real-instance acceptance" below. The CI e2e matrix uses
+official PostgreSQL 16 as the fallback for this dialect path, which is not acceptance
+of the domestic databases on real instances. Real-instance acceptance commands:
+
+```bash
+AIGATE_E2E_DB_TYPE=kingbase AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh
+```
+
+**Known differences.**
+
+- **Case sensitivity.** KingbaseES and openGauss use their own default case-sensitive
+  collation, unlike MySQL's `utf8mb4_unicode_ci` case-insensitive semantics (this matches
+  the SQLite development database). As a result `Foo@example.com` and `foo@example.com`
+  can coexist as two users, and duplicate-name checks differ from MySQL; matching
+  MySQL's case-insensitive semantics is out of scope for this round.
+- **UPSERT.** openGauss does not support PostgreSQL's `ON CONFLICT`; the gateway rewrites
+  GORM UPSERT clauses to the `ON DUPLICATE KEY UPDATE` form openGauss accepts
+  (KingbaseES uses the standard PostgreSQL path).
+- **Soft-delete uniqueness.** Generated columns (`users.active_username_key`,
+  `ai_model.active_name_key`) with unique constraints are defined in
+  `sql/init-postgres.sql`, as on MySQL.
+
+### Real-instance acceptance
+
+KingbaseES and openGauss must each pass the full e2e suite on a real instance
+(`AIGATE_E2E_DB_TYPE=kingbase|opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.sh`),
+and the version, compatibility mode, date and result must be recorded in the table below.
+Until the result is filled in, these two `-db-type` values are **not** an accepted
+production target and must not be presented as accepted support; the CI PostgreSQL 16
+run only covers the PostgreSQL dialect path.
+
+| Database | Version | Compatibility mode | Date | Result |
+|----------|---------|--------------------|------|--------|
+| KingbaseES | — | PostgreSQL compatibility mode | — | Pending real-instance acceptance |
+| openGauss | — | A compatibility mode | — | Pending real-instance acceptance |
+
 ## Configuration reference
 
 Every option is available as a command-line flag, an `AIGATE_*` environment
@@ -169,8 +253,8 @@ overridden still refuses to start.
 |------|----------------------|---------|--------------------|
 | `-config` | `AIGATE_CONFIG` | (empty) | Path to the YAML configuration file; empty means no file is read (no implicit discovery of `aigate.yaml` etc.). A missing/unreadable file, YAML syntax error, unknown key (including an unknown key with value `null`), known key with a `null` value, or type mismatch refuses to start; `config` cannot be written in YAML. See "YAML configuration file". |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address. Must not be empty. |
-| `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite` or `mysql`. |
-| `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path or MySQL DSN. Must not be empty. |
+| `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite`, `mysql`, `postgres`, `kingbase` or `opengauss`. |
+| `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path, MySQL DSN, or PostgreSQL DSN (`postgres`, `kingbase`, `opengauss`). Must not be empty. |
 | `-dev` | `AIGATE_DEV` | `false` | Development mode. Relaxes exactly two defaults: a missing master key is allowed (plaintext storage plus a startup warning), and `-allow-private-upstreams` defaults to `true`. Everything else stays strict, and an explicit flag or env value still overrides. Do not use in production. |
 | `-timezone` | `AIGATE_TIMEZONE` | `Asia/Shanghai` | IANA name; used for quota windows and daily aggregation labels. Must load. |
 | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | `256` | Deprecated no-op, retained for backward compatibility. The value is still parsed and must be >= 1; usage accounting is synchronous and no longer uses this queue. |

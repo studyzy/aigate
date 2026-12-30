@@ -353,8 +353,8 @@ func TestE2E_Webhook_Delivery(t *testing.T) {
 
 		// 直连数据库复核投递记录确实落库。
 		var rows int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM webhook_deliveries WHERE webhook_id = `+
-			`?`, webhookID).Scan(&rows); err != nil {
+		if err := db.QueryRow(rebind(`SELECT COUNT(*) FROM webhook_deliveries WHERE webhook_id = `+
+			`?`), webhookID).Scan(&rows); err != nil {
 			t.Fatalf("failed to read webhook_deliveries directly: %v", err)
 		}
 		if rows < 3 {

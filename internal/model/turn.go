@@ -83,18 +83,21 @@ func (s *Store) UpsertTurnFromUsage(ctx context.Context, entry *LLMUsageLog) err
 		CreatedAt:  created,
 		LastSeenAt: lastSeen,
 	}
+	row.CreatedAt = s.pgTime(row.CreatedAt)
+	row.LastSeenAt = s.pgTime(row.LastSeenAt)
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "turn_key"}},
 		DoUpdates: clause.Assignments(map[string]any{
-			"turn_source":  gorm.Expr("CASE WHEN turn_source = '' THEN ? ELSE turn_source END", row.TurnSource),
-			"turn_id":      gorm.Expr("CASE WHEN turn_id = '' THEN ? ELSE turn_id END", row.TurnID),
-			"session_key":  gorm.Expr("CASE WHEN session_key = '' THEN ? ELSE session_key END", row.SessionKey),
-			"api_key_id":   gorm.Expr("CASE WHEN api_key_id = 0 THEN ? ELSE api_key_id END", row.APIKeyID),
-			"user_id":      gorm.Expr("CASE WHEN user_id = 0 THEN ? ELSE user_id END", row.UserID),
-			"group_id":     gorm.Expr("CASE WHEN group_id = 0 THEN ? ELSE group_id END", row.GroupID),
-			"agent":        gorm.Expr("CASE WHEN agent = '' THEN ? ELSE agent END", row.Agent),
-			"created_at":   gorm.Expr("CASE WHEN created_at > ? THEN ? ELSE created_at END", row.CreatedAt, row.CreatedAt),
-			"last_seen_at": gorm.Expr("CASE WHEN last_seen_at < ? THEN ? ELSE last_seen_at END", row.LastSeenAt, row.LastSeenAt),
+			// ON CONFLICT DO UPDATE 的目标列在 PostgreSQL 上必须带表名限定，否则与 excluded 歧义。
+			"turn_source":  gorm.Expr("CASE WHEN turns.turn_source = '' THEN ? ELSE turns.turn_source END", row.TurnSource),
+			"turn_id":      gorm.Expr("CASE WHEN turns.turn_id = '' THEN ? ELSE turns.turn_id END", row.TurnID),
+			"session_key":  gorm.Expr("CASE WHEN turns.session_key = '' THEN ? ELSE turns.session_key END", row.SessionKey),
+			"api_key_id":   gorm.Expr("CASE WHEN turns.api_key_id = 0 THEN ? ELSE turns.api_key_id END", row.APIKeyID),
+			"user_id":      gorm.Expr("CASE WHEN turns.user_id = 0 THEN ? ELSE turns.user_id END", row.UserID),
+			"group_id":     gorm.Expr("CASE WHEN turns.group_id = 0 THEN ? ELSE turns.group_id END", row.GroupID),
+			"agent":        gorm.Expr("CASE WHEN turns.agent = '' THEN ? ELSE turns.agent END", row.Agent),
+			"created_at":   gorm.Expr("CASE WHEN turns.created_at > ? THEN ? ELSE turns.created_at END", row.CreatedAt, row.CreatedAt),
+			"last_seen_at": gorm.Expr("CASE WHEN turns.last_seen_at < ? THEN ? ELSE turns.last_seen_at END", row.LastSeenAt, row.LastSeenAt),
 		}),
 	}).Create(&row).Error
 	if err != nil {

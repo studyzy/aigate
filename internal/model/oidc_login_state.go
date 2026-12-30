@@ -38,6 +38,12 @@ func (OIDCLoginState) TableName() string { return "oidc_login_states" }
 
 // CreateOIDCLoginState 创建 OIDC 登录状态行。
 func (s *Store) CreateOIDCLoginState(ctx context.Context, st *OIDCLoginState) error {
+	if !st.ExpiresAt.IsZero() {
+		st.ExpiresAt = s.pgTime(st.ExpiresAt)
+	}
+	if !st.CreatedAt.IsZero() {
+		st.CreatedAt = s.pgTime(st.CreatedAt)
+	}
 	if err := s.db.WithContext(ctx).Create(st).Error; err != nil {
 		return fmt.Errorf("create oidc login state: %w", err)
 	}
@@ -47,6 +53,7 @@ func (s *Store) CreateOIDCLoginState(ctx context.Context, st *OIDCLoginState) er
 // ConsumeOIDCLoginState 原子消费 state 哈希对应的登录状态（一次性）：
 // 不存在、已过期或已被消费均返回包装了 gorm.ErrRecordNotFound 的错误；已过期的行同时删除。
 func (s *Store) ConsumeOIDCLoginState(ctx context.Context, stateHash string, now time.Time) (*OIDCLoginState, error) {
+	now = s.pgTime(now)
 	var consumed *OIDCLoginState
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var st OIDCLoginState
@@ -83,7 +90,7 @@ func (s *Store) ConsumeOIDCLoginState(ctx context.Context, stateHash string, now
 
 // DeleteExpiredOIDCLoginStates 清理 expires_at 不晚于 now 的登录状态行。
 func (s *Store) DeleteExpiredOIDCLoginStates(ctx context.Context, now time.Time) error {
-	if err := s.db.WithContext(ctx).Where("expires_at <= ?", now).Delete(&OIDCLoginState{}).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("expires_at <= ?", s.pgTime(now)).Delete(&OIDCLoginState{}).Error; err != nil {
 		return fmt.Errorf("delete expired oidc login states: %w", err)
 	}
 	return nil

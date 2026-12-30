@@ -2098,6 +2098,151 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
 
+  /v1/batches:
+    post:
+      tags: [data-plane]
+      summary: 创建批处理
+      description: |
+        以 OpenAI 兼容的 `/v1/batches` 契约创建批处理。12 条路由按三套前缀平铺：规范前缀
+        `/v1/batches`、无版本别名 `/batches` 与带供应商段的 `/{provider}/v1/batches`
+        （四个端点各有同形别名）；别名只在此记录，不单独建 path 块，行为与规范路径完全一致。
+        `sk-ag-` 数据面密钥经 `Authorization: Bearer` 鉴权，失败 401。
+
+        **上游选择**：创建的 JSON 顶层 `model`（优先）或 `?model=` 走下游名/别名 → 密钥绑定、
+        候选集与路由策略 → 凭据可用的上游模型行；无 `model` 时按 `/{provider}/v1/batches` 的
+        `provider` 路径段在该密钥可见的候选里确定性选取首个 `provider` 相等且凭据可用的行。
+        两者都没有 → 400 `model or provider is required`；冲突 → 400 `provider does not match model`；
+        无命中 → 400 `no available upstream model for this provider`。`model` 与
+        `custom_llm_provider` 只用于选路，从转发体中删除，其余字段（含 `input_file_id`、
+        `endpoint`、`completion_window`、`metadata`）原样发往 `POST <base>/batches`。
+        选中协议仅 `openai-completions` / `openai-responses` 放行，其它一律 400
+        `unsupported upstream protocol for batches` 且不访问上游；不按 `ModelType` 派生路径或鉴权头。
+
+        **边界**：网关不落批次状态、不编码批次 ID，查询/取消/列表须再次给出同样的
+        `provider` 路径段或 `?model=`；列表只反映单个选中上游，不做跨上游聚合。不代管文件，
+        `input_file_id` 为上游自己的文件 ID，不支持 `/v1/files`。出站经 SSRF 防护，
+        请求体默认 200 MiB，可由 `-max-request-body-mb` 调整（上界 1024 MiB），上游响应 64 MiB；
+        上游状态码与响应体（含非 2xx 错误体）逐字透传。不做配额、限流、护栏、fallback、
+        用量记账、请求日志与回调。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: 上游批处理对象（响应体原样透传，不改写批次 ID 或状态）
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    get:
+      tags: [data-plane]
+      summary: 列出批处理
+      description: |
+        列出选中上游的批处理，发往 `GET <base>/batches`。三套前缀 `/v1/batches`、`/batches`、
+        `/{provider}/v1/batches` 共 12 条路由、共用同一 handler；`sk-ag-` 密钥 Bearer 鉴权，
+        选路仍由 `?model=` 或 `provider` 路径段决定，选中协议为 `openai-completions` /
+        `openai-responses` 之外的上游返回 400 `unsupported upstream protocol for batches`。
+
+        **查询白名单**：只透传 `after` 与 `limit`；`limit` 须为正整数，非法或重复 → 400 `invalid limit`，
+        其余查询参数（含 `model`）不透传；`after` 按 URL 编码原值透传。响应体（含 `data` /
+        `has_more` / `first_id` / `last_id`）逐字透传。网关不落批次状态、不编码批次 ID，
+        不代管文件，也不做跨上游聚合；无配额、限流、护栏、fallback、用量记账、请求日志与回调。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 上游批处理列表（响应体原样透传）
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /v1/batches/{batch_id}:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        description: 上游的批次 ID（单段，转发前按 URL 路径转义；网关不编码、不落库）
+        schema:
+          type: string
+    get:
+      tags: [data-plane]
+      summary: 查询批处理
+      description: |
+        发往 `GET <base>/batches/{escaped}` 查询一个批次。规范前缀 `/v1/batches` 与别名
+        `/batches`、`/{provider}/v1/batches` 同形可用（共 12 条路由），`sk-ag-` 密钥 Bearer 鉴权；
+        `?model=` 或 `provider` 路径段用于选路，选中协议为 `openai-completions` /
+        `openai-responses` 之外的上游返回 400 `unsupported upstream protocol for batches`。
+        不透传查询参数；上游状态码与响应体逐字透传。网关不落批次状态、不编码批次 ID，
+        不代管文件，因此查询须再次带上与创建时相同的路由信息；不做用量记账与请求日志。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 上游批处理对象（响应体原样透传）
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /v1/batches/{batch_id}/cancel:
+    parameters:
+      - name: batch_id
+        in: path
+        required: true
+        description: 上游的批次 ID（单段，转发前按 URL 路径转义；网关不编码、不落库）
+        schema:
+          type: string
+    post:
+      tags: [data-plane]
+      summary: 取消批处理
+      description: |
+        发往 `POST <base>/batches/{escaped}/cancel` 取消一个批次，忽略客户端请求体。规范前缀
+        `/v1/batches` 与别名 `/batches`、`/{provider}/v1/batches` 同形可用（共 12 条路由），
+        `sk-ag-` 密钥 Bearer 鉴权；`?model=` 或 `provider` 路径段用于选路，选中协议为
+        `openai-completions` / `openai-responses` 之外的上游返回 400
+        `unsupported upstream protocol for batches`。不透传查询参数；上游状态码与响应体逐字透传。
+        网关不落批次状态、不编码批次 ID，不代管文件，取消须再次带上与创建时相同的路由信息；
+        不做用量记账与请求日志。列表的 `after` / `limit` 白名单不适用于本端点。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 上游取消后的批处理对象（响应体原样透传）
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
   /admin/provider-models:
     get:
       tags: [admin]
@@ -10690,6 +10835,9 @@ components:
         name:
           type: string
           description: 供应商展示名
+        name_zh:
+          type: string
+          description: 中文展示名，仅供展示，请勿作为匹配依据（匹配用 `key`）；无中文名时省略
         default_url:
           type: string
           description: 默认上游 BaseUrl

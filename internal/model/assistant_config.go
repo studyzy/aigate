@@ -105,7 +105,7 @@ func (s *Store) SaveAssistantConfig(ctx context.Context, in AssistantConfigInput
 		if err := validateAssistantConfigModelsTx(tx, desired); err != nil {
 			return err
 		}
-		now := time.Now()
+		now := s.pgTime(time.Now())
 		next := *current
 		next.Enabled = in.Enabled
 		next.ServiceModelID = in.ServiceModelID
@@ -366,7 +366,7 @@ func syncAssistantInternalKeyTx(
 			"enabled":            true,
 			"expires_at":         nil,
 			"expired_at":         nil,
-			"updated_at":         time.Now(),
+			"updated_at":         pgTimeForDialect(dialectOfDB(tx), time.Now()),
 		}).Error; err != nil {
 			return fmt.Errorf("rebuild assistant internal key %d: %w", key.ID, err)
 		}
@@ -397,7 +397,7 @@ func validateAssistantKeyBindingsForOwner(
 	ownerID, groupID uint,
 	bindings []uint,
 ) error {
-	msg, err := (&Store{db: tx}).ValidateKeyBindingModelScope(ctx, ownerID, groupID, bindings)
+	msg, err := (&Store{db: tx, dialect: dialectOfDB(tx)}).ValidateKeyBindingModelScope(ctx, ownerID, groupID, bindings)
 	if err != nil {
 		return fmt.Errorf("validate assistant key binding scope: %w", err)
 	}

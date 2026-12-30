@@ -270,8 +270,8 @@ func TestE2E_DataPlane_AnthropicIngress(t *testing.T) {
 			usagePollTimeout,
 			func() error {
 				var rows int
-				err := db.QueryRow(
-					`SELECT COUNT(*) FROM llm_usage_logs WHERE provider_model_id = ? AND total_tokens > 0`,
+				err := db.QueryRow(rebind(
+					`SELECT COUNT(*) FROM llm_usage_logs WHERE provider_model_id = ? AND total_tokens > 0`),
 					openAIModelRowID,
 				).Scan(&rows)
 				if err != nil {
@@ -367,9 +367,9 @@ func TestE2E_DataPlane_ImageGeneration(t *testing.T) {
 			usagePollTimeout,
 			func() error {
 				var prompt, completion, total, statusCode int
-				err := db.QueryRow(
+				err := db.QueryRow(rebind(
 					`SELECT prompt_tokens, completion_tokens, total_tokens, status_code
-					 FROM llm_usage_logs WHERE provider_model_id = ? ORDER BY id DESC LIMIT 1`,
+					 FROM llm_usage_logs WHERE provider_model_id = ? ORDER BY id DESC LIMIT 1`),
 					imageModelRowID,
 				).Scan(&prompt, &completion, &total, &statusCode)
 				if errors.Is(err, sql.ErrNoRows) {
@@ -462,9 +462,9 @@ type responseStateRow struct {
 func queryResponseState(t *testing.T, db *sql.DB, id string) *responseStateRow {
 	t.Helper()
 	row := &responseStateRow{}
-	err := db.QueryRow(
+	err := db.QueryRow(rebind(
 		`SELECT id, owner_user_id, owner_api_key_id, request_model, previous_response_id, status, items`+
-			` FROM response_states WHERE id = ?`, id,
+			` FROM response_states WHERE id = ?`), id,
 	).Scan(&row.ID, &row.OwnerUserID, &row.OwnerAPIKeyID, &row.RequestModel, &row.PreviousResponseID,
 		&row.Status, &row.Items)
 	if errors.Is(err, sql.ErrNoRows) {

@@ -22,9 +22,10 @@ go build ./...
 go vet ./...
 go test -race ./... -count=1 -timeout 30m
 
-# e2e job（matrix: sqlite / mysql）
+# e2e job（matrix: sqlite / mysql / postgres；默认镜像与 CI 的 postgres:16 一致）
 AIGATE_E2E_DB_TYPE=sqlite bash test/e2e/run.sh
 AIGATE_E2E_DB_TYPE=mysql bash test/e2e/run.sh
+AIGATE_E2E_DB_TYPE=postgres AIGATE_E2E_POSTGRES_IMAGE="${AIGATE_E2E_POSTGRES_IMAGE:-postgres:16}" bash test/e2e/run.sh
 
 # webui job：pnpm build 内含 tsc -b（类型检查），单测单独一步
 pnpm --dir webui build

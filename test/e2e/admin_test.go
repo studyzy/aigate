@@ -607,7 +607,7 @@ func TestE2E_Admin_CredentialAndImport(t *testing.T) {
 
 			// 直连数据库：凭据落库为密文，且不出现明文。
 			var secrets string
-			if err := db.QueryRow(`SELECT secrets_json FROM credentials WHERE id = ?`, credID).Scan(&secrets); err != nil {
+			if err := db.QueryRow(rebind(`SELECT secrets_json FROM credentials WHERE id = ?`), credID).Scan(&secrets); err != nil {
 				t.Fatalf("failed to read credentials.secrets_json directly: %v", err)
 			}
 			if !strings.HasPrefix(secrets, "enc:v2:") {
@@ -1189,14 +1189,14 @@ func TestE2E_Admin_ModelsAndForwardingFixture(t *testing.T) {
 			usagePollTimeout,
 			func() error {
 				var total int
-				if err := db.QueryRow(`SELECT COUNT(*) FROM llm_usage_logs`).Scan(&total); err != nil {
+				if err := db.QueryRow(rebind(`SELECT COUNT(*) FROM llm_usage_logs`)).Scan(&total); err != nil {
 					return err
 				}
 				if total < 3 {
 					return fmt.Errorf("currently %d rows, expected >= 3", total)
 				}
 				var positive int
-				if err := db.QueryRow(`SELECT COUNT(*) FROM llm_usage_logs WHERE total_tokens > 0`).Scan(&positive); err != nil {
+				if err := db.QueryRow(rebind(`SELECT COUNT(*) FROM llm_usage_logs WHERE total_tokens > 0`)).Scan(&positive); err != nil {
 					return err
 				}
 				if positive == 0 {
@@ -1208,8 +1208,8 @@ func TestE2E_Admin_ModelsAndForwardingFixture(t *testing.T) {
 
 		waitFor(t, "daily_usage_summaries has at least 1 row with total_tokens>0", usagePollTimeout, func() error {
 			var positive int
-			if err := db.QueryRow(`SELECT COUNT(*) FROM daily_usage_summaries WHERE total_tokens > ` +
-				`0`).Scan(&positive); err != nil {
+			if err := db.QueryRow(rebind(`SELECT COUNT(*) FROM daily_usage_summaries WHERE total_tokens > ` +
+				`0`)).Scan(&positive); err != nil {
 				return err
 			}
 			if positive < 1 {
@@ -1222,7 +1222,7 @@ func TestE2E_Admin_ModelsAndForwardingFixture(t *testing.T) {
 			model    string
 			apiKeyID int64
 		)
-		err := db.QueryRow(`SELECT model, api_key_id FROM llm_usage_logs WHERE total_tokens > 0 LIMIT 1`).
+		err := db.QueryRow(rebind(`SELECT model, api_key_id FROM llm_usage_logs WHERE total_tokens > 0 LIMIT 1`)).
 			Scan(&model, &apiKeyID)
 		if err != nil {
 			t.Fatalf("failed to sample a usage log row: %v", err)

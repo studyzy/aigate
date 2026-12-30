@@ -124,6 +124,8 @@ export interface ProviderCatalogModel {
 export interface ProviderCatalogProvider {
   key: string;
   name: string;
+  /** 中文展示名（可选，仅供展示；供应商匹配用 key）。 */
+  name_zh?: string;
   default_url: string;
   protocols: string[];
   models: ProviderCatalogModel[];

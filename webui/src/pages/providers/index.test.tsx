@@ -74,6 +74,7 @@ const defaultCatalog: ProviderCatalogResponse = {
     {
       key: "deepseek",
       name: "DeepSeek",
+      name_zh: "深度求索",
       default_url: "https://api.deepseek.com/v1",
       protocols: ["openai-completions"],
       models: [
@@ -238,7 +239,7 @@ function renderPage(strict = false) {
       </ToastProvider>
     </QueryClientProvider>
   );
-  return render(strict ? <StrictMode>{page}</StrictMode> : page);
+  return { ...render(strict ? <StrictMode>{page}</StrictMode> : page), client };
 }
 
 // ServiceModelsProbe 只代表另一个正在观察 ["service-models"] 的页面（模型服务页）：
@@ -1402,6 +1403,90 @@ describe("ProvidersPage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("labels built-in provider options with Chinese name when present", async () => {
+    installApi(baseModels, [], {
+      catalog: {
+        ...defaultCatalog,
+        providers: [
+          defaultCatalog.providers[0],
+          {
+            key: "openai", name: "OpenAI",
+            default_url: "https://api.openai.com/v1",
+            protocols: ["openai-completions"], models: [],
+          },
+        ],
+      },
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    const select = (await within(drawer).findByTestId("provider-catalog-select")) as HTMLSelectElement;
+    await waitFor(() => {
+      const opts = Array.from(select.options);
+      const labels = opts.map((o) => o.textContent);
+      expect(labels).toContain("深度求索 · DeepSeek");
+      expect(labels).toContain("OpenAI");
+      expect(labels).not.toContain("深度求索 · OpenAI");
+      expect(labels).toContain("Custom");
+      expect(opts.find((o) => o.textContent === "深度求索 · DeepSeek")?.value).toBe("deepseek");
+    });
+  });
+
+  it("shows Chinese provider name on main line and matches it in search", async () => {
+    installApi(
+      [
+        row({ id: 10, provider: "deepseek", credential_id: 1 }),
+        row({ id: 11, model_id: "gpt-4o", model_name: "GPT-4o", provider: "openai", credential_id: 1 }),
+        row({ id: 12, model_id: "m1", model_name: "M1", provider: "my-custom", credential_id: 1 }),
+      ],
+      [],
+      {
+        catalog: {
+          ...defaultCatalog,
+          providers: [
+            ...defaultCatalog.providers,
+            { key: "minimax", name: "MiniMax", default_url: "https://api.minimaxi.com/v1", protocols: ["openai-completions"], models: [] },
+          ],
+        },
+      },
+    );
+    renderPage();
+    const providerRow = await screen.findByTestId("provider-row-deepseek");
+    await waitFor(() => expect(providerRow.textContent).toContain("深度求索"));
+    // 外层 span 的直接文本仍只有 key，按 key 精确匹配仍可用
+    expect(within(providerRow).getByText("deepseek")).toBeTruthy();
+    expect(within(providerRow).getByText("deepseek").getAttribute("title")).toBe("deepseek · 深度求索");
+    expect(within(providerRow).getByText("openai-completions")).toBeTruthy();
+
+    const search = screen.getByPlaceholderText("Search providers or models");
+    fireEvent.change(search, { target: { value: "深度求索" } });
+    expect(screen.getByTestId("provider-row-deepseek")).toBeTruthy();
+    expect(screen.queryByTestId("provider-row-openai")).toBeNull();
+    expect(screen.queryByTestId("provider-row-my-custom")).toBeNull();
+    fireEvent.change(search, { target: { value: "找不到的供应商" } });
+    expect(screen.queryByTestId("provider-row-deepseek")).toBeNull();
+  });
+
+  it("keeps provider list usable when catalog fails to load", async () => {
+    installApi([row({ id: 10, provider: "deepseek", credential_id: 1 })], [], { catalogError: "boom" });
+    const baseImpl = vi.mocked(api).getMockImplementation()!;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) =>
+      path === "/admin/provider-catalog"
+        ? new Promise((_resolve, reject) => setTimeout(() => reject(new Error("boom")), 50))
+        : baseImpl(path, init),
+    );
+    const { client } = renderPage();
+    await screen.findByTestId("provider-row-deepseek");
+    await waitFor(() => expect(client.getQueryState(["provider-catalog"])?.status).toBe("error"));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("boom")).toBeNull();
+    const providerRow = screen.getByTestId("provider-row-deepseek");
+    expect(providerRow.textContent).toContain("deepseek");
+    expect(providerRow.textContent).not.toContain("深度求索");
+    expect(providerRow.querySelector("span[title]")?.getAttribute("title")).toBe("deepseek");
   });
 
   it("selecting a built-in provider prefills the form and creating a model also posts its price", async () => {

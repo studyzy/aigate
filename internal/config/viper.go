@@ -227,8 +227,8 @@ func Load(args []string) (*Config, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&parsed.ConfigFile, "config", os.Getenv("AIGATE_CONFIG"), "path to YAML config file")
 	fs.StringVar(&parsed.Addr, "addr", ":8080", "listen address")
-	fs.StringVar(&parsed.DBType, "db-type", DBTypeSQLite, "database type: sqlite | mysql")
-	fs.StringVar(&parsed.DBDSN, "db-dsn", "aigate.db", "SQLite file path or MySQL DSN")
+	fs.StringVar(&parsed.DBType, "db-type", DBTypeSQLite, "database type: sqlite | mysql | postgres | kingbase | opengauss")
+	fs.StringVar(&parsed.DBDSN, "db-dsn", "aigate.db", "SQLite file path, MySQL DSN or PostgreSQL-family DSN")
 	fs.BoolVar(
 		&parsed.Dev,
 		"dev",

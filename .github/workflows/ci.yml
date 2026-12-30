@@ -45,10 +45,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        db: [sqlite, mysql]
+        db: [sqlite, mysql, postgres]
     services:
       mysql:
-        # sqlite 矩阵不实际使用；为让矩阵两种取值共用同一份 job 定义而始终声明。
+        # sqlite 与 postgres 矩阵不实际使用；为让矩阵各取值共用同一份 job 定义而始终声明。
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: AIGate-e2e
@@ -56,6 +56,17 @@ jobs:
           - 3306:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pAIGate-e2e"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: AIGate-e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=20
@@ -75,11 +86,14 @@ jobs:
 
       # mysql：连 services 容器建库并导入 sql/init.sql，覆盖生产 schema。
       # sqlite：网关启动时 AutoMigrate 建表，覆盖本地开发路径。
+      # postgres：连 services 容器建库并导入 sql/init-postgres.sql，覆盖 PostgreSQL 方言路径。
       - name: E2E (${{ matrix.db }})
         env:
           AIGATE_E2E_DB_TYPE: ${{ matrix.db }}
           AIGATE_E2E_MYSQL_PASSWORD: AIGate-e2e
           AIGATE_E2E_MYSQL_USE_EXISTING: "1"
+          AIGATE_E2E_POSTGRES_PASSWORD: AIGate-e2e
+          AIGATE_E2E_POSTGRES_USE_EXISTING: "1"
         run: bash test/e2e/run.sh
 
   webui:
