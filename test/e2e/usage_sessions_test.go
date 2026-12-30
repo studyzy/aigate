@@ -246,6 +246,12 @@ func TestE2E_Admin_UsageSessions(t *testing.T) {
 		if derived.CallCount < 1 {
 			t.Errorf("the derived session call_count = %d, want >= 1", derived.CallCount)
 		}
+		cost, err = strconv.ParseInt(derived.CostPlatformNanos, 10, 64)
+		if err != nil {
+			t.Errorf("the derived session cost_platform_nanos = %q is not an integer string: %v", derived.CostPlatformNanos, err)
+		} else if cost <= 0 {
+			t.Errorf("the derived session cost_platform_nanos = %d, want > 0", cost)
+		}
 
 		resp, err := fetchUsageSessions(t, gw.baseURL, keyID)
 		if err != nil {

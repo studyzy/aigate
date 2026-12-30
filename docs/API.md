@@ -3240,9 +3240,10 @@ requests, stateful Responses, non-chat ingresses and requests with no counted us
 DSH requests resolve the session from `X-Conversation-ID` /
 `x-deepseek-harness-session-id`, then `session-id` / `session_id` / `x-client-request-id` /
 `x-session-id`, then the request body `prompt_cache_key`. Inference ignores DSH-injected context
-and notice messages and groups by the session's latest turn opener (a human ask, or a DSH notice /
-agent message after the model's final reply); DSH auxiliary requests such as session titles,
-summary repairs and compaction summaries are treated as `single`.
+messages (including auxiliary instructions) and groups by the counted user-message sequence: a new
+human ask or a counted DSH notice / agent message changes the sequence, while tool continuations
+keep it (DSH notices following an assistant tool call are ignored); DSH auxiliary requests such as
+session titles, summary repairs and compaction summaries are treated as `single`.
 
 omp requests (the `User-Agent` product token is `omp`) resolve the session from
 `x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
@@ -3251,24 +3252,28 @@ omp requests (the `User-Agent` product token is `omp`) resolve the session from
 Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
 messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
 `<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
-latest human ask; a request with only injected or auxiliary messages is treated as `single`.
+counted user-message sequence (a new human ask — including a user interjection during work — changes
+the sequence; tool continuations keep it); a request with only injected or auxiliary messages is
+treated as `single`.
 
 pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
 `session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
 then the request body `prompt_cache_key` (`X-Conversation-ID` /
 `x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
 messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
-conversation context. ...]` marker of a carried-over conversation message, and groups by the latest
-human ask. Next-instruction prediction and context-summarization auxiliary requests are treated as
-`single`.
+conversation context. ...]` marker of a carried-over conversation message, and groups by the counted
+user-message sequence (a new human ask changes the sequence; tool continuations keep it).
+Next-instruction prediction and context-summarization auxiliary requests are treated as `single`.
 
-Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve the session from
-`x-claude-code-session-id`, then the request body `metadata.user_id` JSON-string `session_id`
-(also accepting an object or a direct `metadata.session_id`), then `prompt_cache_key`
-(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
-Claude Code's local slash commands and their outputs, `Tool loaded.`, transcript wrappers and
-injected `user` messages, and groups by the latest human ask. Auxiliary title-generation,
-security-monitor and conversation-summarization requests are treated as `single`.
+Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve their session
+identifier by `settings.session_identify_rules` (the default `claude-cli` rules prefer
+`x-claude-code-agent-id` in subagent scenarios, then `x-claude-code-session-id`), then the request
+body `metadata.user_id` JSON-string `session_id` (also accepting an object or a direct
+`metadata.session_id`), then `prompt_cache_key`; the turn key is built from that session identifier
+and the counted message sequence. Inference ignores Claude Code's local slash commands and their
+outputs, `Tool loaded.`, transcript wrappers and injected `user` messages, and groups by the counted
+user-message sequence (a new human ask changes the sequence; tool continuations keep it). Auxiliary
+title-generation, security-monitor and conversation-summarization requests are treated as `single`.
 
 Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the session from
 `x-session-id`, then `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
@@ -3276,8 +3281,9 @@ Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the s
 (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
 the synthetic `<environment_details>` block, `<system-reminder>` blocks and internal `user`
 messages such as the maximum-steps prompt or background-task continuation, and groups by the
-latest human ask. Auxiliary title-generation, context-compaction and conversation-summary
-requests are treated as `single`.
+counted user-message sequence (a new human ask changes the sequence; tool continuations keep it).
+Auxiliary title-generation, context-compaction and conversation-summary requests are treated as
+`single`.
 
 Codex requests (a `codex` `User-Agent` product token such as `codex_cli_rs` / `codex_exec` /
 `Codex Desktop`, or an `originator: codex*` / `x-codex-turn-metadata` header) group by client
@@ -3287,8 +3293,9 @@ continuations) belong to one turn, while subagent turns stay separate by their o
 `turn_id` is read from request-body `client_metadata["x-codex-turn-metadata"]` (authoritative),
 then HTTP `x-codex-turn-metadata`, then flat `client_metadata.turn_id`. `session-id`, `thread-id`,
 `x-client-request-id` (equal to `thread_id` in Codex) and body `prompt_cache_key` supply session
-identity. Without `turn_id`, Codex falls back to session + latest human ask, ignoring Codex-injected
-`user` wrappers such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
+identity. Without `turn_id`, Codex falls back to session + counted user-message sequence (a stateful
+Responses continuation without `turn_id` stays `single`), ignoring Codex-injected `user` wrappers
+such as `# AGENTS.md instructions`, `<environment_context>` and `<turn_aborted>`.
 Requests with `request_kind` of `prewarm` / `compaction` / `memory` and `thread_title` /
 `memory_consolidation` auxiliary requests are treated as `single`.
 

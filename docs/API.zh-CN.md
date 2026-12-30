@@ -3053,39 +3053,42 @@ API Key 作用域填入会话键（同一首条消息的不同会话会合并）
 
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
 `session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
-`prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
-或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
-按 `single` 处理。
+`prompt_cache_key`；推断时忽略 DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
+新增真人提问，或满足条件（非紧跟带工具调用的 assistant 之后）的 DSH 通知 / 代理消息会改变序列，
+工具续跑保持同一序列；DSH 的会话标题、摘要修复、压缩摘要等辅助请求按 `single` 处理。
 
 omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
 `x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
 `x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
 （`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
 `user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
-`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
-真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，按计入的
+用户消息序列分组（新增真人提问——含用户工作期间的插话——会改变序列，工具续跑保持同一序列）；
+只有注入/辅助消息的请求按 `single` 处理。
 
 pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
 `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
 `prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
 注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
-`[End of prior conversation context. ...]` 标记之后的真实提问，以最新真人提问分组；下一条指令
-预测与上下文摘要等辅助请求按 `single` 处理。
+`[End of prior conversation context. ...]` 标记之后的真实提问，按计入的用户消息序列分组（新增
+真人提问会改变序列，工具续跑保持同一序列）；下一条指令预测与上下文摘要等辅助请求按 `single`
+处理。
 
-Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识取
-`x-claude-code-session-id`，其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`（也接受
-对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 Claude Code 的本地
-斜杠命令及其输出、`Tool loaded.`、transcript 包装与注入的 `user` 消息，以最新真人提问分组；
-会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
+Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识按
+`settings.session_identify_rules` 解析（子代理场景默认优先 `x-claude-code-agent-id`，其次
+`x-claude-code-session-id` 等），其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
+（也接受对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`；轮次键基于该会话标识
+与计入用户消息序列生成。推断时忽略 Claude Code 的本地斜杠命令及其输出、`Tool loaded.`、
+transcript 包装与注入的 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑
+保持同一序列）；会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
 
 Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识取 `x-session-id`，其次
 `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
 `x-client-request-id` / `x-kilocode-taskid`，最后请求体 `prompt_cache_key`
 （`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略合成的
 `<environment_details>` 块、`<system-reminder>` 块以及最大步数提示、后台任务续跑等内部注入的
-`user` 消息，以最新真人提问分组；会话标题生成、上下文压缩与对话摘要等辅助请求按 `single`
-处理。
+`user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑保持同一序列）；会话标题
+生成、上下文压缩与对话摘要等辅助请求按 `single` 处理。
 
 Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `codex_exec` / `Codex Desktop`，
 或带 `originator: codex*` / `x-codex-turn-metadata`）：有 `turn_id` 时按 `thread_id`（缺省回退
@@ -3094,8 +3097,10 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 独立成轮）。`turn_id` 依次取请求体 `client_metadata["x-codex-turn-metadata"]`（权威）、HTTP 头
 `x-codex-turn-metadata`、扁平 `client_metadata.turn_id`。请求头 `session-id`、`thread-id`、
 `x-client-request-id`（Codex 中其值等于 `thread_id`）与请求体 `prompt_cache_key` 用于补充会话标识。
-无 `turn_id` 时回退为「会话 + 最新真人提问」推断，忽略 `# AGENTS.md instructions`、
-`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user` 上下文包装；`request_kind` 为
+无 `turn_id` 时回退为「会话 + 计入用户消息序列」推断（仅带 `previous_response_id` /
+`conversation` 续接且无 `turn_id` 的有状态 Responses 仍按 `single` 处理），忽略
+`# AGENTS.md instructions`、`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user`
+上下文包装；`request_kind` 为
 `prewarm` / `compaction` / `memory` 的请求以及 `thread_title` / `memory_consolidation`
 来源的辅助请求按 `single` 处理。
 

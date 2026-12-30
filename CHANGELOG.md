@@ -202,8 +202,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   non-chat ingresses and requests with no counted user messages remain `single`. Known limitation:
   derived identifiers collide on content — under one API key, different conversations with the same
   first counted user message merge into one session, and identical counted message sequences (for
-  example repeated identical scripts) merge into one turn. Only OpenAPI descriptions, docs and the
-  embedded snapshot changed; no route, parameter, field or CLI command was added.
+  example repeated identical scripts) merge into one turn. A Codex request without `turn_id` that
+  only continues a conversation via `previous_response_id` / `conversation` (stateful Responses) now
+  classifies as `single`; the previous implementation inferred a turn from the request body. This
+  change adds no route, parameter, field or CLI command; OpenAPI/API edits in this release are
+  description-only.
 
 - **Request log headers switch from allowlist to denylist.** `request_headers` and
   `response_headers` now record every request/response header as-is as a JSON object except
@@ -338,6 +341,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table and must not run it. SQLite picks it up through AutoMigrate.
 - **MySQL: `sql/20261230-agent-workdir.sql`.** Adds `llm_usage_logs.work_dir`, the `settings.agent_workdir_rules` column and the historical `session_workdirs` table. Run it before starting the upgraded binary. `CREATE TABLE IF NOT EXISTS` is safe to re-run, but the two `ALTER TABLE ... ADD COLUMN` statements are not (a second run fails with `Duplicate column name`, deliberately); the `llm_usage_logs` column is added without `AFTER`. Fresh installs from `sql/init.sql` already contain the columns and must not run it; SQLite uses AutoMigrate. The old table is migrated into `sessions` and dropped by the next script.
 - **MySQL: `sql/20261230-session-identify.sql`.** Adds `settings.session_identify_rules`, creates `sessions` (including `parent_session_id` and ownership/last-seen indexes), copies old `session_workdirs` rows and historical `llm_usage_logs` sessions (non-empty `session_key`) into `sessions`, then drops `session_workdirs`. Run it after `sql/20261230-agent-workdir.sql` and before starting the upgraded binary. Its `ALTER TABLE` is non-idempotent; fresh installs from `sql/init.sql` already include `sessions` and must not run it. Historical `parent_session_id` remains empty. SQLite creates `sessions` via AutoMigrate and runs `store.BackfillSessions` at startup (idempotent, retried after a logged failure). After the script drops the old table, old binaries fail workdir reads/writes and log them without blocking data-plane requests, so finish the rollout in one window. On first start with an empty `session_identify_rules` column the engine writes the default seed; an explicit `[]` is never re-seeded.
+- **MySQL: `sql/20261230-turns.sql`.** Creates the `turns` table (`CREATE TABLE IF NOT EXISTS` only,
+  so re-running it is safe) that stores explicit and inferred turn entities written in the same
+  transaction as usage. It has no ordering dependency on the other `20261230` scripts and may be
+  applied at any time before starting the upgraded binary. The new table is write-only in this round
+  (existing read paths still aggregate from `llm_usage_logs`) and historical rows are not backfilled.
+  Fresh installs from the updated `sql/init.sql` already include the table and must not run it; SQLite
+  creates it through AutoMigrate.
 - **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 
 ### Database migration

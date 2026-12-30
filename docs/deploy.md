@@ -132,7 +132,10 @@ column, the `settings.agent_workdir_rules` column and the `session_workdirs` tab
 schema upgrade (MySQL only)"); `sql/20261230-session-identify.sql` adds the
 `settings.session_identify_rules` column, creates the `sessions` table, migrates the old `session_workdirs`
 rows and historical `llm_usage_logs` sessions into `sessions`, and drops the old table (see "Session
-identification schema upgrade (MySQL only)").
+identification schema upgrade (MySQL only)"); `sql/20261230-turns.sql` creates the `turns` table
+(`CREATE TABLE IF NOT EXISTS`, safe to re-run, no ordering dependency with the other `20261230` scripts,
+may be applied at any time before the upgrade; the table is write-only and historical rows are not
+backfilled; SQLite creates it through AutoMigrate).
 
 ## Configuration reference
 
@@ -1651,8 +1654,10 @@ not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is 
 it for the sessions feature. The last lines of the block below also append the Unreleased
 `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
 `sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`
-script in date order (see their dedicated sections); all must be
-applied before starting the new binary.)
+`sql/20261230-session-identify.sql` and `sql/20261230-turns.sql` scripts in date order (see their
+dedicated sections); `agent-workdir` must run before `session-identify`, `turns` has no ordering
+dependency and may be applied at any time before the upgrade, and all must be applied before
+starting the new binary.)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -1672,10 +1677,13 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs session_key/session_id columns + session_key index
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir + settings.agent_workdir_rules columns + session_workdirs table (Unreleased)
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs; Unreleased; non-idempotent ALTER TABLE)
+mysql -u... -p dbname < sql/20261230-turns.sql                 # turns table (Unreleased; safe to re-run; no ordering dependency)
 ```
 
-The two `20261230` scripts must run in order: `agent-workdir` creates the old workdir table, then
-`session-identify` migrates its rows and drops it.
+The `20261230` scripts have one ordering requirement: `agent-workdir` creates the old workdir table
+and `session-identify` migrates its rows and drops it, so `agent-workdir` must run before
+`session-identify`; `sql/20261230-turns.sql` has no ordering dependency and may be applied at any time
+before the upgrade.
 
 **Usage page sessions (`sql/20261229-usage-sessions.sql`, Unreleased).** Run this script before
 starting the new binary. The old binary ignores the new columns and keeps writing them with their
