@@ -561,14 +561,16 @@ func (s *Store) ListAssistantSessionEvents(ctx context.Context, adminID uint, se
 	return rows, nil
 }
 
-// assistantSessionEventsBatchSQL 一次查询取回多个会话各自最近的 limit 条事件（每会话按 id
-// 升序返回）。用 ROW_NUMBER() 窗口函数按会话分区，SQLite 与 MySQL 8 均支持；JOIN 会话表
-// 同时完成 owner 隔离，调用方无需逐会话复核归属。
-const assistantSessionEventsBatchSQL = `
+// assistantSessionEventsBatchSQL 按方言生成批量会话事件查询 SQL：一次取回多个会话各自最近的
+// limit 条事件（每会话按 id 升序返回）。用 ROW_NUMBER() 窗口函数按会话分区，SQLite、MySQL 8
+// 与 PostgreSQL 族均支持；JOIN 会话表同时完成 owner 隔离，调用方无需逐会话复核归属。
+// 列名 event 在 MySQL 是保留字、在 PostgreSQL 族需用双引号，故按方言引用标识符。
+func assistantSessionEventsBatchSQL(d Dialect) string {
+	return `
 WITH ranked_session_events AS (
 	SELECT e.id AS event_id,
 		e.session_id AS event_session_id,
-		e.` + "`event`" + ` AS event_body,
+		e.` + quoteIdentifierForDialect(d, "event") + ` AS event_body,
 		ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY e.id DESC) AS row_rank
 	FROM assistant_session_events e
 	JOIN assistant_sessions s ON s.id = e.session_id
@@ -578,6 +580,7 @@ SELECT event_id, event_session_id, event_body
 FROM ranked_session_events
 WHERE row_rank <= ?
 ORDER BY event_session_id ASC, event_id ASC`
+}
 
 // ListRecentAssistantSessionEventsBySession 按 owner 批量返回多个会话各自最近 limit 条事件
 // （会话内按 id 升序），用于会话列表预览（单次查询，避免逐会话 owner 校验与事件查询）。
@@ -614,7 +617,7 @@ func (s *Store) ListRecentAssistantSessionEventsBySession(ctx context.Context, a
 		EventBody      string
 	}
 	if err := s.db.WithContext(ctx).
-		Raw(assistantSessionEventsBatchSQL, adminID, assistantSessionDeletedAtSentinel, ids, limit).
+		Raw(assistantSessionEventsBatchSQL(s.dialect), adminID, assistantSessionDeletedAtSentinel, ids, limit).
 		Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("list recent assistant session events: %w", err)
 	}

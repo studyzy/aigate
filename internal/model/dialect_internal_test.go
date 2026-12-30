@@ -80,3 +80,27 @@ func TestGroupAdvisoryLockKey(t *testing.T) {
 		t.Fatal("different providers share a lock key")
 	}
 }
+
+// TestAssistantSessionEventsBatchSQLDialectQuoting 覆盖批量会话事件查询的标识符引用：
+// PostgreSQL 族必须用双引号引用 event 且不得出现反引号，MySQL/SQLite 保持反引号。
+func TestAssistantSessionEventsBatchSQLDialectQuoting(t *testing.T) {
+	pg := assistantSessionEventsBatchSQL(DialectPostgres)
+	if !strings.Contains(pg, `e."event" AS event_body`) {
+		t.Errorf("postgres SQL should quote event with double quotes: %s", pg)
+	}
+	if strings.Contains(pg, "`") {
+		t.Errorf("postgres SQL must not contain backticks: %s", pg)
+	}
+	for _, d := range []Dialect{DialectMySQL, DialectSQLite} {
+		got := assistantSessionEventsBatchSQL(d)
+		if !strings.Contains(got, "e.`event` AS event_body") {
+			t.Errorf("%s SQL should quote event with backticks: %s", d, got)
+		}
+	}
+	if got := quoteIdentifierForDialect(DialectPostgres, "event"); got != `"event"` {
+		t.Errorf("quoteIdentifierForDialect(postgres) = %q, want double quotes", got)
+	}
+	if got := quoteIdentifierForDialect(DialectMySQL, "event"); got != "`event`" {
+		t.Errorf("quoteIdentifierForDialect(mysql) = %q, want backticks", got)
+	}
+}

@@ -70,3 +70,12 @@ func groupAdvisoryLockKey(provider, modelID string) int64 {
 	_, _ = h.Write([]byte(modelID))
 	return int64(h.Sum64())
 }
+
+// quoteIdentifierForDialect 按方言给 SQL 标识符加引号：PostgreSQL 族群用双引号，
+// SQLite 与 MySQL 用反引号（反引号在 PostgreSQL / 金仓 / openGauss 上是语法错误）。
+func quoteIdentifierForDialect(d Dialect, ident string) string {
+	if d == DialectPostgres {
+		return `"` + ident + `"`
+	}
+	return "`" + ident + "`"
+}
