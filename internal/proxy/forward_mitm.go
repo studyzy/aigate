@@ -35,6 +35,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -165,8 +166,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 	var bodyReader io.Reader
 	var contentLen int64
 	if inference {
-		encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
-		if encoding != "" && encoding != "identity" {
+		if !forwardRequestEncodingAllowed(r.Header) {
 			writeForwardProtocolError(w, route, http.StatusUnsupportedMediaType, forwardErrUnsupportedEncoding, msgForwardUnsupportedEncoding)
 			return
 		}
@@ -190,11 +190,19 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 		contentLen = r.ContentLength
 	}
 
-	// 出站目标只由 CONNECT host 与客户端请求的 path/query 拼出，不信任客户端给的绝对 URL。
-	target := "https://" + host + r.URL.RequestURI()
-	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, target, bodyReader)
+	// 出站目标只由 CONNECT host 与已校验的 path/query 分量重建，不信任客户端给的绝对 URL；
+	// 不从 RequestURI 做字符串拼接，避免 opaque 形式把 host 拼成 userinfo 或注入其他主机。
+	outURL := &url.URL{
+		Scheme:     "https",
+		Host:       host,
+		Path:       r.URL.Path,
+		RawPath:    r.URL.RawPath,
+		RawQuery:   r.URL.RawQuery,
+		ForceQuery: r.URL.ForceQuery,
+	}
+	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, outURL.String(), bodyReader)
 	if err != nil {
-		slog.Warn("forward proxy build upstream request failed", "error", err, "host", host, "path", r.URL.Path, "user_id", id.UserID)
+		slog.Warn("forward proxy build upstream request failed", "error", forwardSanitizeError(err), "host", host, "path", r.URL.Path, "user_id", id.UserID)
 		if inference {
 			writeForwardProtocolError(w, route, http.StatusInternalServerError, forwardErrInternal, msgInternalError)
 		} else {
@@ -217,7 +225,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		slog.Warn("forward proxy upstream request failed", "error", err, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		slog.Warn("forward proxy upstream request failed", "error", forwardSanitizeError(err), "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 		if inference {
 			writeForwardProtocolError(w, route, http.StatusBadGateway, forwardErrUpstream, msgForwardUpstreamFailed)
 		} else {
@@ -269,19 +277,53 @@ func (p *ForwardProxy) forwardStreamResponse(w http.ResponseWriter, body io.Read
 	}
 }
 
-// forwardRequestHostValid 校验 Host 为 CONNECT host 或 host:443，且 absolute-form 的 authority
-// 等于 CONNECT host；任一不符返回 false（421 并关闭连接）。
+// forwardRequestHostValid 校验 Host 为 CONNECT host 或 host:443，请求目标是规范 origin-form
+// 或 authority 等于 CONNECT host 的 absolute-form（拒绝 opaque 形式与非 "/" 开头路径），
+// 任一不符返回 false（421 并关闭连接）。
 func forwardRequestHostValid(r *http.Request, host string) bool {
 	requestHost := strings.ToLower(strings.TrimSpace(r.Host))
 	if requestHost != host && requestHost != host+":"+forwardConnectPort {
 		return false
 	}
-	if r.URL != nil && r.URL.Host != "" {
+	if r.URL == nil || r.URL.Opaque != "" || !strings.HasPrefix(r.URL.Path, "/") {
+		return false
+	}
+	if r.URL.Host != "" {
 		if strings.ToLower(strings.TrimSpace(r.URL.Host)) != host {
 			return false
 		}
 	}
 	return true
+}
+
+// forwardRequestEncodingAllowed 检查所有 Content-Encoding 头值的全部逗号分隔 token：
+// 只要出现任一非空且非 identity 的 token 就拒绝，避免重复头或多 token 绕过 415 压缩防护。
+func forwardRequestEncodingAllowed(header http.Header) bool {
+	for _, value := range header.Values("Content-Encoding") {
+		for _, token := range strings.Split(value, ",") {
+			token = strings.ToLower(strings.TrimSpace(token))
+			if token != "" && token != "identity" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// forwardSanitizeError 剥离 *url.Error 携带的完整请求 URL（其中 query 可能含凭据，如 Gemini
+// 的 key=...），只保留底层错误用于结构化日志；不改变返回给客户端的错误文案。
+func forwardSanitizeError(err error) error {
+	for err != nil {
+		var urlErr *url.Error
+		if !errors.As(err, &urlErr) {
+			return err
+		}
+		if urlErr.Err == nil {
+			return errors.New(urlErr.Op)
+		}
+		err = urlErr.Err
+	}
+	return nil
 }
 
 // forwardRequestHopHeaders 是请求方向不转发的逐跳头与代理头（RFC 7230 静态集合 +

@@ -22,6 +22,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -773,6 +774,65 @@ func TestForwardProxy_HostMismatch(t *testing.T) {
 	})
 }
 
+func TestForwardProxy_OpaqueRequestTarget(t *testing.T) {
+	env := newForwardProxyEnv(t, nil, nil, 0)
+	cases := []struct {
+		name   string
+		target string
+	}{
+		{"opaque host", "https:@other.test/v1/messages"},
+		{"opaque host with port", "https:@other.test:8443/v1/messages"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := dialProxyRaw(t, env.proxyAddr)
+			connectResp := rc.sendConnect(t, "api.anthropic.com:443", forwardBasicAuth("alice", env.token))
+			if connectResp.StatusCode != http.StatusOK {
+				body, _ := io.ReadAll(connectResp.Body)
+				t.Fatalf("CONNECT status = %d, want 200 (body=%s)", connectResp.StatusCode, body)
+			}
+			tlsConn := tls.Client(&rawBufferedConn{Conn: rc.conn, br: rc.br}, &tls.Config{
+				InsecureSkipVerify: true,
+				ServerName:         "api.anthropic.com",
+				MinVersion:         tls.VersionTLS12,
+				NextProtos:         []string{"http/1.1"},
+			})
+			t.Cleanup(func() { _ = tlsConn.Close() })
+			_ = tlsConn.SetDeadline(time.Now().Add(5 * time.Second))
+			if err := tlsConn.Handshake(); err != nil {
+				t.Fatalf("inner TLS handshake: %v", err)
+			}
+			rawReq := "GET " + tc.target + " HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n"
+			if _, err := tlsConn.Write([]byte(rawReq)); err != nil {
+				t.Fatalf("write opaque request: %v", err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(tlsConn), &http.Request{Method: http.MethodGet})
+			if err != nil {
+				t.Fatalf("read opaque response: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read opaque response body: %v", err)
+			}
+			if resp.StatusCode != http.StatusMisdirectedRequest {
+				t.Fatalf("status = %d, want 421 (body=%s)", resp.StatusCode, body)
+			}
+			parsed := decodeForwardJSON(t, body)
+			errObj := forwardErrorObject(t, parsed)
+			if errObj["message"] != msgForwardHostMismatch {
+				t.Fatalf("error.message = %q, want %q", errObj["message"], msgForwardHostMismatch)
+			}
+			if !resp.Close {
+				t.Fatal("opaque 421 response must close the connection (resp.Close = false)")
+			}
+		})
+	}
+	if got := env.upstreamRequestCount(); got != 0 {
+		t.Fatalf("upstream received %d requests after opaque targets, want 0", got)
+	}
+}
+
 func TestForwardProxy_SNIMismatch(t *testing.T) {
 	env := newForwardProxyEnv(t, nil, nil, 0)
 	auth := forwardBasicAuth("alice", env.token)
@@ -1039,6 +1099,55 @@ func TestForwardProxy_ErrorContract(t *testing.T) {
 	})
 }
 
+func TestForwardProxy_DuplicateContentEncoding(t *testing.T) {
+	env := newForwardProxyEnv(t, nil, nil, 0)
+	cases := []struct {
+		name string
+		set  func(http.Header)
+	}{
+		{"two header lines", func(h http.Header) {
+			h.Add("Content-Encoding", "identity")
+			h.Add("Content-Encoding", "gzip")
+		}},
+		{"comma separated", func(h http.Header) {
+			h.Set("Content-Encoding", "identity, gzip")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://api.openai.com/v1/chat/completions", strings.NewReader(`{"model":"gpt-x"}`))
+			if err != nil {
+				t.Fatalf("build request: %v", err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			tc.set(req.Header)
+			resp, err := env.client.Do(req)
+			if err != nil {
+				t.Fatalf("POST duplicate content-encoding via proxy: %v", err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("read 415 response: %v", err)
+			}
+			if resp.StatusCode != http.StatusUnsupportedMediaType {
+				t.Fatalf("status = %d, want 415 (body=%s)", resp.StatusCode, body)
+			}
+			parsed := decodeForwardJSON(t, body)
+			errObj := forwardErrorObject(t, parsed)
+			if errObj["type"] != "invalid_request_error" || errObj["code"] != "unsupported_content_encoding" {
+				t.Fatalf("error = %#v, want invalid_request_error/unsupported_content_encoding", errObj)
+			}
+			if errObj["message"] != msgForwardUnsupportedEncoding {
+				t.Fatalf("error.message = %q, want %q", errObj["message"], msgForwardUnsupportedEncoding)
+			}
+		})
+	}
+	if got := env.upstreamRequestCount(); got != 0 {
+		t.Fatalf("upstream received %d requests with non-identity Content-Encoding, want 0", got)
+	}
+}
+
 func TestForwardProxy_ChunkedInferenceBody(t *testing.T) {
 	eng, guardStore, gid := newForwardKeywordEngine(t, KeywordGuardrailSpec{
 		Name:     "fwd-chunked-block",
@@ -1242,6 +1351,70 @@ func TestForwardProxy_RedirectNotFollowed(t *testing.T) {
 	}
 	if got := env.upstreamRequestCount(); got != 1 {
 		t.Fatalf("upstream request count = %d, want 1", got)
+	}
+}
+
+// forwardSyncBuffer 是并发安全的日志捕获缓冲区。
+type forwardSyncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *forwardSyncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *forwardSyncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// forwardFailingTransport 模拟底层连接失败，让 http.Client.Do 返回带完整 URL 的 *url.Error。
+type forwardFailingTransport struct {
+	err error
+}
+
+func (t forwardFailingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
+
+func TestForwardProxy_OutboundErrorLogRedactsQuery(t *testing.T) {
+	// 不用 t.Parallel：用例切换进程级 slog 默认 logger。
+	var logs forwardSyncBuffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	env := newForwardProxyEnvWithSetup(t, nil, nil, 0, func(fp *ForwardProxy) {
+		fp.outbound = func(req *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: forwardFailingTransport{err: errors.New("simulated dial failure")}}
+			return client.Do(req)
+		}
+	})
+
+	const querySecret = "query-secret-token-value"
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.anthropic.com/v1/models?key="+querySecret, nil)
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	resp, err := env.client.Do(req)
+	if err != nil {
+		t.Fatalf("GET with failing outbound via proxy: %v", err)
+	}
+	defer resp.Body.Close()
+	assertForwardGenericResponse(t, resp, http.StatusBadGateway, msgForwardUpstreamFailed)
+	if got := env.upstreamRequestCount(); got != 0 {
+		t.Fatalf("upstream received %d requests, want 0", got)
+	}
+	logged := logs.String()
+	if strings.Contains(logged, querySecret) {
+		t.Fatalf("log output leaked query secret %q: %s", querySecret, logged)
+	}
+	if !strings.Contains(logged, "simulated dial failure") {
+		t.Fatalf("log output missing sanitized upstream error: %s", logged)
 	}
 }
 
