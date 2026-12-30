@@ -152,6 +152,41 @@ func TestGetProvider_RealtimeNoHTTP(t *testing.T) {
 	}
 }
 
+// TestGetProvider_CustomPassthroughNoHTTP 钉住自定义透传协议的显式守卫：
+// 不得回落 OpenAIProvider，任何 HTTP 转发方法都必须直接报错（自定义透传只走独立代理路径）。
+func TestGetProvider_CustomPassthroughNoHTTP(t *testing.T) {
+	p := provider.GetProvider(protocol.TypeCustomPassthrough)
+	if p == nil {
+		t.Fatal("GetProvider returned nil")
+	}
+	if _, ok := p.(*provider.OpenAIProvider); ok {
+		t.Fatal("GetProvider fell back to *OpenAIProvider for custom-passthrough")
+	}
+	ctx := context.Background()
+	_, _, err := p.ChatCompletion(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil)
+	if !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("ChatCompletion err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.ChatCompletionStream(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil, nil, nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("ChatCompletionStream err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.CheckConnectivityWithChat(ctx, "key", "http://127.0.0.1:1/v1", "m"); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("CheckConnectivityWithChat err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.Embedding(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("Embedding err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.ImageGenerations(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("ImageGenerations err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.ImageEdits(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), "multipart/form-data; boundary=x", nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("ImageEdits err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.Rerank(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Fatalf("Rerank err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+}
+
 func TestConnectivityError_Error(t *testing.T) {
 	cause := errors.New("dial tcp timeout")
 	tests := []struct {

@@ -41,6 +41,8 @@ const (
 	TypeOpenAIRealtime = "openai-realtime"
 	// TypeGeminiLive 是 Gemini Live BidiGenerateContent WebSocket 协议（URL 去末尾 /v1beta 后拼 /ws/...）。
 	TypeGeminiLive = "gemini-live"
+	// TypeCustomPassthrough 是自定义 API 透传协议族（不拼接协议路径，按登记 base URL 做前缀镜像转发）。
+	TypeCustomPassthrough = "custom-passthrough"
 )
 
 // DecisionFormat 标识上游决策协议说哪种线上格式。

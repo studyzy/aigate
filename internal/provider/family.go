@@ -13,7 +13,7 @@
 
 package provider
 
-// 本文件定义协议族（chat / decision / embedding / image / rerank / realtime）判定与模型类型 mode 的派生：
+// 本文件定义协议族（chat / decision / embedding / image / rerank / realtime / passthrough）判定与模型类型 mode 的派生：
 // 入口守卫、候选过滤、跨族变更校验与 /v1/models、管理面响应共用同一口径，
 // 避免散落的布尔判断出现分歧。
 
@@ -35,6 +35,8 @@ const (
 	FamilyRerank = "rerank"
 	// FamilyRealtime 是实时语音协议族（openai-realtime / gemini-live），上游只走 WebSocket。
 	FamilyRealtime = "realtime"
+	// FamilyPassthrough 是自定义 API 透传协议族（custom-passthrough），只走 /custom 前缀镜像入口。
+	FamilyPassthrough = "passthrough"
 )
 
 // ProtocolFamily 返回协议所属的族。空串与未知协议按 chat 处理（与 GetProvider 的兜底一致）。
@@ -50,6 +52,8 @@ func ProtocolFamily(modelType string) string {
 		return FamilyRerank
 	case protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
 		return FamilyRealtime
+	case protocol.TypeCustomPassthrough:
+		return FamilyPassthrough
 	default:
 		return FamilyChat
 	}
@@ -67,12 +71,13 @@ func HasProtocolFamily(protocols []string, family string) bool {
 
 // 模型类型（mode）的对外取值，与 GET /v1/models 的 mode 契约一致。
 const (
-	ModeChat      = "chat"
-	ModeEmbedding = "embedding"
-	ModeDecisions = "decisions"
-	ModeImage     = "image"
-	ModeRerank    = "rerank"
-	ModeRealtime  = "realtime"
+	ModeChat        = "chat"
+	ModeEmbedding   = "embedding"
+	ModeDecisions   = "decisions"
+	ModeImage       = "image"
+	ModeRerank      = "rerank"
+	ModeRealtime    = "realtime"
+	ModePassthrough = "passthrough"
 )
 
 // ModeForProtocol 把单个上游协议映射为模型类型 mode。
@@ -89,13 +94,15 @@ func ModeForProtocol(protocolType string) string {
 		return ModeRerank
 	case FamilyRealtime:
 		return ModeRealtime
+	case FamilyPassthrough:
+		return ModePassthrough
 	default:
 		return ModeChat
 	}
 }
 
 // ModeForProtocols 把下游模型候选上游的协议列表映射为 mode，按写死优先级
-// image > embedding > rerank > decisions > realtime > chat 返回（含无候选、未知协议）。
+// image > embedding > rerank > decisions > realtime > passthrough > chat 返回（含无候选、未知协议）。
 // 必须先收集各族命中标记再按优先级返回：协议列表顺序不确定，任一命中立即返回
 // 会让同一配置在不同库上得到不同 mode。
 func ModeForProtocols(protocols []string) string {
@@ -104,6 +111,7 @@ func ModeForProtocols(protocols []string) string {
 	hasRerank := false
 	hasDecision := false
 	hasRealtime := false
+	hasPassthrough := false
 	for _, p := range protocols {
 		switch ModeForProtocol(p) {
 		case ModeImage:
@@ -116,6 +124,8 @@ func ModeForProtocols(protocols []string) string {
 			hasDecision = true
 		case ModeRealtime:
 			hasRealtime = true
+		case ModePassthrough:
+			hasPassthrough = true
 		}
 	}
 	switch {
@@ -129,6 +139,8 @@ func ModeForProtocols(protocols []string) string {
 		return ModeDecisions
 	case hasRealtime:
 		return ModeRealtime
+	case hasPassthrough:
+		return ModePassthrough
 	default:
 		return ModeChat
 	}

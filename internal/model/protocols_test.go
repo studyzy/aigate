@@ -128,11 +128,17 @@ func TestNormalizeProtocols(t *testing.T) {
 			in:   []string{model.ModelTypeEmbeddings},
 			want: model.ProtocolList{model.ModelTypeEmbeddings},
 		},
+		{
+			name: "single custom passthrough protocol allowed",
+			in:   []string{"custom-passthrough"},
+			want: model.ProtocolList{"custom-passthrough"},
+		},
 		{name: "empty input", in: nil, wantErr: true},
 		{name: "no elements", in: []string{}, wantErr: true},
 		{name: "empty string element", in: []string{""}, wantErr: true},
 		{name: "unknown protocol", in: []string{"unknown-protocol"}, wantErr: true},
 		{name: "mixed family", in: []string{model.ModelTypeOpenAI, model.ModelTypeEmbeddings}, wantErr: true},
+		{name: "custom passthrough mixed with chat", in: []string{"custom-passthrough", model.ModelTypeOpenAI}, wantErr: true},
 		{name: "multiple non-chat protocols", in: []string{model.ModelTypeEmbeddings, model.ModelTypeImages}, wantErr: true},
 	}
 	for _, tc := range cases {

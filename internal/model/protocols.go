@@ -46,6 +46,7 @@ var knownProtocols = map[string]bool{
 	protocol.TypeCohereRerank:          true,
 	protocol.TypeOpenAIRealtime:        true,
 	protocol.TypeGeminiLive:            true,
+	protocol.TypeCustomPassthrough:     true,
 }
 
 // ProtocolList 是一组上游协议类型。

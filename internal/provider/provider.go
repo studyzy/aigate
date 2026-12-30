@@ -265,6 +265,9 @@ func GetProvider(modelType string) Provider {
 	case protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
 		// 实时协议只走 WebSocket 上游拨号；显式守卫避免回落 OpenAIProvider 静默发出 HTTP 请求。
 		return &realtimeNoHTTPProvider{}
+	case protocol.TypeCustomPassthrough:
+		// 自定义透传协议只走 /custom 前缀镜像入口；显式守卫避免回落 OpenAIProvider 静默发出 HTTP 请求。
+		return &passthroughNoHTTPProvider{}
 	default:
 		return &OpenAIProvider{}
 	}
@@ -272,6 +275,9 @@ func GetProvider(modelType string) Provider {
 
 // ErrRealtimeHTTPUnsupported 表示实时协议必须经 WebSocket 拨号，不能走 HTTP Provider 转发。
 var ErrRealtimeHTTPUnsupported = errors.New("realtime protocol requires a WebSocket upstream connection")
+
+// ErrCustomPassthroughHTTPUnsupported 表示自定义透传协议不走 HTTP Provider 转发（只走 /custom 前缀镜像入口）。
+var ErrCustomPassthroughHTTPUnsupported = errors.New("custom-passthrough protocol does not support HTTP provider forwarding")
 
 // realtimeNoHTTPProvider 是 GetProvider 对实时协议的守卫实现：
 // 所有 HTTP 转发方法直接报错，绝不接触网络，便于入口守卫漏判时显式失败而非错发请求。
@@ -317,6 +323,52 @@ func (*realtimeNoHTTPProvider) Rerank(
 	context.Context, string, string, string, []byte, map[string]string,
 ) (*CompletionResult, int, error) {
 	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+// passthroughNoHTTPProvider 是 GetProvider 对自定义透传协议的守卫实现：
+// 所有 HTTP 转发方法直接报错，绝不接触网络，便于入口守卫漏判时显式失败而非误发请求。
+type passthroughNoHTTPProvider struct{}
+
+func (*passthroughNoHTTPProvider) ChatCompletion(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) ChatCompletionStream(
+	context.Context, string, string, string, []byte, http.ResponseWriter, http.Flusher, map[string]string,
+) (*StreamResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) CheckConnectivityWithChat(
+	context.Context, string, string, string,
+) (time.Duration, ProbeOutcome, error) {
+	return 0, ProbeOutcome{}, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) Embedding(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) ImageGenerations(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) ImageEdits(
+	context.Context, string, string, string, []byte, string, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) Rerank(
+	context.Context, string, string, string, []byte, map[string]string,
+) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
 }
 
 // readBodySnippet reads up to maxBytes from r and returns it as a single-line

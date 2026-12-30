@@ -30,6 +30,7 @@ func TestProtocolFamily(t *testing.T) {
 		protocol.TypeOpenAIEmbeddings:      "embedding",
 		protocol.TypeOpenAIImages:          "image",
 		protocol.TypeCohereRerank:          "rerank",
+		protocol.TypeCustomPassthrough:     "passthrough",
 		"":                                 "chat",
 		"unknown-protocol":                 "chat",
 	}
@@ -40,6 +41,12 @@ func TestProtocolFamily(t *testing.T) {
 	}
 	if provider.FamilyImage != "image" {
 		t.Fatalf("FamilyImage = %q, want image", provider.FamilyImage)
+	}
+	if protocol.TypeCustomPassthrough != "custom-passthrough" {
+		t.Fatalf("TypeCustomPassthrough = %q, want custom-passthrough", protocol.TypeCustomPassthrough)
+	}
+	if provider.FamilyPassthrough != "passthrough" {
+		t.Fatalf("FamilyPassthrough = %q, want passthrough", provider.FamilyPassthrough)
 	}
 	if !provider.IsEmbeddingModelType(protocol.TypeOpenAIEmbeddings) {
 		t.Fatal("IsEmbeddingModelType(openai-embeddings) = false")
@@ -94,6 +101,7 @@ func TestModeForProtocol(t *testing.T) {
 		protocol.TypeOpenAIEmbeddings:      "embedding",
 		protocol.TypeOpenAIImages:          "image",
 		protocol.TypeCohereRerank:          "rerank",
+		protocol.TypeCustomPassthrough:     "passthrough",
 		"":                                 "chat",
 		"unknown-protocol":                 "chat",
 	}
@@ -128,12 +136,20 @@ func TestModeForProtocols(t *testing.T) {
 		{"rerank wins over chat (reversed)", []string{protocol.TypeCohereRerank, protocol.TypeOpenAICompletions}, "rerank"},
 		{"image wins over decision and chat", []string{protocol.TypeOpenAICompletions, protocol.TypeSystemOne, protocol.TypeOpenAIImages}, "image"},
 		{"rerank only", []string{protocol.TypeCohereRerank}, "rerank"},
+		{"passthrough only", []string{protocol.TypeCustomPassthrough}, "passthrough"},
+		{"passthrough wins over chat", []string{protocol.TypeOpenAICompletions, protocol.TypeCustomPassthrough}, "passthrough"},
+		{"passthrough wins over chat (reversed)", []string{protocol.TypeCustomPassthrough, protocol.TypeOpenAICompletions}, "passthrough"},
+		{"image wins over passthrough", []string{protocol.TypeCustomPassthrough, protocol.TypeOpenAIImages}, "image"},
+		{"realtime wins over passthrough", []string{protocol.TypeCustomPassthrough, protocol.TypeOpenAIRealtime}, "realtime"},
 		{"unknown", []string{"unknown-protocol"}, "chat"},
 	}
 	for _, c := range cases {
 		if got := provider.ModeForProtocols(c.in); got != c.want {
 			t.Errorf("ModeForProtocols(%s) = %q, want %q", c.name, got, c.want)
 		}
+	}
+	if provider.ModePassthrough != "passthrough" {
+		t.Fatalf("ModePassthrough = %q, want passthrough", provider.ModePassthrough)
 	}
 }
 
