@@ -85,6 +85,91 @@ func TestRunMigrateEncryptFailsOnUnsealedRows(t *testing.T) {
 	}
 }
 
+// 命令级验证 -crypto-provider gm 与 -migrate-encrypt 联动：存量 v2 AES 密文
+// （含 oidc_login_states.code_verifier 列）迁移后转换为 v3 SM4 且可还原明文。
+func TestRunMigrateEncryptConvertsLegacyCiphertextsToGM(t *testing.T) {
+	masterKey := strings.Repeat("b", 64)
+	path := filepath.Join(t.TempDir(), "migrate-gm.db")
+	store, err := model.Open(model.DBTypeSQLite, path)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	if err := crypto.Configure(masterKey, ""); err != nil {
+		t.Fatalf("configure international crypto: %v", err)
+	}
+	webhookPlain := "gm-webhook-secret-plain"
+	sealedWebhook, err := crypto.Seal(webhookPlain)
+	if err != nil {
+		t.Fatalf("seal webhook secret: %v", err)
+	}
+	verifierPlain := "gm-pkce-code-verifier-plain"
+	sealedVerifier, err := crypto.Seal(verifierPlain)
+	if err != nil {
+		t.Fatalf("seal code verifier: %v", err)
+	}
+	webhook := &model.Webhook{
+		Name: "gm-migrate", URL: "https://example.com/hook", Secret: sealedWebhook,
+		EventTypes: "[]", Enabled: true, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.UnscopedDB().Create(webhook).Error; err != nil {
+		t.Fatalf("insert webhook row: %v", err)
+	}
+	loginState := &model.OIDCLoginState{
+		StateHash: "gm-migrate-oidc-state", CodeVerifier: sealedVerifier,
+		ExpiresAt: time.Now().UTC().Add(time.Hour), CreatedAt: time.Now().UTC(),
+	}
+	if err := store.UnscopedDB().Create(loginState).Error; err != nil {
+		t.Fatalf("insert oidc login state row: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close test db: %v", err)
+	}
+
+	prevArgs := os.Args
+	prevLoc := model.BusinessLocation()
+	os.Args = []string{"aigate", "-db-type", "sqlite", "-db-dsn", path,
+		"-master-key", masterKey, "-crypto-provider", "gm", "-migrate-encrypt"}
+	t.Cleanup(func() {
+		os.Args = prevArgs
+		model.SetLocation(prevLoc)
+		if err := crypto.Configure("", ""); err != nil {
+			t.Errorf("reset crypto: %v", err)
+		}
+	})
+
+	if err := run(); err != nil {
+		t.Fatalf("run() = %v, want nil", err)
+	}
+	check, err := model.Open(model.DBTypeSQLite, path)
+	if err != nil {
+		t.Fatalf("reopen test db: %v", err)
+	}
+	defer func() { _ = check.Close() }()
+	var gotWebhook model.Webhook
+	if err := check.UnscopedDB().First(&gotWebhook, webhook.ID).Error; err != nil {
+		t.Fatalf("read webhook: %v", err)
+	}
+	var gotState model.OIDCLoginState
+	if err := check.UnscopedDB().First(&gotState, loginState.ID).Error; err != nil {
+		t.Fatalf("read oidc login state: %v", err)
+	}
+	gmPrefix := crypto.CiphertextPrefixV3 + "sm4gcm:"
+	for _, c := range []struct{ name, raw, plain string }{
+		{"webhooks.secret", gotWebhook.Secret, webhookPlain},
+		{"oidc_login_states.code_verifier", gotState.CodeVerifier, verifierPlain},
+	} {
+		if !strings.HasPrefix(c.raw, gmPrefix) {
+			t.Fatalf("%s not converted to GM ciphertext: %q", c.name, c.raw)
+		}
+		if plain, err := crypto.Open(c.raw); err != nil || plain != c.plain {
+			t.Fatalf("%s decrypts to (%q, %v), want (%q, nil)", c.name, plain, err, c.plain)
+		}
+	}
+}
+
 // 初始化清理必须按启动逆序执行，并把同一个停机预算传给每个清理函数。
 func TestRunCleanupExecutesInReverseOrder(t *testing.T) {
 	var order []int
