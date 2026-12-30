@@ -122,7 +122,8 @@ func (s *Store) GetUsageOutboxByUsageIDForUpdate(ctx context.Context, usageID st
 	return s.lockedUsageOutbox(ctx, "usage_id = ?", usageID)
 }
 
-// lockedUsageOutbox 按条件读取一行 outbox 并对 MySQL 加行锁（SQLite 无行锁，靠写事务串行）。
+// lockedUsageOutbox 按条件读取一行 outbox 并对支持行锁的方言（MySQL / PostgreSQL 族）加行锁
+// （SQLite 无行锁，靠写事务串行）。
 func (s *Store) lockedUsageOutbox(ctx context.Context, cond string, arg any) (UsageOutbox, bool, error) {
 	q := s.db.WithContext(ctx)
 	if s.hasRowLock() {

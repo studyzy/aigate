@@ -5,9 +5,9 @@
 本文档说明如何运行 Tencent Cloud AIGate、完整的配置项参考、密钥加密、Docker 镜像、上游
 SSRF 策略、可选的 MemoryCore 集成以及日常运维要点。项目概览见 [README](../README.zh-CN.md)。
 
-网关是单二进制（内置 `/ui/` 管理台）。它需要一个数据库（本地用 SQLite，生产用 MySQL），以及到
-其转发目标模型端点的网络连通性（如配置了 webhook，还需要到投递接收端的连通性）。生产库可选
-MySQL、PostgreSQL、人大金仓或 openGauss。
+网关是单二进制（内置 `/ui/` 管理台）。它需要一个数据库（本地用 SQLite，生产可用 MySQL、
+PostgreSQL、人大金仓或 openGauss），以及到其转发目标模型端点的网络连通性（如配置了 webhook，
+还需要到投递接收端的连通性）。
 
 ## 本地：SQLite
 

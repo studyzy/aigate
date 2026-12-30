@@ -51,7 +51,7 @@
 #                                  e.g. a GitHub Actions services container — the container serving
 #                                  MYSQL_PORT is located automatically when no host client exists)
 #   AIGATE_E2E_SQLITE_DSN (sqlite only, default ./.e2e/aigate_e2e.db; deleted and recreated on every run)
-#   AIGATE_E2E_POSTGRES_IMAGE (default postgres:16-alpine), AIGATE_E2E_POSTGRES_CONTAINER (default aigate-e2e-postgres),
+#   AIGATE_E2E_POSTGRES_IMAGE (default postgres:16), AIGATE_E2E_POSTGRES_CONTAINER (default aigate-e2e-postgres),
 #   AIGATE_E2E_POSTGRES_PASSWORD (default AIGate-e2e), AIGATE_E2E_POSTGRES_USER (default postgres),
 #   AIGATE_E2E_POSTGRES_HOST (default 127.0.0.1), AIGATE_E2E_POSTGRES_PORT (default 5432)
 #   AIGATE_E2E_POSTGRES_USE_EXISTING (default 0; set 1 to reuse an already running PostgreSQL service)
@@ -78,7 +78,7 @@ USE_EXISTING_MYSQL="${AIGATE_E2E_MYSQL_USE_EXISTING:-0}"
 MYSQL_PASSWORD="${AIGATE_E2E_MYSQL_PASSWORD:-AIGate-e2e}"
 SQLITE_DSN="${AIGATE_E2E_SQLITE_DSN:-${REPO_ROOT}/.e2e/aigate_e2e.db}"
 
-POSTGRES_IMAGE="${AIGATE_E2E_POSTGRES_IMAGE:-postgres:16-alpine}"
+POSTGRES_IMAGE="${AIGATE_E2E_POSTGRES_IMAGE:-postgres:16}"
 POSTGRES_CONTAINER="${AIGATE_E2E_POSTGRES_CONTAINER:-aigate-e2e-postgres}"
 USE_EXISTING_POSTGRES="${AIGATE_E2E_POSTGRES_USE_EXISTING:-0}"
 POSTGRES_HOST="${AIGATE_E2E_POSTGRES_HOST:-127.0.0.1}"

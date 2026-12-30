@@ -425,8 +425,8 @@ func (s *Store) DeleteCurrencyRate(ctx context.Context, id uint) error {
 
 // ---- 价目纠错事务方法 ----
 
-// GetProviderModelPriceForUpdate 按 ID 读取价目快照规则头并加行锁（MySQL 用 SELECT ... FOR UPDATE；
-// SQLite 依赖单写事务，不加锁子句）。查不到返回包装后的 gorm.ErrRecordNotFound。
+// GetProviderModelPriceForUpdate 按 ID 读取价目快照规则头并加行锁（支持行锁的 MySQL / PostgreSQL 族
+// 用 SELECT ... FOR UPDATE；SQLite 依赖单写事务，不加锁子句）。查不到返回包装后的 gorm.ErrRecordNotFound。
 func (s *Store) GetProviderModelPriceForUpdate(ctx context.Context, id uint) (AIModelPrice, error) {
 	q := s.db.WithContext(ctx)
 	if s.hasRowLock() {

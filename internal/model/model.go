@@ -76,7 +76,8 @@ func Open(dbType, dsn string) (*Store, error) {
 	return &Store{db: db, dialect: dialectOfDB(db)}, nil
 }
 
-// openConfig 返回 GORM 配置；后续 openGauss 等方言可在此追加 ClauseBuilders。
+// openConfig 返回 GORM 配置：PostgreSQL 族把 GORM 自动时间统一为 UTC（timestamp 列只存墙上时钟），
+// openGauss 改写 GORM 的 ON CONFLICT 子句。
 func openConfig(dbType string) *gorm.Config {
 	cfg := &gorm.Config{
 		Logger: newDBLogger(),

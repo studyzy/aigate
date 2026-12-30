@@ -49,6 +49,9 @@ error; see `cliExitOK` … `cliExitTransport` in `helpers_test.go`.
 | `version_test.go` | `TestE2E_Version` / `TestE2E_CLI_VersionCommands` — public `GET /version` and the gateway-vs-CLI version distinction |
 | `billing_test.go` | `TestE2E_Billing_*` — cost billing: prices, currency rates, settlement currency, cost quotas |
 | `billing_correction_test.go` | `TestE2E_BillingPriceCorrection` — price snapshot correction: recalculates historical computed usage, syncs the daily summary and audit row |
+| `assistant_test.go` | `TestE2E_AssistantSessionList` — admin assistant session create/list, exercising the batch session-events raw SQL on every dialect |
+| `postgres_timestamp_test.go` | `TestE2E_Postgres_WrittenTimestampsAreUTC` — PostgreSQL-only: written timestamps (auto and explicit) are stored in UTC |
+| `postgres_concurrency_test.go` | `TestE2E_Postgres_ProviderModelGroupConcurrentCreate` / `TestE2E_Postgres_ConcurrentDailyUpsertAndQuotaAdmission` — PostgreSQL-only concurrency coverage for model-group advisory locks, quota admission, and daily summary upserts |
 
 ## How to run
 
@@ -85,7 +88,7 @@ The script owns the whole environment lifecycle, so every run starts clean and l
   starting one — e.g. a GitHub Actions `services` container, or a MySQL you already have. The
   script then only creates and imports the database and never stops or removes the container.
 - PostgreSQL family (`postgres`): remove any leftover container with the same name, start a fresh
-  container (`postgres:16-alpine` by default, `AIGATE_E2E_POSTGRES_CONTAINER` /
+  container (`postgres:16` by default, `AIGATE_E2E_POSTGRES_CONTAINER` /
   `AIGATE_E2E_POSTGRES_IMAGE`), wait until it accepts connections (up to 180s), then reset the
   `public` schema and import `sql/init-postgres.sql`. The DSN targets the `postgres` database on
   `AIGATE_E2E_POSTGRES_HOST:AIGATE_E2E_POSTGRES_PORT` (defaults `127.0.0.1:5432`). The container is
@@ -148,7 +151,7 @@ The PostgreSQL mode adds its own variables (the `kingbase` / `opengauss` modes u
 
 | Variable | Meaning |
 |----------|---------|
-| `AIGATE_E2E_POSTGRES_IMAGE` | PostgreSQL container image (default `postgres:16-alpine`) |
+| `AIGATE_E2E_POSTGRES_IMAGE` | PostgreSQL container image (default `postgres:16`) |
 | `AIGATE_E2E_POSTGRES_CONTAINER` | PostgreSQL container name (default `aigate-e2e-postgres`) |
 | `AIGATE_E2E_POSTGRES_HOST` / `AIGATE_E2E_POSTGRES_PORT` | PostgreSQL host and port (defaults `127.0.0.1` / `5432`; the host port must be free) |
 | `AIGATE_E2E_POSTGRES_USER` / `AIGATE_E2E_POSTGRES_PASSWORD` | Superuser and password for the self-started container (defaults `postgres` / `AIGate-e2e`) |
@@ -208,6 +211,9 @@ process against the shared test database, and admin/user writes go through the r
 | `TestE2E_BillingCostLoop`, `TestE2E_BillingUpstreamReportedCost`, `TestE2E_BillingPriceCorrection`, `TestE2E_Billing_ModelCurrencyEmptyUsesPriceCurrency`, `TestE2E_Billing_ModelCapabilitiesInModelList` | `billing_test.go`, `billing_correction_test.go` | Cost billing chain and model metadata | `cost_vendor_nanos=2000000` and `cost_platform_nanos=280000`; upstream-reported cost overrides price; price correction recalculates usage and daily summaries; currency fallback and model capabilities; cost quota rejects with `error.unit == "cost"` and `error.currency` |
 | `TestE2E_CLI_ClosedLoop`, `TestE2E_CLI_ExitCodes`, `TestE2E_CLI_SpecialSemantics`, `TestE2E_CLI_VersionCommands` | `cli_test.go`, `version_test.go` | Real `aigatectl` closed loop, exit-code contract and version commands | Every step exits 0 with JSON on stdout and empty stderr; errors appear only on stderr; `users create` issues no access token; special-success commands (`connectivity`, `import run`, CSV export) keep the body verbatim; the gateway and CLI versions are distinguished |
 | `TestE2E_Version`, `TestE2E_WebUI_ServesSPA`, `TestE2E_Admin_UsageTurns`, `TestE2E_MySQLFreshInit` | `version_test.go`, `webui_test.go`, `usage_turns_test.go`, `mysql_fresh_init_test.go` | Public version, `/ui/` hosting, turn grouping and fresh MySQL initialization | `GET /version` fields; SPA index and fallback; turn grouping via `X-Conversation-Request-ID` and fallback; a new MySQL database initialized from `sql/init.sql` serves traffic |
+| `TestE2E_AssistantSessionList` | `assistant_test.go` | Assistant session create/list and batch event lookup | Create returns a session; list returns it with no raw-SQL dialect error |
+| `TestE2E_Postgres_WrittenTimestampsAreUTC` | `postgres_timestamp_test.go` | PostgreSQL-only UTC timestamp storage | Auto (`api_keys`) and explicit (`api_key_model_rate_limits`) timestamps are stored in UTC within tolerance |
+| `TestE2E_Postgres_ProviderModelGroupConcurrentCreate`, `TestE2E_Postgres_ConcurrentDailyUpsertAndQuotaAdmission` | `postgres_concurrency_test.go` | PostgreSQL-only concurrency coverage | Exactly one concurrent group create wins with one consistent group; a tight quota admits exactly one of eight requests; concurrent requests settle to one daily summary row with exact totals and no active quota reservations |
 
 Peak-tier pricing is deliberately **not** covered here: this suite does not control the clock, so
 `enable_peak_pricing` stays `false` and the tests exercise only base prices and `period=""` rate
