@@ -22,6 +22,8 @@ import (
 
 // TestReplaceGroupAdmins 覆盖分组管理员绑定的全量替换、去重、反向查询与删组清理。
 func TestReplaceGroupAdmins(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -94,6 +96,8 @@ func TestReplaceGroupAdmins(t *testing.T) {
 // TestDeleteUserCleansGroupAdmins 回归：删除用户时同步清理其 user_group_admins 绑定行，
 // 不留下指向已不存在用户的悬空绑定。
 func TestDeleteUserCleansGroupAdmins(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

@@ -175,6 +175,8 @@ func createServiceModelBody(
 
 // 新路径可用、旧路径彻底消失（不是 405 也不是 400，而是 404）。
 func TestProviderModelsEndpointsRenamed(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	modelID := createModel(t, srv, adminToken, "gpt-renamed", model.ModelTypeOpenAI)
 
@@ -747,6 +749,8 @@ func TestKeyBindingsUseServiceModelIDs(t *testing.T) {
 
 // 创建密钥时绑定失败不得留下孤儿密钥。
 func TestKeyCreateBindingsAreAtomic(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 
@@ -1046,6 +1050,8 @@ func TestDeleteProviderModelKeepsDownstreamGuardrailBindings(t *testing.T) {
 
 // 被 MCP 服务器引用的凭据删除必须 409（CountCredentialRefs 已含 MCP 计数，不得绕过）。
 func TestDeleteCredentialRejectedByMCPServer(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, token := credServer(t)
 	cred := createCredential(t, srv, token, "mcp-cred", []map[string]any{
 		headerSecret("Authorization", "Bearer mcp"),

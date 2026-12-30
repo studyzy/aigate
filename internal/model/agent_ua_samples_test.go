@@ -41,6 +41,8 @@ func listAgentUASamples(t *testing.T, store *model.Store) []model.AgentUASample 
 
 // TestRecordAgentUASample_Accumulate 断言同一 UA 累加计数且首见时间不变、末见时间推进。
 func TestRecordAgentUASample_Accumulate(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	first := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 	second := first.Add(time.Hour)
@@ -70,6 +72,8 @@ func TestRecordAgentUASample_Accumulate(t *testing.T) {
 
 // TestRecordAgentUASample_CaseSensitiveDistinct 断言大小写不同的 UA 是两条样本（字节精确去重）。
 func TestRecordAgentUASample_CaseSensitiveDistinct(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
@@ -97,6 +101,8 @@ func TestRecordAgentUASample_CaseSensitiveDistinct(t *testing.T) {
 
 // TestRecordAgentUASample_EmptyAndTruncate 断言空白 UA 不落行、去空白、超长 UA 按 UTF-8 边界截断。
 func TestRecordAgentUASample_EmptyAndTruncate(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
@@ -140,6 +146,8 @@ func TestRecordAgentUASample_EmptyAndTruncate(t *testing.T) {
 
 // TestRecordAgentUASample_Cap 断言达到上限后不新增行，但已有行仍可继续累加。
 func TestRecordAgentUASample_Cap(t *testing.T) {
+	t.Parallel()
+
 	if model.MaxAgentUASamples != 2000 {
 		t.Fatalf("MaxAgentUASamples = %d, want 2000", model.MaxAgentUASamples)
 	}
@@ -235,6 +243,8 @@ func TestRecordAgentUASample_CapWarnSummary(t *testing.T) {
 
 // TestListAgentUASamples_Sorted 断言按 request_count DESC, last_seen_at DESC, id ASC 排序。
 func TestListAgentUASamples_Sorted(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
@@ -270,6 +280,8 @@ func TestListAgentUASamples_Sorted(t *testing.T) {
 // TestAgentUASampleDDLMatchesModel 断言 MySQL 建表脚本的排序规则与唯一键名不被 parity 测试漏掉：
 // GORM/SQLite 的唯一索引天然是 BINARY（大小写敏感），MySQL 必须靠 utf8mb4_bin 达到同样语义。
 func TestAgentUASampleDDLMatchesModel(t *testing.T) {
+	t.Parallel()
+
 	raw, err := os.ReadFile("../../sql/init.sql")
 	if err != nil {
 		t.Fatalf("read sql/init.sql: %v", err)
@@ -313,6 +325,8 @@ func TestAgentUASampleDDLMatchesModel(t *testing.T) {
 // TestRecordAgentUASample_InvalidUTF8 断言请求头可能带来的 obs-text 非法字节在落库前
 // 被归一化为合法 UTF-8：MySQL utf8mb4_bin 严格模式不接受这类字符串，会让整条用量投影回滚。
 func TestRecordAgentUASample_InvalidUTF8(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	at := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 

@@ -130,6 +130,8 @@ type requestLogsResp struct {
 
 // TestRequestLogs_RequiresAdmin 验证两个新路由挂在既有 RequireAdmin 子树内：无 token 401、普通用户 403。
 func TestRequestLogs_RequiresAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, _ := newRequestLogServer(t)
 	_, userToken := seedUser(t, store, "normal", model.RoleUser, true)
 
@@ -146,6 +148,7 @@ func TestRequestLogs_RequiresAdmin(t *testing.T) {
 
 // TestRequestLogs_NoReaderNotRegistered 验证 logs == nil 时两个路由不注册（404）。
 func TestRequestLogs_NoReaderNotRegistered(t *testing.T) {
+
 	store := newTestStore(t)
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
@@ -161,6 +164,8 @@ func TestRequestLogs_NoReaderNotRegistered(t *testing.T) {
 
 // TestRequestLogs_Pagination 验证默认分页、page_size 上限收敛与空列表必须是 [] 而非 null。
 func TestRequestLogs_Pagination(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, fake := newRequestLogServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/request-logs", token, nil)
@@ -192,6 +197,8 @@ func TestRequestLogs_Pagination(t *testing.T) {
 // TestRequestLogs_FilterMapping 验证 14 个筛选参数全部映射到 requestlog.Query（R25）。
 // api_key_id 指向一个真实密钥，其 hash 与 api_key_hash 参数取同一值，使两者效果在 Query 中同时可见。
 func TestRequestLogs_FilterMapping(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, fake := newRequestLogServer(t)
 	const keyHash = "deadbeef"
 	key := &model.APIKey{Name: "mapping", ProxyTokenHash: keyHash}
@@ -251,6 +258,8 @@ func TestRequestLogs_FilterMapping(t *testing.T) {
 
 // TestRequestLogs_APIKeyIDTranslation 验证 api_key_id → proxy_token_hash 的翻译与优先级（R28）。
 func TestRequestLogs_APIKeyIDTranslation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, fake := newRequestLogServer(t)
 	key := &model.APIKey{Name: "translate", ProxyTokenHash: "hash-from-key"}
 	if err := store.CreateAPIKeyWithServiceModels(context.Background(), key, nil); err != nil {
@@ -293,6 +302,8 @@ func TestRequestLogs_APIKeyIDTranslation(t *testing.T) {
 
 // TestRequestLogs_Detail 验证详情返回完整 Entry（snake_case 键、含正文/头列）、不存在 → 404、空 id → 400。
 func TestRequestLogs_Detail(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, fake := newRequestLogServer(t)
 	fake.entry = &requestlog.Entry{
 		ID:              "abc123",
@@ -364,6 +375,8 @@ func TestRequestLogs_Detail(t *testing.T) {
 
 // TestRequestLogs_InvalidParams 验证非法参数回 400 且不下沉到 Reader；并覆盖单边延迟过滤合法（R24）。
 func TestRequestLogs_InvalidParams(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, fake := newRequestLogServer(t)
 
 	cases := []struct {
@@ -395,6 +408,8 @@ func TestRequestLogs_InvalidParams(t *testing.T) {
 
 // TestRequestLogs_ReaderErrors 验证 ErrNotFound 经包装仍映射 404、其它读错误回固定 500 文案。
 func TestRequestLogs_ReaderErrors(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, fake := newRequestLogServer(t)
 
 	fake.getErr = fmt.Errorf("get request log: %w", requestlog.ErrNotFound)
@@ -414,6 +429,8 @@ func TestRequestLogs_ReaderErrors(t *testing.T) {
 
 // TestRequestLogs_ListEnrichesKeyAndUser 验证列表行按 api_key_hash 解析出密钥名与所属用户名。
 func TestRequestLogs_ListEnrichesKeyAndUser(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, fake := newRequestLogServer(t)
 	ownerID, _ := seedUser(t, store, "alice", model.RoleUser, true)
 	key := &model.APIKey{Name: "prod-key", UserID: ownerID, ProxyTokenHash: "hash-a"}
@@ -444,6 +461,7 @@ func TestRequestLogs_ListEnrichesKeyAndUser(t *testing.T) {
 
 // TestRequestLogs_ListMatchesUsage 验证 Token、费用与服务商按时间/耗时从用量日志补齐。
 func TestRequestLogs_ListMatchesUsage(t *testing.T) {
+
 	srv, store, token, fake := newRequestLogServer(t)
 	created := time.Date(2026, 12, 21, 9, 57, 3, 0, time.UTC)
 	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
@@ -478,6 +496,8 @@ func TestRequestLogs_ListMatchesUsage(t *testing.T) {
 // TestRequestLogs_ListMatchesUsageByRequestID 验证用量行带 request_id 时按日志行 ID 精确关联，
 // 不依赖完成时间与耗时（用量行 created_at 为请求开始时刻，耗时也有秒级漂移）。
 func TestRequestLogs_ListMatchesUsageByRequestID(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, fake := newRequestLogServer(t)
 	start := time.Date(2026, 12, 28, 10, 11, 17, 33*int(time.Millisecond), time.UTC)
 	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
@@ -507,6 +527,8 @@ func TestRequestLogs_ListMatchesUsageByRequestID(t *testing.T) {
 
 // TestRequestLogs_DetailEnrichesUsage 验证详情接口与列表一致，按 request_id 补齐 token、费用与服务商。
 func TestRequestLogs_DetailEnrichesUsage(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, fake := newRequestLogServer(t)
 	start := time.Date(2026, 12, 28, 10, 11, 17, 33*int(time.Millisecond), time.UTC)
 	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{

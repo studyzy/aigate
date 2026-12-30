@@ -35,6 +35,8 @@ func (d *panickingDecider) Decide(
 }
 
 func TestDecisionStrategySkipsLLMForEmbeddingRequest(t *testing.T) {
+	t.Parallel()
+
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "embed-a", Protocols: []string{model.ModelTypeEmbeddings}},

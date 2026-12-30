@@ -209,6 +209,8 @@ func glAssertSetup(t *testing.T, frame rtFrame, wantModel string) {
 
 // TestGeminiLiveIngress_Auth 钉住密钥载体优先级、?key= 拒绝与 Upgrade 前 Gemini 信封状态码。
 func TestGeminiLiveIngress_Auth(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newGLEnv(t, hub.serve, glService, glModelID)
 
@@ -294,6 +296,7 @@ func TestGeminiLiveIngress_Auth(t *testing.T) {
 
 // TestGeminiLiveIngress_FirstFrame 钉住首帧 setup 校验、超时、模型不可见与准入失败错误帧。
 func TestGeminiLiveIngress_FirstFrame(t *testing.T) {
+
 	hub := newRTHub()
 	e := newGLEnv(t, hub.serve, "voice/gemini", glModelID)
 	// 只挂 openai-realtime 候选的下游名：原生入口必须报「无可用候选」。
@@ -391,6 +394,8 @@ func mustServiceModelID(t *testing.T, e *glEnv, name string) uint {
 
 // TestGeminiLiveIngress_SetupRewrite 钉住 setup.model 改写为上游 ModelID 且不出现双前缀。
 func TestGeminiLiveIngress_SetupRewrite(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newGLEnv(t, hub.serve, glService, "models/publisher/gemini-live")
 
@@ -405,6 +410,8 @@ func TestGeminiLiveIngress_SetupRewrite(t *testing.T) {
 
 // TestGeminiLiveIngress_Passthrough 钉住双向帧原样转发、上游握手头与候选协议隔离。
 func TestGeminiLiveIngress_Passthrough(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newGLEnv(t, hub.serve, glService, glModelID)
 	conn, resp, err := glDial(t, e, "", glHeaders(e.token))
@@ -478,6 +485,8 @@ func TestGeminiLiveIngress_Passthrough(t *testing.T) {
 
 // TestGeminiLiveIngress_AdmissionFailure 钉住准入失败在 Upgrade 后写 Gemini 错误帧并关闭。
 func TestGeminiLiveIngress_AdmissionFailure(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	e := newGLEnvWithLimiter(t, hub.serve, glService, glModelID, ratelimit.NewMemory())
 	mustSetKeyRateLimits(t, e.store, e.key.ID, 1, 0)
@@ -505,6 +514,8 @@ func TestGeminiLiveIngress_AdmissionFailure(t *testing.T) {
 // TestGeminiLiveIngress_UpstreamFailures 钉住上游握手拒绝与 101 后异常关闭按上游故障口径
 // 处理：脱敏错误帧 + 1011 关闭码、不回显原始关闭原因、不换候选。
 func TestGeminiLiveIngress_UpstreamFailures(t *testing.T) {
+	t.Parallel()
+
 	t.Run("handshake rejection", func(t *testing.T) {
 		e := newGLEnv(t, func(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "upstream denied", http.StatusUnauthorized)

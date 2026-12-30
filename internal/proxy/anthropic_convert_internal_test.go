@@ -150,6 +150,8 @@ func anthConvToolCall(t *testing.T, msg map[string]any, i int) (id, name, args s
 // ---------------------------------------------------------------------------
 
 func TestAnthConvRequest_SystemStringAndPassthrough(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"claude-3","max_tokens":128,"stream":true,"temperature":0.3,"top_p":0.9,
 		"system":"be brief",
@@ -184,6 +186,8 @@ func TestAnthConvRequest_SystemStringAndPassthrough(t *testing.T) {
 }
 
 func TestAnthConvRequest_SystemBlocksJoinTextOnly(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":8,
 		"system":[
@@ -208,6 +212,8 @@ func TestAnthConvRequest_SystemBlocksJoinTextOnly(t *testing.T) {
 }
 
 func TestAnthConvRequest_StringContentPreserved(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{"model":"m","max_tokens":8,"messages":[{"role":"user","content":"plain"}]}`)
 	msgs := anthConvMessages(t, out)
 	if got := anthConvMsg(t, msgs, 0)["content"]; got != "plain" {
@@ -216,6 +222,8 @@ func TestAnthConvRequest_StringContentPreserved(t *testing.T) {
 }
 
 func TestAnthConvRequest_TextAndImageParts(t *testing.T) {
+	t.Parallel()
+
 	base64Body := `{
 		"model":"m","max_tokens":8,
 		"messages":[{"role":"user","content":[
@@ -267,6 +275,8 @@ func TestAnthConvRequest_TextAndImageParts(t *testing.T) {
 }
 
 func TestAnthConvRequest_AssistantToolUseToToolCalls(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":16,
 		"messages":[
@@ -314,6 +324,8 @@ func TestAnthConvRequest_AssistantToolUseToToolCalls(t *testing.T) {
 }
 
 func TestAnthConvRequest_UserToolResultsBeforeTextMessage(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":16,
 		"messages":[{"role":"user","content":[
@@ -345,6 +357,8 @@ func TestAnthConvRequest_UserToolResultsBeforeTextMessage(t *testing.T) {
 }
 
 func TestAnthConvRequest_ToolsMapping(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":8,
 		"messages":[{"role":"user","content":"hi"}],
@@ -381,6 +395,8 @@ func TestAnthConvRequest_ToolsMapping(t *testing.T) {
 }
 
 func TestAnthConvRequest_ToolChoiceMapping(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -435,6 +451,8 @@ func TestAnthConvRequest_ToolChoiceMapping(t *testing.T) {
 }
 
 func TestAnthConvRequest_StopSequencesToStop(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":8,"stop_sequences":["STOP","END"],
 		"messages":[{"role":"user","content":"hi"}]
@@ -452,6 +470,8 @@ func TestAnthConvRequest_StopSequencesToStop(t *testing.T) {
 }
 
 func TestAnthConvRequest_Validation(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name     string
 		body     string
@@ -478,6 +498,8 @@ func TestAnthConvRequest_Validation(t *testing.T) {
 }
 
 func TestAnthConvRequest_UnknownFieldsDropped(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvRequest(t, `{
 		"model":"m","max_tokens":8,
 		"top_k":40,
@@ -512,6 +534,8 @@ func TestAnthConvRequest_UnknownFieldsDropped(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthConvResponse_TextResponse(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvResponse(t, `{
 		"id":"chatcmpl-1","object":"chat.completion",
 		"choices":[{"index":0,"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],
@@ -553,6 +577,8 @@ func TestAnthConvResponse_TextResponse(t *testing.T) {
 }
 
 func TestAnthConvResponse_ToolCalls(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvResponse(t, `{
 		"choices":[{"index":0,"message":{
 			"role":"assistant","content":"let me check",
@@ -592,6 +618,8 @@ func TestAnthConvResponse_ToolCalls(t *testing.T) {
 }
 
 func TestAnthConvResponse_FinishReasonMapping(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		reason string
 		want   string
@@ -619,6 +647,8 @@ func TestAnthConvResponse_FinishReasonMapping(t *testing.T) {
 }
 
 func TestAnthConvResponse_UsageCachedTokens(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvResponse(t, `{
 		"choices":[{"message":{"role":"assistant","content":"x"},"finish_reason":"stop"}],
 		"usage":{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,
@@ -639,6 +669,8 @@ func TestAnthConvResponse_UsageCachedTokens(t *testing.T) {
 }
 
 func TestAnthConvResponse_ToolUseOnlyWithoutText(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvResponse(t, `{
 		"choices":[{"message":{"role":"assistant","content":"","tool_calls":[
 			{"id":"c1","type":"function","function":{"name":"f","arguments":""}}
@@ -658,6 +690,8 @@ func TestAnthConvResponse_ToolUseOnlyWithoutText(t *testing.T) {
 }
 
 func TestAnthConvResponse_PartsContent(t *testing.T) {
+	t.Parallel()
+
 	out := anthConvResponse(t, `{
 		"choices":[{"message":{"role":"assistant","content":[
 			{"type":"text","text":"a"},
@@ -674,6 +708,8 @@ func TestAnthConvResponse_PartsContent(t *testing.T) {
 }
 
 func TestAnthConvResponse_InvalidUpstream(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -693,6 +729,8 @@ func TestAnthConvResponse_InvalidUpstream(t *testing.T) {
 }
 
 func TestNewAnthropicMessageID(t *testing.T) {
+	t.Parallel()
+
 	a := newAnthropicMessageID()
 	b := newAnthropicMessageID()
 	if !strings.HasPrefix(a, "msg_") || len(a) <= len("msg_") {

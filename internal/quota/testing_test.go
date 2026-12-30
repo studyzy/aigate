@@ -26,6 +26,7 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/quota"
+	"aigate/internal/testdb"
 )
 
 // testCtx 返回测试用上下文。
@@ -63,14 +64,13 @@ func useShanghai(t *testing.T) *time.Location {
 func newTestStore(t *testing.T) *model.Store {
 	t.Helper()
 	useShanghai(t)
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "quota.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "quota.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
-	}
 	return store
 }
 

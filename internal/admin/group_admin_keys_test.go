@@ -43,6 +43,8 @@ func createKeyWithGroup(
 // TestGroupAdminKeys 覆盖 Key API 的部门作用域：仅可见/可管理授权子树内项目名下 Key，
 // 普通用户 Key 与其他子树 Key 一律 404；新建 Key 必须落在项目所属分组；绑定受模型集合约束。
 func TestGroupAdminKeys(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	child := createGroupUnder(t, srv, adminToken, "child", root.ID)
@@ -296,6 +298,8 @@ func TestGroupAdminKeys(t *testing.T) {
 
 // TestGroupAdminKeyGrantsLocked 断言 GroupAdmin 不能借 Key 更新接口改动全局 MCP/Agent 授权。
 func TestGroupAdminKeyGrantsLocked(t *testing.T) {
+	t.Parallel()
+
 	seedScopedKey := func(t *testing.T, srv *httptest.Server, store *model.Store, adminToken, name string) (string, uint) {
 		t.Helper()
 		root := createGroup(t, srv, adminToken, name+"-group", nil)

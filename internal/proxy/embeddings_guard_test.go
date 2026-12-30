@@ -51,6 +51,8 @@ func postJSON(t *testing.T, e *env, path, token, body string) *http.Response {
 }
 
 func TestChatIngressRejectsEmbeddingModel(t *testing.T) {
+	t.Parallel()
+
 	e, token := newEmbeddingGuardEnv(t)
 
 	resp := postJSON(t, e, "/v1/chat/completions", token,
@@ -66,6 +68,8 @@ func TestChatIngressRejectsEmbeddingModel(t *testing.T) {
 }
 
 func TestResponsesIngressRejectsEmbeddingModel(t *testing.T) {
+	t.Parallel()
+
 	e, token := newEmbeddingGuardEnv(t)
 
 	resp := postJSON(t, e, "/v1/responses", token, `{"model":"up-embed","input":"hi"}`)
@@ -80,6 +84,8 @@ func TestResponsesIngressRejectsEmbeddingModel(t *testing.T) {
 }
 
 func TestDecisionIngressRejectsEmbeddingModel(t *testing.T) {
+	t.Parallel()
+
 	e, token := newEmbeddingGuardEnv(t)
 
 	resp := postJSON(t, e, "/v1/decisions", token,

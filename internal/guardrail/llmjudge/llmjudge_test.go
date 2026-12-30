@@ -32,6 +32,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/protocol"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 const (
@@ -124,12 +125,11 @@ func newJudgeFixture(t *testing.T) *judgeFixture {
 	u.server = httptest.NewServer(u)
 	t.Cleanup(u.server.Close)
 
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "judge.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "judge.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 

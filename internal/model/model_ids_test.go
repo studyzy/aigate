@@ -23,6 +23,8 @@ import (
 // TestModelIDListRoundTrip 覆盖 ModelIDList 的编解码与 Contains：
 // nil/空切片编码为空串，非空编码为 JSON 数组且 Scan 往返一致，非法 JSON 返回错误。
 func TestModelIDListRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	for name, list := range map[string]model.ModelIDList{
 		"nil":   nil,
 		"empty": {},

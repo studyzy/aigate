@@ -23,6 +23,8 @@ import (
 // TestQuotaRequestStoreLifecycle 覆盖申请单的创建、同目标同月唯一待审批约束、
 // 审批、撤回、已通过金额汇总、目标列表排序与派生状态。
 func TestQuotaRequestStoreLifecycle(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -203,6 +205,8 @@ func TestQuotaRequestStoreLifecycle(t *testing.T) {
 // TestQuotaRequestDecisionOnlyOnce 覆盖决定的条件更新：只有 pending 能被同意或拒绝，
 // 已被决定的申请再次决定返回 false 且状态不变。
 func TestQuotaRequestDecisionOnlyOnce(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -323,6 +327,8 @@ func mustCreateUserWithRole(t *testing.T, store *model.Store, name, role string)
 // TestQuotaRequestApproverGroup 覆盖审批人分组路由：沿组链叶→根找最近一个绑定了
 // 可用 group_admin（存在、启用、角色为 group_admin、非申请人本人）的分组。
 func TestQuotaRequestApproverGroup(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -399,6 +405,8 @@ func TestQuotaRequestApproverGroup(t *testing.T) {
 
 // TestQuotaRequestLists 覆盖管理面全量列表与按路由分组列表的排序和空输入边界。
 func TestQuotaRequestLists(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

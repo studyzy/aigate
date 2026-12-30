@@ -24,6 +24,8 @@ import (
 //  1. EnsureAutoServiceModelForGroup 不得命中已软删行（组内无活跃行 → ErrRecordNotFound）；
 //  2. 同 (provider, model_id) 重新创建必须成功（组锁不因已软删行冲突）。
 func TestSoftDelete_GroupLockAfterDelete(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	up := mustCreateProviderModel(t, store, "soft-lock-up")

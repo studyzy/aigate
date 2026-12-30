@@ -440,6 +440,8 @@ func TestAdminAgentsDiscoverPreview(t *testing.T) {
 
 // TestAdminAgentsAuthRequired 覆盖管理面鉴权：匿名 401、非管理员 403、管理员 200。
 func TestAdminAgentsAuthRequired(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAgentAdminServer(t)
 	_, userToken := seedUser(t, store, "bob", model.RoleUser, true)
 

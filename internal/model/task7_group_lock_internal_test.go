@@ -54,6 +54,8 @@ func task7HasLockSQL(rec *lockSQLRecorder) bool {
 // TestGroupWritePathsAcquireGroupLock 逐条断言四个组级写方法在事务内取组锁：
 // 组锁是「锁后重新当前读」的前提，缺锁时并发变体可在快照之后提交而漏删/漏价目。
 func TestGroupWritePathsAcquireGroupLock(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	at := time.Now().UTC().Truncate(time.Millisecond)
 
@@ -145,6 +147,8 @@ func task7InjectVariantOnGroupLock(
 // 同组新变体，断言四条组级写路径都基于重载后的组内行工作：更新与建价目纳入新行，
 // 删组与删价目不残留新行及其价目。若实现只取锁却复用旧 rows，这些断言会失败。
 func TestGroupWritePathsReloadGroupRowsUnderLock(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	const provider = "p"
 	at := time.Now().UTC().Truncate(time.Millisecond)
@@ -269,6 +273,7 @@ func TestGroupWritePathsReloadGroupRowsUnderLock(t *testing.T) {
 // 一个组被删光、另一个组新增一条变体。回填必须按锁内当前读重新加载，
 // 不得给已删的组建自动实例，也不得漏掉新变体的自动候选边。
 func TestBackfillUsesFreshGroupRows(t *testing.T) {
+
 	store, rec := newLockCapturingStore(t)
 	ctx := context.Background()
 	task7SeedGroup(t, store, "p", "stay")
@@ -338,6 +343,8 @@ func (task7MySQLNamedDialector) Name() string { return "mysql" }
 // TestDeleteEmptyAutoServiceModelTx_CountsUseCurrentRead 断言级联删除前的出边与入边
 // 计数都走当前读（MySQL 下 SELECT ... FOR UPDATE），避免快照读漏掉并发提交的目标边。
 func TestDeleteEmptyAutoServiceModelTx_CountsUseCurrentRead(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 

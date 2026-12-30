@@ -54,6 +54,8 @@ func realtimePoolIDs(pool []model.Candidate) []uint {
 // KindRealtime 只保留 realtime 族两协议，KindGeminiLive 只保留 gemini-live，
 // KindChat 与其余非实时入口排除实时模型；down 候选对所有入口放行并递归过滤。
 func TestProtocolMatchesKind_RealtimeIsolation(t *testing.T) {
+	t.Parallel()
+
 	openai := []string{protocol.TypeOpenAIRealtime}
 	gemini := []string{protocol.TypeGeminiLive}
 	chat := []string{model.ModelTypeOpenAI}
@@ -287,6 +289,8 @@ func TestResolveRealtime_NoRoutedHeader(t *testing.T) {
 // TestRecordTurnInfo_RealtimeKind 断言非 chat kind 的轮次结果为随机单轮键，
 // 且显式轮次头仍按既有的最高优先级精确分组。
 func TestRecordTurnInfo_RealtimeKind(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"model": "voice"}
 	for _, kind := range []IngressKind{KindRealtime, KindGeminiLive} {
 		ctx := withTurnRecorder(context.Background(), &turnRecorder{})
@@ -314,6 +318,8 @@ func TestRecordTurnInfo_RealtimeKind(t *testing.T) {
 
 // TestWriteRealtimeHTTPError_Envelopes 断言适配层按入口协议选择错误信封并保留 Retry-After。
 func TestWriteRealtimeHTTPError_Envelopes(t *testing.T) {
+	t.Parallel()
+
 	f := &admissionFailure{Status: http.StatusTooManyRequests, Message: "Key rate limit exceeded (rpm)", RetryAfter: 7}
 	cases := []struct {
 		name   string
@@ -346,6 +352,8 @@ func TestWriteRealtimeHTTPError_Envelopes(t *testing.T) {
 // 首帧超时/非法首帧用 1007 关闭且错误帧为 Gemini 400 INVALID_ARGUMENT；
 // Upgrade 前 404/503 分别映射 NOT_FOUND / UNAVAILABLE，不落 OpenAI 信封。
 func TestRealtimeCloseCodeAndHTTPStatusMapping(t *testing.T) {
+	t.Parallel()
+
 	const timeoutClose = websocket.StatusInvalidFramePayloadData // 1007
 	if got := realtimeErrorCode(timeoutClose); got != "invalid_frame" {
 		t.Fatalf("realtimeErrorCode(1007) = %q, want invalid_frame", got)
@@ -408,6 +416,8 @@ func TestRealtimeCloseCodeAndHTTPStatusMapping(t *testing.T) {
 // TestReserveRealtimeUpstream_SingleUpstreamBucket 断言选中上游只占一次桶，
 // 桶满时返回 429 且不换候选（不经过 fallback 链）。
 func TestReserveRealtimeUpstream_SingleUpstreamBucket(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	key := &model.APIKey{ID: 3}
 	resolved := &model.Resolved{ProviderModelID: 9, RPMLimit: 1, TPMLimit: 100}

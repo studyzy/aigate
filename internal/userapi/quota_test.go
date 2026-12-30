@@ -24,6 +24,8 @@ import (
 
 // TestQuota_UserSeesOwnRules 覆盖本人配额视图：规则来自所属分组，含窗口边界与已用量。
 func TestQuota_UserSeesOwnRules(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-a", `[{"mode":"day","limit":1000}]`)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, gid, true)
@@ -50,6 +52,8 @@ func TestQuota_UserSeesOwnRules(t *testing.T) {
 
 // TestQuota_UserCannotQueryOthers 覆盖行级隔离：user 角色传他人 user_id 被忽略，仍返回自己。
 func TestQuota_UserCannotQueryOthers(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gidA := seedGroup(t, store, "team-a", `[{"mode":"day","limit":1000}]`)
 	gidB := seedGroup(t, store, "team-b", `[{"mode":"month","limit":2000}]`)
@@ -70,6 +74,8 @@ func TestQuota_UserCannotQueryOthers(t *testing.T) {
 
 // TestQuota_AdminQueriesAnyUser 覆盖管理员可用 ?user_id= 查询任意用户，缺省查询自己。
 func TestQuota_AdminQueriesAnyUser(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-b", `[{"mode":"month","limit":2000}]`)
 	uidB, _ := seedUser(t, store, "bob", model.RoleUser, gid, true)
@@ -104,6 +110,8 @@ func TestQuota_AdminQueriesAnyUser(t *testing.T) {
 // TestUserQuota_ExposesUnit 覆盖金额配额的展示：用户组规则 unit=cost 时视图逐条给出
 // 单位明文（cost）与窗口内金额用量（纳元，JSON 字符串），token 规则则给出 token 与 token 用量。
 func TestUserQuota_ExposesUnit(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-cost",
 		`[{"mode":"month","limit":5,"unit":"cost"},{"mode":"day","limit":1000}]`)
@@ -144,6 +152,8 @@ func TestUserQuota_ExposesUnit(t *testing.T) {
 // TestQuota_UserTokenRulesPrecedence 覆盖配额视图的规则 fallback：
 // 个人规则 → 组默认策略 → 站点默认规则；空串/非法 JSON 视为未配置。
 func TestQuota_UserTokenRulesPrecedence(t *testing.T) {
+	t.Parallel()
+
 	t.Run("personal rules take precedence", func(t *testing.T) {
 		srv, store := newTestServer(t)
 		setDefaultQuotaRules(t, store, `[{"mode":"year","limit":9000}]`)

@@ -36,6 +36,8 @@ import (
 // ---------- 密钥级配额 ----------
 
 func TestKeyLevelQuotaRules_API(t *testing.T) {
+	t.Parallel()
+
 	srv, store, admin := newAdminServer(t)
 	owner := seedOwner(t, store)
 
@@ -87,6 +89,8 @@ func TestKeyLevelQuotaRules_API(t *testing.T) {
 // ---------- 组级全局配额 ----------
 
 func TestGroupGlobalQuotaRules_API(t *testing.T) {
+	t.Parallel()
+
 	srv, _, admin := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/user-groups", admin, map[string]any{
@@ -128,6 +132,8 @@ func TestGroupGlobalQuotaRules_API(t *testing.T) {
 // BYOK（按上游自备密钥开关 / 绑定级 api_key / 模型自带 api_key）已在模型侧整体删除：
 // 契约不再暴露这两个字段，传入也被忽略；上游密钥只经 credential_id 解析。
 func TestUserKeyModel_API(t *testing.T) {
+	t.Parallel()
+
 	srv, store, admin := newAdminServer(t)
 
 	// 已退役字段被忽略：既不出现在响应里，也不影响创建结果。
@@ -190,6 +196,8 @@ func TestUserKeyModel_API(t *testing.T) {
 // ---------- usage export ----------
 
 func TestUsageExport_API(t *testing.T) {
+	t.Parallel()
+
 	srv, store, admin := newAdminServer(t)
 	ownerA, _ := seedUser(t, store, "owner-a", model.RoleUser, true)
 	ownerB, _ := seedUser(t, store, "owner-b", model.RoleUser, true)

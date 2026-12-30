@@ -195,6 +195,8 @@ func bridgeClientFrames(t *testing.T, b *realtimeBridge, frames ...string) ([]by
 // TestRealtimeBridge_SetupUniqueness 钉住唯一 setup、首帧非 session.update / 超时的默认配置、
 // session.created 时机、缓冲与冲刷、model 字段忽略与后续 session.update 回 error。
 func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
+	t.Parallel()
+
 	t.Run("first session.update", func(t *testing.T) {
 		b := newTestBridge(provider.RealtimeUsageCumulative)
 		setup, _, client, err := b.ClientFrame([]byte(`{"type":"session.update","model":"gpt-realtime","session":{"instructions":"be brief"}}`))
@@ -330,6 +332,8 @@ func TestRealtimeBridge_SetupUniqueness(t *testing.T) {
 
 // TestRealtimeBridge_FieldMapping 逐条断言首帧 session.update → setup 的字段映射与非法值处理。
 func TestRealtimeBridge_FieldMapping(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name  string
 		frame string
@@ -537,6 +541,8 @@ func TestRealtimeBridge_FieldMapping(t *testing.T) {
 
 // TestRealtimeBridge_ClientEvents 钉住客户端事件 → Gemini 消息表。
 func TestRealtimeBridge_ClientEvents(t *testing.T) {
+	t.Parallel()
+
 	newReady := func() *realtimeBridge {
 		b := newTestBridge(provider.RealtimeUsageCumulative)
 		if _, _, _, err := bridgeClientFrames(t, b, `{"type":"session.update","session":{}}`); err != nil {
@@ -818,6 +824,8 @@ func TestRealtimeBridge_ClientEvents(t *testing.T) {
 
 // TestRealtimeBridge_UpstreamEvents 钉住上游消息 → OpenAI 事件表与双口径 usage。
 func TestRealtimeBridge_UpstreamEvents(t *testing.T) {
+	t.Parallel()
+
 	ready := func(mode provider.RealtimeUsageMode) *realtimeBridge {
 		b := newRealtimeBridge("gemini-live-test", mode, provider.RealtimeBridgeBufferBytes)
 		if _, _, _, err := bridgeClientFrames(t, b, `{"type":"session.update","session":{}}`); err != nil {
@@ -1112,6 +1120,8 @@ func mustJSON(t *testing.T, v any) []byte {
 
 // TestRealtimeBridge_CloseCodes 钉住不可恢复错误的关闭码归类与脱敏错误事件。
 func TestRealtimeBridge_CloseCodes(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		err  error
 		code int
@@ -1147,6 +1157,8 @@ func TestRealtimeBridge_CloseCodes(t *testing.T) {
 
 // TestRealtimeBridge_WrapperEvents 钉住决议 1 的三事件触发时机、ID 唯一与内容来源。
 func TestRealtimeBridge_WrapperEvents(t *testing.T) {
+	t.Parallel()
+
 	b := newTestBridge(provider.RealtimeUsageCumulative)
 	if _, _, _, err := bridgeClientFrames(t, b, `{"type":"session.update","session":{}}`); err != nil {
 		t.Fatal(err)
@@ -1230,6 +1242,8 @@ func TestRealtimeBridge_WrapperEvents(t *testing.T) {
 
 // TestRealtimeBridge_LocalCancel 钉住本地取消状态机与取消轮 usage 归属。
 func TestRealtimeBridge_LocalCancel(t *testing.T) {
+	t.Parallel()
+
 	ready := func() *realtimeBridge {
 		b := newTestBridge(provider.RealtimeUsageCumulative)
 		if _, _, _, err := bridgeClientFrames(t, b, `{"type":"session.update","session":{}}`); err != nil {
@@ -1360,6 +1374,7 @@ func TestRealtimeBridge_LocalCancel(t *testing.T) {
 // TestRealtimeBridge_UpstreamCloseBeforeSetupComplete 钉住上游 101 后立刻 1007/1008 关闭：
 // 客户端收到脱敏错误，缓冲不冲刷、不重复 setup、不挂死/泄漏 goroutine。
 func TestRealtimeBridge_UpstreamCloseBeforeSetupComplete(t *testing.T) {
+
 	baseline := runtime.NumGoroutine()
 	b := newTestBridge(provider.RealtimeUsageCumulative)
 	if _, _, _, err := bridgeClientFrames(t, b,
@@ -1419,6 +1434,8 @@ func TestRealtimeBridge_UpstreamCloseBeforeSetupComplete(t *testing.T) {
 
 // TestRealtimeBridge_BufferOverflow 钉住 8 MiB 桥接缓冲 → 1009 关闭码。
 func TestRealtimeBridge_BufferOverflow(t *testing.T) {
+	t.Parallel()
+
 	b := newRealtimeBridge("gemini-live-test", provider.RealtimeUsageCumulative, provider.RealtimeBridgeBufferBytes)
 	// 首帧不是 session.update：setup 立即生成，随后客户端帧持续缓冲直到上限。
 	chunk := strings.Repeat("A", 3<<20)

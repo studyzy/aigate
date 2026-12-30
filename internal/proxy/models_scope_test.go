@@ -25,6 +25,8 @@ import (
 // TestModelsScope_FiltersByAllowedModels 覆盖受限分组下 /v1/models 只返回允许的模型，
 // 且通配绑定（service_model_id=0）同样被白名单收窄。
 func TestModelsScope_FiltersByAllowedModels(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	a := mustCreateServiceModel(t, e.store, "scope-a")
 	b := mustCreateServiceModel(t, e.store, "scope-b")

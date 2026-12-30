@@ -29,6 +29,8 @@ import (
 // 在同一 DATETIME(3) 刻度（冻结 NowFunc）下仍产出活跃候选边：新建候选边的 deleted_at 走
 // 列默认值文本哨兵，不会被旧软删行的墙钟时间戳顶掉，MatchTargets 能看到新目标。
 func TestEnsureAutoServiceModelAfterDeleteRecreateWithFrozenClock(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	// 冻结时钟：删除与重建落在同一时刻，复现批导入/快速重建的同一 DATETIME(3) 刻度。
@@ -82,6 +84,8 @@ func TestEnsureAutoServiceModelAfterDeleteRecreateWithFrozenClock(t *testing.T) 
 // 跳过时才会走到，而「隐藏行与列默认值文本不同」在 SQLite 上不产生冲突，故无法从 ensure
 // 入口到达该分支（见报告中的机制说明）。
 func TestEnsureAutoServiceModelRevivesHiddenTargetRow(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 

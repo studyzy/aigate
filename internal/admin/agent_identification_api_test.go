@@ -45,6 +45,8 @@ type agentIdentifyTestResp struct {
 }
 
 func TestUpdateAgentProfilesPermissionsAndValidation(t *testing.T) {
+	t.Parallel()
+
 	t.Run("admin saves filters empty icons and reloads engine", func(t *testing.T) {
 		srv, store, token, eng := newAgentUAServer(t)
 		status, body := doRequest(t, srv, http.MethodPut, "/admin/settings/agent-profiles", token, map[string]any{
@@ -199,6 +201,7 @@ func engIconOfProfiles(t *testing.T, store *model.Store, name string) string {
 }
 
 func TestUpdateAgentProfilesReloadFailureStillAudited(t *testing.T) {
+
 	srv, store, token, _ := newAgentUAServer(t)
 	ctx := context.Background()
 
@@ -240,6 +243,7 @@ func TestUpdateAgentProfilesReloadFailureStillAudited(t *testing.T) {
 }
 
 func TestAgentIdentifyTestNilEngine(t *testing.T) {
+
 	store := newTestStore(t)
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
@@ -282,6 +286,8 @@ func fetchAuditTotal(t *testing.T, srv *httptest.Server, token string) int64 {
 }
 
 func TestAgentIdentifyTestEndpointDraftVsSnapshotAndAudit(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 	_, groupToken := seedUser(t, store, "ga-identify-test", model.RoleGroupAdmin, true)
 	_, projectToken := seedUser(t, store, "pa-identify-test", model.RoleProjectAdmin, true)

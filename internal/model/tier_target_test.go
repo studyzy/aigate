@@ -40,6 +40,8 @@ func newTierUpstream(t *testing.T, store *Store, modelID string) uint {
 }
 
 func TestMatchTargetsCarriesTier(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -82,6 +84,8 @@ func TestMatchTargetsCarriesTier(t *testing.T) {
 }
 
 func TestMatchTargetsDefaultTierIsEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 

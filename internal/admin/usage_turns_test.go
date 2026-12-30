@@ -128,6 +128,8 @@ func usageTurnsFixture(t *testing.T, store *model.Store) (legacyID uint, keyA, k
 
 // TestUsageTurns_GroupingAggregateAndResponseShape 覆盖轮次分组、汇总与响应结构。
 func TestUsageTurns_GroupingAggregateAndResponseShape(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	legacyID, keyA, keyB := usageTurnsFixture(t, store)
 
@@ -213,6 +215,8 @@ func TestUsageTurns_GroupingAggregateAndResponseShape(t *testing.T) {
 
 // TestUsageTurns_FiltersAndPagination 覆盖 key/模型筛选语义与分页。
 func TestUsageTurns_FiltersAndPagination(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	_, keyA, _ := usageTurnsFixture(t, store)
 
@@ -268,6 +272,8 @@ func TestUsageTurns_FiltersAndPagination(t *testing.T) {
 
 // TestUsageTurns_SessionKeyFilterAndValidation 覆盖 session_key 筛选与格式校验。
 func TestUsageTurns_SessionKeyFilterAndValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	legacyID, keyA, _ := usageTurnsFixture(t, store)
 	legacyKey := fmt.Sprintf("r:%d", legacyID)

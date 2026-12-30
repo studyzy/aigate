@@ -146,6 +146,8 @@ func TestDiscoverModels_Anonymous(t *testing.T) {
 
 // TestDiscoverModels_BlocksPrivateUpstream 覆盖默认 SSRF 策略下私网上游被拒。
 func TestDiscoverModels_BlocksPrivateUpstream(t *testing.T) {
+	t.Parallel()
+
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"data":[]}`))
 	}))

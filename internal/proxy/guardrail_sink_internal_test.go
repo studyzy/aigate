@@ -38,6 +38,7 @@ import (
 	_ "aigate/internal/guardrail/keyword" // 注册 keyword 类型（数据面集成用例共用）
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------
@@ -84,12 +85,11 @@ func (r *sinkRecorder) status() int {
 // newGuardrailTestStore 创建一个已建表的隔离 store（sink/集成用例共用）。
 func newGuardrailTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "guardrail-sink.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "guardrail-sink.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -418,6 +418,8 @@ func TestSinkAbortDiscardsBuffer(t *testing.T) {
 
 // TestSinkImplementsFlusherAndUnwrap：Header() 返回底层同一个 map，Unwrap 返回底层 writer。
 func TestSinkImplementsFlusherAndUnwrap(t *testing.T) {
+	t.Parallel()
+
 	rec := newSinkRecorder()
 	sink := newGuardrailSink(rec, nil, guardrail.Meta{Route: chatRoute})
 
@@ -585,6 +587,8 @@ const okChatResponseForSink = `{"choices":[{"index":0,"message":{"role":"assista
 // TestSinkFlushIsNoOpWhileBuffering：buffer 模式下 Flush 必须 no-op——
 // 既不能向真实 writer 写字节，也不能触发 Flush 透传，否则「首字节前阻断」失效。
 func TestSinkFlushIsNoOpWhileBuffering(t *testing.T) {
+	t.Parallel()
+
 	rec := newSinkRecorder()
 	sink := newGuardrailSink(rec, nil, guardrail.Meta{RequestID: "req-flush", Route: chatRoute})
 
@@ -606,6 +610,8 @@ func TestSinkFlushIsNoOpWhileBuffering(t *testing.T) {
 // TestSinkFlushPassesThroughOnlyAfterHeaderSent：头部下发前 Flush no-op；
 // 直通模式下发头部后 Flush 才真正透传。
 func TestSinkFlushPassesThroughOnlyAfterHeaderSent(t *testing.T) {
+	t.Parallel()
+
 	rec := newSinkRecorder()
 	sink := newGuardrailSink(rec, nil, guardrail.Meta{Route: chatRoute, Stream: true})
 
@@ -625,6 +631,8 @@ func TestSinkFlushPassesThroughOnlyAfterHeaderSent(t *testing.T) {
 // 只看 Write，不看 Flush。sink 的 Flush no-op 不得让 sw.wrote 变真（否则 committed
 // 误判，失败时不再 fallback）；反之写出字节后流式直通仍必须让 sw.wrote 为真。
 func TestSinkFlushDoesNotAffectStreamWriterCommitted(t *testing.T) {
+	t.Parallel()
+
 	rec := newSinkRecorder()
 	sink := newGuardrailSink(rec, nil, guardrail.Meta{Route: chatRoute, Stream: true})
 	sink.WriteHeader(http.StatusOK)

@@ -27,6 +27,8 @@ import (
 )
 
 func TestDecisionSelectRejectsEmptyCandidates(t *testing.T) {
+	t.Parallel()
+
 	_, err := (decisionStrategy{}).Select(context.Background(), tierSelectTestConfig(0),
 		RouteInput{Request: RequestShape{}, Now: costNow}, StrategyDeps{})
 	if err == nil {
@@ -35,6 +37,8 @@ func TestDecisionSelectRejectsEmptyCandidates(t *testing.T) {
 }
 
 func TestDecisionQuotaUnavailableIsFatal(t *testing.T) {
+	t.Parallel()
+
 	quotaErr := fmt.Errorf("decision call: %w", errQuotaUnavailable)
 	cands := []model.Candidate{{ProviderModelID: 1}, {ProviderModelID: 2}}
 	// 即便配置了默认模型，记账基础设施失败也不能被它吞掉。
@@ -74,6 +78,8 @@ func (p currencyPrices) Prices(_ context.Context, id uint) ([]billing.DatedPrice
 }
 
 func TestPriceCandidatesAvoidsCrossCurrencyComparison(t *testing.T) {
+	t.Parallel()
+
 	cands := []model.Candidate{{ProviderModelID: 1}, {ProviderModelID: 2}, {ProviderModelID: 3}}
 	deps := StrategyDeps{Prices: currencyPrices{
 		1: {nanos: 3_000_000, currency: "USD"}, // 比较币种：USD
@@ -95,6 +101,8 @@ func TestPriceCandidatesAvoidsCrossCurrencyComparison(t *testing.T) {
 }
 
 func TestPriceCandidatesSingleCurrencyStillSorted(t *testing.T) {
+	t.Parallel()
+
 	cands := []model.Candidate{{ProviderModelID: 1}, {ProviderModelID: 2}}
 	deps := StrategyDeps{Prices: currencyPrices{
 		1: {nanos: 3_000_000, currency: "CNY"},

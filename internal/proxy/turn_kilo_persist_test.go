@@ -23,6 +23,8 @@ import (
 // X-Session-Id 会话头识别会话；工具续跑归入同一 inferred 轮次，新真人提问开启新轮，
 // 标题生成辅助请求落为单条。
 func TestUsageTurns_KiloCodeInferredGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

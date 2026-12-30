@@ -47,6 +47,8 @@ func kiloTestRequest() *http.Request {
 // TestComputeTurnInfo_KiloGrouping：Kilo Code 请求按会话头识别会话，环境详情合成块不影响
 // 轮次键；工具续跑保持同一轮，新真人提问开启新轮，换会话改变键。
 func TestComputeTurnInfo_KiloGrouping(t *testing.T) {
+	t.Parallel()
+
 	r := kiloTestRequest()
 	msgs := []any{
 		map[string]any{"role": "system", "content": "You are Kilo, a highly skilled software engineer."},
@@ -105,6 +107,8 @@ func TestComputeTurnInfo_KiloGrouping(t *testing.T) {
 // TestComputeTurnInfo_KiloSessionSources：Kilo 会话头与请求体 prompt_cache_key 得到同一轮次键；
 // 非 Kilo 请求不读取 Kilo 会话头；超长会话头按单条。
 func TestComputeTurnInfo_KiloSessionSources(t *testing.T) {
+	t.Parallel()
+
 	msgs := []any{kiloUserMessage("hello")}
 	rBody := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	rBody.Header.Set("User-Agent", kiloTestUA)
@@ -153,6 +157,8 @@ func TestComputeTurnInfo_KiloSessionSources(t *testing.T) {
 // TestComputeTurnInfo_KiloAuxiliaryAndInjected：标题生成、上下文压缩和对话摘要辅助请求按单条；
 // 只有环境详情的请求与只有内部注入消息的请求按单条；最大步数提示不改变当前轮次。
 func TestComputeTurnInfo_KiloAuxiliaryAndInjected(t *testing.T) {
+	t.Parallel()
+
 	r := kiloTestRequest()
 	auxBodies := []map[string]any{
 		{

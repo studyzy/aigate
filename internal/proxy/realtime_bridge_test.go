@@ -193,6 +193,7 @@ func bridgeWSURL(t *testing.T, srv *httptest.Server) string {
 // TestRealtimeBridge_Integration 用真实 WebSocket 往返验证 setup 唯一、包装链、
 // 音频/文本/工具调用往返、本地取消与用量归属（按注入的累计口径）。
 func TestRealtimeBridge_Integration(t *testing.T) {
+
 	hub := newRTHub()
 	fakeUpstream := httptest.NewServer(http.HandlerFunc(hub.serve))
 	defer fakeUpstream.Close()
@@ -403,6 +404,8 @@ func TestRealtimeBridge_Integration(t *testing.T) {
 
 // TestRealtimeBridge_IntegrationSnapshotMode 用快照口径重跑音频往返，断言逐帧累加口径。
 func TestRealtimeBridge_IntegrationSnapshotMode(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	fakeUpstream := httptest.NewServer(http.HandlerFunc(hub.serve))
 	defer fakeUpstream.Close()
@@ -453,6 +456,8 @@ func TestRealtimeBridge_IntegrationSnapshotMode(t *testing.T) {
 // TestRealtimeBridge_IntegrationManualTextReply 验证 §6.6 纯文本唯一可执行路径：
 // 首帧 turn_detection:null → 文本 clientContent → response.create 的手动活动信号 → 上游回复。
 func TestRealtimeBridge_IntegrationManualTextReply(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	fakeUpstream := httptest.NewServer(http.HandlerFunc(hub.serve))
 	defer fakeUpstream.Close()

@@ -103,6 +103,7 @@ func assistantStoreApprovalRow(t *testing.T, store *model.Store, adminID uint, i
 func assistantStoreStrPtr(s string) *string { return &s }
 
 func TestAssistantStoreSessionLifecycle(t *testing.T) {
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -212,6 +213,8 @@ func TestAssistantStoreSessionLifecycle(t *testing.T) {
 }
 
 func TestAssistantStoreSessionOwnerIsolation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	assistantStoreNewSession(t, store, 7, "sess-owner")
@@ -243,6 +246,8 @@ func TestAssistantStoreSessionOwnerIsolation(t *testing.T) {
 }
 
 func TestAssistantStoreDeleteSessionAbortsRun(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	assistantStoreNewSession(t, store, 7, "sess-del")
@@ -344,6 +349,8 @@ func TestAssistantStoreClaimRunConcurrent(t *testing.T) {
 }
 
 func TestAssistantStoreStaleRunReclaimAndAbort(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -426,6 +433,8 @@ func TestAssistantStoreStaleRunReclaimAndAbort(t *testing.T) {
 }
 
 func TestAssistantStoreRunFinishAndCancel(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -519,6 +528,8 @@ func TestAssistantStoreRunFinishAndCancel(t *testing.T) {
 }
 
 func TestAssistantStoreGetActiveRunOwnerIsolation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	assistantStoreNewSession(t, store, 7, "sess-active")
@@ -538,6 +549,8 @@ func TestAssistantStoreGetActiveRunOwnerIsolation(t *testing.T) {
 }
 
 func TestAssistantStoreSessionEvents(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	assistantStoreNewSession(t, store, 7, "sess-ev")
@@ -627,6 +640,8 @@ func itoaTest(n int) string {
 }
 
 func TestAssistantStoreRunEvents(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	for _, seq := range []int64{1, 3, 2} {
@@ -659,6 +674,8 @@ func TestAssistantStoreRunEvents(t *testing.T) {
 }
 
 func TestAssistantStoreApprovalCreateAndGet(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -798,6 +815,8 @@ func TestAssistantStoreDecideApprovalConcurrent(t *testing.T) {
 }
 
 func TestAssistantStoreDecideApprovalExpiredAndOwner(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -848,6 +867,8 @@ func TestAssistantStoreDecideApprovalExpiredAndOwner(t *testing.T) {
 }
 
 func TestAssistantStoreDecideApprovalApproveDenyCipher(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -903,6 +924,8 @@ func TestAssistantStoreDecideApprovalApproveDenyCipher(t *testing.T) {
 }
 
 func TestAssistantStoreClaimFinishApproval(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -997,6 +1020,8 @@ func TestAssistantStoreClaimFinishApproval(t *testing.T) {
 }
 
 func TestAssistantStoreCancelRunApprovals(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -1048,6 +1073,8 @@ func TestAssistantStoreCancelRunApprovals(t *testing.T) {
 }
 
 func TestAssistantStoreExpireApprovals(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	t0 := assistantStoreT0
@@ -1097,6 +1124,8 @@ func TestAssistantStoreExpireApprovals(t *testing.T) {
 }
 
 func TestAssistantStoreCleanupDeadRunsAndApprovals(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC()
@@ -1151,6 +1180,8 @@ func TestAssistantStoreCleanupDeadRunsAndApprovals(t *testing.T) {
 }
 
 func TestAssistantStoreCleanupSoftDeletedSessions(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	now := time.Now().UTC()
@@ -1215,6 +1246,8 @@ func TestAssistantStoreCleanupSoftDeletedSessions(t *testing.T) {
 }
 
 func TestAssistantStoreCleanupRetention(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	now := time.Now().UTC()
@@ -1318,6 +1351,8 @@ func TestAssistantStoreCleanupRetention(t *testing.T) {
 }
 
 func TestAssistantStoreCountPendingApprovalsBySession(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	assistantStoreNewSession(t, store, 7, "sess-count-1")
@@ -1348,6 +1383,7 @@ func TestAssistantStoreCountPendingApprovalsBySession(t *testing.T) {
 }
 
 func TestAssistantStoreListRecentSessionEventsBySession(t *testing.T) {
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	s1 := assistantStoreNewSession(t, store, 7, "sess-batch-1")

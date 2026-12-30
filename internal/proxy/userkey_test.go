@@ -31,6 +31,8 @@ func bindingWithKey(providerModelID uint, _ string, _ int, _ string) uint { retu
 // TestUserKey_ForwardingIgnoresBindingKey：BYOK 退役后绑定级密钥不再参与转发，
 // 未引用凭据的模型不带鉴权头，也不回退模型自身 api_key。
 func TestUserKey_ForwardingIgnoresBindingKey(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModelNoCredential(t, e.store, newProviderModel("byok-a", e.upstream.URL))
 	_, token := mustCreateKey(
@@ -56,6 +58,8 @@ func TestUserKey_ForwardingIgnoresBindingKey(t *testing.T) {
 // TestUserKey_MissingBindingKeyStillForwards：BYOK 退役后缺绑定密钥不再导致 400，
 // 请求照常转发（无鉴权头）。
 func TestUserKey_MissingBindingKeyStillForwards(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModelNoCredential(t, e.store, newProviderModel("byok-missing", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -73,6 +77,8 @@ func TestUserKey_MissingBindingKeyStillForwards(t *testing.T) {
 // TestUserKey_ModelsListSkipsUnresolvable：BYOK 退役后 /v1/models 只按密钥绑定的
 // 下游名生成，不再因缺绑定级密钥/凭据而跳过某个名字。
 func TestUserKey_ModelsListSkipsUnresolvable(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	okModel := mustCreateProviderModel(t, e.store, newProviderModel("mock-ok", e.upstream.URL))
 	byokWithKey := mustCreateProviderModel(t, e.store, newProviderModel("byok-with-key", e.upstream.URL))
@@ -100,6 +106,8 @@ func TestUserKey_ModelsListSkipsUnresolvable(t *testing.T) {
 
 // TestKeyLevelQuota_Rejects429：密钥级配额命中 → 429 + Retry-After + 专属文案。
 func TestKeyLevelQuota_Rejects429(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("quota-m", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

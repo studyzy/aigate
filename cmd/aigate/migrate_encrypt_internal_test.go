@@ -23,18 +23,17 @@ import (
 
 	"aigate/internal/crypto"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // 单行加密失败（failed > 0）时 -migrate-encrypt 必须以非零错误退出，
 // 否则 CI/自动化无法区分「完整迁移」与「仍有明文残留」。
 func TestRunMigrateEncryptFailsOnUnsealedRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "migrate.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	cred := &model.Credential{
 		Name: "legacy", SecretsJSON: `[{"key":"Authorization","value":"Bearer legacy-secret"}]`,
@@ -71,7 +70,7 @@ func TestRunMigrateEncryptFailsOnUnsealedRows(t *testing.T) {
 		t.Fatalf("run() = %v, want incomplete-migration error", err)
 	}
 	// 迁移失败后该行仍是明文，错误文案不会把它误报成成功。
-	check, err := model.Open(model.DBTypeSQLite, path)
+	check, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("reopen test db: %v", err)
 	}

@@ -24,6 +24,8 @@ import (
 // TestResponsesIngressRoutesThroughDecisionModel：Responses 请求（input 字符串）经
 // decision 策略会调用一次决策模型，并按决策模型的选择转发给对应上游。
 func TestResponsesIngressRoutesThroughDecisionModel(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")

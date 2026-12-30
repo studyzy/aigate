@@ -24,12 +24,13 @@ import (
 
 	"aigate/internal/accounting"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newWorkerTestStoreAt 创建隔离 SQLite Store 并返回 DSN，便于另开连接/Store 测试并发抢占。
 func newWorkerTestStoreAt(t *testing.T) (*model.Store, string) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "worker.db")
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "worker.db"))
 	store := openWorkerTestStore(t, dsn)
 	if err := store.AutoMigrate(); err != nil {
 		t.Fatalf("auto migrate: %v", err)
@@ -40,7 +41,7 @@ func newWorkerTestStoreAt(t *testing.T) (*model.Store, string) {
 // openWorkerTestStore 打开指向指定 DSN 的 Store，测试结束自动关闭。
 func openWorkerTestStore(t *testing.T, dsn string) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

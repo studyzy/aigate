@@ -25,9 +25,12 @@ import (
 
 	"aigate/internal/agentua"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func TestAgentContext(t *testing.T) {
+	t.Parallel()
+
 	if got := agentFromContext(context.Background()); got != "" {
 		t.Fatalf("agentFromContext(background) = %q, want empty", got)
 	}
@@ -38,6 +41,8 @@ func TestAgentContext(t *testing.T) {
 }
 
 func TestWithRequestAgent(t *testing.T) {
+	t.Parallel()
+
 	// 未装配引擎时 Agent 恒为空串。
 	h := &Handler{}
 	var got string
@@ -52,12 +57,11 @@ func TestWithRequestAgent(t *testing.T) {
 	}
 
 	// 装配引擎后按默认规则归一化。
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "agent-ua.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "agent-ua.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	eng := agentua.NewEngine(store)
@@ -95,6 +99,8 @@ func TestWithRequestAgent(t *testing.T) {
 // TestWithRawUserAgent 钉住原始 User-Agent 的 context 辅助函数与请求入口中间件：
 // 读写一致、未挂载返回空串；中间件同时挂载归一化 Agent 与去空白后的原始 UA。
 func TestWithRawUserAgent(t *testing.T) {
+	t.Parallel()
+
 	if got := rawUserAgentFromContext(context.Background()); got != "" {
 		t.Fatalf("rawUserAgentFromContext(background) = %q, want empty", got)
 	}
@@ -103,12 +109,11 @@ func TestWithRawUserAgent(t *testing.T) {
 		t.Fatalf("rawUserAgentFromContext(withRawUserAgent) = %q, want %q", got, " X/1 ")
 	}
 
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "raw-ua.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "raw-ua.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	eng := agentua.NewEngine(store)
@@ -149,12 +154,13 @@ func TestWithRawUserAgent(t *testing.T) {
 // 自定义 header 规则写入 agent_identify_rules 后，中间件在不读取请求体的情况下完成识别，
 // 且仍保留 turnRecorder 与原始 User-Agent。
 func TestWithRequestAgentCustomHeaderRule(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "custom-header-agent.db"))
+	t.Parallel()
+
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "custom-header-agent.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	eng := agentua.NewEngine(store)

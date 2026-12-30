@@ -48,6 +48,8 @@ func createGroupReqForModel(modelID string, credIDs []uint) map[string]any {
 }
 
 func TestCreateProviderModelGroup_CohereRerank(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	cred := createCredential(t, srv, adminToken, "rerank-group-cred", []map[string]any{
 		headerSecret("api_key", "sk-1"),
@@ -77,6 +79,8 @@ type modelGroupLimitResp struct {
 
 // TestModelGroups_RateLimitSync 覆盖组内限流字段的创建回显、整组同步清零与负值校验。
 func TestModelGroups_RateLimitSync(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "rl-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "rl-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -130,6 +134,8 @@ func TestModelGroups_RateLimitSync(t *testing.T) {
 
 // TestModelGroups_CreateUpdateAndListPrice 覆盖创建 N 行、组更新同步、列表带 current_price。
 func TestModelGroups_CreateUpdateAndListPrice(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "grp-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "grp-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -239,6 +245,8 @@ func TestModelGroups_CreateUpdateAndListPrice(t *testing.T) {
 
 // TestModelGroups_Variants 覆盖添加变体（复制模型级字段与当前价目）、重复 409、未知凭据 400。
 func TestModelGroups_Variants(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "var-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "var-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -298,6 +306,8 @@ func TestModelGroups_Variants(t *testing.T) {
 
 // TestModelGroups_DeleteAndValidation 覆盖删除组（引用保护）、credential_ids 校验与 404。
 func TestModelGroups_DeleteAndValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "del-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "del-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -349,6 +359,8 @@ func TestModelGroups_DeleteAndValidation(t *testing.T) {
 // TestModelGroups_CreateAutoCreatesServiceModelAndDeleteCleansAutoTargets 覆盖模型组创建自动生成路由实例与
 // 自动候选边（routing_strategy=simple-shuffle、target auto_created=true），删除模型组后自动边被清理且请求成功。
 func TestModelGroups_CreateAutoCreatesServiceModelAndDeleteCleansAutoTargets(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "auto-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 
@@ -430,6 +442,8 @@ func TestModelGroups_CrossFamilyAllowedWhenOnlyAutoEdgesExist(t *testing.T) {
 
 // TestModelGroups_CreateRejectsDuplicateGroup 覆盖 POST 仅创建新组：同 (provider, model_id) 已存在返回 409。
 func TestModelGroups_CreateRejectsDuplicateGroup(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "dup-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "dup-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -450,6 +464,8 @@ func TestModelGroups_CreateRejectsDuplicateGroup(t *testing.T) {
 
 // TestModelGroups_UpdateCrossFamilyChecksAllRows 覆盖跨族更新检查组内每一行（含非代表行），且参数校验优先。
 func TestModelGroups_UpdateCrossFamilyChecksAllRows(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "cross-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "cross-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -487,6 +503,8 @@ func TestModelGroups_UpdateCrossFamilyChecksAllRows(t *testing.T) {
 
 // TestModelGroups_UpdateDoesNotChangeOtherGroup 覆盖组更新只影响当前 (provider, model_id) 组。
 func TestModelGroups_UpdateDoesNotChangeOtherGroup(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "iso-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "iso-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -513,6 +531,8 @@ func TestModelGroups_UpdateDoesNotChangeOtherGroup(t *testing.T) {
 
 // TestModelGroups_PriceConflictRollsBackGroup 覆盖组价目在后续变体冲突时整组事务回滚。
 func TestModelGroups_PriceConflictRollsBackGroup(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "rb-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	c2 := createCredential(t, srv, adminToken, "rb-c2", []map[string]any{headerSecret("api_key", "sk-2")}, nil)
@@ -557,6 +577,8 @@ func TestModelGroups_PriceConflictRollsBackGroup(t *testing.T) {
 // TestModelGroups_CurrentPriceIgnoresFutureSnapshot 覆盖列表与组价目响应都不把
 // 尚未生效的未来价目当成 current_price。
 func TestModelGroups_CurrentPriceIgnoresFutureSnapshot(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "fut-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken, createGroupReqForModel("gpt-future-price", []uint{c1.ID}))
@@ -610,6 +632,8 @@ func TestModelGroups_CurrentPriceIgnoresFutureSnapshot(t *testing.T) {
 // TestModelGroups_PriceRatesDeleteAndInUse 覆盖组价目新契约（base+rates）、跨变体建删、
 // 被用量引用时删除 409、非组内 price_id 404 与删除模型组清理费率行。
 func TestModelGroups_PriceRatesDeleteAndInUse(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 	c1 := createCredential(t, srv, adminToken, "pr-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
@@ -785,6 +809,8 @@ func TestModelGroups_PriceRatesDeleteAndInUse(t *testing.T) {
 // TestModelGroups_PriceCorrection 覆盖组价目纠错：DTO 必填/不可变校验、跨变体重算用量、
 // 缓存失效与响应计数。
 func TestModelGroups_PriceCorrection(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -923,6 +949,8 @@ func TestModelGroups_PriceCorrection(t *testing.T) {
 }
 
 func TestDeleteModelGroupCascadesEmptyAutoServiceModel(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "cascade-c1",
 		[]map[string]any{headerSecret("api_key", "sk-1")}, nil)

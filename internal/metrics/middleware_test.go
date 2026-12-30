@@ -27,7 +27,7 @@ import (
 	"aigate/internal/metrics"
 )
 
-// inferencePaths 是计划固定的八个推理 POST 路径白名单。
+// inferencePaths 是计划固定的九个推理 POST 路径白名单。
 var inferencePaths = []string{
 	"/v1/chat/completions",
 	"/v1/messages",
@@ -35,6 +35,7 @@ var inferencePaths = []string{
 	"/v1/embeddings",
 	"/v1/rerank",
 	"/v1/images/generations",
+	"/v1/images/edits",
 	"/v1/decisions",
 	"/v1/systemone",
 }

@@ -45,6 +45,8 @@ func chatToolImageURLs(t *testing.T, msg map[string]any) []string {
 // 图片必须作为真正的 image_url part 发送，而不是被 JSON 序列化成 tool 消息里的 base64 文本
 // （那样一张截图就能把整段历史顶出上游的上下文窗口）。
 func TestResponsesToChat_ToolImageBecomesImagePart(t *testing.T) {
+	t.Parallel()
+
 	dataURL := "data:image/png;base64,iVBORw0KGgo="
 	req := map[string]any{
 		"model": "minimax-m4",
@@ -84,6 +86,8 @@ func TestResponsesToChat_ToolImageBecomesImagePart(t *testing.T) {
 
 // TestResponsesToChat_ToolImageKeepsTextParts 确认图片被抽走的同时文本 part 没有丢。
 func TestResponsesToChat_ToolImageKeepsTextParts(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -114,6 +118,8 @@ func TestResponsesToChat_ToolImageKeepsTextParts(t *testing.T) {
 // TestResponsesToChat_ToolImageAfterParallelCalls 确认并行 tool_calls 的结果仍然连续：
 // 图片消息不能插在 assistant.tool_calls 与其余 tool 结果之间，否则严格上游判 400。
 func TestResponsesToChat_ToolImageAfterParallelCalls(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -150,6 +156,8 @@ func TestResponsesToChat_ToolImageAfterParallelCalls(t *testing.T) {
 
 // TestResponsesToChat_ToolImageAtTail 确认历史末尾就是带图工具结果时图片不会被丢掉。
 func TestResponsesToChat_ToolImageAtTail(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -174,6 +182,8 @@ func TestResponsesToChat_ToolImageAtTail(t *testing.T) {
 
 // TestResponsesToChat_PlainToolOutputUnchanged 确认普通文本工具结果不受影响。
 func TestResponsesToChat_PlainToolOutputUnchanged(t *testing.T) {
+	t.Parallel()
+
 	for name, output := range map[string]any{
 		"string": "普通输出",
 		"parts":  []any{map[string]any{"type": "input_text", "text": "普通输出"}},

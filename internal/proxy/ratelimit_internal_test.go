@@ -28,6 +28,7 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 // reserveForTest 用给定 TPM 预留量试探桶的余量（会真实占用，故断言需按累计计数设计）。
@@ -45,6 +46,8 @@ func tpmScopeForTest(key string) ratelimit.Scope {
 }
 
 func TestReserveTokens_DefaultsAndCap(t *testing.T) {
+	t.Parallel()
+
 	// 空 body 的输入估算为 1（estimateInputTokens 的下限），无输出字段取 1024。
 	if got := reserveTokens(map[string]any{}); got != 1025 {
 		t.Fatalf("reserveTokens(empty) = %d, want 1025", got)
@@ -75,6 +78,8 @@ func TestReserveTokens_DefaultsAndCap(t *testing.T) {
 }
 
 func TestKeyScopes_OrderAndClasses(t *testing.T) {
+	t.Parallel()
+
 	key := &model.APIKey{ID: 3, RPMLimit: 1, TPMLimit: 2}
 	row := &model.APIKeyModelRateLimit{ServiceModelID: 7, RPMLimit: 3, TPMLimit: 4}
 	want := []ratelimit.Scope{
@@ -102,6 +107,8 @@ func TestKeyScopes_OrderAndClasses(t *testing.T) {
 }
 
 func TestUpstreamScopes(t *testing.T) {
+	t.Parallel()
+
 	got := upstreamScopes(&model.Resolved{ProviderModelID: 9, RPMLimit: 5})
 	want := []ratelimit.Scope{
 		{Kind: ratelimit.RPM, Key: "up:9:rpm", Limit: 5, Class: "upstream"},
@@ -129,6 +136,8 @@ func TestUpstreamScopes(t *testing.T) {
 }
 
 func TestRateLimitMessage(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		class string
 		kind  ratelimit.Kind
@@ -150,6 +159,8 @@ func TestRateLimitMessage(t *testing.T) {
 }
 
 func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
+	t.Parallel()
+
 	lim := ratelimit.NewMemory()
 	keyScope := tpmScopeForTest("test:key:tpm")
 	upScope := tpmScopeForTest("test:up:tpm")
@@ -290,6 +301,8 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 }
 
 func TestRateLimitState_ContextHelpers(t *testing.T) {
+	t.Parallel()
+
 	if got := rateLimitStateFromContext(context.Background()); got != nil {
 		t.Fatalf("rateLimitStateFromContext(background) = %+v, want nil", got)
 	}
@@ -304,6 +317,8 @@ func TestRateLimitState_ContextHelpers(t *testing.T) {
 }
 
 func TestFallbackSelection_MinRetryAfter(t *testing.T) {
+	t.Parallel()
+
 	sel := &fallbackSelection{}
 	if got := sel.effectiveRetryAfter(); got != time.Second {
 		t.Fatalf("effectiveRetryAfter(unset) = %v, want 1s", got)
@@ -317,6 +332,8 @@ func TestFallbackSelection_MinRetryAfter(t *testing.T) {
 }
 
 func TestWriteRateLimitExceeded(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	w := httptest.NewRecorder()
@@ -341,6 +358,8 @@ func TestWriteRateLimitExceeded(t *testing.T) {
 }
 
 func TestNextAttemptTarget_SkipsRateLimitedUpstream(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	primary := &model.Resolved{ProviderModelID: 1, RPMLimit: 1}
 	backup := &model.Resolved{ProviderModelID: 2}
@@ -396,6 +415,8 @@ func TestNextAttemptTarget_SkipsRateLimitedUpstream(t *testing.T) {
 }
 
 func TestReserveBackgroundUpstream(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	resolved := &model.Resolved{ProviderModelID: 9, RPMLimit: 1}
 	lim := ratelimit.NewMemory()
@@ -431,12 +452,13 @@ func TestReserveBackgroundUpstream(t *testing.T) {
 }
 
 func TestAdmitKeyRateLimit_NilLimiterAndRPMExceeded(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "ratelimit.db"))
+	t.Parallel()
+
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "ratelimit.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -474,6 +496,8 @@ func TestAdmitKeyRateLimit_NilLimiterAndRPMExceeded(t *testing.T) {
 }
 
 func TestReserveTokensFor_Image(t *testing.T) {
+	t.Parallel()
+
 	// 生图请求没有输出 token 概念：按 prompt 估算（UTF-8 字符数 /4 向上取整），
 	// 不叠加默认 1024 输出预留。
 	long := strings.Repeat("画图", 30) // 30 个「画图」= 60 rune
@@ -501,6 +525,8 @@ func TestReserveTokensFor_Image(t *testing.T) {
 }
 
 func TestReserveTokensFor_Embedding(t *testing.T) {
+	t.Parallel()
+
 	// 嵌入请求没有输出 token：预留不含默认 1024 输出预留。
 	body := map[string]any{"input": []any{"hello world"}}
 	if got := reserveTokensFor(KindEmbedding, body); got <= 1 || got >= 100 {
@@ -515,6 +541,8 @@ func TestReserveTokensFor_Embedding(t *testing.T) {
 }
 
 func TestReserveTokensFor_Rerank(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{
 		"query": "hello world",
 		"documents": []any{

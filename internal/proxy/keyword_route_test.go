@@ -67,6 +67,8 @@ func newKeywordFixtures(t *testing.T) *keywordFixtures {
 
 // TestKeywordStrategyRoutesByKeyword：chat 入口命中规则时转发到规则目标，未命中时回退首个候选。
 func TestKeywordStrategyRoutesByKeyword(t *testing.T) {
+	t.Parallel()
+
 	f := newKeywordFixtures(t)
 
 	resp := f.env.postChat(t, f.token,
@@ -88,6 +90,8 @@ func TestKeywordStrategyRoutesByKeyword(t *testing.T) {
 
 // TestKeywordStrategyRoutesResponsesInput：/v1/responses 入口（input 字符串与 item 数组）经 keyword 策略转发到规则目标。
 func TestKeywordStrategyRoutesResponsesInput(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string

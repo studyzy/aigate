@@ -41,7 +41,9 @@ func modelTableExists(t *testing.T, store *Store, table string) bool {
 
 // TestAIModelTableShape 钉住合并后的表形状：新列都在、旧表都不在。
 func TestAIModelTableShape(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "shape.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "shape.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -69,7 +71,9 @@ func TestAIModelTableShape(t *testing.T) {
 // down 行的 protocol_type 必须落库为空串，不能被零值默认写成 openai-completions。
 // 这是模型层 tag 的契约（去掉 gorm default 标签），而不是写入路径的约定。
 func TestAIModelDownRowKeepsEmptyProtocolType(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "kind.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "kind.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -100,7 +104,9 @@ func TestAIModelDownRowKeepsEmptyProtocolType(t *testing.T) {
 // up 行的 name_key 恒为空串，name_key 唯一性建在生成列 active_name_key 上（只有活跃 down
 // 行取 name_key，up 行与软删行为 NULL），因此多条 up 行不会互相冲突（见 ai_model.go 的 NameKey 注释）。
 func TestAIModelMultipleUpRowsAllowed(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "up.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "up.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

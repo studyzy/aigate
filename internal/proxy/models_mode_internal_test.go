@@ -29,6 +29,8 @@ import (
 // openai-realtime 走 OpenAI 实时入口，gemini-live 走 Gemini Live 原生入口；
 // 混合族与 chat 协议仍回退 chat，down 候选池不推断入口族。
 func TestIngressKindForProtocols_DistinguishesRealtime(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		protocols []string
@@ -66,6 +68,8 @@ func TestIngressKindForProtocols_DistinguishesRealtime(t *testing.T) {
 // TestModeForProtocols_PriorityMatrix 覆盖族优先级矩阵 image > embedding > rerank > decisions > realtime > chat：
 // 每个混合池都按两种排列断言同一结果，空池与纯 chat 兜底为 chat。
 func TestModeForProtocols_PriorityMatrix(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		protocols []string

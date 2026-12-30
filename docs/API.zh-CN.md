@@ -297,7 +297,7 @@ Responses 错误体（见 §2）；
 上游桶满时跳到候选链的下一个候选；全部已满且未发起任何尝试时返回 `429`（仅熔断跳过仍为
 `502`；一旦发起过尝试，既有失败语义不变）。`background: true` 的 Responses 在创建 queued 行
 之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、`decision` / `llm`
-策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶。
+策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶。
 
 #### 层级预算与限流
 
@@ -427,7 +427,7 @@ Org、有效用户/项目、密钥三层桶（分组限流与并发上限是沿�
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `/v1/decisions`、`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models`
-**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **已知限制**
 
@@ -1249,7 +1249,7 @@ Responses 错误体，chat 沿用 OpenAI 风格错误体，`/v1/messages` 则用
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行），其并发槽位在后台任务结束时释放。`/v1/decisions`、
-`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **不支持的能力**
 
@@ -1406,18 +1406,48 @@ curl http://127.0.0.1:8080/v1/embeddings \
 
 - **验收基线**：只保证 `POST {base}/images/generations` 路径、鉴权头/自定义头与响应字节透传，不承诺上游属于 gpt-image 系还是 dall-e-2/3 系。不做形态归一：`size` / `quality` / `output_format` / `response_format` 不做枚举校验，不做 `url` ↔ `b64_json` 转换，参数按上游原生语义填写。上游 `url` 按**含 `/v1`** 登记（与 `openai-embeddings` 同口径，见 §9「上游 URL 拼接规则」）。
 - **协议守卫**：只接受 `openai-images` 模型；chat / 决策 / 嵌入模型在该入口的候选集里被协议族过滤，返回 `400 no available upstream model for this model`，不会到达上游。`strategy_decision.go` 既有的 non-chat 短路（请求没有 `messages`）同样对生图请求生效，不会发起决策调用。
-- **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**（不回显 `model`、不重编码 `data[].b64_json`、不 `sanitizeUsage`）；非 2xx 的上游错误体原样透传。不支持流式；不暴露 `/v1/images/edits` 与 `/v1/images/variations`；不加无版本别名。
+- **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**（不回显 `model`、不重编码 `data[].b64_json`、不 `sanitizeUsage`）；非 2xx 的上游错误体原样透传。不支持流式；不暴露 `/v1/images/variations`（图片编辑由独立的 `/v1/images/edits` 入口承接）；不加无版本别名。
 - **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org、有效用户/项目、密钥层级桶——分组限流与并发上限沿活跃组树继承——密钥 × 下游模型、选中的上游模型与并发上限）；生图请求没有输出 token，TPM 预留只按 `prompt` 估算输入（UTF-8 字符数 / 4，向上取整，至少 1；不叠加默认输出预留）。fallback 候选只保留 `openai-images` 协议族。
 - **计费**：生图模型默认 `billing_mode: input_only`；仅 2xx 时用量行记 `completion_tokens = 0`、`total_tokens = prompt_tokens`。上游 `usage.input_tokens` 映射 `prompt_tokens`，`output_tokens` / `total_tokens` 丢弃，`usage.cost` 存在时仍优先（上游自报成本）；上游未回 `usage`（含只回非 token 字段）时按 `prompt` 估算兜底。
 - **大响应**：上游响应经 `ReadUpstreamBody`，**64 MiB** 上限；超限返回明确错误而非静默截断（多图 base64 可能触达）。`url` 与 `b64_json` 由上游决定：网关不做 URL 代理、不落盘、不续期、不做格式转换；上游返回签名 URL 时有效期由上游决定，并把 URL 当作秘密对待。
 - **请求体**：默认 200 MiB（`-max-request-body-mb`）；超限返回 `413 request body too large`（不截断）。
-- **不采集**：请求日志与 callback 不采集 `/v1/images/generations`（与 `/v1/embeddings` 同口径）。
+- **不采集**：请求日志与 callback 不采集 `/v1/images/generations` 与 `/v1/images/edits`（与 `/v1/embeddings` 同口径）。
 
 ```bash
 curl http://127.0.0.1:8080/v1/images/generations \
   -H "Authorization: Bearer sk-ag-your-data-plane-key" \
   -H "Content-Type: application/json" \
   -d '{"model":"gpt-image-1","prompt":"雪地里的红狐狸"}'
+```
+
+### POST /v1/images/edits（图片编辑模型）
+
+把 OpenAI 兼容的 `multipart/form-data` 图片编辑请求转发到 `protocol_types` 包含 `openai-images` 的上游，
+出站路径 `<url>/images/edits`。入口与 `/v1/images/generations` 复用同一条准入链（密钥鉴权、模型解析、
+配额、限流、fallback、`input_only` 记账），转发时重组 multipart 并只把 `model` 表单字段替换为解析出的
+上游 `model_id`。
+
+- **入站校验**：只接受 `multipart/form-data`（否则 `415`）；缺 boundary 或 multipart 解析失败 → `400`；
+  `model` 必须是恰好一个、无 filename 的非空表单字段（否则 `400`）；`stream=true`（含 `TRUE` / `1` / `t`）→ `400`。
+  `prompt` 可缺失，`n` 可解析为数值时按数值进入估算、否则原样透传；`image` / `image[]` / `mask` / `markup`
+  等字段的必填、互斥与内容校验完全交给上游。重复字段、filename 与 part `Content-Type` 逐字节保留，
+  不强制把 `image` 改成 `image[]`；自定义头不能覆盖重新生成的 boundary。
+- **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**；非 2xx 错误体原样透传。
+  不支持流式，不做 `url` ↔ `b64_json` 转换，不做上游形态归一，不预检上游是否支持编辑。
+- **计费**：`input_only`；仅 2xx 时记 `completion_tokens=0`、`total_tokens=prompt_tokens`。上游
+  `usage.input_tokens` 映射 `prompt_tokens`，`usage.cost` 优先；上游未回 `usage` 时按表单 `prompt`
+  估算兜底（UTF-8 字符数 / 4，向上取整，至少 1），与准入预占同口径。
+- **上限**：请求体沿用 `-max-request-body-mb`（默认 200 MiB），超限 `413`；上游响应经 `ReadUpstreamBody`，
+  上限 64 MiB。
+- **不采集**：请求日志与 callback 不采集 `/v1/images/edits`（与 `/v1/images/generations` 同口径），
+  不新增 `aigatectl` 命令。
+
+```bash
+curl http://127.0.0.1:8080/v1/images/edits \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -F "model=gpt-image-1" \
+  -F "image[]=@soap.png" \
+  -F 'prompt=把它改成吉卜力风格'
 ```
 
 ### POST /v1/rerank（重排模型）
@@ -1452,7 +1482,7 @@ curl http://127.0.0.1:8080/v1/rerank \
 两条入口都**不支持流式**：请求体出现 `stream: true` 直接返回 `400`。
 
 这两条入口（以及 `decision` / `llm` 策略发起的内部调用）**不接入**限流；只有
-`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` 接入。
+`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits` 与 `/v1/rerank` 接入。
 
 #### 请求：OpenAI Decisions 形态
 
@@ -3797,7 +3827,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   识别出的规范名写入请求上下文，**同时用于**：
   1. **用量统计的 `agent` 维度**：随用量记录落库到 `llm_usage_logs.agent`，并用于用量查询的 `agent` 过滤与 `group_by=agent` 聚合（规则变更不回溯改写历史用量行）；
   2. **Agent 上下文策略**（§3.17）：按该 `agent` 匹配提示词改写、禁用裁剪等策略。因此策略匹配的是客户端原始提示词对应的身份，而不是被网关注入改写后的提示词。
-- **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
+- **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/images/edits`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
 
 ##### 工作目录规则（`agent_workdir_rules`）
 
@@ -3815,7 +3845,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 
 - **三个聊天入口**（`POST /v1/chat/completions`、`POST /v1/messages`、`POST /v1/responses`）在识别出 Agent 之后、
   Agent 上下文提示词改写/注入与 Responses 历史合并之前，从**改写前的原始请求体**构造 Prompt 文本，只评估
-  该 Agent 的规则；**非聊天入口**（`POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/rerank`、
+  该 Agent 的规则；**非聊天入口**（`POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/images/edits`、`POST /v1/rerank`、
   `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）不抽取，`work_dir` 恒为空串。
 - **Prompt 文本口径**：系统提示词在前、用户消息按原顺序在后。系统提示词（或 Responses 的 `instructions`
   字符串）算一个部分，每条 `user`/`system`/`developer` 消息文本各算一个部分；任一部分超过 8 KiB 时取头部
@@ -4965,7 +4995,7 @@ chat。管理面不做强制校验。
 
 请求日志记录固定推理入口（POST `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、
 `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`；`/v1/embeddings`、
-`/v1/images/generations` 与 `/v1/rerank` 不采集）在客户端侧发来与看到的请求/响应对；
+`/v1/images/generations`、`/v1/images/edits` 与 `/v1/rerank` 不采集）在客户端侧发来与看到的请求/响应对；
 keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自动路由判定（`decision` / `llm`）与
 护栏裁判（`decision_model` / `llm_judge`）的内部模型调用各记一行，合成路径分别为
 `/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、
@@ -7020,7 +7050,7 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 | `aigate_alerts_triggered_total` | counter | `rule` | 内置告警触发次数的单调计数。 |
 
 `endpoint` 是推理入口的有限枚举（`/v1/chat/completions`、`/v1/messages`、
-`/v1/responses`、`/v1/embeddings`、`/v1/rerank`、`/v1/images/generations`、
+`/v1/responses`、`/v1/embeddings`、`/v1/rerank`、`/v1/images/generations`、`/v1/images/edits`、
 `/v1/decisions`、`/v1/systemone`），不含 `/v1/models` 与 Responses 生命周期路由。
 `model` 为下游对外服务模型名（与 `request.completed` 的 `model` 同口径），
 `provider_model` 为上游展示名。重试/回退会产生多次 `aigate_upstream_requests_total`
@@ -7078,7 +7108,7 @@ aigate_alert_state{rule="error_rate"} 0
 | 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.21。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
 | 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.21）。 |
-| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/rerank` 六个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 七个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 / 管理助手 | `fail_closed` 护栏失败（`guardrail_unavailable`），护栏引擎不可用，或管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败，或上游响应无法转换。管理面：Agent 卡片的发现或刷新失败。 |
@@ -7190,7 +7220,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations` 与 `/v1/rerank` **不采集**。 |
+| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits` 与 `/v1/rerank` **不采集**。 |
 | 回调采集 | callback 中间件只采集三个对话路径 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses`；不采集 decisions/systemone 入口，也不采集 embeddings/images/rerank。 |
 | 上游 URL 拼接 | 见下方「上游 URL 拼接规则」。`url` 末尾的斜杠会被去除。 |
 | SSRF 策略 | 出站请求（上游与 webhook 接收端）始终经 URL、拨号与重定向校验。私网/回环地址**默认拒绝**；以 `-allow-private-upstreams=true`（或 `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`）显式放行，或 `-dev` 下默认放行。永久拒绝集（云元数据、link-local、未指定、多播、TEST-NET）在任何配置下都拦截。 |
@@ -7215,7 +7245,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | `systemone` | `<host>/v1` | `<url>/systemone` |
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent`（流式 `<url>/models/{model}:streamGenerateContent?alt=sse`） |
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
-| `openai-images` | `<host>/v1` | `<url>/images/generations` |
+| `openai-images` | `<host>/v1` | `<url>/images/generations` 或 `<url>/images/edits` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 | `openai-realtime` | `<host>` 或 `<host>/v<数字>` | `<ws(s)://host>/v<数字>/realtime?model=<urlencode(ModelID)>`（版本段归一与三种对话协议相同） |
 | `gemini-live` | `https://generativelanguage.googleapis.com`（可带 `/v1beta`） | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`（去掉尾部斜杠与末尾 `/v1beta`） |

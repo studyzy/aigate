@@ -99,6 +99,8 @@ func waitUsageRows(t *testing.T, e *env, want int64) {
 
 // 1. chat 入口：密钥整体 rpm 超限写 429，且超限请求不发到上游。
 func TestRateLimit_KeyRPM_OpenAI(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody), ratelimit.NewMemory())
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -118,6 +120,8 @@ func TestRateLimit_KeyRPM_OpenAI(t *testing.T) {
 
 // 2. Anthropic 入口：同一把桶，但错误体必须是 Anthropic rate_limit_error 信封。
 func TestRateLimit_KeyRPM_Anthropic(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okAnthropicMessage), ratelimit.NewMemory())
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -140,6 +144,8 @@ func TestRateLimit_KeyRPM_Anthropic(t *testing.T) {
 
 // 3. Responses 入口：background 之前的准入点同样生效（同步路径）。
 func TestRateLimit_KeyRPM_Responses(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), ratelimit.NewMemory())
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -160,6 +166,8 @@ func TestRateLimit_KeyRPM_Responses(t *testing.T) {
 // 4. TPM 结算：请求体不带输出上限时预留约 1030，第一次按 usage=20 结算后
 // 占用退回 20，第二次 20 + 1030 <= 1200 才放行；结算缺失时桶里的真实用量不会留下。
 func TestRateLimit_KeyTPM_SettleReleases(t *testing.T) {
+	t.Parallel()
+
 	lim := ratelimit.NewMemory()
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, rateLimitUsageBody), lim)
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -199,6 +207,8 @@ func TestRateLimit_KeyTPM_SettleReleases(t *testing.T) {
 
 // 5. 密钥 × 下游模型限流只约束配置了的模型；整体与模型级同时配置时两者都检查。
 func TestRateLimit_KeyModelScopedOnly(t *testing.T) {
+	t.Parallel()
+
 	// 两个下游名都绑定到同一密钥，只有 svc-a 配了 model rpm=1。
 	t.Run("only configured service is limited", func(t *testing.T) {
 		e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody), ratelimit.NewMemory())
@@ -259,6 +269,8 @@ func TestRateLimit_KeyModelScopedOnly(t *testing.T) {
 
 // 6. 护栏 pre_call 拒绝属于「占用后、记账前」的提前返回：兜底 defer 必须全额退回 TPM 预留。
 func TestRateLimit_EarlyReturnRefunds(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody), ratelimit.NewMemory())
 	eng := proxy.StartGuardrailEngineForTest(t, e.store)
 	e.handler.SetGuardrailEngine(eng)
@@ -287,6 +299,8 @@ func TestRateLimit_EarlyReturnRefunds(t *testing.T) {
 
 // 7. 决策入口共用 resolveAndCheckQuota，但不经准入：密钥 rpm=1 时连发仍全部 200。
 func TestRateLimit_DecisionsUnaffected(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, decisionSystemOneReply), ratelimit.NewMemory())
 	m := newProviderModel("up-decision", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeSystemOne}
@@ -311,6 +325,8 @@ func TestRateLimit_DecisionsUnaffected(t *testing.T) {
 
 // 8. 未装配 limiter 时准入步骤整体跳过：配置了 rpm=1 也连发全 200（newEnv 行为零变化）。
 func TestRateLimit_NoLimiterZeroRegression(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -328,6 +344,8 @@ func TestRateLimit_NoLimiterZeroRegression(t *testing.T) {
 
 // 9. Redis 命令错误一律 fail-open：两次请求都 200，不 panic、不换进程内计数。
 func TestRateLimit_RedisErrorFailsOpen(t *testing.T) {
+	t.Parallel()
+
 	mr, err := miniredis.Run()
 	if err != nil {
 		t.Fatalf("miniredis.Run: %v", err)

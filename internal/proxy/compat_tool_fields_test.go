@@ -21,6 +21,8 @@ import (
 
 // TestCompatOptions_DropToolFieldsValidation 断言 drop_tool_fields 的写错配置在管理面被拒绝。
 func TestCompatOptions_DropToolFieldsValidation(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{
 		`{"drop_tool_fields":{"web_search":[]}}`,
 		`{"drop_tool_fields":{"":["x"]}}`,

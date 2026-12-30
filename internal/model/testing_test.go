@@ -27,6 +27,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // testCtx 返回测试用上下文。
@@ -43,13 +44,11 @@ func newTestStore(t *testing.T) *model.Store {
 // （数据层未提供用量/设置的行级读取 API，只能从表侧断言）。
 func newTestStoreAt(t *testing.T) (*model.Store, string) {
 	t.Helper()
-	dsn := filepath.Join(t.TempDir(), "test.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	dsn := testdb.DSN(filepath.Join(t.TempDir(), "test.db"))
+	testdb.Seed(t, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store, dsn

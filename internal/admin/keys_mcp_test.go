@@ -44,6 +44,8 @@ func assertKeyMCPGrants(t *testing.T, got, want []keyMCPGrantResp) {
 
 // TestAdminKeyMCPGrantsReplace 覆盖 PUT 全量替换、GET/列表回显、省略不改动与空数组清空。
 func TestAdminKeyMCPGrantsReplace(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	github := createMCPServer(t, f, map[string]any{
 		"name": "github", "alias": "hub", "url": "http://127.0.0.1:1/mcp",
@@ -113,6 +115,8 @@ func TestAdminKeyMCPGrantsReplace(t *testing.T) {
 
 // TestAdminKeyMCPGrantsValidation 覆盖非法授权（不存在/重复/zero id）不改落库授权。
 func TestAdminKeyMCPGrantsValidation(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	github := createMCPServer(t, f, map[string]any{
 		"name": "github", "url": "http://127.0.0.1:1/mcp",
@@ -156,6 +160,8 @@ func TestAdminKeyMCPGrantsValidation(t *testing.T) {
 
 // TestAdminKeyMCPGrantsScalarValidationNoPartialWrite 覆盖标量参数校验失败时授权不被全量替换。
 func TestAdminKeyMCPGrantsScalarValidationNoPartialWrite(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	github := createMCPServer(t, f, map[string]any{
 		"name": "github", "url": "http://127.0.0.1:1/mcp",

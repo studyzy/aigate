@@ -24,6 +24,8 @@ import (
 // TestSoftDelete_ReplaceBindingsWithLoadedRows 钉住整体替换护栏绑定时可传入「从库里读出的旧行」：
 // 旧行带着旧主键与哨兵时间戳，替换不得让新行变得不可见。
 func TestSoftDelete_ReplaceBindingsWithLoadedRows(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "soft-del-bind")
@@ -51,6 +53,8 @@ func TestSoftDelete_ReplaceBindingsWithLoadedRows(t *testing.T) {
 
 // TestSoftDelete_ReplaceMCPGrantsWithLoadedRows 钉住整体替换密钥 MCP 授权时可传入「从库里读出的旧行」。
 func TestSoftDelete_ReplaceMCPGrantsWithLoadedRows(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	srv := &MCPServer{Name: "soft_del_mcp", Prefix: "softdelmcp", Transport: "http", URL: "http://x", Enabled: true}

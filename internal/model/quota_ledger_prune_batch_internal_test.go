@@ -30,6 +30,7 @@ import (
 // 断言每批 DELETE 的变量数有界且低于 SQLite 999 变量上限、清理确实分了多批，
 // 并且删除后明细与主表一致（无孤儿明细、近期终态预占保留）。
 func TestPruneQuotaLedger_BatchesWithinVariableLimit(t *testing.T) {
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)

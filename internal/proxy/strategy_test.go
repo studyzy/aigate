@@ -58,6 +58,8 @@ func stubRouteInput() RouteInput {
 
 // 策略报错或给出候选集外 ID：一律取 (priority, provider_model_id) 首个，不能把请求变成错误。
 func TestStrategyInvariantFallsBackToFirstCandidate(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		stub stubSelect
@@ -91,6 +93,8 @@ func TestStrategyInvariantFallsBackToFirstCandidate(t *testing.T) {
 // 五种入口的候选集按协议族互补：决策 / 嵌入 / 生图 / 重排协议模型只在各自入口出现，
 // down 候选只在 chat 入口保留。
 func TestCandidatesForKindComplement(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
 		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
@@ -128,6 +132,8 @@ func TestCandidatesForKindComplement(t *testing.T) {
 
 // 预览没有入口 kind 参数：从候选集推断（全决策 / 全嵌入 / 全生图 → 各自入口，其余 → chat 入口）。
 func TestCandidatesKind(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		pool []model.Candidate

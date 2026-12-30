@@ -25,6 +25,8 @@ import (
 
 // TestUsage_UserIsolation 覆盖 user 角色的行级隔离：只能看到自己，伪造 user_id 被忽略。
 func TestUsage_UserIsolation(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	uidA, tokenA, uidB, _ := seedTwoUsersUsage(t, store)
 
@@ -75,6 +77,8 @@ func TestUsage_UserIsolation(t *testing.T) {
 
 // TestUsage_AdminCanQueryAnyUser 覆盖管理员可查询任意用户，缺省查询自己。
 func TestUsage_AdminCanQueryAnyUser(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, _, uidB, _ := seedTwoUsersUsage(t, store)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
@@ -100,6 +104,8 @@ func TestUsage_AdminCanQueryAnyUser(t *testing.T) {
 
 // TestUsage_ByModel 覆盖 /api/user/usage/by-model：固定按模型聚合。
 func TestUsage_ByModel(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, tokenA, _, _ := seedTwoUsersUsage(t, store)
 
@@ -124,6 +130,8 @@ func TestUsage_ByModel(t *testing.T) {
 
 // TestUsage_InvalidDate400 覆盖 start/end 解析失败返回 400，合法区间正常返回。
 func TestUsage_InvalidDate400(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, tokenA, _, _ := seedTwoUsersUsage(t, store)
 
@@ -155,6 +163,8 @@ func TestUsage_InvalidDate400(t *testing.T) {
 
 // TestUsage_RequiresToken 覆盖用量接口鉴权：无 token 401。
 func TestUsage_RequiresToken(t *testing.T) {
+	t.Parallel()
+
 	srv, _ := newTestServer(t)
 	for _, path := range []string{
 		"/api/user/usage/summary",
@@ -171,6 +181,8 @@ func TestUsage_RequiresToken(t *testing.T) {
 // TestUsage_SummaryCarriesCostTotal 验证用户面汇总也给出平台结算币种金额合计：
 // 行内金额已是结算币种，跨模型可相加；合计与设置里的平台币种一并返回。
 func TestUsage_SummaryCarriesCostTotal(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	uidA, tokenA := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	now := time.Now().UTC()

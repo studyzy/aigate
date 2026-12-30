@@ -25,6 +25,8 @@ import (
 )
 
 func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
+	t.Parallel()
+
 	store := newFallbackKindStore(t)
 	ctx := context.Background()
 
@@ -78,6 +80,8 @@ func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {
 }
 
 func TestCandidatesKindInfersEmbedding(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{{ProviderModelID: 1, Protocols: []string{model.ModelTypeEmbeddings}}}
 	if got := candidatesKind(pool); got != KindEmbedding {
 		t.Fatalf("candidatesKind(embedding pool) = %v, want KindEmbedding", got)
@@ -89,6 +93,8 @@ func TestCandidatesKindInfersEmbedding(t *testing.T) {
 }
 
 func TestCandidatesForKindExcludesEmbeddingOnChat(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, Protocols: []string{model.ModelTypeOpenAI}},
 		{ProviderModelID: 2, Protocols: []string{model.ModelTypeEmbeddings}},

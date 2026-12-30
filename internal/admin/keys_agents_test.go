@@ -62,6 +62,8 @@ func assertKeyAgentGrants(t *testing.T, got, want []keyAgentGrantResp) {
 // TestAdminKeyAgentsReplaceAndValidation 覆盖管理面 Agent 授权的全量替换、回显、
 // 零值/重复/未知 Agent 拒绝（不改落库）、空数组清空，以及已删 Agent 授权不回显。
 func TestAdminKeyAgentsReplaceAndValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	alpha := seedKeyAgent(t, store, "alpha")
 	beta := seedKeyAgent(t, store, "beta")
@@ -161,6 +163,8 @@ func TestAdminKeyAgentsReplaceAndValidation(t *testing.T) {
 
 // TestAdminKeyCreateIgnoresAgents 覆盖 POST /admin/keys 结构体不含 agents：即使请求带上也不落授权。
 func TestAdminKeyCreateIgnoresAgents(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	alpha := seedKeyAgent(t, store, "alpha")
 	ownerID := seedOwner(t, store)

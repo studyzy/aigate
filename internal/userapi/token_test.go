@@ -32,6 +32,8 @@ type userTokenResp struct {
 
 // TestUserToken_RequiresAuth 断言用户面 Token 接口未认证返回 401。
 func TestUserToken_RequiresAuth(t *testing.T) {
+	t.Parallel()
+
 	srv, _ := newTestServer(t)
 	for _, method := range []string{http.MethodGet, http.MethodPost} {
 		status, body := doRequest(t, srv, method, "/api/user/token", "", nil)
@@ -42,6 +44,8 @@ func TestUserToken_RequiresAuth(t *testing.T) {
 // TestUserToken_CookieSessionAndCSRF 断言通过 Cookie 会话查看状态、生成 Token，
 // 且写请求缺/错 CSRF 失败、正确 CSRF 成功。
 func TestUserToken_CookieSessionAndCSRF(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, email, password := seedTokenlessLoginUser(t, store, "cookie-user")
 	cookie, csrf := loginAndGetSession(t, srv, email, password)
@@ -82,6 +86,8 @@ func TestUserToken_CookieSessionAndCSRF(t *testing.T) {
 // TestUserToken_BearerRotateAndIsolation 断言 Bearer 生成后旧 Token 立即失效、
 // 新 Token 可鉴权、重复调用会轮换，且不影响其他用户。
 func TestUserToken_BearerRotateAndIsolation(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	aliceID, aliceOld := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	_, bobToken := seedUser(t, store, "bob", model.RoleUser, 0, true)

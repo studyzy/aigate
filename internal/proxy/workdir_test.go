@@ -98,6 +98,8 @@ func workdirSessionRows(t *testing.T, e *env) []model.Session {
 // TestWorkdirRecordedAndSessionFixed：首条 Prompt 抽到的目录写入会话表；同会话后续请求即使
 // 不带目录文本或带来不同目录，都沿用首次固定的工作目录。
 func TestWorkdirRecordedAndSessionFixed(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -154,6 +156,8 @@ func TestWorkdirRecordedAndSessionFixed(t *testing.T) {
 // TestWorkdirSessionlessOnlyCurrentRow：无会话标识时只把本次候选目录记到当前用量行，
 // 不写会话表。
 func TestWorkdirSessionlessOnlyCurrentRow(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -177,6 +181,8 @@ func TestWorkdirSessionlessOnlyCurrentRow(t *testing.T) {
 // 后续请求即使 Agent 无工作目录规则（UA 换为 Mystery 或 UA 缺省）且 body 无目录文本，
 // 用量行仍沿用会话目录，不会缺失。
 func TestWorkdirSessionLookupWithoutAgentRules(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -228,6 +234,8 @@ func TestWorkdirSessionLookupWithoutAgentRules(t *testing.T) {
 // TestWorkdirBackfillsEarlierEmptyRows：同一会话先发出的请求无目录文本（行 1 为空），
 // 首次抽到目录时把此前该会话的空目录行回填为同一目录。
 func TestWorkdirBackfillsEarlierEmptyRows(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -262,6 +270,8 @@ func TestWorkdirBackfillsEarlierEmptyRows(t *testing.T) {
 // TestWorkdirAllChatIngressRoutes：三个对话入口都从对应协议形态的 Prompt 文本抽取工作目录；
 // Responses 后台任务完成后用量行仍带工作目录。
 func TestWorkdirAllChatIngressRoutes(t *testing.T) {
+	t.Parallel()
+
 	t.Run("chat", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -349,6 +359,8 @@ func TestWorkdirAllChatIngressRoutes(t *testing.T) {
 // TestWorkdirNonChatEndpointEmpty：非对话入口（embeddings）即使 Agent 有目录规则、
 // 请求里带目录文本与会话头，用量行 WorkDir 也恒为空串。
 func TestWorkdirNonChatEndpointEmpty(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
 	m := newProviderModel("up-embed", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeEmbeddings}

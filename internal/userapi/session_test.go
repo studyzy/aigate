@@ -110,6 +110,8 @@ func loginAndGetSession(t *testing.T, srv *httptest.Server, email, password stri
 
 // TestLogin_SetsSessionAndReturnsCSRF 校验登录成功时的 Cookie 属性、响应体与 session 持久化。
 func TestLogin_SetsSessionAndReturnsCSRF(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	id, bearer := seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
 
@@ -171,6 +173,8 @@ func TestLogin_SetsSessionAndReturnsCSRF(t *testing.T) {
 
 // TestLogin_ByUsername 校验用户名登录（含首尾空白与大小写规范化），并保留 email 字段兼容。
 func TestLogin_ByUsername(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	id, _ := seedLoginUser(t, store, "Alice", model.RoleUser, "alice@example.com", "secret123", true)
 	if _, err := store.UpdateUser(context.Background(), id, map[string]any{"display_name": "Alice Wang"}); err != nil {
@@ -202,6 +206,8 @@ func TestLogin_ByUsername(t *testing.T) {
 
 // TestLogin_GenericFailure 校验未知邮箱、未设密码、密码错误、禁用账号统一返回 401 同一错误且不建 session。
 func TestLogin_GenericFailure(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	seedLoginUser(t, store, "nopass", model.RoleUser, "nopass@example.com", "", true)
 	seedLoginUser(t, store, "disabled", model.RoleUser, "disabled@example.com", "secret123", false)
@@ -239,6 +245,8 @@ func TestLogin_GenericFailure(t *testing.T) {
 
 // TestLogin_RateLimited 校验限流拒绝返回 429 + Retry-After、阈值配置，以及 nil limiter / limiter 故障时放行。
 func TestLogin_RateLimited(t *testing.T) {
+	t.Parallel()
+
 	limiter := &task4StubLimiter{decision: ratelimit.Decision{Allowed: false, RetryAfter: 2 * time.Second}}
 	srv, store := newTestServerWithLimiter(t, limiter)
 	seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
@@ -285,6 +293,8 @@ func TestLogin_RateLimited(t *testing.T) {
 
 // TestLogout_RequiresCSRFAndDeletesSession 校验退出幂等清 Cookie、合法会话缺 CSRF 403、带正确 CSRF 删除数据库会话。
 func TestLogout_RequiresCSRFAndDeletesSession(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
 
@@ -341,6 +351,8 @@ func TestLogout_RequiresCSRFAndDeletesSession(t *testing.T) {
 // TestLogout_BearerHeaderSkipsCookieCSRF 校验带 Authorization 头的退出走 Bearer 流程，
 // 不要求 Cookie 会话的 CSRF 头，只清 Cookie 返回成功。
 func TestLogout_BearerHeaderSkipsCookieCSRF(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, bearer := seedLoginUser(t, store, "admin", model.RoleAdmin, "admin@example.com", "secret123", true)
 	cookie, _ := loginAndGetSession(t, srv, "admin@example.com", "secret123")
@@ -376,6 +388,8 @@ func TestLogout_BearerHeaderSkipsCookieCSRF(t *testing.T) {
 // TestLogout_InvalidAuthorizationDoesNotDeleteSession 校验无效 Authorization 头返回 401，
 // 且不会吊销仍有效的 Cookie 会话。
 func TestLogout_InvalidAuthorizationDoesNotDeleteSession(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
 	cookie, _ := loginAndGetSession(t, srv, "alice@example.com", "secret123")
@@ -417,6 +431,8 @@ func TestLogout_InvalidAuthorizationDoesNotDeleteSession(t *testing.T) {
 
 // TestMe_SessionReturnsEmailAndCSRF 校验会话认证的 /me 返回 email 与 csrf_token，Bearer 调用不返回 csrf_token。
 func TestMe_SessionReturnsEmailAndCSRF(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	id, bearer := seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", true)
 
@@ -444,6 +460,8 @@ func TestMe_SessionReturnsEmailAndCSRF(t *testing.T) {
 
 // TestChangePassword_RevokesOtherSessionsKeepsCurrent 校验改密校验失败分支、改密后旧密码失效/新密码可用与会话吊销范围。
 func TestChangePassword_RevokesOtherSessionsKeepsCurrent(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, _ = seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "old-password", true)
 
@@ -505,6 +523,8 @@ func TestChangePassword_RevokesOtherSessionsKeepsCurrent(t *testing.T) {
 
 // TestChangePassword_BearerRevokesAllSessions 校验 Bearer 身份改密时全部会话被吊销。
 func TestChangePassword_BearerRevokesAllSessions(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, bearer := seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "old-password", true)
 

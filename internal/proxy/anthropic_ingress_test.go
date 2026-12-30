@@ -33,6 +33,8 @@ import (
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_Authentication(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, validToken := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -71,6 +73,7 @@ func TestAnthropicIngress_Authentication(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_Validation(t *testing.T) {
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -121,6 +124,8 @@ func TestAnthropicIngress_Validation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_QuotaExceeded(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 
@@ -175,6 +180,8 @@ func TestAnthropicIngress_QuotaExceeded(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_Passthrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	// 上游 model_id 与客户端请求名不同（大小写 + slug 差异），用于断言模型名替换。
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("claude-x/legacy:beta", e.upstream.URL))
@@ -247,6 +254,8 @@ func TestAnthropicIngress_Passthrough(t *testing.T) {
 // TestAnthropicIngress_PassthroughStreaming 断言直通路径下上游 Anthropic SSE 事件序列回传客户端：
 // 除 message_start 的 model 字段回显下游名外逐字一致（设计 §7 回显口径）。
 func TestAnthropicIngress_PassthroughStreaming(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE(anthropicSSEChunks))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -272,6 +281,8 @@ func TestAnthropicIngress_PassthroughStreaming(t *testing.T) {
 // TestAnthropicPassthrough_RetryBudget 覆盖 Anthropic 直通路径消费 compat_options.max_retries：
 // 非流式与流式都只在首字节写出前重试；预算为 0 时只请求一次；首字节后断流不再重试。
 func TestAnthropicPassthrough_RetryBudget(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`
 
 	busy := func(w http.ResponseWriter) {
@@ -396,6 +407,8 @@ func TestAnthropicPassthrough_RetryBudget(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_ConversionNonStreaming(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "mock-gpt")
@@ -446,6 +459,8 @@ func TestAnthropicIngress_ConversionNonStreaming(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_ConversionStreaming(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE(openAIStreamChunks))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -501,6 +516,8 @@ func TestAnthropicIngress_ConversionStreaming(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_UpstreamUnreachable(t *testing.T) {
+	t.Parallel()
+
 	// 先起再关，得到一个保证无人监听的端口。
 	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	deadURL := dead.URL
@@ -536,6 +553,8 @@ func TestAnthropicIngress_UpstreamUnreachable(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicIngress_UsageLogged(t *testing.T) {
+	t.Parallel()
+
 	t.Run("conversion path non-streaming", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))

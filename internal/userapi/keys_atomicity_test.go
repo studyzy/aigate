@@ -35,6 +35,8 @@ func failGrantInserts(t *testing.T, store *model.Store) {
 
 // 自建密钥的密钥行、绑定与 MCP 授权必须同事务：授权写入失败不留孤儿密钥。
 func TestCreateUserKeyRollsBackOnGrantFailure(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	failGrantInserts(t, f.store)
 
@@ -54,6 +56,8 @@ func TestCreateUserKeyRollsBackOnGrantFailure(t *testing.T) {
 
 // 更新密钥的绑定替换、授权替换与标量更新必须同事务：后半失败不能留下半更新。
 func TestUpdateUserKeyRollsBackOnGrantFailure(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	m2 := seedServiceModelViaAPI(t, f.srv, f.adminToken, "uk-mcp-m2")
 	failGrantInserts(t, f.store)

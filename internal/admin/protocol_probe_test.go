@@ -188,6 +188,8 @@ func TestProbeProtocolsEndpoint_WithCredential(t *testing.T) {
 // TestProbeProtocolsEndpoint_Validation 覆盖输入校验错误返回 400，以及凭据不存在时
 // 返回与 discover 同口径的 404。
 func TestProbeProtocolsEndpoint_Validation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("missing url", func(t *testing.T) {

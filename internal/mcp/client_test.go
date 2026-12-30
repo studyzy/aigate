@@ -30,6 +30,7 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 // allowLoopbackUpstreams 打开私网/回环放行（httptest mock 必需），测试结束还原进程级开关。
@@ -43,12 +44,11 @@ func allowLoopbackUpstreams(t *testing.T) {
 // newUpstreamTestStore 创建隔离的临时 SQLite 库（已建表），测试结束关闭。
 func newUpstreamTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "upstream.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "upstream.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

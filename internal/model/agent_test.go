@@ -44,6 +44,8 @@ func mustCreateAgent(t *testing.T, store *model.Store, name string) *model.Agent
 
 // TestAgentValidateAndCRUD 覆盖名称校验与 Agent 的增查改列表。
 func TestAgentValidateAndCRUD(t *testing.T) {
+	t.Parallel()
+
 	if err := model.ValidateAgentName("weather-v2"); err != nil {
 		t.Fatalf("ValidateAgentName(weather-v2) = %v, want nil", err)
 	}
@@ -117,6 +119,8 @@ func TestAgentValidateAndCRUD(t *testing.T) {
 
 // TestDeleteAgentClearsGrants 覆盖删除 Agent 时同一事务清理其密钥授权。
 func TestDeleteAgentClearsGrants(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -154,6 +158,8 @@ func TestDeleteAgentClearsGrants(t *testing.T) {
 
 // TestReplaceKeyAgentsRejectsDuplicateAndZero 覆盖密钥 Agent 授权整批替换的非法输入与替换语义。
 func TestReplaceKeyAgentsRejectsDuplicateAndZero(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -198,6 +204,8 @@ func TestReplaceKeyAgentsRejectsDuplicateAndZero(t *testing.T) {
 
 // TestAgentCallsInsertListAndDeleteBefore 覆盖调用审计行写入、读取与按时间清理。
 func TestAgentCallsInsertListAndDeleteBefore(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -245,6 +253,8 @@ func TestAgentCallsInsertListAndDeleteBefore(t *testing.T) {
 
 // TestAgentCredentialRefCounts 覆盖 Agent 引用凭据后的引用计数。
 func TestAgentCredentialRefCounts(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	cred := mustCreateCredential(t, store, "agent-cred", "sk-x")
@@ -285,6 +295,8 @@ func TestAgentCredentialRefCounts(t *testing.T) {
 
 // TestAgentProbeHealthCache 覆盖探测健康缓存随创建落库、连接字段变化清空与非连接字段保留。
 func TestAgentProbeHealthCache(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
@@ -384,6 +396,8 @@ func TestAgentProbeHealthCache(t *testing.T) {
 // TestUpdateAgentProbe 覆盖探测结果的条件写回：连接字段快照不符、已删除或空快照都丢弃，
 // 不改变 updated_at，连接字段更新清空后只能用更新后的实体写回。
 func TestUpdateAgentProbe(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
