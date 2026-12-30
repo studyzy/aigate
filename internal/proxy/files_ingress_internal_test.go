@@ -59,6 +59,8 @@ func TestEscapeFileID(t *testing.T) {
 		{raw: "file-1", want: "file-1", wantOK: true},
 		{raw: "files/abc", want: "files/abc", wantOK: true},
 		{raw: "a b", want: "a%20b", wantOK: true},
+		{raw: "%2f", want: "%252f", wantOK: true},
+		{raw: "%2f..%2fadmin", want: "%252f..%252fadmin", wantOK: true},
 		{raw: "", wantOK: false},
 		{raw: ".", wantOK: false},
 		{raw: "..", wantOK: false},
@@ -90,6 +92,7 @@ func TestFilesTargetURL(t *testing.T) {
 		{name: "list without query", want: "https://x.test/v1/files"},
 		{name: "single id", escapedID: "file-1", want: "https://x.test/v1/files/file-1"},
 		{name: "multi segment id with content", escapedID: "files/abc", content: true, rawQuery: "x=1", want: "https://x.test/v1/files/files/abc/content?x=1"},
+		{name: "escaped percent injection", escapedID: "%252f..%252fadmin", want: "https://x.test/v1/files/%252f..%252fadmin"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
