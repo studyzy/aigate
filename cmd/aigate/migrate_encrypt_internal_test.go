@@ -169,6 +169,62 @@ func TestRunMigrateEncryptConvertsLegacyCiphertextsToGM(t *testing.T) {
 	}
 }
 
+// 命令级回归：-dev 下明文落库的代理根 CA 私钥（settings.proxy_ca_key）经 -migrate-encrypt
+// 按当前主密钥加密，迁移后仍可解密还原。
+func TestRunMigrateEncryptSealsProxyCAKey(t *testing.T) {
+	masterKey := strings.Repeat("c", 64)
+	path := filepath.Join(t.TempDir(), "migrate-proxy-ca.db")
+	store, err := model.Open(model.DBTypeSQLite, path)
+	if err != nil {
+		t.Fatalf("open test db: %v", err)
+	}
+	if err := store.AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate: %v", err)
+	}
+	const plainKey = "-----BEGIN PRIVATE KEY-----\nproxy-ca-plain\n-----END PRIVATE KEY-----\n"
+	if err := store.UnscopedDB().Create(&model.Setting{
+		ID:          1,
+		ProxyCACert: "CERTIFICATE-PEM",
+		ProxyCAKey:  plainKey,
+	}).Error; err != nil {
+		t.Fatalf("insert settings row: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close test db: %v", err)
+	}
+
+	prevArgs := os.Args
+	prevLoc := model.BusinessLocation()
+	os.Args = []string{"aigate", "-db-type", "sqlite", "-db-dsn", path,
+		"-master-key", masterKey, "-migrate-encrypt"}
+	t.Cleanup(func() {
+		os.Args = prevArgs
+		model.SetLocation(prevLoc)
+		if err := crypto.Configure("", ""); err != nil {
+			t.Errorf("reset crypto: %v", err)
+		}
+	})
+
+	if err := run(); err != nil {
+		t.Fatalf("run() = %v, want nil", err)
+	}
+	check, err := model.Open(model.DBTypeSQLite, path)
+	if err != nil {
+		t.Fatalf("reopen test db: %v", err)
+	}
+	defer func() { _ = check.Close() }()
+	var got model.Setting
+	if err := check.UnscopedDB().First(&got, 1).Error; err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	if !crypto.IsSealed(got.ProxyCAKey) {
+		t.Fatalf("proxy_ca_key not sealed by -migrate-encrypt: %q", got.ProxyCAKey)
+	}
+	if plain, err := crypto.Open(got.ProxyCAKey); err != nil || plain != plainKey {
+		t.Fatalf("proxy_ca_key decrypts to (%q, %v), want original plaintext", plain, err)
+	}
+}
+
 // 初始化清理必须按启动逆序执行，并把同一个停机预算传给每个清理函数。
 func TestRunCleanupExecutesInReverseOrder(t *testing.T) {
 	var order []int

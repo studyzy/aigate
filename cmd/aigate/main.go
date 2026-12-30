@@ -342,17 +342,16 @@ func run() error {
 	// Agent HTTPS 透明代理：仅配置 -proxy-addr 时构造处理器，随后与主 server 并行拉起独立监听；
 	// 未配置时不构造任何代理字段/服务，也不生成 CA。代理请求日志复用同一写入器，
 	// -request-log none 时传 nil 不采集（转发照常）。
-	var agentProxyHandler http.Handler
+	var agentProxy *proxy.ForwardProxy
 	if cfg.ProxyAddr != "" {
 		var proxySink requestlog.Sink
 		if cfg.RequestLog != "none" {
 			proxySink = writer
 		}
-		agentProxy, err := proxy.NewForwardProxy(store, eng, proxySink, int64(cfg.MaxRequestBodyMB)<<20)
+		agentProxy, err = proxy.NewForwardProxy(store, eng, proxySink, int64(cfg.MaxRequestBodyMB)<<20)
 		if err != nil {
 			return fmt.Errorf("initialize agent proxy: %w", err)
 		}
-		agentProxyHandler = agentProxy
 	}
 
 	// 日志回调：装载原始配置（可能含 Langfuse 凭据，绝不打印）、按名选择实现、启动异步投递器。
@@ -617,12 +616,14 @@ func run() error {
 	}
 	// 代理监听是独立 http.Server：只受理代理语义，不注册主 mux 路由、不套主 mux 中间件。
 	var proxySrv *http.Server
-	if agentProxyHandler != nil {
+	if agentProxy != nil {
 		proxySrv = &http.Server{
 			Addr:              cfg.ProxyAddr,
-			Handler:           agentProxyHandler,
+			Handler:           agentProxy,
 			ReadHeaderTimeout: 10 * time.Second,
 		}
+		// http.Server.Shutdown 不跟踪也不关闭 hijack 的连接：注册回调在停机时关闭在途隧道与 inspect 连接。
+		proxySrv.RegisterOnShutdown(agentProxy.Close)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -703,11 +704,14 @@ func run() error {
 		slog.Warn("http server shutdown incomplete", "error", err)
 	}
 	// 代理监听在 srv.Shutdown 之后、同一 10s 停机预算内关闭；失败仅告警。
+	// 代理会 hijack CONNECT 连接，Shutdown 只关闭监听与空闲连接，因此在同一预算内再同步 Close 一次，
+	// 关闭所有在途 tunnel 与 inspect 连接（Close 幂等且不阻塞）。
 	if proxySrv != nil {
 		if err := proxySrv.Shutdown(shutdownCtx); err != nil {
-			// 仍有在途 CONNECT 隧道未结束：超时后放行，由进程退出终止。
+			// 仍有未 hijack 的在途请求或连接未结束：超时后放行，由进程退出终止。
 			slog.Warn("agent proxy shutdown incomplete", "error", err)
 		}
+		agentProxy.Close()
 	}
 	// 关闭 MCP 下游会话并排空审计队列：与其余 Stop 共用同一 10s 停机预算；
 	// 未启用时只构造了空骨架，仍走同一条排空路径。

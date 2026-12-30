@@ -64,7 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tab showing proxy status, editing host rules and downloading the CA. No usage/billing/quota/rate-limit
   integration, no response-side guardrails, no HTTP/2, HTTP/3, WebSocket or gRPC, no CA rotation; the
   proxy URL is plain `http://` (Basic credential on an internal hop in plaintext), so bind the listener
-  to an internal address only. Docs (`deploy*.md`, `aigate.example.yaml`, new
+  to an internal address only. The CA private key is covered by `-migrate-encrypt`, online master-key
+  rotation and the startup security self-check (`secret_rows`) as the eighth sealed column. Docs
+  (`deploy*.md`, `aigate.example.yaml`, new
   `docs/agent-proxy.zh-CN.md`) updated. Schema adds three `settings` columns (`proxy_hosts`,
   `proxy_ca_cert`, `proxy_ca_key`): MySQL needs `sql/20261230-agent-proxy.sql`; fresh `sql/init.sql`
   and `sql/init-postgres.sql` include them and SQLite uses AutoMigrate. No new Go dependency and no
@@ -94,8 +96,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   key via HKDF-SM3; v1/v2 AES stay readable in both modes and `-migrate-encrypt` / rotation
   convert both ways), guardrail `tokenize` dedupe uses HMAC-SM3/HKDF-SM3, and webhook
   `X-Gateway-Signature` switches to `sm3=<hex(HMAC-SM3(secret, raw body))>`; the startup
-  self-check reports `encryption.provider` and guides `action: run -migrate-encrypt`; all seven
-  sealed columns now include `oidc_login_states.code_verifier`. Docs (`deploy*.md`, `API*.md`,
+  self-check reports `encryption.provider` and guides `action: run -migrate-encrypt`; all eight
+  sealed columns now include `oidc_login_states.code_verifier` and `settings.proxy_ca_key`. Docs
+  (`deploy*.md`, `API*.md`,
   new `docs/aigate.example.yaml`) updated: the GM switch runbook warns that every replica must
   run a build understanding `enc:v3:` while still `international` before flipping
   `crypto-provider` globally, that pre-v3 `-migrate-encrypt` and pre-v3 binaries must never touch
@@ -502,8 +505,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 - **MySQL: `sql/20261230-agent-proxy.sql`.** Adds `settings.proxy_hosts`, `settings.proxy_ca_cert` and
   `settings.proxy_ca_key` (`TEXT NOT NULL DEFAULT ('')`) for the agent HTTPS transparent proxy host
-  rules and CA material. Run it on MySQL before starting the upgraded binary with `-proxy-addr` set;
-  the `ALTER TABLE ... ADD COLUMN` statements are non-idempotent (a second run fails with
+  rules and CA material. Run it on MySQL before starting the upgraded binary; the
+  `ALTER TABLE ... ADD COLUMN` statements are non-idempotent (a second run fails with
   `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` and
   `sql/init-postgres.sql` already include the columns and must not run it; SQLite picks them up
   through AutoMigrate.

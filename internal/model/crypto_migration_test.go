@@ -13,7 +13,7 @@
 
 package model_test
 
-// 黑盒单测：七列存量密文在国际/国密算法间的迁移、轮换与分类计数。
+// 黑盒单测：八列存量密文在国际/国密算法间的迁移、轮换与分类计数。
 // 覆盖 ReencryptSecrets 双向转换（AES v2 ↔ SM4 v3）与 oidc_login_states.code_verifier 列、
 // RotateSecrets 在 gm provider 下把历史 v2 AES 密文转换为 v3 SM4，以及 gm 模式下历史 AES
 // 密文计入 UnknownKey。

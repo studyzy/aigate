@@ -7652,13 +7652,13 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 覆盖列 | 共七列在写入时按同一策略加密：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`（OIDC 客户端密钥，只写）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）、`assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）与 `oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随登录创建，消费或过期后机会式清理）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
+| 覆盖列 | 共八列在写入时按同一策略加密：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`（OIDC 客户端密钥，只写）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）、`assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）、`oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随登录创建，消费或过期后机会式清理）与 `settings.proxy_ca_key`（Agent HTTPS 代理根 CA 私钥，只写、接口永不回显）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
 | 密文格式 | `international` 写 `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`（AES-256-GCM），`key-id` 为主密钥原始 32 字节 SHA-256 前 8 字节的 16 位小写 hex；`gm` 写 `enc:v3:sm4gcm:<key-id>:<base64(nonce ‖ ciphertext)>`（SM4-GCM），`key-id` 为同一 32 字节 SM3 前 8 字节的 16 位小写 hex，SM4 密钥由主密钥经 `HKDF-SM3(ikm=主密钥, salt=nil, info="aigate:crypto:sm4-key", L=16)` 派生。历史 `enc:v1:` + base64(nonce ‖ ciphertext) 继续可读（AES，不带 key id，依次按当前密钥、旧密钥尝试）；两种模式都能读 v1/v2/v3（按密文自身算法匹配密钥），读取不依赖当前 `crypto-provider`；未知算法、未知 key-id、缺少分隔符或损坏密文一律报错，三种前缀都不带的值按明文。 |
 | 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入；`international` 与 `gm` 共用同一把主密钥。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
 | 未配置 | 仅 `-dev` 下允许：明文存储并在启动时输出告警；读取照常可用。 |
 | 已配置 | 新增/更新值按当前 `crypto-provider` 与当前密钥加密；存量明文行在迁移前保持原样；仅切换 `crypto-provider` 不会自动改写旧密文。 |
-| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier`）从 `enc:v1:` / 旧密钥密文 / 旧算法密文改写为当前主密钥与当前算法目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
-| 迁移 | `-migrate-encrypt` 就地转换/加密上述七列的存量明文与旧密钥/旧算法密文后退出，输出 `migrated`/`skipped`/`failed`；`failed > 0` 时失败退出；幂等且需主密钥。 |
+| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把八列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier`、`settings.proxy_ca_key`）从 `enc:v1:` / 旧密钥密文 / 旧算法密文改写为当前主密钥与当前算法目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
+| 迁移 | `-migrate-encrypt` 就地转换/加密上述八列的存量明文与旧密钥/旧算法密文后退出，输出 `migrated`/`skipped`/`failed`；`failed > 0` 时失败退出；幂等且需主密钥。 |
 | 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 `provider`/key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动；`gm` 下残留 `enc:v1:`/`enc:v2:` AES 密文时提示 `action: run -migrate-encrypt`。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥

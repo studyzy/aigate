@@ -47,7 +47,7 @@ func configureReportCrypto(t *testing.T, current, previous string) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 }
 
-// emptySecretCounts 返回 CountSecretRows 的固定七列（全零计数）。
+// emptySecretCounts 返回 CountSecretRows 的固定八列（全零计数）。
 func emptySecretCounts() []model.SecretColumnCounts {
 	return []model.SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
@@ -57,6 +57,7 @@ func emptySecretCounts() []model.SecretColumnCounts {
 		{Table: "assistant_approvals", Column: "arguments_enc"},
 		{Table: "settings", Column: "oidc_client_secret"},
 		{Table: "oidc_login_states", Column: "code_verifier"},
+		{Table: "settings", Column: "proxy_ca_key"},
 	}
 }
 
@@ -110,7 +111,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapExisting, emptySecretCounts(), nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
 			"risky_flags",
 		})
 
@@ -183,7 +184,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 			}
 		}
 
-		risky := findings[11]
+		risky := findings[12]
 		if risky.Warn {
 			t.Error("risky_flags must not warn with default flags")
 		}
@@ -206,7 +207,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapGenerated, counts, nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
 			"risky_flags",
 		})
 
@@ -243,10 +244,10 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 				t.Errorf("secret_rows[%d].action must be absent when no plaintext rows exist", i)
 			}
 		}
-		if !findings[11].Warn {
+		if !findings[12].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
 		}
-		if got := findingAttrMap(t, findings[11])["metrics_public"]; got != true {
+		if got := findingAttrMap(t, findings[12])["metrics_public"]; got != true {
 			t.Errorf("risky_flags.metrics_public = %v, want true", got)
 		}
 	})
@@ -371,7 +372,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		if got := findingAttrMap(t, findings[3])["outcome"]; got != string(bootstrapConfigured) {
 			t.Errorf("admin_bootstrap.outcome = %v, want %q", got, bootstrapConfigured)
 		}
-		if !findings[11].Warn {
+		if !findings[12].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
 		}
 	})
@@ -638,7 +639,7 @@ func TestBootstrapAdminOutcome(t *testing.T) {
 	})
 }
 
-// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回七列计数，并驱动自检告警。
+// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回八列计数，并驱动自检告警。
 func TestSecurityReportCountsFromStore(t *testing.T) {
 	configureReportCrypto(t, "", "")
 	store := newReportStore(t)
@@ -668,6 +669,7 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	if err := store.UnscopedDB().Create(&model.Setting{
 		ID:               1,
 		OIDCClientSecret: "plain-oidc-client-secret",
+		ProxyCAKey:       "plain-proxy-ca-key",
 	}).Error; err != nil {
 		t.Fatalf("create settings row: %v", err)
 	}
@@ -691,6 +693,7 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 		{"assistant_approvals", "arguments_enc"},
 		{"settings", "oidc_client_secret"},
 		{"oidc_login_states", "code_verifier"},
+		{"settings", "proxy_ca_key"},
 	}
 	if len(counts) != len(want) {
 		t.Fatalf("counts len = %d, want %d", len(counts), len(want))
@@ -716,11 +719,14 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	if counts[6].Plaintext != 1 {
 		t.Errorf("oidc_login_states.code_verifier plaintext = %d, want 1", counts[6].Plaintext)
 	}
+	if counts[7].Plaintext != 1 {
+		t.Errorf("settings.proxy_ca_key plaintext = %d, want 1", counts[7].Plaintext)
+	}
 	findings := buildSecurityFindings(
 		&config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault},
 		bootstrapExisting, counts, err)
-	if len(findings) != 12 {
-		t.Fatalf("findings len = %d, want 12", len(findings))
+	if len(findings) != 13 {
+		t.Fatalf("findings len = %d, want 13", len(findings))
 	}
 	if !findings[4].Warn {
 		t.Error("credentials secret_rows must warn on a plaintext row")
@@ -736,5 +742,8 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	}
 	if !findings[10].Warn {
 		t.Error("oidc_login_states.code_verifier secret_rows must warn on a plaintext row")
+	}
+	if !findings[11].Warn {
+		t.Error("settings.proxy_ca_key secret_rows must warn on a plaintext row")
 	}
 }

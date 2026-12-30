@@ -311,11 +311,11 @@ func TestRotateSecretsRequiresMasterKey(t *testing.T) {
 	}
 }
 
-// TestCountSecretRows 覆盖七列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
+// TestCountSecretRows 覆盖八列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
 // 旧 v1 计入 LegacyV1，未知 key-id/非当前 v2 计入 UnknownKey，明文计入 Plaintext，空值忽略；
 // 禁用加密时所有 v2 计入 UnknownKey，v1 仍计入 LegacyV1。assistant_config 为单行配置表，
 // assistant_approvals 逐行统计；settings.oidc_client_secret 位于索引 5，
-// oidc_login_states.code_verifier 追加在末尾（索引 6）。
+// oidc_login_states.code_verifier 位于索引 6，settings.proxy_ca_key 追加在末尾（索引 7）。
 func TestCountSecretRows(t *testing.T) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 	store, dsn := newTestStoreAt(t)
@@ -360,6 +360,10 @@ func TestCountSecretRows(t *testing.T) {
 	for _, value := range []string{"plain-value", currentSealed, legacyV1, unknown, ""} {
 		insertOIDCLoginStateRow(t, db, value)
 	}
+	// settings.proxy_ca_key 逐行统计：覆盖五类种子（空串忽略）。
+	for _, value := range []string{"plain-value", currentSealed, legacyV1, unknown, ""} {
+		insertProxyCAKeyRow(t, db, value)
+	}
 
 	got, err := model.CountSecretRows(ctx, store)
 	if err != nil {
@@ -373,9 +377,10 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "oidc_login_states", Column: "code_verifier", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
+		{Table: "settings", Column: "proxy_ca_key", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 	}
-	if len(got) != 7 {
-		t.Fatalf("CountSecretRows len = %d, want 7", len(got))
+	if len(got) != 8 {
+		t.Fatalf("CountSecretRows len = %d, want 8", len(got))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption enabled) = %+v, want %+v", got, want)
@@ -397,9 +402,10 @@ func TestCountSecretRows(t *testing.T) {
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "oidc_login_states", Column: "code_verifier", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
+		{Table: "settings", Column: "proxy_ca_key", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 	}
-	if len(got) != 7 {
-		t.Fatalf("CountSecretRows len = %d, want 7", len(got))
+	if len(got) != 8 {
+		t.Fatalf("CountSecretRows len = %d, want 8", len(got))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption disabled) = %v, want %v", got, want)

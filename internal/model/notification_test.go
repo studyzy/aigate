@@ -300,8 +300,8 @@ func TestSMTPSettingsAndReencrypt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReencryptSecrets: %v", err)
 	}
-	if migrated != 1 || skipped != 1 || failed != 0 {
-		t.Fatalf("first run stats = (migrated=%d skipped=%d failed=%d), want (1,1,0)", migrated, skipped, failed)
+	if migrated != 1 || skipped != 2 || failed != 0 {
+		t.Fatalf("first run stats = (migrated=%d skipped=%d failed=%d), want (1,2,0)", migrated, skipped, failed)
 	}
 	if err := db.First(&raw, 1).Error; err != nil {
 		t.Fatalf("re-read raw settings row: %v", err)
@@ -322,8 +322,8 @@ func TestSMTPSettingsAndReencrypt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReencryptSecrets(second): %v", err)
 	}
-	if migrated != 0 || skipped != 2 || failed != 0 {
-		t.Fatalf("second run stats = (migrated=%d skipped=%d failed=%d), want (0,2,0)", migrated, skipped, failed)
+	if migrated != 0 || skipped != 3 || failed != 0 {
+		t.Fatalf("second run stats = (migrated=%d skipped=%d failed=%d), want (0,3,0)", migrated, skipped, failed)
 	}
 
 	// 解密失败时包装错误（主密钥不可用时无法读取密文密码）。

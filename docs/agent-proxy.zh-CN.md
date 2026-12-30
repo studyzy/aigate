@@ -83,7 +83,8 @@ absolute-form，不匹配返回 `421` 并关闭连接。
 代理启用后，网关在启动阶段确保根 CA 存在：首次启动生成 ECDSA P-256 自签 X.509 v3 根 CA
 （CN `AIGate Agent Proxy Root CA`，有效期 10 年），公钥证书存于 `settings.proxy_ca_cert`，
 PKCS#8 私钥经 `internal/crypto` 加密后存于 `settings.proxy_ca_key`（`-dev` 未配主密钥时明文落库
-并沿用现有告警口径）。多实例并发首次启动由条件更新保证只生成一张 CA。私钥永不离开网关；
+并沿用现有告警口径）；该私钥列与其他密钥列一样纳入 `-migrate-encrypt`、主密钥轮换与启动安全自检。
+多实例并发首次启动由条件更新保证只生成一张 CA。私钥永不离开网关；
 `GET /admin/proxy/ca` **只返回公钥证书 PEM**。
 
 ### 3.1 下载 CA 证书

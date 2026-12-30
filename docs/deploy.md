@@ -276,8 +276,8 @@ overridden still refuses to start.
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag, env value or YAML key always wins over the mode default. See "Upstream SSRF policy". |
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to both encryption at rest and webhook signatures. Any other value refuses to start. See "Secret encryption". |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | Encryption master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`): 64 hex characters or base64 decoding to 32 bytes; under `gm` the 16-byte SM4 key is derived from the same master key via HKDF-SM3. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). Prefer passing sensitive values via the environment or `-master-key`. See "Secret encryption". |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all seven encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
-| `-migrate-encrypt` | — | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all seven columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all eight encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
+| `-migrate-encrypt` | — | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all eight columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. **Put backend credentials (ES or CLS) here**, not in the inline flag or argv. |
@@ -894,23 +894,26 @@ immediately without restarting the gateway; password login and existing access t
 
 ## Secret encryption
 
-Seven columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+Eight columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
 upstream `ai_model` row references one by `credential_id`), `webhooks.secret`,
 `settings.smtp_password` (the SMTP password, write-only and never returned by the API),
 `settings.oidc_client_secret` (the OIDC client secret, write-only and never returned by the API),
 `assistant_config.internal_key_enc` (the management assistant's internal API key, write-only
 and never returned by the API), `assistant_approvals.arguments_enc` (sealed approval
-arguments, cleared to empty when the approval reaches a terminal state) and
+arguments, cleared to empty when the approval reaches a terminal state),
 `oidc_login_states.code_verifier` (the PKCE code verifier for an OIDC login, created with the
 login state and opportunistically cleared on callback consumption or expiry, so it can persist
-for a while). Model rows carry no key of their own. The seven columns are encrypted on write
-under the same policy.
+for a while), and `settings.proxy_ca_key` (the agent HTTPS forward-proxy root CA private key,
+write-only and never returned by the API, stored when the CA is generated; under `-dev`
+without a master key it stays plaintext until the one-off migration runs). Model rows carry
+no key of their own. The eight columns are encrypted on write under the same policy.
 
 **Coverage note.** `-previous-master-key` rotation, `-migrate-encrypt` and the startup security
-self-check scan all seven columns (`credentials.secrets_json`, `webhooks.secret`,
+self-check scan all eight columns (`credentials.secrets_json`, `webhooks.secret`,
 `settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc` and `oidc_login_states.code_verifier`), including the OIDC
-client secret and PKCE verifier.
+`assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and
+`settings.proxy_ca_key`), including the OIDC client secret, PKCE verifier and the proxy CA
+private key.
 
 | State | Behaviour |
 |-------|-----------|
@@ -972,8 +975,8 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
   `failed > 0`.
 
 The migration is **idempotent**: re-running it skips ciphertext already in the target format
-and under the current key, and does not double-encrypt. It covers all seven columns
-(including `oidc_login_states.code_verifier`) and requires a master key; run without one it
+and under the current key, and does not double-encrypt. It covers all eight columns
+(including `oidc_login_states.code_verifier` and `settings.proxy_ca_key`) and requires a master key; run without one it
 exits with `-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`.
 Without `-previous-master-key`, ciphertexts sealed by an old key cannot be decrypted and are
 counted as `failed`; to rotate the key and algorithm together, configure the previous key and
@@ -983,10 +986,10 @@ run the migration or background rotation.
 `-previous-master-key` (or `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`).
 The previous key requires a current key and must differ from it (same format);
 an invalid or identical pair refuses startup. When both are configured, startup
-launches a background rotation over all seven columns (`credentials.secrets_json`,
+launches a background rotation over all eight columns (`credentials.secrets_json`,
 `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
-`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
-`oidc_login_states.code_verifier`) on every replica. Rows are rewritten from `enc:v1:`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+`oidc_login_states.code_verifier` and `settings.proxy_ca_key`) on every replica. Rows are rewritten from `enc:v1:`,
 old-key ciphertext or ciphertext of another algorithm to the current master key and
 current algorithm target (`enc:v2:` for `international`, `enc:v3:sm4gcm:` for `gm`)
 with conditional updates, so concurrent writes are never overwritten; every replica
@@ -1003,7 +1006,9 @@ can run it safely. The rotation result counts:
   by re-entering that credential, webhook secret or SMTP password; re-save the
   assistant config to rebuild the internal key (`assistant_config.internal_key_enc`),
   and deny/cancel an approval whose sealed arguments (`assistant_approvals.arguments_enc`)
-  cannot be decrypted; expired OIDC login-state rows disappear through cleanup. Resolve
+  cannot be decrypted; expired OIDC login-state rows disappear through cleanup; for
+  `settings.proxy_ca_key`, restore the sealing key or clear `proxy_ca_cert` and `proxy_ca_key`
+  and redistribute a new CA. Resolve
   these rows before removing `-previous-master-key`.
 - `failed` — rows whose update failed, and scan failures. These are retried every
   minute until they succeed or the process shuts down.
@@ -1069,8 +1074,8 @@ Recommended switch (move every replica to `gm` first, then migrate the stored da
    ciphertexts are found.
 3. Run the one-off migration with the same configuration: `aigate -config <file> -migrate-encrypt`
    (or set `AIGATE_CRYPTO_PROVIDER=gm` and provide the master key). It converts plaintext and
-   `enc:v1:`/`enc:v2:` AES ciphertexts in all seven columns (including
-   `oidc_login_states.code_verifier`) to `enc:v3:sm4gcm:`, reporting `migrated`/`skipped`/`failed`
+   `enc:v1:`/`enc:v2:` AES ciphertexts in all eight columns (including
+   `oidc_login_states.code_verifier` and `settings.proxy_ca_key`) to `enc:v3:sm4gcm:`, reporting `migrated`/`skipped`/`failed`
    and exiting non-zero when `failed > 0`. The migration is idempotent and can be re-run.
 4. Clear the old tokenvault entries under `aigate:pii:*` in Redis (or wait for their TTL;
    in-process entries without Redis are cleared by a restart) so no old-algorithm artifacts remain.
@@ -1137,15 +1142,16 @@ replicas first (or route realtime traffic and admin model edits only to upgraded
 verify the protocol set after the rollout. The same applies to a rollback with realtime rows present.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
-cover all seven columns, including `settings.oidc_client_secret`,
-`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
-`oidc_login_states.code_verifier`. During the dual-key window both the old and new ciphertexts
-remain readable, including the OIDC client secret, the PKCE verifier, the assistant's internal key
-and sealed pending approval arguments. If these columns are `unrecoverable`
+cover all eight columns, including `settings.oidc_client_secret`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+`oidc_login_states.code_verifier` and `settings.proxy_ca_key`. During the dual-key window both the old and new ciphertexts
+remain readable, including the OIDC client secret, the PKCE verifier, the assistant's internal key,
+sealed pending approval arguments and the proxy CA private key. If these columns are `unrecoverable`
 after removing the previous key, the assistant config reports `ready=false` (re-save it to rebuild
-the internal key) and an approval whose sealed arguments cannot be decrypted cannot be executed
-(deny or let it expire). Clear old tokenvault entries before removing `-previous-master-key` as
-usual.
+the internal key), an approval whose sealed arguments cannot be decrypted cannot be executed
+(deny or let it expire), and an unrecoverable `settings.proxy_ca_key` makes proxy startup refuse
+until the sealing key is restored or the CA rows are cleared and a new CA is redistributed. Clear
+old tokenvault entries before removing `-previous-master-key` as usual.
 
 **Reverse proxy and SSE timeouts.** The assistant event stream
 (`GET /admin/assistant/sessions/{id}/stream`) is a long-lived `text/event-stream` response. It sends
@@ -1318,8 +1324,9 @@ explicit error and the CA is never silently regenerated** (that would invalidate
 CA); restore the original master key, or after deciding to replace the CA and redistribute it, clear
 the corrupt CA rows and restart. `GET /admin/proxy/ca` returns only the public CA certificate PEM (409
 `proxy is not enabled` while `proxy-addr` is empty or the CA has not been generated); the private key
-has no export channel. There is no CA rotation or revocation (CRL/OCSP) in this release, so changing
-the CA requires redistributing it.
+has no export channel. The CA private key column participates in `-migrate-encrypt`, online
+master-key rotation and the startup security self-check like the other sealed columns. There is no
+CA rotation or revocation (CRL/OCSP) in this release, so changing the CA requires redistributing it.
 
 **Outbound and security.** Proxy forwarding and tunnel dialing reuse the upstream SSRF protection
 (URL validation plus re-resolution at dial time, permanent-deny rules always enforced; no redirect
@@ -1347,8 +1354,8 @@ lost when it runs out. The `stopped` log line reports four counters: `webhook_dr
 either commits before a success terminal or fails the request (see "Durable usage accounting
 and quota reservation"). Derived daily aggregates are projected asynchronously through the
 outbox, and webhook delivery is best-effort with retries. The proxy listener shares the
-same 10-second budget, in-flight `CONNECT` tunnels are closed without extra drain, and the
-stage is skipped when the proxy is disabled.
+same 10-second budget; a close hook terminates in-flight `CONNECT` tunnel and `inspect`
+connections without extra drain, and the stage is skipped when the proxy is disabled.
 
 ### Startup security self-check
 
@@ -1367,9 +1374,9 @@ never prints key material or tokens. Each finding is one structured slog line
 | `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist, or when in `gm` mode `legacy_v1`/`unknown_key` rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any ciphertext not sealed by the current key and current algorithm target, including old-key rows during a rotation window, residual `enc:v2:` AES rows under `gm`, and cross-algorithm ciphertexts); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-The seven scanned columns are `credentials.secrets_json`, `webhooks.secret`,
+The eight scanned columns are `credentials.secrets_json`, `webhooks.secret`,
 `settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc` and `oidc_login_states.code_verifier`. The `encryption`
+`assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and `settings.proxy_ca_key`. The `encryption`
 `provider` field reports the current `crypto-provider`; `key_id`/`previous_key_id` are the master
 key's fingerprint for the provider's algorithm (first 8 bytes of SHA-256 as hex under
 `international`, of SM3 as hex under `gm`). Plaintext rows in production are only warned about
@@ -1530,8 +1537,8 @@ Every replica must run 0.4.0, and the key ring must switch on all replicas toget
    the previous key on only some replicas.
 2. The gateway starts background rotation of `credentials.secrets_json`,
    `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
-   `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc` and
-   `oidc_login_states.code_verifier`; concurrent replicas are safe
+   `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+   `oidc_login_states.code_verifier` and `settings.proxy_ca_key`; concurrent replicas are safe
    because updates are conditional. On every replica wait for
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`.
    `migrated` and `skipped` are normal. If `unrecoverable > 0`, those rows are

@@ -72,8 +72,8 @@ func TestOIDCSecretReencryptAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReencryptSecrets: %v", err)
 	}
-	if migrated != 1 || skipped != 3 || failed != 0 {
-		t.Fatalf("ReencryptSecrets = (migrated=%d skipped=%d failed=%d), want (1,3,0)", migrated, skipped, failed)
+	if migrated != 1 || skipped != 5 || failed != 0 {
+		t.Fatalf("ReencryptSecrets = (migrated=%d skipped=%d failed=%d), want (1,5,0)", migrated, skipped, failed)
 	}
 	rawPlain := readOIDCSecretValue(t, db, plainID)
 	if !crypto.IsSealed(rawPlain) {
@@ -127,8 +127,8 @@ func TestOIDCSecretReencryptAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountSecretRows: %v", err)
 	}
-	if len(counts) != 7 {
-		t.Fatalf("CountSecretRows len = %d, want 7", len(counts))
+	if len(counts) != 8 {
+		t.Fatalf("CountSecretRows len = %d, want 8", len(counts))
 	}
 	got := counts[5]
 	want := model.SecretColumnCounts{Table: "settings", Column: "oidc_client_secret", CurrentKey: 2}

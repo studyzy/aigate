@@ -28,7 +28,8 @@ var ErrMasterKeyNotConfigured = errors.New("master key is not configured")
 
 // ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
 // settings.oidc_client_secret、assistant_config.internal_key_enc、
-// assistant_approvals.arguments_enc 与 oidc_login_states.code_verifier 中的明文行就地加密，
+// assistant_approvals.arguments_enc、oidc_login_states.code_verifier 与
+// settings.proxy_ca_key 中的明文行就地加密，
 // 并把已封存但算法或主密钥不是当前目标的密文重加密为当前 provider 与主密钥的密文。
 //
 // 幂等：空串与已是当前目标密文的行跳过（skipped）；明文经 crypto.Seal 加密；
@@ -100,6 +101,16 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 	m, s, f, err = reencryptColumn(ctx, store, "oidc_login_states", "code_verifier",
 		func(t *OIDCLoginState) uint { return t.ID },
 		func(t *OIDCLoginState) string { return t.CodeVerifier })
+	migrated += m
+	skipped += s
+	failed += f
+	if err != nil {
+		return migrated, skipped, failed, err
+	}
+
+	m, s, f, err = reencryptColumn(ctx, store, "settings", "proxy_ca_key",
+		func(t *Setting) uint { return t.ID },
+		func(t *Setting) string { return t.ProxyCAKey })
 	migrated += m
 	skipped += s
 	failed += f

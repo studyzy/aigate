@@ -219,8 +219,8 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量/YAML 键始终优先于模式默认。见「上游 SSRF 策略」。 |
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名。其它取值拒绝启动。见「密钥加密」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | 加密主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM）：64 位 hex 或 base64（解码后 32 字节）；`gm` 下 16 字节 SM4 密钥由同一把主密钥经 HKDF-SM3 派生。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。敏感值建议用环境变量或 `-master-key` 传入。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换七列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
-| `-migrate-encrypt` | — | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖七列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换八列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
+| `-migrate-encrypt` | — | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖八列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；**后端凭据（ES 或 CLS）请放这里**，不要放内联 flag 或命令行。 |
@@ -723,20 +723,22 @@ OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → �
 
 ## 密钥加密
 
-有七种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+有八种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
 `credential_id` 引用一个）、`webhooks.secret`、`settings.smtp_password`（SMTP 密码，只写，
 接口永不回显）、`settings.oidc_client_secret`（OIDC 客户端密钥，只写，接口永不回显）、
 `assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口永不回显）、
-`assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）与
+`assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）、
 `oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随 OIDC 登录创建，
-缓存消费或过期后机会式清理，可能长期留存）。
-模型行本身不带密钥。七列在写入时按同一策略加密。
+缓存消费或过期后机会式清理，可能长期留存）与 `settings.proxy_ca_key`（Agent HTTPS 代理
+根 CA 私钥，只写、接口永不回显，随 CA 生成写入；`-dev` 未配主密钥时明文落库，直至执行
+一次性迁移）。
+模型行本身不带密钥。八列在写入时按同一策略加密。
 
 **覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检扫描全部
-七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+八列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
 `settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`），包括 OIDC
-客户端密钥与 PKCE verifier。
+`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
+`settings.proxy_ca_key`），包括 OIDC 客户端密钥、PKCE verifier 与代理 CA 私钥。
 
 | 状态 | 行为 |
 |------|------|
@@ -777,8 +779,8 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 - `failed` —— 加解密失败或更新失败的行数；迁移不会因单行失败而中断，请查看日志；`failed > 0`
   时命令以失败退出。
 
-迁移是**幂等**的：重复执行会跳过已是目标格式与当前密钥的密文，不会二次加密。它覆盖全部七列
-（含 `oidc_login_states.code_verifier`），要求已配置主密钥；未配置时会报错退出：
+迁移是**幂等**的：重复执行会跳过已是目标格式与当前密钥的密文，不会二次加密。它覆盖全部八列
+（含 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`），要求已配置主密钥；未配置时会报错退出：
 `-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`。未配置
 `-previous-master-key` 时无法解密旧密钥封存的密文，这些行计入 `failed`；同时换钥与换算法请
 配上旧密钥后执行迁移或后台轮换。
@@ -786,9 +788,10 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 **在线换钥。** 把新密钥配为 `-master-key`，旧密钥配为 `-previous-master-key`（或
 `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`）。旧密钥要求同时有当前密钥且必须与
 当前密钥不同（格式相同）；非法或相同的一对会拒绝启动。两者都配置后，启动即在后台对全部
-七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+八列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
 `settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`）执行轮换；每个
+`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
+`settings.proxy_ca_key`）执行轮换；每个
 副本都会跑。行从 `enc:v1:`、旧密钥密文或旧算法密文通过条件更新改写为当前主密钥与当前算法的
 目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），不会覆盖并发写入，多副本
 并发安全。结果计数：
@@ -800,8 +803,9 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
   逐行记日志（含表名与行 ID，绝不记录值）后永久跳过、不重试；处置方式是找回能解密该行的
   密钥，或重新录入该条凭据 / webhook 密钥 / SMTP 密码；管理助手需重新保存配置以重建内部密钥
   （`assistant_config.internal_key_enc`），参数密文（`assistant_approvals.arguments_enc`）解不开的
-  审批需拒绝或等待过期；OIDC 登录状态行会在过期清理后消失。移除 `-previous-master-key` 前必须
-  处理这些行。
+  审批需拒绝或等待过期；OIDC 登录状态行会在过期清理后消失；`settings.proxy_ca_key`
+  解不开时需找回封存密钥，或清理 `proxy_ca_cert` 与 `proxy_ca_key` 并重新分发 CA。
+  移除 `-previous-master-key` 前必须处理这些行。
 - `failed` —— 单行更新失败或扫描失败，按每分钟重试，直到成功或进程停机。
 
 轮换完成会输出日志
@@ -845,7 +849,7 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
    `enc:v3:sm4gcm:`；启动自检会报告 `encryption.provider=gm`，并在发现残留 `enc:v1:`/`enc:v2:`
    AES 密文时告警、给出 `action: run -migrate-encrypt`。
 3. 以同一份配置执行一次一次性迁移：`aigate -config <file> -migrate-encrypt`（或设置
-   `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部七列（含 `oidc_login_states.code_verifier`）
+   `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部八列（含 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`）
    中的明文与 `enc:v1:`/`enc:v2:` AES 密文转换为 `enc:v3:sm4gcm:`，输出
    `migrated`/`skipped`/`failed`；`failed > 0` 时命令以失败退出。迁移幂等，可重复执行。
 4. 清理 Redis 中 `aigate:pii:*` 旧 tokenvault 条目（或等待其 TTL 过期；未使用 Redis 时重启即
@@ -896,12 +900,14 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 实时模型行。滚动升级期间不要在旧副本上编辑含实时协议的供应商模型；先升级全部副本（或只把实时流量
 与管理面模型编辑路由到已升级副本），升级完成后复核协议集合。保留实时模型行时回滚也同理。
 
-**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部七列，包括
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部八列，包括
 `settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`。双密钥窗口内新旧密钥密文
-（含 OIDC 客户端密钥、PKCE verifier、助手内部密钥与审批参数密文）均可读；若移除旧密钥后这些列出现 `unrecoverable`，助手配置会显示 `ready=false`
-（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行（拒绝或等待过期）。
-移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
+`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
+`settings.proxy_ca_key`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、PKCE verifier、
+助手内部密钥、审批参数密文与代理 CA 私钥）均可读；若移除旧密钥后这些列出现 `unrecoverable`，
+助手配置会显示 `ready=false`（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行
+（拒绝或等待过期），`settings.proxy_ca_key` 不可恢复会使代理启动失败，需找回封存密钥或清理
+CA 两列并重新分发 CA。移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
 
 **反向代理与 SSE 超时。** 助手事件流（`GET /admin/assistant/sessions/{id}/stream`）是长连接
 `text/event-stream`。它会发送 `X-Accel-Buffering: no`（以及 `Cache-Control: no-cache, no-store`），并每
@@ -1035,7 +1041,8 @@ ECDSA P-256 自签根 CA（有效期 10 年），公钥证书写入 `settings.pr
 失败时拒绝启动并输出明确错误，绝不静默重新生成**（否则已下发 CA 的客户端全部失效）；此时应找回
 原主密钥，或在确认更换 CA 并准备重新分发后清理损坏的 CA 行再重启。`GET /admin/proxy/ca` 只返回
 公钥证书 PEM（`proxy-addr` 为空或 CA 尚未生成时返回 `409` `proxy is not enabled`），私钥无任何
-导出通道；首期无 CA 轮换/吊销（CRL/OCSP），更换 CA 需重新下发。
+导出通道；该私钥列与其他密钥列一样纳入 `-migrate-encrypt`、主密钥轮换与启动自检。
+首期无 CA 轮换/吊销（CRL/OCSP），更换 CA 需重新下发。
 
 **出站与安全。** 代理转发与 tunnel 拨号沿用上游 SSRF 防护（URL 校验 + 拨号时重解析，永久拒绝集
 始终拦截；不跟随重定向，不使用环境变量代理）；默认拒绝私网/回环目标，需要代理到私网目标时才
@@ -1055,8 +1062,8 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 计数：`webhook_dropped` / `request_log_dropped` / `callback_dropped` / `mcp_dropped`
 （回调计数只统计 `Submit` 侧丢弃）。没有用量丢弃计数：用量记账是同步的，要么在成功
 终态前提交、要么让请求失败（见「用量必须入账与配额硬上限」）。派生日聚合经 outbox 异步
-投影；webhook 投递仍是「尽力而为 + 重试」语义。代理监听与主服务共用同一 10 秒预算，
-正在传输的 `CONNECT` 隧道直接关闭连接、不做额外排空；未启用代理时跳过该阶段。
+投影；webhook 投递仍是「尽力而为 + 重试」语义。代理监听与主服务共用同一 10 秒预算；
+停机回调会直接关闭在途 `CONNECT` 隧道与 `inspect` 连接，不做额外排空；未启用代理时跳过该阶段。
 
 ### 启动安全自检
 
@@ -1073,9 +1080,9 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 | `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行，或 `gm` 下存在 `legacy_v1`/`unknown_key` 行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥且非当前算法目标格式的密文，含轮换窗口内的旧密钥行、`gm` 下残留的 `enc:v2:` AES 密文与跨算法密文）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的七列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`
-与 `oidc_login_states.code_verifier`。`encryption` 的 `provider` 报告当前 `crypto-provider`；
+扫描的八列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
+`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
+`oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`。`encryption` 的 `provider` 报告当前 `crypto-provider`；
 `key_id`/`previous_key_id` 是主密钥在当前 provider 对应算法下的指纹（`international` 为 SHA-256
 前 8 字节 hex，`gm` 为 SM3 前 8 字节 hex）。生产中的明文行只告警、不阻断启动：执行
 `-migrate-encrypt` 或重新保存相关配置即可加密。`legacy_v1` 行在封存它的密钥（当前或旧密钥）
@@ -1203,7 +1210,8 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    滚动切换密钥环。不要只给部分副本配旧密钥。
 2. 网关会在后台轮换 `credentials.secrets_json`、`webhooks.secret`、
    `settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-   `assistant_approvals.arguments_enc` 与 `oidc_login_states.code_verifier`；更新是条件更新，
+   `assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
+   `settings.proxy_ca_key`；更新是条件更新，
    多副本并发安全。在每个副本上等待
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`。
    `migrated` 与 `skipped` 属正常。若 `unrecoverable > 0`，这些行会记日志并永久跳过：找回

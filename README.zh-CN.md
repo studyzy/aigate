@@ -344,8 +344,8 @@ YAML 顶层键为去掉前导 `-` 的 flag 名（示例见 [`docs/aigate.example
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 放行私网/回环上游；显式写 `true` 才放行 |
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | 主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM，SM4 密钥经 HKDF-SM3 派生；64 hex 或 base64 的 32 字节）；未传 `-dev` 时必填（`-dev` 下为空 = 明文 + 告警） |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同；后台把七列密文轮换为当前主密钥与当前算法（仅切换 `crypto-provider` 不触发轮换） |
-| `-migrate-encrypt` | — | `false` | 一次性开关：把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法的目标密文（七列）后退出；`failed > 0` 时以失败退出（需主密钥） |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同；后台把八列密文轮换为当前主密钥与当前算法（仅切换 `crypto-provider` 不触发轮换） |
+| `-migrate-encrypt` | — | `false` | 一次性开关：把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法的目标密文（八列）后退出；`failed > 0` 时以失败退出（需主密钥） |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 配置，原样交给请求日志插件 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径（优先）；ES/CLS 凭据放这里，避免出现在命令行 |

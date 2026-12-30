@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"aigate/internal/dto"
@@ -76,6 +77,9 @@ type ForwardProxy struct {
 	now          func() time.Time
 	dial         func(ctx context.Context, network, addr string) (net.Conn, error)
 	outbound     func(*http.Request) (*http.Response, error)
+	connsMu      sync.Mutex
+	conns        map[net.Conn]struct{}
+	closing      bool
 }
 
 // NewForwardProxy 构造 ForwardProxy：确保根 CA 已加载或生成，并装配默认拨号与出站实现。
@@ -104,6 +108,44 @@ func NewForwardProxy(store *model.Store, eng *guardrail.Engine, sink requestlog.
 		return provider.DoSSRFProtectedRequestNoRedirect(req, 0)
 	}
 	return p, nil
+}
+
+// trackConn 登记一条由代理 hijack 后接管、需要随 Close 一并关闭的连接。
+// 若 Close 已执行则立即关闭该连接并返回 ok=false，避免关闭后新登记的连接泄漏；
+// 返回的 release 供连接正常结束时注销。
+func (p *ForwardProxy) trackConn(c net.Conn) (release func(), ok bool) {
+	p.connsMu.Lock()
+	if p.closing {
+		p.connsMu.Unlock()
+		_ = c.Close()
+		return func() {}, false
+	}
+	if p.conns == nil {
+		p.conns = make(map[net.Conn]struct{})
+	}
+	p.conns[c] = struct{}{}
+	p.connsMu.Unlock()
+	return func() {
+		p.connsMu.Lock()
+		delete(p.conns, c)
+		p.connsMu.Unlock()
+	}, true
+}
+
+// Close 关闭所有已登记的在途连接（tunnel 的客户端与上游连接、inspect 会话的 TLS 客户端连接），
+// 使在途 CONNECT 会话在优雅停机时立即结束；可重复调用，且不会阻塞后续登记。
+func (p *ForwardProxy) Close() {
+	p.connsMu.Lock()
+	p.closing = true
+	conns := make([]net.Conn, 0, len(p.conns))
+	for c := range p.conns {
+		conns = append(conns, c)
+	}
+	p.conns = make(map[net.Conn]struct{})
+	p.connsMu.Unlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
 }
 
 // forwardDefaultDial 是默认的 tunnel/出站拨号：先对目标 https://host:443 做 URL 级 SSRF 校验，
@@ -296,6 +338,18 @@ func (p *ForwardProxy) serveForwardTunnel(w http.ResponseWriter, r *http.Request
 		_ = upstream.Close()
 		return
 	}
+	releaseClient, ok := p.trackConn(clientConn)
+	if !ok {
+		_ = upstream.Close()
+		return
+	}
+	defer releaseClient()
+	releaseUpstream, ok := p.trackConn(upstream)
+	if !ok {
+		_ = clientConn.Close()
+		return
+	}
+	defer releaseUpstream()
 	if _, err := bufrw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		_ = upstream.Close()
 		_ = clientConn.Close()
@@ -335,6 +389,11 @@ func (p *ForwardProxy) serveForwardInspect(w http.ResponseWriter, host string, i
 	if err != nil {
 		return
 	}
+	release, ok := p.trackConn(conn)
+	if !ok {
+		return
+	}
+	defer release()
 	if _, err := bufrw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		_ = conn.Close()
 		return
