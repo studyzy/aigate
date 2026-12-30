@@ -51,6 +51,12 @@ const (
 	DBTypeSQLite = "sqlite"
 	// DBTypeMySQL 生产部署使用的数据库。
 	DBTypeMySQL = "mysql"
+	// DBTypePostgres PostgreSQL 官方驱动数据库类型。
+	DBTypePostgres = "postgres"
+	// DBTypeKingbase 人大金仓数据库类型，走 PostgreSQL 协议。
+	DBTypeKingbase = "kingbase"
+	// DBTypeOpenGauss openGauss 数据库类型，走 PostgreSQL 协议。
+	DBTypeOpenGauss = "opengauss"
 )
 
 // AllowPrivateUpstreamsSource 的取值常量：记录 -allow-private-upstreams 生效值的来源，
@@ -67,8 +73,8 @@ const (
 // Config 网关运行配置。
 type Config struct {
 	Addr                         string        // 监听地址，如 127.0.0.1:8080
-	DBType                       string        // sqlite | mysql
-	DBDSN                        string        // SQLite 文件路径；MySQL DSN
+	DBType                       string        // sqlite | mysql | postgres | kingbase | opengauss
+	DBDSN                        string        // SQLite 文件路径；MySQL DSN；PostgreSQL 协议 DSN（postgres/kingbase/opengauss）
 	Timezone                     string        // IANA 时区名（配额窗口与日聚合的业务口径）
 	Dev                          bool          // 开发模式（-dev / AIGATE_DEV，默认 false）：仅放宽缺主密钥与私网上游默认拒绝两项
 	UsageBuffer                  int           // 已废弃的异步用量队列容量；为兼容保留解析与 >= 1 校验（当前 no-op）
@@ -189,8 +195,18 @@ func Load(args []string) (*Config, error) {
 	fs.SetOutput(io.Discard)
 	cfg := &Config{}
 	fs.StringVar(&cfg.Addr, "addr", envOr("AIGATE_ADDR", ":8080"), "listen address")
-	fs.StringVar(&cfg.DBType, "db-type", envOr("AIGATE_DB_TYPE", DBTypeSQLite), "database type: sqlite | mysql")
-	fs.StringVar(&cfg.DBDSN, "db-dsn", envOr("AIGATE_DB_DSN", "aigate.db"), "SQLite file path or MySQL DSN")
+	fs.StringVar(
+		&cfg.DBType,
+		"db-type",
+		envOr("AIGATE_DB_TYPE", DBTypeSQLite),
+		"database type: sqlite | mysql | postgres | kingbase | opengauss",
+	)
+	fs.StringVar(
+		&cfg.DBDSN,
+		"db-dsn",
+		envOr("AIGATE_DB_DSN", "aigate.db"),
+		"SQLite file path, MySQL DSN, or PostgreSQL DSN (postgres/kingbase/opengauss)",
+	)
 	fs.BoolVar(
 		&cfg.Dev,
 		"dev",
@@ -375,9 +391,9 @@ func (c *Config) validate() error {
 		return fmt.Errorf("addr must not be empty")
 	}
 	switch c.DBType {
-	case DBTypeSQLite, DBTypeMySQL:
+	case DBTypeSQLite, DBTypeMySQL, DBTypePostgres, DBTypeKingbase, DBTypeOpenGauss:
 	default:
-		return fmt.Errorf("unsupported db-type %q (want sqlite or mysql)", c.DBType)
+		return fmt.Errorf("unsupported db-type %q (want sqlite, mysql, postgres, kingbase or opengauss)", c.DBType)
 	}
 	if c.DBDSN == "" {
 		return fmt.Errorf("db-dsn must not be empty")

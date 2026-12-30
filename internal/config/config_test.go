@@ -920,3 +920,16 @@ func TestMCPOpenAPIConfigRejectsInvalid(t *testing.T) {
 		t.Fatal("flag 未覆盖 env root")
 	}
 }
+
+func TestLoad_DomesticDBTypes(t *testing.T) {
+	for _, dbType := range []string{"postgres", "kingbase", "opengauss"} {
+		dsn := "postgres://u:p@127.0.0.1:5432/aigate?sslmode=disable"
+		cfg, err := config.Load([]string{"-db-type", dbType, "-db-dsn", dsn})
+		if err != nil {
+			t.Fatalf("Load(-db-type %s) err = %v", dbType, err)
+		}
+		if cfg.DBType != dbType || cfg.DBDSN != dsn {
+			t.Fatalf("got DBType=%q DBDSN=%q", cfg.DBType, cfg.DBDSN)
+		}
+	}
+}
