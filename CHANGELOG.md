@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **PostgreSQL protocol-family database support (`kingbase` / `opengauss` / `postgres`).**
+  Adds two new `-db-type` / `AIGATE_DB_TYPE` values, `kingbase` (KingbaseES) and `opengauss`
+  (openGauss), plus `postgres` for official PostgreSQL (used by the CI/e2e matrix). All three share
+  the PostgreSQL dialect path over the pure-Go `gorm.io/driver/postgres` (pgx) driver while
+  `CGO_ENABLED=0` stays enforced, with a dialect capability layer replacing scattered driver-name
+  checks (row locks, upsert expressions, advisory locks, internal SQL). Ships `sql/init-postgres.sql`,
+  the idempotent fresh-install DDL for the whole schema (59 tables and the seeded `settings` row),
+  guarded against the GORM models by schema-parity tests; like MySQL, these databases are not
+  auto-migrated and the schema must be imported before the first start. openGauss does not accept
+  PostgreSQL `ON CONFLICT`, so GORM upsert clauses are rewritten to the `ON DUPLICATE KEY UPDATE`
+  form for `opengauss`. Extends `test/e2e` and the CI matrix with a `postgres` run against
+  PostgreSQL 16 as the CI fallback for this dialect path. No API, OpenAPI or `aigatectl`/CLI changes,
+  and no change for existing SQLite/MySQL deployments. KingbaseES and openGauss have not yet been
+  accepted on real instances; until that acceptance is recorded in `docs/deploy*.md`, do not present
+  them as validated production support.
 - **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
   `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
   returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model
