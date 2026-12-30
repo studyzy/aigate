@@ -232,6 +232,19 @@ func (e *Engine) ResolveSessionID(agent string, headerValue func(string) string)
 	return snap.sessionRules.ResolveSessionID(agent, headerValue)
 }
 
+// ResolveParentSessionID 按当前快照的已配置父会话规则，从 Agent 作用域对应的请求头取值；
+// nil 引擎、未初始化快照或未命中返回空串。
+func (e *Engine) ResolveParentSessionID(agent string, headerValue func(string) string) string {
+	if e == nil {
+		return ""
+	}
+	snap := e.snapshot.Load()
+	if snap == nil || snap.sessionRules == nil {
+		return ""
+	}
+	return snap.sessionRules.ResolveParentSessionID(agent, headerValue)
+}
+
 // load 读取识别规则、图标配置与工作目录规则并原子替换快照；调用方必须持有 reloadMu。
 // agent_identify_rules 为空串表示尚未初始化：seed 为 true 时先由旧 agent_ua_rules 迁移
 // （旧规则损坏直接报错，不回退默认值），再经 SeedAgentIdentifyRules CAS 写入并回读数据库权威值

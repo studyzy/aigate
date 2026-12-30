@@ -35,11 +35,17 @@ func sessionTestUserBody(text string) map[string]any {
 	return map[string]any{"messages": []any{map[string]any{"role": "user", "content": text}}}
 }
 
+// withSessionAgent 把 Agent 标识写入请求 context，供按 Agent 作用域的会话识别规则命中。
+func withSessionAgent(r *http.Request, agent string) *http.Request {
+	return r.WithContext(withAgent(r.Context(), agent))
+}
+
 // TestComputeTurnInfo_AttachesSessionIndependently：会话字段与轮次分类相互独立；轮次仍是
 // 单条（Source 为空）的请求同样记录会话，header 轮次则同时带会话标识。
 func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 	dshReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	dshReq.Header.Set("User-Agent", sessionTestDSHUA)
+	dshReq = withSessionAgent(dshReq, "dsh")
 	dshBody := map[string]any{
 		"prompt_cache_key":     "sess-stateful",
 		"previous_response_id": "resp_1",
@@ -49,6 +55,7 @@ func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 	claudeReq := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	claudeReq.Header.Set("User-Agent", sessionTestClaudeUA)
 	claudeReq.Header.Set("x-claude-code-session-id", "claude-sess")
+	claudeReq = withSessionAgent(claudeReq, "claude-cli")
 	// 标题生成辅助请求：轮次按单条，但会话仍然记录。
 	claudeBody := map[string]any{
 		"system": []any{
@@ -62,6 +69,7 @@ func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 
 	codexReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	codexReq.Header.Set("User-Agent", sessionTestCodexUA)
+	codexReq = withSessionAgent(codexReq, "codex")
 	// prewarm 辅助请求：轮次按单条，但会话标识取 client_metadata 的 thread_id。
 	codexBody := map[string]any{
 		"prompt_cache_key": "thread-1",
@@ -177,12 +185,14 @@ func TestResolveSessionID_SanitizationAndSources(t *testing.T) {
 	dshReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	dshReq.Header.Set("User-Agent", sessionTestDSHUA)
 	dshReq.Header.Set("session-id", "dsh-sess")
+	dshReq = withSessionAgent(dshReq, "dsh")
 	if got := resolveSessionID(dshReq, KindChat, body); got != "dsh-sess" {
 		t.Fatalf("dsh session-id fallback = %q, want dsh-sess", got)
 	}
 
 	claudeReq := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	claudeReq.Header.Set("User-Agent", sessionTestClaudeUA)
+	claudeReq = withSessionAgent(claudeReq, "claude-cli")
 	claudeBody := map[string]any{
 		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
 		"metadata": map[string]any{"session_id": "claude-body-sess"},
@@ -193,6 +203,7 @@ func TestResolveSessionID_SanitizationAndSources(t *testing.T) {
 
 	codexReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	codexReq.Header.Set("User-Agent", sessionTestCodexUA)
+	codexReq = withSessionAgent(codexReq, "codex")
 	codexBody := map[string]any{
 		"client_metadata": map[string]any{"thread_id": "th-sess"},
 		"input":           "hi",
@@ -201,13 +212,17 @@ func TestResolveSessionID_SanitizationAndSources(t *testing.T) {
 		t.Fatalf("codex thread_id fallback = %q, want th-sess", got)
 	}
 
-	// 非 chat 入口只认 routeSessionKey 通用会话头。
-	if got := resolveSessionID(dshReq, KindEmbedding, body); got != "" {
-		t.Fatalf("non-chat ingress must not read client session header: %q", got)
+	// 非 chat 入口同样按配置规则识别会话头，但不读取请求体兜底。
+	if got := resolveSessionID(dshReq, KindEmbedding, body); got != "dsh-sess" {
+		t.Fatalf("non-chat ingress should resolve configured header rule: %q", got)
 	}
 	generic := httptest.NewRequest(http.MethodPost, "/v1/embeddings", nil)
 	generic.Header.Set("X-Conversation-ID", "embed-sess")
 	if got := resolveSessionID(generic, KindEmbedding, body); got != "embed-sess" {
 		t.Fatalf("non-chat ingress route session = %q, want embed-sess", got)
+	}
+	bodyOnly := withSessionAgent(httptest.NewRequest(http.MethodPost, "/v1/messages", nil), "claude-cli")
+	if got := resolveSessionID(bodyOnly, KindEmbedding, claudeBody); got != "" {
+		t.Fatalf("non-chat ingress must not read body session fallback: %q", got)
 	}
 }

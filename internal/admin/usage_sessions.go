@@ -33,6 +33,7 @@ type usageSessionModelRow struct {
 type usageSessionRow struct {
 	Key                    string                 `json:"key"`
 	SessionID              string                 `json:"session_id"`
+	ParentSessionID        string                 `json:"parent_session_id"`
 	StartedAt              time.Time              `json:"started_at"`
 	EndedAt                time.Time              `json:"ended_at"`
 	APIKeyID               uint                   `json:"api_key_id"`
@@ -98,6 +99,7 @@ func handleUsageSessions(store *model.Store) http.HandlerFunc {
 			rows = append(rows, usageSessionRow{
 				Key:                    s.Key,
 				SessionID:              s.SessionID,
+				ParentSessionID:        s.ParentSessionID,
 				StartedAt:              s.StartedAt,
 				EndedAt:                s.EndedAt,
 				APIKeyID:               s.APIKeyID,

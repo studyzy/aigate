@@ -158,7 +158,8 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 	}
 	agent := agentFromContext(ctx)
 	canExtract := agent != "" && h.agentUA != nil && h.agentUA.HasWorkdirRules(agent)
-	sessionKey := turnInfoFromContext(ctx).SessionKey
+	ti := turnInfoFromContext(ctx)
+	sessionKey := ti.SessionKey
 	if sessionKey == "" {
 		if !canExtract {
 			return ""
@@ -180,15 +181,17 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 		if h.store == nil {
 			return candidate
 		}
-		created, err := h.store.CreateSessionWorkdirIfAbsent(ctx, model.SessionWorkdir{
-			SessionKey: sessionKey,
-			WorkDir:    candidate,
-			Agent:      agent,
-			CreatedAt:  now,
-			UpdatedAt:  now,
+		created, err := h.store.EnsureSessionWorkdir(ctx, model.Session{
+			SessionKey:      sessionKey,
+			SessionID:       ti.SessionID,
+			ParentSessionID: ti.ParentSessionID,
+			WorkDir:         candidate,
+			Agent:           agent,
+			CreatedAt:       now,
+			LastSeenAt:      now,
 		})
 		if err != nil {
-			slog.Warn("create session workdir failed", "error", err, "session_key", sessionKey)
+			slog.Warn("ensure session workdir failed", "error", err, "session_key", sessionKey)
 			return candidate
 		}
 		if created {
@@ -199,7 +202,7 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 			return candidate
 		}
 		// 幂等写入未新建：会话已被并发创建，取已有目录（首次固定，不采用当前候选）。
-		row, found, err := h.store.GetSessionWorkdir(ctx, sessionKey)
+		row, found, err := h.store.GetSession(ctx, sessionKey)
 		if err != nil {
 			slog.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
 			return candidate
@@ -215,7 +218,7 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 	if negativeCached || h.store == nil {
 		return ""
 	}
-	row, found, err := h.store.GetSessionWorkdir(ctx, sessionKey)
+	row, found, err := h.store.GetSession(ctx, sessionKey)
 	if err != nil {
 		slog.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
 		return ""

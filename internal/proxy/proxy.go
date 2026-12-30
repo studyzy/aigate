@@ -404,11 +404,12 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
-	// 轮次判定：基于刚解析的原始请求体，早于 Agent 改写与转发 body 重写；resolve 阶段
-	// 不再覆盖，避免轮次键哈希到网关注入或改写后的内容。
-	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与记忆注入。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteChat))))
+	// 轮次与会话识别：基于刚解析的原始请求体，早于 Agent 改写与转发 body 重写；resolve 阶段
+	// 不再覆盖，避免轮次键哈希到网关注入或改写后的内容。Agent 识别先执行，使按 Agent 作用域
+	// 配置的会话识别规则使用完整 Agent 结果。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与记忆注入之前，
 	// 基于原始请求体；失败只告警放行。
 	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteChat), reqBody)))
@@ -1537,6 +1538,7 @@ func (h *Handler) logUsageWithGate(
 	ti := turnInfoFromContext(ctx)
 	entry.TurnKey, entry.TurnSource, entry.TurnID = ti.Key, ti.Source, ti.TurnID
 	entry.SessionKey, entry.SessionID = ti.SessionKey, ti.SessionID
+	entry.ParentSessionID = ti.ParentSessionID
 	entry.RequestID = requestlog.RequestIDFromContext(ctx)
 	if usage != nil {
 		entry.PromptTokens = usage.PromptTokens

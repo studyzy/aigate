@@ -194,6 +194,12 @@ func run() error {
 	} else if created > 0 {
 		slog.Info("auto service model backfill created service models", "count", created)
 	}
+	// 旧 session_workdirs 与历史用量会话一次性迁移到 sessions；失败仅告警，下次启动重试。
+	if migrated, err := store.BackfillSessions(context.Background()); err != nil {
+		slog.Warn("session backfill failed; will retry on next start", "error", err)
+	} else if migrated > 0 {
+		slog.Info("session backfill migrated sessions", "count", migrated)
+	}
 
 	boot, err := bootstrapAdmin(context.Background(), store, cfg.InitAdminToken)
 	if err != nil {

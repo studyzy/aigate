@@ -1,3 +1,5 @@
+//
+//
 // Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
 //
 // Copyright (C) 2026 Tencent.
@@ -6,6 +8,9 @@
 // If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
 // please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
 // A copy of the Apache 2.0 License is included in this file.
+//
+//
+
 package agentua_test
 
 import (
@@ -25,9 +30,11 @@ func TestDecodeSessionRulesValidation(t *testing.T) {
 		{"non array", `{}`, "session_identify_rules must be a JSON array"},
 		{"null", `null`, "session_identify_rules must be a JSON array"},
 		{"unknown field", `[{"header":"x-session-id","bogus":1}]`, "session_identify_rules[0]:"},
-		{"missing header", `[{"agent":"opencode"}]`, "session_identify_rules[0].header must be a valid HTTP header name"},
+		{"missing header", `[{"agent":"opencode"}]`, "session_identify_rules[0].header or .parent_header must be set"},
 		{"invalid header", `[{"header":"bad header"}]`, "session_identify_rules[0].header must be a valid HTTP header name"},
+		{"invalid parent header", `[{"parent_header":"bad header"}]`, "session_identify_rules[0].parent_header must be a valid HTTP header name"},
 		{"credential authorization", `[{"header":"Authorization"}]`, "session_identify_rules[0].header must not be a credential header"},
+		{"credential parent header", `[{"parent_header":"Authorization"}]`, "session_identify_rules[0].parent_header must not be a credential header"},
 		{"credential api key", `[{"header":"x-api-key"}]`, "session_identify_rules[0].header must not be a credential header"},
 		{"credential secret suffix", `[{"header":"X-Client-Secret"}]`, "session_identify_rules[0].header must not be a credential header"},
 		{"credential token suffix", `[{"header":"x-auth-token"}]`, "session_identify_rules[0].header must not be a credential header"},
@@ -60,6 +67,16 @@ func TestDecodeSessionRulesNormalizesHeaders(t *testing.T) {
 	}
 	if rules[0].Agent != "opencode" || rules[1].Agent != "" {
 		t.Fatalf("agents = %+v, want opencode and empty", rules)
+	}
+}
+
+func TestDecodeSessionRulesAcceptsParentOnlyAndNormalizes(t *testing.T) {
+	rules, err := agentua.DecodeSessionRules([]byte(`[{"agent":"opencode","parent_header":"x-opencode-parent-session-id"}]`))
+	if err != nil {
+		t.Fatalf("DecodeSessionRules: %v", err)
+	}
+	if rules[0].Header != "" || rules[0].ParentHeader != "X-Opencode-Parent-Session-Id" {
+		t.Fatalf("rules = %+v, want empty header and normalized parent header", rules)
 	}
 }
 
@@ -102,6 +119,40 @@ func TestSessionRulesResolveScopeOrderAndEmptySkip(t *testing.T) {
 	}
 	if got := compiled.ResolveSessionID("", header(map[string]string{"x-conversation-id": "c"})); got != "c" {
 		t.Fatalf("empty agent should match global rules: got %q, want c", got)
+	}
+}
+
+func TestSessionRulesResolveParentScopeOrder(t *testing.T) {
+	rules, err := agentua.DecodeSessionRules([]byte(`[
+		{"header":"x-session-id"},
+		{"agent":"opencode","parent_header":"x-opencode-parent-session-id"},
+		{"agent":"opencode","parent_header":"x-parent-session-id"},
+		{"parent_header":"x-parent-session-id"}
+	]`))
+	if err != nil {
+		t.Fatalf("DecodeSessionRules: %v", err)
+	}
+	compiled, err := agentua.CompileSessionRules(rules)
+	if err != nil {
+		t.Fatalf("CompileSessionRules: %v", err)
+	}
+	header := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[strings.ToLower(name)] }
+	}
+	if got := compiled.ResolveParentSessionID("opencode", header(map[string]string{
+		"x-opencode-parent-session-id": "parent-op",
+		"x-parent-session-id":          "parent-generic",
+	})); got != "parent-op" {
+		t.Fatalf("parent order = %q, want parent-op", got)
+	}
+	if got := compiled.ResolveParentSessionID("codex", header(map[string]string{"x-parent-session-id": "parent-generic"})); got != "parent-generic" {
+		t.Fatalf("global parent fallback = %q, want parent-generic", got)
+	}
+	if got := compiled.ResolveParentSessionID("opencode", header(map[string]string{"x-session-id": "self"})); got != "" {
+		t.Fatalf("parent must not read session header, got %q", got)
+	}
+	if got := compiled.ResolveSessionID("opencode", header(map[string]string{"x-opencode-parent-session-id": "parent-only"})); got != "" {
+		t.Fatalf("parent-only rule must not resolve session id, got %q", got)
 	}
 }
 
@@ -165,9 +216,20 @@ func TestEngineSeedsAndResolvesSessionRules(t *testing.T) {
 		if strings.EqualFold(name, "x-opencode-session-id") {
 			return "ses_from_engine"
 		}
+		if strings.EqualFold(name, "x-opencode-parent-session-id") {
+			return "ses_parent_engine"
+		}
 		return ""
 	}); got != "ses_from_engine" {
 		t.Fatalf("engine.ResolveSessionID = %q, want ses_from_engine", got)
+	}
+	if got := engine.ResolveParentSessionID("opencode", func(name string) string {
+		if strings.EqualFold(name, "x-opencode-parent-session-id") {
+			return "ses_parent_engine"
+		}
+		return ""
+	}); got != "ses_parent_engine" {
+		t.Fatalf("engine.ResolveParentSessionID = %q, want ses_parent_engine", got)
 	}
 	if _, err := store.UpdateSettings(context.Background(), map[string]any{"session_identify_rules": "[]"}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
@@ -178,7 +240,68 @@ func TestEngineSeedsAndResolvesSessionRules(t *testing.T) {
 	if got := engine.ResolveSessionID("opencode", func(string) string { return "ses_any" }); got != "" {
 		t.Fatalf("explicit empty rules must disable header resolution, got %q", got)
 	}
+	if got := engine.ResolveParentSessionID("opencode", func(string) string { return "ses_parent_any" }); got != "" {
+		t.Fatalf("explicit empty rules must disable parent resolution, got %q", got)
+	}
 	if ok, err := store.SeedSessionIdentifyRules(context.Background(), string(agentua.DefaultSessionRulesJSON())); err != nil || ok {
 		t.Fatalf("SeedSessionIdentifyRules after explicit empty = (%v, %v), want (false, nil)", ok, err)
+	}
+}
+
+func TestDefaultSessionRulesCoverParentHeaders(t *testing.T) {
+	compiled := agentua.DefaultSessionRules()
+	lookup := func(values map[string]string) func(string) string {
+		return func(name string) string { return values[strings.ToLower(name)] }
+	}
+	sessionCases := []struct {
+		name   string
+		agent  string
+		values map[string]string
+		want   string
+	}{
+		{"claude subagent own id", "claude-cli", map[string]string{
+			"x-claude-code-agent-id":   "agent-1",
+			"x-claude-code-session-id": "root-1",
+		}, "agent-1"},
+		{"claude main session id", "claude-cli", map[string]string{
+			"x-claude-code-session-id": "root-1",
+		}, "root-1"},
+	}
+	for _, tc := range sessionCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := compiled.ResolveSessionID(tc.agent, lookup(tc.values)); got != tc.want {
+				t.Fatalf("ResolveSessionID = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	parentCases := []struct {
+		name   string
+		agent  string
+		values map[string]string
+		want   string
+	}{
+		{"dsh subagent parent", "dsh", map[string]string{
+			"x-deepseek-harness-subagent-parent-session-id": "dsh-parent",
+		}, "dsh-parent"},
+		{"claude nested parent", "claude-cli", map[string]string{
+			"x-claude-code-parent-agent-id": "agent-parent",
+			"x-claude-code-session-id":      "root-1",
+		}, "agent-parent"},
+		{"claude top-level subagent parent", "claude-cli", map[string]string{
+			"x-claude-code-session-id": "root-1",
+		}, "root-1"},
+		{"opencode parent", "opencode", map[string]string{
+			"x-opencode-parent-session-id": "op-parent",
+		}, "op-parent"},
+		{"generic parent fallback", "codex", map[string]string{
+			"x-parent-session-id": "generic-parent",
+		}, "generic-parent"},
+	}
+	for _, tc := range parentCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := compiled.ResolveParentSessionID(tc.agent, lookup(tc.values)); got != tc.want {
+				t.Fatalf("ResolveParentSessionID = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

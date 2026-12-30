@@ -396,10 +396,9 @@ func TestAgentIdentificationMigrationMatchesInitSQL(t *testing.T) {
 	}
 }
 
-// TestAgentWorkdirMigrationMatchesInitSQL 钉住工作目录增量脚本：session_workdirs 建表列集合、
-// 主键与 init.sql 一致，settings 与 llm_usage_logs 各加一列，且高流量明细表加列不带 AFTER。
-func TestAgentWorkdirMigrationMatchesInitSQL(t *testing.T) {
-	assertMigrationTablesMatchInit(t, agentWorkdirSQLPath, []string{"session_workdirs"})
+// TestAgentWorkdirMigrationHistorical 钉住工作目录增量脚本的历史形态：session_workdirs 已被
+// sessions 合并，init.sql 不再建旧表；脚本主键保持原样，settings 与 llm_usage_logs 加列语句不变。
+func TestAgentWorkdirMigrationHistorical(t *testing.T) {
 
 	primaryKeyLine := func(rawSQL, table string) string {
 		for _, m := range createTableRe.FindAllStringSubmatch(rawSQL, -1) {
@@ -417,13 +416,13 @@ func TestAgentWorkdirMigrationMatchesInitSQL(t *testing.T) {
 	}
 
 	initRaw := readMigrationSQL(t, initSQLPath)
-	wantPK := primaryKeyLine(initRaw, "session_workdirs")
-	if wantPK != "PRIMARY KEY (`session_key`)" {
-		t.Fatalf("sql/init.sql 的 session_workdirs 主键 = %q, want %q（比对基准失效）", wantPK, "PRIMARY KEY (`session_key`)")
+	if _, ok := migrationCreateTables(t, initRaw)["session_workdirs"]; ok {
+		t.Fatal("sql/init.sql 仍包含已合并的 session_workdirs 表")
 	}
+	wantPK := "PRIMARY KEY (`session_key`)"
 	raw := readMigrationSQL(t, agentWorkdirSQLPath)
 	if gotPK := primaryKeyLine(raw, "session_workdirs"); gotPK != wantPK {
-		t.Errorf("%s 的 session_workdirs 主键 = %q, want 与 init.sql 一致 %q", agentWorkdirSQLPath, gotPK, wantPK)
+		t.Errorf("%s 的 session_workdirs 主键 = %q, want %q", agentWorkdirSQLPath, gotPK, wantPK)
 	}
 
 	fromInit := migrationCreateTables(t, initRaw)
@@ -460,6 +459,13 @@ func TestSessionIdentifyMigration(t *testing.T) {
 	if !fromInit["settings"].cols["session_identify_rules"] {
 		t.Fatal("sql/init.sql 的 settings 表缺少 session_identify_rules 列（比对基准失效）")
 	}
+	if _, ok := fromInit["session_workdirs"]; ok {
+		t.Fatal("sql/init.sql 仍包含已合并的 session_workdirs 表")
+	}
+	if !fromInit["sessions"].cols["parent_session_id"] {
+		t.Fatal("sql/init.sql 的 sessions 表缺少 parent_session_id 列（比对基准失效）")
+	}
+	assertMigrationTablesMatchInit(t, sessionIdentifySQLPath, []string{"sessions"})
 	raw := readMigrationSQL(t, sessionIdentifySQLPath)
 	blocks := migrationAlterBlocks(raw, "settings")
 	if len(blocks) != 1 {

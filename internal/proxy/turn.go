@@ -33,6 +33,8 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
+
+	"aigate/internal/agentua"
 )
 
 const (
@@ -45,13 +47,14 @@ const (
 // turnInfo 是一次请求的轮次判定结果：Key 为 64 位小写十六进制分组键（单条请求也非空）；
 // Source 为 header / inferred / 空（单条）；TurnID 仅 header 来源有值；SessionID 为清洗后的
 // 原始会话标识（仅展示），SessionKey 为按 API Key 作用域的 64 位小写十六进制会话分组键
-// （无会话标识时两者均为空）。
+// （无会话标识时两者均为空）；ParentSessionID 为清洗后的父会话标识（仅 subagent 场景，否则为空）。
 type turnInfo struct {
-	Key        string
-	Source     string
-	TurnID     string
-	SessionKey string
-	SessionID  string
+	Key             string
+	Source          string
+	TurnID          string
+	SessionKey      string
+	SessionID       string
+	ParentSessionID string
 }
 
 // turnRecorder 是每请求的轮次结果持有者，挂在 context 上供后续记账读取。
@@ -75,6 +78,9 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 	if sessionID := resolveSessionID(r, kind, reqBody); sessionID != "" {
 		info.SessionID = sessionID
 		info.SessionKey = sessionGroupKey(apiKeyID, sessionID)
+		if parentID := resolveParentSessionID(r, kind, reqBody); parentID != "" && parentID != sessionID {
+			info.ParentSessionID = parentID
+		}
 	}
 	return info
 }
@@ -157,30 +163,113 @@ func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[
 	return turnInfo{Key: newSingleTurnKey()}
 }
 
-// resolveSessionID 解析请求的原始会话标识（用于会话分组与展示），不含任何辅助请求、有状态
-// Responses 或轮次 identity 判断：先取主路由会话头（routeSessionKey，X-Conversation-ID →
-// x-deepseek-harness-session-id），仍为空且入口为 chat 形态时按现有分支顺序复用各客户端的
-// 会话来源（Codex → OMP → DSH → Claude Code → Pi → Kilo Code），其余与所有非 chat 形态入口
-// 只认主路由会话头；最后经 sanitizeSessionID 清洗，不合法按缺失处理。
+// resolveSessionID 解析请求的原始会话标识（用于会话分组与展示），不含辅助请求、有状态 Responses
+// 或轮次 identity 判断：先按 settings.session_identify_rules 的有序规则（按上下文 Agent 作用域）
+// 读取请求头，命中非空值即采用；全部未命中且入口为 chat 形态时，回退既有客户端请求体会话来源
+// （Codex client_metadata、Claude Code metadata 与各客户端 prompt_cache_key）；最后经
+// sanitizeSessionID 清洗，不合法按缺失处理。
 func resolveSessionID(r *http.Request, kind IngressKind, reqBody map[string]any) string {
-	id := routeSessionKey(r)
-	if id == "" && kind == KindChat {
-		switch {
-		case isCodexRequest(r, reqBody):
-			id = codexSessionID(r, reqBody)
-		case isOMPRequest(r):
-			id = ompSessionKey(r, reqBody)
-		case isDSHRequest(r):
-			id = dshSessionKey(r, reqBody)
-		case isClaudeCodeRequest(r):
-			id = claudeSessionKey(r, reqBody)
-		case isPiRequest(r):
-			id = piSessionKey(r, reqBody)
-		case isKiloCodeRequest(r):
-			id = kiloSessionKey(r, reqBody)
-		}
+	if r == nil {
+		return ""
+	}
+	ctx := r.Context()
+	agent := agentFromContext(ctx)
+	var id string
+	if resolver := sessionResolverFromContext(ctx); resolver != nil {
+		id = resolver.ResolveSessionID(agent, r.Header.Get)
+	} else {
+		id = agentua.DefaultSessionRules().ResolveSessionID(agent, r.Header.Get)
+	}
+	if id != "" {
+		return sanitizeSessionID(id)
+	}
+	if kind == KindChat {
+		id = clientBodySessionID(r, reqBody)
 	}
 	return sanitizeSessionID(id)
+}
+
+// resolveParentSessionID 解析请求的父会话标识（subagent 场景）：先按 settings.session_identify_rules
+// 的 parent_header 有序规则（按上下文 Agent 作用域）取值，命中非空值即采用；全部未命中且入口为
+// chat 形态时回退 Codex 请求体的 parent_thread_id/parent_session_id（subagent 再回退根 session_id）；
+// 最后经 sanitizeSessionID 清洗，不合法按缺失处理。无父会话信息时返回空串。
+func resolveParentSessionID(r *http.Request, kind IngressKind, reqBody map[string]any) string {
+	if r == nil {
+		return ""
+	}
+	ctx := r.Context()
+	agent := agentFromContext(ctx)
+	var id string
+	if resolver := sessionResolverFromContext(ctx); resolver != nil {
+		id = resolver.ResolveParentSessionID(agent, r.Header.Get)
+	} else {
+		id = agentua.DefaultSessionRules().ResolveParentSessionID(agent, r.Header.Get)
+	}
+	if id != "" {
+		return sanitizeSessionID(id)
+	}
+	if kind == KindChat {
+		id = clientBodyParentSessionID(r, reqBody)
+	}
+	return sanitizeSessionID(id)
+}
+
+// clientBodyParentSessionID 从请求体解析既有客户端的父会话兜底标识（仅在配置的父会话头规则全部
+// 未命中时调用，且只用于 chat 形态入口）：Codex 取父 thread/session 标识，subagent 无父字段时
+// 回退根 session_id（顶层 subagent 的父会话即根会话）。
+func clientBodyParentSessionID(r *http.Request, reqBody map[string]any) string {
+	if !isCodexRequest(r, reqBody) {
+		return ""
+	}
+	meta := codexTurnMetadata(r, reqBody)
+	if id := cleanCodexID(meta.parentThreadID); id != "" {
+		return id
+	}
+	if id := cleanCodexID(meta.parentSessionID); id != "" {
+		return id
+	}
+	if meta.threadSource == "subagent" {
+		return cleanCodexID(meta.sessionID)
+	}
+	return ""
+}
+
+// clientBodySessionID 从请求体解析既有客户端的会话兜底标识（仅在配置的会话头规则全部未命中时
+// 调用，且只用于 chat 形态入口）。Codex 取 client_metadata / x-codex-turn-metadata 的
+// thread_id/session_id，Claude Code 取 metadata 的 session_id，随后各既有客户端再回退 prompt_cache_key。
+func clientBodySessionID(r *http.Request, reqBody map[string]any) string {
+	switch {
+	case isCodexRequest(r, reqBody):
+		meta := codexTurnMetadata(r, reqBody)
+		if id := cleanCodexID(meta.threadID); id != "" {
+			return id
+		}
+		if id := cleanCodexID(meta.sessionID); id != "" {
+			return id
+		}
+		return promptCacheKeySession(reqBody)
+	case isClaudeCodeRequest(r):
+		if id := claudeMetadataSessionID(reqBody); id != "" {
+			return id
+		}
+		return promptCacheKeySession(reqBody)
+	case isOMPRequest(r), isDSHRequest(r), isPiRequest(r), isKiloCodeRequest(r):
+		return promptCacheKeySession(reqBody)
+	}
+	return ""
+}
+
+// promptCacheKeySession 读取请求体 prompt_cache_key 作为会话标识（去空白；空、超长或非字符串按缺失处理）。
+func promptCacheKeySession(reqBody map[string]any) string {
+	key, ok := reqBody["prompt_cache_key"].(string)
+	if !ok {
+		return ""
+	}
+	key = strings.TrimSpace(key)
+	if key == "" || len(key) > maxSessionIDLen {
+		return ""
+	}
+	return key
 }
 
 // sanitizeSessionID 规范化会话标识并拒绝不合法值：去空白后为空、超长、非合法 UTF-8 或含任意
@@ -1107,12 +1196,14 @@ func isCodexRequest(r *http.Request, reqBody map[string]any) bool {
 // client_metadata["x-codex-turn-metadata"] 为权威快照，扁平 client_metadata 键与 HTTP
 // x-codex-turn-metadata 头是其兼容投影。
 type codexTurnMeta struct {
-	turnID       string
-	threadID     string
-	sessionID    string
-	requestKind  string
-	threadSource string
-	turnTrigger  string
+	turnID          string
+	threadID        string
+	sessionID       string
+	parentThreadID  string
+	parentSessionID string
+	requestKind     string
+	threadSource    string
+	turnTrigger     string
 }
 
 // apply 把非空字段合并进 m，后写入的非空值覆盖先写入的同名值。
@@ -1127,6 +1218,8 @@ func (m *codexTurnMeta) apply(fields map[string]any) {
 		{"turn_id", &m.turnID},
 		{"thread_id", &m.threadID},
 		{"session_id", &m.sessionID},
+		{"parent_thread_id", &m.parentThreadID},
+		{"parent_session_id", &m.parentSessionID},
 		{"request_kind", &m.requestKind},
 		{"thread_source", &m.threadSource},
 		{"turn_trigger", &m.turnTrigger},

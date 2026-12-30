@@ -53,6 +53,7 @@ func seedUsageSessions(t *testing.T, store *model.Store) usageSessionFixture {
 		TurnKey:               "ta1",
 		SessionKey:            "s1",
 		SessionID:             "sess-A",
+		ParentSessionID:       "sess-parent-1",
 		Agent:                 "dsh",
 		Provider:              "openai",
 		Model:                 "gpt-4o",
@@ -111,6 +112,7 @@ func seedUsageSessions(t *testing.T, store *model.Store) usageSessionFixture {
 	insertUsageSessionCall(t, store, &model.LLMUsageLog{
 		SessionKey:        "s2",
 		SessionID:         "sess-A",
+		ParentSessionID:   "sess-parent-2",
 		Agent:             "codex",
 		Provider:          "google",
 		Model:             "gemini-2",
@@ -198,8 +200,8 @@ func TestListUsageSessions_AggregatesSessions(t *testing.T) {
 	}
 
 	s1 := sessionByKey(t, sessions, "s1")
-	if s1.SessionID != "sess-A" {
-		t.Fatalf("S1 session_id = %q, want sess-A", s1.SessionID)
+	if s1.SessionID != "sess-A" || s1.ParentSessionID != "sess-parent-1" {
+		t.Fatalf("S1 session_id/parent = %q/%q, want sess-A/sess-parent-1", s1.SessionID, s1.ParentSessionID)
 	}
 	if s1.APIKeyID != 11 || s1.UserID != 1 || s1.GroupID != 21 {
 		t.Fatalf("S1 owner = %d/%d/%d, want 11/1/21", s1.APIKeyID, s1.UserID, s1.GroupID)
@@ -231,8 +233,8 @@ func TestListUsageSessions_AggregatesSessions(t *testing.T) {
 		})
 
 	s2 := sessionByKey(t, sessions, "s2")
-	if s2.SessionID != "sess-A" {
-		t.Fatalf("S2 session_id = %q, want sess-A", s2.SessionID)
+	if s2.SessionID != "sess-A" || s2.ParentSessionID != "sess-parent-2" {
+		t.Fatalf("S2 session_id/parent = %q/%q, want sess-A/sess-parent-2", s2.SessionID, s2.ParentSessionID)
 	}
 	if s2.APIKeyID != 12 || s2.UserID != 2 || s2.GroupID != 22 {
 		t.Fatalf("S2 owner = %d/%d/%d, want 12/2/22", s2.APIKeyID, s2.UserID, s2.GroupID)
@@ -675,6 +677,15 @@ func TestListUsageSessions_LargeSessionBoundedQueries(t *testing.T) {
 	if err := store.UnscopedDB().WithContext(ctx).CreateInBatches(&rows, 500).Error; err != nil {
 		t.Fatalf("seed large usage session: %v", err)
 	}
+	// 批量造数绕过 InsertUsageLog，按每个会话的首行补建 sessions 实体。
+	for i := range rows {
+		if rows[i].SessionKey == "large" && i != 0 {
+			continue
+		}
+		if err := store.UpsertSessionFromUsage(ctx, &rows[i]); err != nil {
+			t.Fatalf("seed large session %q: %v", rows[i].SessionKey, err)
+		}
+	}
 
 	// 统计 ListUsageSessions 的查询次数：GORM 的 Query 与 Row 回调各登记一次。
 	var queryCount int32
@@ -699,7 +710,7 @@ func TestListUsageSessions_LargeSessionBoundedQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUsageSessions: %v", err)
 	}
-	// 固定 4 次查询（COUNT、分页、归属、流式调用），与 2,000 次调用和页内会话数无关。
+	// 固定 4 次查询（COUNT、分页、sessions 元数据、流式调用），与 2,000 次调用和页内会话数无关。
 	if gotCount := atomic.LoadInt32(&queryCount); gotCount != 4 {
 		t.Fatalf("ListUsageSessions query count = %d, want 4（不得随调用数/页内会话数增长）", gotCount)
 	}

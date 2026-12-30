@@ -66,6 +66,9 @@ type LLMUsageLog struct {
 	SessionKey string `gorm:"size:64;not null;default:'';index"`
 	// SessionID 是清洗后的原始会话标识（仅展示，如 X-Conversation-ID）；无会话时为空。
 	SessionID string `gorm:"size:128;not null;default:''"`
+	// ParentSessionID 是 subagent 场景的父会话标识，仅用于创建/更新 sessions 实体；
+	// 不写入用量明细与 outbox，历史回填也无从获得。
+	ParentSessionID string `gorm:"-" json:"-"`
 	// RequestID 是请求日志行 ID（X-AIGate-Request-Id），仅 requestlog 实际采集时写入。
 	RequestID              string `gorm:"size:64;not null;default:'';index"`
 	PromptTokens           int    `gorm:"not null;default:0"`
@@ -157,6 +160,11 @@ func (s *Store) InsertUsageLog(ctx context.Context, entry *LLMUsageLog) error {
 	}
 	if err := s.db.WithContext(ctx).Create(entry).Error; err != nil {
 		return fmt.Errorf("insert usage log: %w", err)
+	}
+	if entry.SessionKey != "" {
+		if err := s.UpsertSessionFromUsage(ctx, entry); err != nil {
+			return fmt.Errorf("insert usage log: %w", err)
+		}
 	}
 	return nil
 }

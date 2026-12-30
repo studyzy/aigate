@@ -1103,15 +1103,26 @@ CREATE TABLE IF NOT EXISTS `agent_profiles` (
     PRIMARY KEY (`name`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
--- Agent session workdirs: one row per API-key-scoped session holding the first captured working directory.
--- Model: internal/model/session_workdir.go.
-CREATE TABLE IF NOT EXISTS `session_workdirs` (
-    `session_key` VARCHAR(64)  NOT NULL,
-    `work_dir`    VARCHAR(512) NOT NULL DEFAULT '',
-    `agent`       VARCHAR(64)  NOT NULL DEFAULT '',
-    `created_at`  DATETIME(3)  NOT NULL,
-    `updated_at`  DATETIME(3)  NOT NULL,
-    PRIMARY KEY (`session_key`)
+-- Sessions: one row per API-key-scoped session. Created in the same transaction as the first
+-- usage ledger row; session_id/parent_session_id/owner/agent are filled on first non-empty write,
+-- work_dir is fixed by the first captured directory, and last_seen_at advances with new activity.
+-- Model: internal/model/session.go.
+CREATE TABLE IF NOT EXISTS `sessions` (
+    `session_key`       VARCHAR(64)  NOT NULL,
+    `session_id`        VARCHAR(128) NOT NULL DEFAULT '',
+    `parent_session_id` VARCHAR(128) NOT NULL DEFAULT '',
+    `api_key_id`        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `user_id`           BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `group_id`          BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `agent`             VARCHAR(64)  NOT NULL DEFAULT '',
+    `work_dir`          VARCHAR(512) NOT NULL DEFAULT '',
+    `created_at`        DATETIME(3)  NOT NULL,
+    `last_seen_at`      DATETIME(3)  NOT NULL,
+    PRIMARY KEY (`session_key`),
+    KEY `idx_sessions_api_key_id` (`api_key_id`),
+    KEY `idx_sessions_user_id` (`user_id`),
+    KEY `idx_sessions_group_id` (`group_id`),
+    KEY `idx_sessions_last_seen_at` (`last_seen_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Per-scope cost spike alert threshold overrides (group / project); NULL component = inherit the global setting.
