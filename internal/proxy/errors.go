@@ -37,6 +37,7 @@ const (
 	msgBatchProviderMismatch       = "provider does not match model"
 	msgBatchNoProviderTarget       = "no available upstream model for this provider"
 	msgBatchUnsupportedProtocol    = "unsupported upstream protocol for batches"
+	msgBatchInvalidLimit           = "invalid limit"
 	msgRoutingConfig               = "routing strategy is not available"
 	msgRoutingLoop                 = "routing loop detected"
 	msgRoutingDepth                = "routing depth limit exceeded"

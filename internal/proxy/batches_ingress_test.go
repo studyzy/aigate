@@ -17,8 +17,10 @@ package proxy_test
 // 请求体删键、出站头与响应逐字透传。后续三个端点复用这里的夹具与辅助函数。
 
 import (
+	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"aigate/internal/model"
@@ -27,6 +29,8 @@ import (
 const batchCreateReply = `{"id":"batch_1","status":"validating"}`
 
 const batchCreateBody = `{"model":"down-batch","input_file_id":"file-1","endpoint":"/v1/chat/completions","completion_window":"24h","metadata":{"k":"v"}}`
+
+const batchListReply = `{"object":"list","data":[],"has_more":false}`
 
 // newBatchIngressEnv 构造一个绑定批处理模型的后端：OpenAI 兼容上游 + 下游名 down-batch + 密钥。
 func newBatchIngressEnv(t *testing.T, respond func(http.ResponseWriter, *http.Request)) (*env, string) {
@@ -72,6 +76,71 @@ func assertBatchErrorMessage(t *testing.T, out, want string) {
 	if !strings.Contains(out, want) {
 		t.Fatalf("body = %s, want %q", out, want)
 	}
+}
+
+// batchListCapture 记录上游最近一次收到的请求目标与原始查询串：RequestURI 能区分
+// 「无 query」与「追加了空 ?」，RawQuery 用于逐字断言查询白名单与编码。
+type batchListCapture struct {
+	mu         sync.Mutex
+	requestURI string
+	rawQuery   string
+	after      string
+}
+
+func (c *batchListCapture) respond(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	c.requestURI = r.RequestURI
+	c.rawQuery = r.URL.RawQuery
+	c.after = r.URL.Query().Get("after")
+	c.mu.Unlock()
+	respondConstantJSON(http.StatusOK, batchListReply)(w, r)
+}
+
+func (c *batchListCapture) uri() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.requestURI
+}
+
+func (c *batchListCapture) query() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rawQuery
+}
+
+func (c *batchListCapture) afterValue() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.after
+}
+
+// newBatchListEnv 复用创建入口夹具，并额外记录上游请求目标与查询串。
+func newBatchListEnv(t *testing.T) (*env, string, *batchListCapture) {
+	t.Helper()
+	capture := &batchListCapture{}
+	e, token := newBatchIngressEnv(t, capture.respond)
+	return e, token, capture
+}
+
+// getBatch 向被测网关发出一次列表请求；body 非空时用于验证客户端请求体不被读取或转发。
+func getBatch(t *testing.T, e *env, token, path, body string) *http.Response {
+	t.Helper()
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(http.MethodGet, e.server.URL+path, rd)
+	if err != nil {
+		t.Fatalf("build batch list request: %v", err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatalf("do batch list request: %v", err)
+	}
+	return resp
 }
 
 func TestBatchCreateForwards(t *testing.T) {
@@ -327,5 +396,127 @@ func TestBatchProviderOnlyProtocolGuard(t *testing.T) {
 	assertBatchErrorMessage(t, readBody(t, resp), "unsupported upstream protocol for batches")
 	if got := e.rec.Calls(); got != 0 {
 		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+}
+
+func TestBatchListRoutes(t *testing.T) {
+	for _, path := range []string{
+		"/v1/batches?model=down-batch",
+		"/batches?model=down-batch",
+		"/mock-provider/v1/batches?model=down-batch",
+	} {
+		t.Run(path, func(t *testing.T) {
+			e, token, capture := newBatchListEnv(t)
+			resp := getBatch(t, e, token, path, "")
+			assertStatus(t, resp, http.StatusOK)
+			if out := readBody(t, resp); out != batchListReply {
+				t.Fatalf("response must be byte-exact: got %s, want %s", out, batchListReply)
+			}
+			if got := batchRecMethod(e); got != http.MethodGet {
+				t.Fatalf("upstream method = %q, want GET", got)
+			}
+			if got := e.rec.Path(); got != "/v1/batches" {
+				t.Fatalf("upstream path = %q, want /v1/batches", got)
+			}
+			if got := capture.uri(); got != "/v1/batches" {
+				t.Fatalf("upstream request uri = %q, want no trailing ?", got)
+			}
+			if got := capture.query(); got != "" {
+				t.Fatalf("upstream query = %q, want empty", got)
+			}
+			if got := e.rec.RawBody(); len(got) != 0 {
+				t.Fatalf("upstream body = %q, want empty", got)
+			}
+		})
+	}
+}
+
+func TestBatchListQueryWhitelist(t *testing.T) {
+	// 只有 after 与 limit 透传，model 与未知参数都只用于选路或直接丢弃。
+	for _, tc := range []struct {
+		name      string
+		path      string
+		wantQuery string
+		wantAfter string
+	}{
+		{
+			name:      "whitelist",
+			path:      "/v1/batches?after=batch_1&limit=2&model=down-batch&foo=bar",
+			wantQuery: "after=batch_1&limit=2",
+			wantAfter: "batch_1",
+		},
+		{
+			name:      "limit only",
+			path:      "/v1/batches?model=down-batch&limit=2",
+			wantQuery: "limit=2",
+		},
+		{
+			name:      "after only",
+			path:      "/v1/batches?model=down-batch&after=batch_1",
+			wantQuery: "after=batch_1",
+			wantAfter: "batch_1",
+		},
+		{
+			name:      "after special characters",
+			path:      "/v1/batches?after=batch+1%2Fnext&limit=2&model=down-batch",
+			wantQuery: "after=batch+1%2Fnext&limit=2",
+			wantAfter: "batch 1/next",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, token, capture := newBatchListEnv(t)
+			resp := getBatch(t, e, token, tc.path, "")
+			assertStatus(t, resp, http.StatusOK)
+			if out := readBody(t, resp); out != batchListReply {
+				t.Fatalf("response must be byte-exact: got %s, want %s", out, batchListReply)
+			}
+			if got := capture.query(); got != tc.wantQuery {
+				t.Fatalf("upstream query = %q, want %q", got, tc.wantQuery)
+			}
+			if got := capture.afterValue(); got != tc.wantAfter {
+				t.Fatalf("upstream after = %q, want %q", got, tc.wantAfter)
+			}
+			if got := batchRecMethod(e); got != http.MethodGet {
+				t.Fatalf("upstream method = %q, want GET", got)
+			}
+			if got := e.rec.Path(); got != "/v1/batches" {
+				t.Fatalf("upstream path = %q, want /v1/batches", got)
+			}
+		})
+	}
+}
+
+func TestBatchListRejectsInvalidLimit(t *testing.T) {
+	for _, query := range []string{
+		"limit=0", "limit=-1", "limit=abc", "limit=", "limit=2&limit=3",
+	} {
+		t.Run(query, func(t *testing.T) {
+			e, token, _ := newBatchListEnv(t)
+			resp := getBatch(t, e, token, "/v1/batches?model=down-batch&"+query, "")
+			assertStatus(t, resp, http.StatusBadRequest)
+			assertBatchErrorMessage(t, readBody(t, resp), "invalid limit")
+			if got := e.rec.Calls(); got != 0 {
+				t.Fatalf("upstream calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func TestBatchListIgnoresClientBody(t *testing.T) {
+	e, token, _ := newBatchListEnv(t)
+
+	// 列表端点的 model 只来自 ?model=，客户端请求体既不用于选路也不转发。
+	resp := getBatch(t, e, token, "/v1/batches", batchCreateBody)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertBatchErrorMessage(t, readBody(t, resp), "model or provider is required")
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+
+	resp = getBatch(t, e, token, "/v1/batches?model=down-batch&limit=2", batchCreateBody)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	if got := e.rec.RawBody(); len(got) != 0 {
+		t.Fatalf("upstream body = %q, want empty", got)
 	}
 }

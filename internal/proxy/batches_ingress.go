@@ -13,7 +13,7 @@
 
 package proxy
 
-// 本文件实现批处理 API 的创建入口与四个端点共用的上游选择、协议守卫和出站骨架。
+// 本文件实现批处理 API 的创建与列表入口，以及各端点共用的上游选择、协议守卫和出站骨架。
 // 只做鉴权 → 选路 → 受限转发 → 原样回写：不落批次状态、不做配额/限流/记账/护栏。
 
 import (
@@ -25,6 +25,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -310,4 +312,42 @@ func (h *Handler) handleCreateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.callBatchUpstream(w, r, resolved, http.MethodPost, provider.BatchEndpoint(resolved.URL), outBody)
+}
+
+// handleListBatches 处理 GET /v1/batches 及两套别名：model 只取 ?model= 选路，
+// 不读取客户端请求体；上游 query 只透传 after 与经校验的 limit，其余参数一律丢弃。
+func (h *Handler) handleListBatches(w http.ResponseWriter, r *http.Request) {
+	key := h.authKey(w, r)
+	if key == nil {
+		return
+	}
+	modelName, providerName := batchRouteInfo(r, nil)
+	resolved, ok := h.resolveBatchTarget(w, r, key, modelName, providerName)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	values := make(url.Values)
+	// limit 必须单值且为正整数；缺失时不下发，重复或非正数一律拒绝。
+	if limits := query["limit"]; len(limits) > 0 {
+		if len(limits) != 1 {
+			httpx.WriteError(w, http.StatusBadRequest, msgBatchInvalidLimit)
+			return
+		}
+		n, err := strconv.Atoi(limits[0])
+		if err != nil || n <= 0 {
+			httpx.WriteError(w, http.StatusBadRequest, msgBatchInvalidLimit)
+			return
+		}
+		values.Set("limit", limits[0])
+	}
+	// after 允许特殊字符，取值后由 url.Values.Encode 统一编码。
+	if after := query["after"]; len(after) > 0 {
+		values.Set("after", after[0])
+	}
+	upstreamURL := provider.BatchEndpoint(resolved.URL)
+	if encoded := values.Encode(); encoded != "" {
+		upstreamURL += "?" + encoded
+	}
+	h.callBatchUpstream(w, r, resolved, http.MethodGet, upstreamURL, nil)
 }

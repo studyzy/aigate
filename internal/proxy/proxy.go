@@ -376,6 +376,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/batches", h.handleCreateBatch)
 	mux.HandleFunc("POST /batches", h.handleCreateBatch)
 	mux.HandleFunc("POST /{provider}/v1/batches", h.handleCreateBatch)
+	// 批处理列表入口：同样三条路径，只透传 after 与校验过的 limit。
+	mux.HandleFunc("GET /v1/batches", h.handleListBatches)
+	mux.HandleFunc("GET /batches", h.handleListBatches)
+	mux.HandleFunc("GET /{provider}/v1/batches", h.handleListBatches)
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
