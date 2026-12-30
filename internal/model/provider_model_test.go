@@ -122,3 +122,72 @@ func TestValidateEffortLevels(t *testing.T) {
 		t.Fatal("duplicate level must be rejected")
 	}
 }
+
+// TestListEnabledUpModelsByProvider 钉住 Files API 供应商选择的数据入口：
+// 只返回该供应商启用的 up 行、按 id 升序，供应商名大小写不敏感，无行时返回空切片。
+func TestListEnabledUpModelsByProvider(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	// 同供应商的禁用 up 行、down 行，以及其他供应商的 up 行都不得混入结果。
+	first := newTestProviderModel("files-a")
+	first.Provider = "openai"
+	if err := store.CreateProviderModel(ctx, first); err != nil {
+		t.Fatalf("create first enabled openai up: %v", err)
+	}
+	disabled := newTestProviderModel("files-disabled")
+	disabled.Provider = "openai"
+	disabled.Enabled = false
+	if err := store.CreateProviderModel(ctx, disabled); err != nil {
+		t.Fatalf("create disabled openai up: %v", err)
+	}
+	second := newTestProviderModel("files-b")
+	second.Provider = "openai"
+	if err := store.CreateProviderModel(ctx, second); err != nil {
+		t.Fatalf("create second enabled openai up: %v", err)
+	}
+	down := &model.AIModel{
+		Name: "openai/down", Provider: "openai", Enabled: true,
+		RoutingStrategy: "decision", RoutingStrategyArgs: "{}",
+	}
+	if err := store.CreateServiceModel(ctx, down); err != nil {
+		t.Fatalf("create openai down: %v", err)
+	}
+	other := newTestProviderModel("files-other")
+	other.Provider = "other"
+	if err := store.CreateProviderModel(ctx, other); err != nil {
+		t.Fatalf("create other provider up: %v", err)
+	}
+	want := []uint{first.ID, second.ID}
+
+	list := func(provider string) []model.AIModel {
+		t.Helper()
+		got, err := store.ListEnabledUpModelsByProvider(ctx, provider)
+		if err != nil {
+			t.Fatalf("ListEnabledUpModelsByProvider(%q): %v", provider, err)
+		}
+		return got
+	}
+	got := list("openai")
+	if len(got) != len(want) {
+		t.Fatalf("openai rows = %d, want %d (%+v)", len(got), len(want), got)
+	}
+	for i, m := range got {
+		if m.ID != want[i] || !m.IsUp() || !m.Enabled || m.Provider != "openai" {
+			t.Errorf("row %d = %+v, want enabled up row %d of openai", i, m, want[i])
+		}
+	}
+	mixed := list("OpenAI")
+	if len(mixed) != len(got) {
+		t.Fatalf("OpenAI rows = %d, want %d", len(mixed), len(got))
+	}
+	for i := range mixed {
+		if mixed[i].ID != got[i].ID {
+			t.Errorf("OpenAI row %d = %d, want %d", i, mixed[i].ID, got[i].ID)
+		}
+	}
+	missing := list("missing")
+	if missing == nil || len(missing) != 0 {
+		t.Fatalf("missing rows = %#v, want empty non-nil slice", missing)
+	}
+}

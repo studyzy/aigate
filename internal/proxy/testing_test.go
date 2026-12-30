@@ -343,6 +343,7 @@ type upstreamRequest struct {
 	calls   int
 	method  string
 	path    string
+	query   string
 	headers http.Header
 	rawBody []byte
 	body    map[string]any
@@ -355,6 +356,7 @@ func (u *upstreamRequest) record(r *http.Request) {
 	u.calls++
 	u.method = r.Method
 	u.path = r.URL.Path
+	u.query = r.URL.RawQuery
 	u.headers = r.Header.Clone()
 	u.rawBody = raw
 	u.body = nil
@@ -526,7 +528,8 @@ func newEnvWithBuilder(
 	}
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
 	handler.Register(mux)
-	// 与生产装配一致：供应商前缀别名走独立 mux，由根兜底 handler 按 pattern 分发。
+	// 与生产装配一致：供应商前缀批处理别名走独立 mux，Files 前缀由 HandleFilesPrefixed 分派，
+	// 二者都在根兜底 handler 中按匹配结果分发，其余路径 404。
 	batchAliases := http.NewServeMux()
 	handler.RegisterBatchProviderAliases(batchAliases)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -534,7 +537,9 @@ func newEnvWithBuilder(
 			batchAliases.ServeHTTP(w, r)
 			return
 		}
-		http.NotFound(w, r)
+		if !handler.HandleFilesPrefixed(w, r) {
+			http.NotFound(w, r)
+		}
 	})
 	var gateway http.Handler = mux
 	for i := len(middleware) - 1; i >= 0; i-- {
@@ -669,4 +674,18 @@ func (u *upstreamRequest) Path() string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.path
+}
+
+// Method 返回上游最近一次收到的请求方法。
+func (u *upstreamRequest) Method() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.method
+}
+
+// Query 返回上游最近一次收到的原始查询串。
+func (u *upstreamRequest) Query() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.query
 }

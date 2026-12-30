@@ -384,6 +384,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 批处理取消入口：忽略客户端请求体。
 	mux.HandleFunc("POST /v1/batches/{batch_id}/cancel", h.handleCancelBatch)
 	mux.HandleFunc("POST /batches/{batch_id}/cancel", h.handleCancelBatch)
+	// Files API 代理：只注册 5 条规范模式，只挂请求级组树缓存；供应商前缀形式由根兜底
+	// HandleFilesPrefixed 分派（首段通配与 /admin/ 等子树模式互斥，无法同 mux 注册）。
+	mux.HandleFunc("POST /v1/files", h.withGroupTreeCache(h.handleFilesUpload))
+	mux.HandleFunc("GET /v1/files", h.withGroupTreeCache(h.handleFilesList))
+	// 单段 ID 的 /content 用更具体的 {id}/content 模式（多段通配只能位于模式末尾），
+	// ServeMux 会优先命中它；多段 ID 由 {id...} 捕获后在 handler 内按后缀分派。
+	mux.HandleFunc("GET /v1/files/{id}/content", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("GET /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("DELETE /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesDelete))
 }
 
 // RegisterBatchProviderAliases 把供应商前缀的批处理别名注册到独立 mux：首段通配的

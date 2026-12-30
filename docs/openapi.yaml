@@ -1602,6 +1602,464 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /v1/files:
+    post:
+      tags: [data-plane]
+      summary: 上传文件（multipart 透传）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        不带前缀的规范路径，供应商恒为 openai。
+        整个 multipart 请求体逐字节透传，网关不解析 file / purpose 字段；
+        Content-Type 必须带 boundary，否则 400 invalid multipart request。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, purpose]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 待上传的文件内容（必填，由上游校验）
+                purpose:
+                  type: string
+                  description: 文件用途（必填，由上游校验）
+      responses:
+        '200':
+          description: |
+            上游的文件对象；状态码、白名单响应头与响应体原样透传。
+            响应里的 file_id 由客户端自行保管。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    get:
+      tags: [data-plane]
+      summary: 列出文件
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        不带前缀的规范路径，供应商恒为 openai。
+        purpose / after / limit 等 query 参数原样附到上游（含供应商的 api-version 之类参数）。
+      parameters:
+        - name: purpose
+          in: query
+          required: false
+          description: 按文件用途过滤（原样附到上游 query）
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: 游标分页起点（原样附到上游 query）
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 单页条数（原样附到上游 query）
+          schema:
+            type: integer
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的文件列表对象；查询串原样附到上游，响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /v1/files/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: |
+          供应商返回的文件 ID；支持多段 ID（如 files/abc），逐段转义后拼接。
+          空段、. 与 .. 返回 400 invalid file id。
+        schema:
+          type: string
+    get:
+      tags: [data-plane]
+      summary: 查询单个文件元数据
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        不带前缀的规范路径，供应商恒为 openai。
+        查询只鉴权 + 本地查上游代表行，不解析模型、不记账。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的文件对象；状态码与响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [data-plane]
+      summary: 删除单个文件
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        不带前缀的规范路径，供应商恒为 openai。
+        DELETE 命中以 /content 结尾的 ID 时按 400 invalid file id 拒绝。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的删除结果；状态码与响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /v1/files/{id}/content:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: |
+          供应商返回的文件 ID；支持多段 ID（如 files/abc），逐段转义后拼接。
+          空段、. 与 .. 返回 400 invalid file id。
+        schema:
+          type: string
+    get:
+      tags: [data-plane]
+      summary: 下载文件内容（原始字节）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        不带前缀的规范路径，供应商恒为 openai。
+        单段 ID 走 /{id}/content，多段 ID 以 /content 结尾时同样分派到内容下载；
+        响应体经 io.Copy 分块流式写回，不落盘、不套用 64 MiB 响应体上限。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            文件原始字节，不做 JSON 包装；Content-Type / Content-Length /
+            Content-Disposition / ETag / Last-Modified / Cache-Control 按白名单透传。
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /{provider}/v1/files:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        description: |
+          供应商名，按 [a-z0-9_-]{1,64} 校验；取该供应商启用的 up 行中
+          protocol_types 含 openai-completions 或 openai-responses 的第一行（id 升序）。
+        schema:
+          type: string
+          pattern: '^[a-z0-9_-]{1,64}$'
+    post:
+      tags: [data-plane]
+      summary: 上传文件（multipart 透传）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        /{provider}/v1/… 前缀形式显式选择供应商名。
+        整个 multipart 请求体逐字节透传，网关不解析 file / purpose 字段；
+        Content-Type 必须带 boundary，否则 400 invalid multipart request。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, purpose]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 待上传的文件内容（必填，由上游校验）
+                purpose:
+                  type: string
+                  description: 文件用途（必填，由上游校验）
+      responses:
+        '200':
+          description: |
+            上游的文件对象；状态码、白名单响应头与响应体原样透传。
+            响应里的 file_id 由客户端自行保管。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/BodyTooLarge'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    get:
+      tags: [data-plane]
+      summary: 列出文件
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        /{provider}/v1/… 前缀形式显式选择供应商名。
+        purpose / after / limit 等 query 参数原样附到上游（含供应商的 api-version 之类参数）。
+      parameters:
+        - name: purpose
+          in: query
+          required: false
+          description: 按文件用途过滤（原样附到上游 query）
+          schema:
+            type: string
+        - name: after
+          in: query
+          required: false
+          description: 游标分页起点（原样附到上游 query）
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: 单页条数（原样附到上游 query）
+          schema:
+            type: integer
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的文件列表对象；查询串原样附到上游，响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /{provider}/v1/files/{id}:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        description: |
+          供应商名，按 [a-z0-9_-]{1,64} 校验；取该供应商启用的 up 行中
+          protocol_types 含 openai-completions 或 openai-responses 的第一行（id 升序）。
+        schema:
+          type: string
+          pattern: '^[a-z0-9_-]{1,64}$'
+      - name: id
+        in: path
+        required: true
+        description: |
+          供应商返回的文件 ID；支持多段 ID（如 files/abc），逐段转义后拼接。
+          空段、. 与 .. 返回 400 invalid file id。
+        schema:
+          type: string
+    get:
+      tags: [data-plane]
+      summary: 查询单个文件元数据
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        /{provider}/v1/… 前缀形式显式选择供应商名。
+        查询只鉴权 + 本地查上游代表行，不解析模型、不记账。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的文件对象；状态码与响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+    delete:
+      tags: [data-plane]
+      summary: 删除单个文件
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        /{provider}/v1/… 前缀形式显式选择供应商名。
+        DELETE 命中以 /content 结尾的 ID 时按 400 invalid file id 拒绝。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            上游的删除结果；状态码与响应体原样透传。
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /{provider}/v1/files/{id}/content:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        description: |
+          供应商名，按 [a-z0-9_-]{1,64} 校验；取该供应商启用的 up 行中
+          protocol_types 含 openai-completions 或 openai-responses 的第一行（id 升序）。
+        schema:
+          type: string
+          pattern: '^[a-z0-9_-]{1,64}$'
+      - name: id
+        in: path
+        required: true
+        description: |
+          供应商返回的文件 ID；支持多段 ID（如 files/abc），逐段转义后拼接。
+          空段、. 与 .. 返回 400 invalid file id。
+        schema:
+          type: string
+    get:
+      tags: [data-plane]
+      summary: 下载文件内容（原始字节）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为
+        openai，带 /{provider} 前缀时显式选择供应商。目标地址只来自数据库 ai_model.url，
+        凭据在请求时实时解析，出站经 SSRF 防护；不做模型解析、配额、限流与用量记账。
+        所有有效密钥共享同一供应商账号的整个文件命名空间，客户端自行保管 file_id；
+        任一密钥都可查询 / 下载 / 删除任意 file_id。上游状态码、白名单响应头与响应体
+        （含非 2xx 错误信封）原样透传，网关自身错误才用 ErrorResponse。
+        /{provider}/v1/… 前缀形式显式选择供应商名。
+        单段 ID 走 /{id}/content，多段 ID 以 /content 结尾时同样分派到内容下载；
+        响应体经 io.Copy 分块流式写回，不落盘、不套用 64 MiB 响应体上限。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: |
+            文件原始字节，不做 JSON 包装；Content-Type / Content-Length /
+            Content-Disposition / ETag / Last-Modified / Cache-Control 按白名单透传。
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
   /v1/batches:
     post:
       tags: [data-plane]
@@ -14834,12 +15292,12 @@ components:
           default: every_request
           description: |
             同一会话内路由策略的判定频率：`every_request` 每次请求都跑策略；`per_message`
-            同一轮次内复用缓存（`X-Conversation-Request-ID`，或最新活动消息为新的真人提问时的
-            新轮次）；`per_session` 每个会话只判定一次。空值/未知值按 `every_request`。
-            会话由 `X-Conversation-ID`（其次 `x-deepseek-harness-session-id`）识别。
-            已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages`
-             形状（最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` +
-             `input`，无 `messages`）请携带该请求头，否则轮次判定不生效。
+            同一轮次内复用缓存（轮次键取 `X-Conversation-Request-ID`、客户端轮次 ID 或计入用户
+            消息序列推断，与用量记账同源；工具续跑保持同一轮，新增真人提问开启新轮）；
+            `per_session` 每个显式会话只判定一次。空值/未知值按 `every_request`。
+            会话标识按 `settings.session_identify_rules` 及请求体兜底解析（含
+            `X-Conversation-ID`、`x-deepseek-harness-session-id` 与各客户端会话来源）；
+            只有派生会话的 `per_session` 请求与无轮次归属的单条请求按 `every_request` 处理。
         context_window:
           type: integer
         max_output_tokens:

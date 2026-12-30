@@ -581,3 +581,158 @@ func yamlEnumContains(enum, value string) bool {
 	}
 	return false
 }
+
+// openapiFilesDoc 是 Files 数据面契约的缩进解析结果：操作块、path 级头部与全文。
+type openapiFilesDoc struct {
+	blocks  map[openapiOp]string
+	headers map[string]string
+	content string
+}
+
+// openapiFilesPaths 是 Files 代理的 6 个 path 模板（规范 3 个 + /{provider} 镜像 3 个）。
+var openapiFilesPaths = []string{
+	"/v1/files", "/v1/files/{id}", "/v1/files/{id}/content",
+	"/{provider}/v1/files", "/{provider}/v1/files/{id}", "/{provider}/v1/files/{id}/content",
+}
+
+// parseOpenAPIFilesDoc 沿用 parseOpenAPIConsoleOps 的缩进解析法（2 空格 path / 4 空格方法），
+// 只切出 Files 数据面操作；path 与方法之间的 path 级 parameters 归入 headers。
+func parseOpenAPIFilesDoc(t *testing.T) openapiFilesDoc {
+	t.Helper()
+	data, err := os.ReadFile("../../docs/openapi.yaml")
+	if err != nil {
+		t.Fatalf("读 docs/openapi.yaml 失败: %v", err)
+	}
+	files := make(map[string]bool, len(openapiFilesPaths))
+	for _, path := range openapiFilesPaths {
+		files[path] = true
+	}
+	doc := openapiFilesDoc{
+		blocks:  map[openapiOp]string{},
+		headers: map[string]string{},
+		content: string(data),
+	}
+	curPath, curOp := "", openapiOp{}
+	block, header := []string{}, []string{}
+	flush := func() {
+		if curOp.path != "" {
+			doc.blocks[curOp] = strings.Join(block, "\n")
+		}
+		if curPath != "" && files[curPath] && header != nil {
+			doc.headers[curPath] = strings.Join(header, "\n")
+		}
+	}
+	for _, line := range strings.Split(doc.content, "\n") {
+		if m := openapiPathRe.FindStringSubmatch(line); m != nil {
+			flush()
+			curPath, curOp, block, header = m[1], openapiOp{}, nil, nil
+			continue
+		}
+		if m := openapiOpRe.FindStringSubmatch(line); m != nil && files[curPath] {
+			flush()
+			curOp = openapiOp{method: strings.ToUpper(m[1]), path: curPath}
+			block = []string{line}
+			continue
+		}
+		if curOp.path != "" {
+			block = append(block, line)
+		} else if curPath != "" && files[curPath] {
+			header = append(header, line)
+		}
+	}
+	flush()
+	return doc
+}
+
+// TestOpenAPIFilesContract 钉住 Files 代理的对外规格：6 个 path 模板 / 10 个操作、
+// 每个操作带 bearerAuth 且不声明 required 的 Authorization 头参数、上传为 multipart、
+// 下载为二进制响应、错误用既有 $ref 模板，以及 info.version 与网关版本一致。
+func TestOpenAPIFilesContract(t *testing.T) {
+	doc := parseOpenAPIFilesDoc(t)
+	want := []openapiOp{
+		{method: http.MethodPost, path: "/v1/files"},
+		{method: http.MethodGet, path: "/v1/files"},
+		{method: http.MethodGet, path: "/v1/files/{id}"},
+		{method: http.MethodDelete, path: "/v1/files/{id}"},
+		{method: http.MethodGet, path: "/v1/files/{id}/content"},
+		{method: http.MethodPost, path: "/{provider}/v1/files"},
+		{method: http.MethodGet, path: "/{provider}/v1/files"},
+		{method: http.MethodGet, path: "/{provider}/v1/files/{id}"},
+		{method: http.MethodDelete, path: "/{provider}/v1/files/{id}"},
+		{method: http.MethodGet, path: "/{provider}/v1/files/{id}/content"},
+	}
+	for _, op := range want {
+		if _, ok := doc.blocks[op]; !ok {
+			t.Errorf("docs/openapi.yaml 缺少 Files 操作 %s %s", op.method, op.path)
+		}
+	}
+	if len(doc.blocks) != len(want) {
+		t.Errorf("Files 操作数 = %d, 期望 %d: %v", len(doc.blocks), len(want), doc.blocks)
+	}
+	for op, block := range doc.blocks {
+		if !strings.Contains(block, "tags: [data-plane]") {
+			t.Errorf("%s %s 缺少 tags: [data-plane]", op.method, op.path)
+		}
+		if !strings.Contains(block, "security:\n        - bearerAuth: []") {
+			t.Errorf("%s %s 缺少 security: - bearerAuth: []", op.method, op.path)
+		}
+		if strings.Contains(block, "name: Authorization") {
+			t.Errorf("%s %s 不应声明 Authorization 头参数", op.method, op.path)
+		}
+		if !strings.Contains(block, "$ref: '#/components/responses/") {
+			t.Errorf("%s %s 的错误响应未复用 $ref 模板", op.method, op.path)
+		}
+	}
+	// 全文不得出现 required 的 Authorization 头参数：鉴权只由 security 表达。
+	lines := strings.Split(doc.content, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != "name: Authorization" {
+			continue
+		}
+		lo, hi := i-4, i+5
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > len(lines) {
+			hi = len(lines)
+		}
+		near := strings.Join(lines[lo:hi], "\n")
+		if strings.Contains(near, "in: header") && strings.Contains(near, "required: true") {
+			t.Errorf("第 %d 行把 Authorization 声明为 required header 参数", i+1)
+		}
+	}
+	for _, path := range []string{"/v1/files", "/{provider}/v1/files"} {
+		block := doc.blocks[openapiOp{method: http.MethodPost, path: path}]
+		for _, needle := range []string{"multipart/form-data:", "file:", "purpose:", "format: binary"} {
+			if !strings.Contains(block, needle) {
+				t.Errorf("POST %s 的 multipart requestBody 缺少 %q", path, needle)
+			}
+		}
+		list := doc.blocks[openapiOp{method: http.MethodGet, path: path}]
+		for _, needle := range []string{"name: purpose", "name: after", "name: limit", "in: query"} {
+			if !strings.Contains(list, needle) {
+				t.Errorf("GET %s 的列表参数缺少 %q", path, needle)
+			}
+		}
+	}
+	for _, path := range []string{"/v1/files/{id}/content", "/{provider}/v1/files/{id}/content"} {
+		block := doc.blocks[openapiOp{method: http.MethodGet, path: path}]
+		if !strings.Contains(block, "application/octet-stream:") || !strings.Contains(block, "format: binary") {
+			t.Errorf("GET %s 缺少 application/octet-stream 二进制响应", path)
+		}
+	}
+	for _, path := range openapiFilesPaths {
+		header := doc.headers[path]
+		if strings.Contains(path, "{provider}") && !strings.Contains(header, "name: provider") {
+			t.Errorf("%s 缺少 provider 路径参数", path)
+		}
+		if strings.Contains(path, "{id}") &&
+			(!strings.Contains(header, "name: id") || !strings.Contains(header, "in: path") ||
+				!strings.Contains(header, "required: true")) {
+			t.Errorf("%s 缺少必填的 id 路径参数", path)
+		}
+	}
+	if !strings.Contains(doc.content, "\n  version: "+version.Version+"\n") {
+		t.Errorf("docs/openapi.yaml 的 info.version 未与 version.Version=%q 同步", version.Version)
+	}
+}

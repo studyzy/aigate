@@ -13,8 +13,8 @@
 
 package proxy
 
-// 本文件是路由分类频率的纯函数工具：请求键解析与「最新一轮是否新的真人提问」判定。
-// 不修改既有 extractUserText / blockText，也不影响任何现有行为。
+// 本文件是路由频率与轮次判定共用的请求键/文本工具：请求键解析，以及真人文本抽取与
+// system-reminder 剥离。
 
 import (
 	"log/slog"
@@ -50,125 +50,6 @@ func routeTurnRequestID(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(r.Header.Get("X-Conversation-Request-ID"))
-}
-
-// newestTurnIsHumanAsk 判定最新活动消息是否新的真人提问。
-// reqBody 是 resolveRouter 收到的**原始**入站 body：chat / Anthropic 用 messages，
-// Responses 入口用 input（字符串或 item 数组）。无法分析形态时保守返回 true
-// （重判而不是一直复用过期的缓存决策）。
-func newestTurnIsHumanAsk(reqBody map[string]any) bool {
-	msgs, analyzed := newestTurnActivityItems(reqBody)
-	if !analyzed {
-		return true
-	}
-
-	// 从后往前找最新活动消息：非 system/developer，且不是「只有 reminder 块的 user 消息」。
-	newestActivity := -1
-	for i := len(msgs) - 1; i >= 0; i-- {
-		msg, ok := msgs[i].(map[string]any)
-		if !ok {
-			continue
-		}
-		role, _ := msg["role"].(string)
-		if role == "system" || role == "developer" {
-			continue
-		}
-		if role == "user" && isReminderOnly(msg["content"]) {
-			continue
-		}
-		newestActivity = i
-		break
-	}
-	if newestActivity < 0 {
-		return false
-	}
-
-	// 从后往前找最新真人提问：role=user 且剥掉 reminder 后的文本非空。
-	for i := len(msgs) - 1; i >= 0; i-- {
-		msg, ok := msgs[i].(map[string]any)
-		if !ok {
-			continue
-		}
-		if role, _ := msg["role"].(string); role != "user" {
-			continue
-		}
-		if humanText(msg["content"]) != "" {
-			return i == newestActivity
-		}
-	}
-	return false
-}
-
-// newestTurnActivityItems 把入站 body 归一成「活动消息」列表，供轮次判定使用。
-//
-// 返回 analyzed=false 表示既没有 messages 也没有可分析的 input；调用方应按「新一轮」
-// 保守重判，不能把「看不懂」一律当成续跑（那会让 per_message 永远复用旧缓存）。
-func newestTurnActivityItems(reqBody map[string]any) ([]any, bool) {
-	if msgs, ok := reqBody["messages"].([]any); ok {
-		return msgs, true
-	}
-	input, exists := reqBody["input"]
-	if !exists {
-		return nil, false
-	}
-	switch v := input.(type) {
-	case string:
-		return []any{map[string]any{"role": "user", "content": v}}, true
-	case []any:
-		out := make([]any, 0, len(v))
-		for _, raw := range v {
-			item, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			if typ, _ := item["type"].(string); typ != "" && typ != "message" {
-				// 工具调用 / 工具结果 / 推理项也是一次活动，但不是真人提问。
-				out = append(out, map[string]any{"role": "tool"})
-				continue
-			}
-			role, _ := item["role"].(string)
-			out = append(out, map[string]any{"role": role, "content": item["content"]})
-		}
-		return out, true
-	}
-	return nil, false
-}
-
-// isReminderOnly 报告 content 是否只含 <system-reminder> 块：
-// 抽取 humanText 后为空且内容确为 reminder 块数组（或字符串）形态。
-// 「只含 reminder」的精确口径：仅 text 块，且每个块都含（完整或不闭合的）
-// <system-reminder> 开标签、无其它文本块；一旦出现 tool_result 等非文本块，
-// 即使用户消息里同时带 reminder 文本块也**不是** reminder-only（刻意如此，
-// 测试断言：这种 user 消息视为活动消息，不当 reminder 跳过）。
-func isReminderOnly(content any) bool {
-	if humanText(content) != "" {
-		return false
-	}
-	switch t := content.(type) {
-	case string:
-		return strings.Contains(strings.ToLower(t), "<system-reminder>")
-	case []any:
-		hasReminder := false
-		for _, block := range t {
-			bm, ok := block.(map[string]any)
-			if !ok {
-				continue
-			}
-			typ, _ := bm["type"].(string)
-			if typ != "text" {
-				// tool_result 等非文本块不是 reminder，说明这也不是「只有 reminder」的消息。
-				return false
-			}
-			s, _ := bm["text"].(string)
-			if strings.Contains(strings.ToLower(s), "<system-reminder>") {
-				hasReminder = true
-			} else if s != "" {
-				return false
-			}
-		}
-		return hasReminder
-	}
-	return false
 }
 
 // humanText 抽取人类输入文本：只取 text / input_text 块，剥掉完整 reminder 块再 TrimSpace。

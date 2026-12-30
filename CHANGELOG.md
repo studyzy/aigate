@@ -57,6 +57,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAPI snapshot are updated; the operation is skipped by the OpenAPI→MCP tool sync because
   `multipart/form-data` is not a JSON body.
 
+- **Files API proxy by provider name.** Adds 10 data-plane routes (5 operations x 2 path forms):
+  `POST`/`GET /v1/files`, `GET`/`DELETE /v1/files/{id...}`, `GET /v1/files/{id}/content` and their
+  `/{provider}/v1/...` mirrors. The provider prefix selects an enabled `up` model row (lowest `id`
+  with an OpenAI-compatible chat/responses protocol) as the representative upstream; the canonical
+  `/v1/files...` form always uses `openai`. Credentials are resolved per request, outbound requests
+  use the existing SSRF protection, and upstream statuses, whitelisted headers and bodies (including
+  `/content` raw bytes) pass through unchanged. All valid `sk-ag-` keys share the entire file
+  namespace of the same provider account, and clients keep `file_id` themselves. Docs, OpenAPI
+  (`6` path templates / `10` operations) and the embedded snapshot are synced; the 8 non-multipart
+  operations are also exposed as built-in MCP data-plane tools under the existing key-level tool
+  authorization, while the 2 multipart uploads are skipped. No schema change, no new flag, no
+  `aigatectl` command and no version bump.
 - **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
   providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
   Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,
@@ -306,6 +318,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Routing decision frequency ignored inferred turns and client session headers.**
+  `per_message` routing reused the cache only from `X-Conversation-ID` /
+  `x-deepseek-harness-session-id` and `X-Conversation-Request-ID` or a newest-message heuristic,
+  so pi/omp requests with their own session headers or `prompt_cache_key`, and continuations whose
+  tool output is rendered as a user message, called the decision model on every request even
+  though the turn had already been inferred. Route caching now consumes the same per-request
+  `turnInfo` as usage accounting: the session identifier comes from
+  `settings.session_identify_rules` and documented body fallbacks, and `per_message` compares the
+  inferred turn key (header turn ID, client turn ID, or counted-user-message sequence); single
+  requests with no turn stay `every_request`. `per_session` still requires an explicit session
+  identifier. Docs and the OpenAPI snapshot are updated; no API, schema or configuration change.
 - **Price editor append with unsaved pricing settings.** Enabling peak/off-peak pricing (or
   changing the currency / upstream-cost preference) and clicking "Append price (adjustment)" no
   longer fails with the "Save settings" error. Unsaved model-level settings are written back first;

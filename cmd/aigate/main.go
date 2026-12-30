@@ -562,7 +562,7 @@ func run() error {
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
 	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
 
-	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底还分发供应商前缀的批处理别名，
+	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底分发供应商前缀的批处理别名与 Files 路由，
 	// 其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -572,6 +572,9 @@ func run() error {
 		}
 		if _, pattern := batchAliases.Handler(r); pattern != "" {
 			batchAliases.ServeHTTP(w, r)
+			return
+		}
+		if proxyHandler.HandleFilesPrefixed(w, r) {
 			return
 		}
 		http.NotFound(w, r)
