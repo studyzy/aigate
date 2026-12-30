@@ -660,6 +660,18 @@ export interface AgentUASamplesResponse {
   limit: number;
 }
 
+/** AgentProxyHostRule 是一条 Agent 透明代理主机规则：host 必须是 DNS 域名，action 决定处理方式。 */
+export interface AgentProxyHostRule {
+  host: string;
+  action: "inspect" | "tunnel";
+}
+
+/** AgentProxyConfig 对齐 GET/PUT /admin/proxy/config；proxy_enabled 反映进程是否配置了代理监听。 */
+export interface AgentProxyConfig {
+  proxy_enabled: boolean;
+  hosts: AgentProxyHostRule[];
+}
+
 export interface Settings {
   default_token_quota_rules: string;
   global_token_quota_rules: string;
