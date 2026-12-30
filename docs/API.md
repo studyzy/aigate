@@ -1572,6 +1572,152 @@ curl http://127.0.0.1:8080/v1/rerank \
   -d '{"model":"rerank-v3","query":"what is a gateway?","documents":["a proxy","an LLM gateway"],"top_n":2}'
 ```
 
+### Batch API (POST /v1/batches, GET /v1/batches, GET /v1/batches/{batch_id}, POST /v1/batches/{batch_id}/cancel)
+
+A thin OpenAI-compatible batch passthrough: authenticate the `sk-ag-` data-plane key, resolve one
+upstream model row, then relay the four endpoints to `<base>/batches` on that upstream. The gateway
+keeps no batch state and rewrites neither the batch ID nor the response body; the upstream status
+code and body — including non-2xx error bodies — are written back byte-for-byte. Every endpoint has
+a canonical path, an unversioned alias and a provider-segment alias: 12 routes in total, all sharing
+the same handlers and endpoint contracts. `provider` is the `ai_model.provider` key of an upstream
+model row (for example `openai`) and is routing information only; it is never part of the upstream
+path.
+
+| Method | Path | Upstream request |
+|--------|------|------------------|
+| POST | `/v1/batches` | `POST <base>/batches` |
+| POST | `/batches` | same |
+| POST | `/{provider}/v1/batches` | same |
+| GET | `/v1/batches` | `GET <base>/batches` |
+| GET | `/batches` | same |
+| GET | `/{provider}/v1/batches` | same |
+| GET | `/v1/batches/{batch_id}` | `GET <base>/batches/{escaped}` |
+| GET | `/batches/{batch_id}` | same |
+| GET | `/{provider}/v1/batches/{batch_id}` | same |
+| POST | `/v1/batches/{batch_id}/cancel` | `POST <base>/batches/{escaped}/cancel` |
+| POST | `/batches/{batch_id}/cancel` | same |
+| POST | `/{provider}/v1/batches/{batch_id}/cancel` | same |
+
+- **Authentication**: `Authorization: Bearer sk-ag-…` only; a missing, unknown, disabled or expired
+  key returns 401. No inbound request header is forwarded. Outbound uses the resolved upstream
+  credential (`Authorization: Bearer …`) and non-overriding custom headers, goes through SSRF
+  validation with a fixed 60 s timeout, and never retries, falls back or circuit-breaks.
+- **Upstream selection**: `model` from the top level of the create JSON body (preferred) or `?model=`
+  on any endpoint resolves through the usual read-only chain (downstream name/alias → key binding →
+  candidate set and routing strategy → usable credential). Without `model`, the `provider` path
+  segment deterministically selects the first provider-matching upstream row with a usable
+  credential among the downstream models visible to that key, in downstream model ID order and then
+  `(priority, upstream_id)` order. No route information → 400 `model or provider is required`;
+  both given but the resolved provider differs → 400 `provider does not match model`; no match → 400
+  `no available upstream model for this provider`. The key authorization scope is never bypassed by
+  a global scan, and there is no environment-variable credential fallback.
+- **Protocol guard**: only `openai-completions` and `openai-responses` upstreams are accepted, on
+  both the `model` and provider-only paths. Any other selected protocol returns 400
+  `unsupported upstream protocol for batches` before an upstream request is made; no protocol
+  adapter, no `ModelType`-derived batch path and no varying auth header is involved.
+- **Provider-only downstream candidates and landing drift**: downstream (`down`) candidates are
+  drilled into recursively with `resolveRouter` instead of being flattened, so the landing point of
+  a down subtree is decided by that subtree's own routing policy (with the usual loop/depth guards).
+  If the provider of the landing point selected by that policy does not match, the entire down
+  candidate is skipped and the next candidate is tried; there is no second-choice scan inside the
+  subtree. Create, list, retrieve and cancel all use the same algorithm, so the landing point is
+  stable while credentials and configuration are unchanged — but a change in credential
+  availability (or in the strategy's choice) makes later calls land on a different upstream and
+  thus see a different set of batches. No ambiguity-rejection error code is added for this drift.
+- **Bodies, queries and headers**: create requires a JSON object; `model` and
+  `custom_llm_provider` are deleted before re-encoding, while `input_file_id`, `endpoint`,
+  `completion_window`, `metadata` and unknown fields are forwarded as-is. List forwards only the
+  `after` and `limit` query parameters (`limit` must be a single positive integer; illegal or
+  repeated → 400 `invalid limit`; `model` and every other query key are dropped); retrieve and
+  cancel forward no query parameters and ignore the client body. `batch_id` is a single path
+  segment escaped with `url.PathEscape` before forwarding. Outbound
+  `Content-Type: application/json` is set only for create (the only endpoint with a body): cancel
+  is an empty POST without that header. Inbound request bodies are capped by
+  `-max-request-body-mb` (default 200 MiB), and upstream responses by `ReadUpstreamBody` (64 MiB).
+- **Responses**: the upstream status code and `Content-Type` are relayed verbatim and the body is
+  passed through byte-for-byte, including upstream 4xx/5xx errors; no `model` echo, no `usage`
+  rewrite. Upstream
+  connection/read failures and SSRF rejection return 502 `failed to connect to LLM backend`.
+- **Not applied**: no quota, rate limiting, guardrails, fallback, usage/cost accounting, request
+  log or callback capture, and no WebUI display.
+
+The four `curl` examples below are followed by example upstream response bodies; the gateway never
+generates or rewrites them.
+
+**Create** — `POST <base>/batches`:
+
+```bash
+curl http://127.0.0.1:8080/v1/batches \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"down-batch","input_file_id":"file-1","endpoint":"/v1/chat/completions","completion_window":"24h"}'
+```
+
+```json
+{"id":"batch_1","status":"validating"}
+```
+
+**List** — `GET <base>/batches` (provider alias, `after` / `limit` whitelist):
+
+```bash
+curl "http://127.0.0.1:8080/openai/v1/batches?after=batch_0&limit=20" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"object":"list","data":[],"has_more":false}
+```
+
+**Retrieve** — `GET <base>/batches/{escaped}` (unversioned alias, `?model=` routing):
+
+```bash
+curl "http://127.0.0.1:8080/batches/batch_1?model=down-batch" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"id":"batch_1","status":"completed"}
+```
+
+**Cancel** — `POST <base>/batches/{escaped}/cancel` (empty POST, client body ignored):
+
+```bash
+curl -X POST "http://127.0.0.1:8080/v1/batches/batch_1/cancel?model=down-batch" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"id":"batch_1","status":"cancelling"}
+```
+
+Gateway-side errors use the standard error envelope from §1; upstream errors are relayed verbatim
+instead of being wrapped:
+
+| Status | `error.message` | Cause |
+|--------|------------------|-------|
+| 401 | `missing API key` / `invalid API key` | No Bearer key; unknown, disabled or expired key |
+| 400 | `model or provider is required` | Neither `model` nor a `provider` path segment |
+| 400 | `provider does not match model` | Resolved upstream provider differs from the path `provider` |
+| 400 | `no available upstream model for this provider` | No provider-matching upstream with a usable credential |
+| 400 | `unsupported upstream protocol for batches` | Selected upstream is not `openai-completions` / `openai-responses` |
+| 400 | `invalid json body` | Create body is not a JSON object |
+| 400 | `invalid limit` | `limit` is not a single positive integer |
+| 413 | `request body too large` | Create body exceeds `-max-request-body-mb` |
+| 502 | `failed to connect to LLM backend` | Upstream connect/read failure, read cap or SSRF rejection |
+
+**Boundaries**:
+
+- The gateway stores no batch state and does not encode batch IDs: list, retrieve and cancel must
+  repeat the same `provider` path segment or `?model=` used at creation. Identical batch IDs on
+  different upstreams are not distinguished, and a list reflects only the single selected upstream
+  (no cross-upstream aggregation).
+- Files are not hosted: `input_file_id` is forwarded verbatim and must be an upstream file ID;
+  `/v1/files` is not supported. Custom model headers (such as `x-*-model`) are not supported;
+  `custom_llm_provider` is not a routing parameter (it is only removed from the create body).
+- `url.PathEscape` escapes `/` and other path delimiters but keeps `..`, so `batch_id=".."` reaches
+  the upstream as the single segment `..` and cannot inject extra path segments on the gateway side;
+  whether an upstream normalises dot segments is upstream behaviour.
+
 ### POST /v1/decisions and POST /v1/systemone (decision models)
 
 Decision models do not generate text. They answer typed questions and return

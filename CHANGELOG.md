@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Batch API passthrough.** Adds four OpenAI-compatible batch endpoints — `POST /v1/batches`,
+  `GET /v1/batches`, `GET /v1/batches/{batch_id}` and `POST /v1/batches/{batch_id}/cancel` — each
+  with the unversioned `/batches` and provider-segment `/{provider}/v1/batches` aliases (4 endpoints ×
+  3 prefixes, 12 routes). `sk-ag-` Bearer auth plus `model` (create body or `?model=`) or the `provider`
+  path segment selects one upstream; only `openai-completions` / `openai-responses` upstreams are
+  allowed (otherwise 400 `unsupported upstream protocol for batches`). Create strips the routing-only
+  `model` / `custom_llm_provider` keys; list forwards only a whitelisted `after` / `limit`; upstream
+  status codes and bodies (including 4xx/5xx) pass through byte-for-byte. No local batch state, no
+  batch ID encoding, no file hosting (`/v1/files` is not supported), and no quota, rate limiting,
+  guardrails, fallback, usage accounting, request log or callback. Docs (`API*.md`, `openapi.yaml`)
+  and the embedded OpenAPI snapshot are updated; no database schema change, no `aigatectl` command
+  and no new flag or environment variable.
+
 - **Image edits ingress.** Adds `POST /v1/images/edits`, a `multipart/form-data` OpenAI-compatible
   passthrough for the existing `openai-images` upstream protocol family (`<url>/images/edits`).
   The ingress reuses the `/v1/images/generations` admission chain (API key auth, service-model

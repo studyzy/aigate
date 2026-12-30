@@ -1469,6 +1469,130 @@ curl http://127.0.0.1:8080/v1/rerank \
   -d '{"model":"rerank-v3","query":"什么是网关？","documents":["一个代理","一个 LLM 网关"],"top_n":2}'
 ```
 
+### 批处理 API（POST /v1/batches、GET /v1/batches、GET /v1/batches/{batch_id}、POST /v1/batches/{batch_id}/cancel）
+
+把 OpenAI 兼容的批处理请求做一层薄转发：先以 `sk-ag-` 数据面密钥鉴权，解析出唯一一条上游模型行，
+再把四个端点转发到该上游的 `<base>/batches`。网关不落批次状态、不改写批次 ID 与响应体；上游状态码与
+响应体（含非 2xx 错误体）逐字节原样写回。四个端点各有规范路径、无版本别名与带 `provider` 段的别名，
+共 12 条路由，共用同一组 handler 与端点契约。`provider` 指上游模型行的 `ai_model.provider` 键
+（例如 `openai`），只作路由信息，绝不参与上游路径拼接。
+
+| 方法 | 路径 | 上游请求 |
+|------|------|----------|
+| POST | `/v1/batches` | `POST <base>/batches` |
+| POST | `/batches` | 同上 |
+| POST | `/{provider}/v1/batches` | 同上 |
+| GET | `/v1/batches` | `GET <base>/batches` |
+| GET | `/batches` | 同上 |
+| GET | `/{provider}/v1/batches` | 同上 |
+| GET | `/v1/batches/{batch_id}` | `GET <base>/batches/{escaped}` |
+| GET | `/batches/{batch_id}` | 同上 |
+| GET | `/{provider}/v1/batches/{batch_id}` | 同上 |
+| POST | `/v1/batches/{batch_id}/cancel` | `POST <base>/batches/{escaped}/cancel` |
+| POST | `/batches/{batch_id}/cancel` | 同上 |
+| POST | `/{provider}/v1/batches/{batch_id}/cancel` | 同上 |
+
+- **鉴权**：只接受 `Authorization: Bearer sk-ag-…`；缺失、不存在、已禁用或已过期的密钥返回 401。
+  入站请求头一律不透传。出站使用该上游凭据（`Authorization: Bearer …`）与非覆盖式自定义头，经 SSRF
+  校验、固定 60 秒超时发出，不重试、不 fallback、不熔断。
+- **上游选择**：创建 JSON 顶层的 `model`（优先）或所有端点的 `?model=` 走既有只读解析链
+  （下游名/别名 → 密钥绑定 → 候选集与路由策略 → 凭据可用）。无 `model` 时按 `provider` 路径段，
+  在该密钥可见的下游模型里按「下游模型 ID 升序 → 每个下游内 `(priority, upstream_id)` 顺序」
+  确定性选取首个 `provider` 相等且凭据可用的上游行。两者都没有 → 400 `model or provider is required`；
+  两者同时给出但解析出的 provider 不一致 → 400 `provider does not match model`；无命中 → 400
+  `no available upstream model for this provider`。绝不绕过密钥授权做全局扫描，也不提供环境变量凭据兜底。
+- **协议守卫**：`model` 路径与仅 `provider` 路径都只放行 `openai-completions` / `openai-responses`
+  上游；选中其它协议一律在出站前返回 400 `unsupported upstream protocol for batches`，不访问上游。
+  不新增协议适配器，不按 `ModelType` 派生批次路径或鉴权头。
+- **仅 provider 的 down 候选与落点漂移**：down（下游）候选不做扁平扫描，而是经 `resolveRouter`
+  递归下钻（沿用环/深度守卫），因此 down 子树的落点由该子树自己的路由策略决定。策略选中的落点
+  provider 不匹配时，整个 down 候选顺延到下一个候选，不在子树内二次挑选。创建、列表、查询、取消
+  使用同一算法，凭据与配置不变时落点稳定；凭据可用性（或策略选择）变化会让后续调用落到别的上游，
+  从而看到不同的批次集合。这种漂移沿用既有候选顺延口径，不新增歧义拒绝错误码。
+- **请求体、查询参数与请求头**：创建要求 JSON 对象；删除 `model` 与 `custom_llm_provider` 后重新编码，
+  `input_file_id`、`endpoint`、`completion_window`、`metadata` 及未知字段原样转发。列表只透传
+  `after` 与 `limit`（`limit` 必须是单值正整数，非法或重复 → 400 `invalid limit`；`model` 与其余
+  查询键一律剔除）；查询与取消不透传查询参数、忽略客户端请求体。`batch_id` 为单段路径值，转发前经
+  `url.PathEscape` 转义。出站 `Content-Type: application/json` 只在创建（唯一带 body 的端点）设置；
+  取消是空 POST，不带该头。入站请求体沿用 `-max-request-body-mb`（默认 200 MiB），上游响应经
+  `ReadUpstreamBody` 限 64 MiB。
+- **响应**：上游状态码与 `Content-Type` 原样透传，响应体逐字节原样写回（含上游 4xx/5xx 错误体）；
+  不回显 `model`、不改写 `usage`。上游连接/读取失败与 SSRF 拦截返回 502
+  `failed to connect to LLM backend`。
+- **不接入**：配额、限流、护栏、fallback、用量/成本记账、请求日志与 callback 采集均不接入，
+  也不做 WebUI 展示。
+
+下面四个 `curl` 示例后给出示例上游响应体；网关不生成、也不改写这些响应体。
+
+**创建** —— `POST <base>/batches`：
+
+```bash
+curl http://127.0.0.1:8080/v1/batches \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"down-batch","input_file_id":"file-1","endpoint":"/v1/chat/completions","completion_window":"24h"}'
+```
+
+```json
+{"id":"batch_1","status":"validating"}
+```
+
+**列表** —— `GET <base>/batches`（provider 别名，`after` / `limit` 白名单）：
+
+```bash
+curl "http://127.0.0.1:8080/openai/v1/batches?after=batch_0&limit=20" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"object":"list","data":[],"has_more":false}
+```
+
+**查询** —— `GET <base>/batches/{escaped}`（无版本别名 + `?model=` 选路）：
+
+```bash
+curl "http://127.0.0.1:8080/batches/batch_1?model=down-batch" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"id":"batch_1","status":"completed"}
+```
+
+**取消** —— `POST <base>/batches/{escaped}/cancel`（空 POST，忽略客户端 body）：
+
+```bash
+curl -X POST "http://127.0.0.1:8080/v1/batches/batch_1/cancel?model=down-batch" \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key"
+```
+
+```json
+{"id":"batch_1","status":"cancelling"}
+```
+
+网关侧错误沿用 §1 的统一错误体；上游错误体则原样透传，不套网关错误体：
+
+| 状态码 | `error.message` | 触发条件 |
+|--------|------------------|----------|
+| 401 | `missing API key` / `invalid API key` | 未带 Bearer 密钥；密钥不存在、已禁用或已过期 |
+| 400 | `model or provider is required` | `model` 与 `provider` 路径段都没有 |
+| 400 | `provider does not match model` | 解析出的上游 provider 与路径段 `provider` 不一致 |
+| 400 | `no available upstream model for this provider` | 无 provider 相等且凭据可用的上游行 |
+| 400 | `unsupported upstream protocol for batches` | 选中上游非 `openai-completions` / `openai-responses` |
+| 400 | `invalid json body` | 创建体不是 JSON 对象 |
+| 400 | `invalid limit` | `limit` 不是单值正整数 |
+| 413 | `request body too large` | 创建体超过 `-max-request-body-mb` |
+| 502 | `failed to connect to LLM backend` | 上游连接/读取失败、响应超限或 SSRF 拦截 |
+
+**边界**：
+
+- 网关不落批次状态、不编码批次 ID：列表、查询、取消必须再次带上与创建时相同的 `provider` 路径段
+  或 `?model=`。不同上游的同名批次 ID 不区分，列表只反映单个选中上游的批次，不做跨上游聚合。
+- 不代管文件：`input_file_id` 原样转发，须是上游自己的文件 ID；不支持 `/v1/files`。不支持自定义
+  模型头（如各类 `x-*-model`）；`custom_llm_provider` 不作为选路参数（出现时仅从创建体删除）。
+- `url.PathEscape` 会转义 `/` 等路径分隔符，但保留 `..`：`batch_id=".."` 会以单段 `..` 到达上游，
+  网关侧不会造成多段路径注入；上游是否自行归一化点段属于上游行为。
+
 ### POST /v1/decisions 与 POST /v1/systemone（决策模型）
 
 决策模型不生成文本，只回答「有类型的问题」并返回概率。网关同时开放两种协议入口，

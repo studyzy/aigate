@@ -1624,8 +1624,9 @@ paths:
         **边界**：网关不落批次状态、不编码批次 ID，查询/取消/列表须再次给出同样的
         `provider` 路径段或 `?model=`；列表只反映单个选中上游，不做跨上游聚合。不代管文件，
         `input_file_id` 为上游自己的文件 ID，不支持 `/v1/files`。出站经 SSRF 防护，
-        请求体上限 200 MiB（`-max-request-body-mb`），上游响应 64 MiB；上游状态码与响应体
-        （含非 2xx 错误体）逐字透传。不做配额、限流、护栏、fallback、用量记账、请求日志与回调。
+        请求体默认 200 MiB，可由 `-max-request-body-mb` 调整（上界 1024 MiB），上游响应 64 MiB；
+        上游状态码与响应体（含非 2xx 错误体）逐字透传。不做配额、限流、护栏、fallback、
+        用量记账、请求日志与回调。
       security:
         - bearerAuth: []
       requestBody:
