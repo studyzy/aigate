@@ -175,10 +175,10 @@ func updateSecretIfUnchanged(
 // assistant_config、assistant_approvals、settings.oidc_client_secret、oidc_login_states）
 // 统计七列非空密文的分类计数；assistant_config 为单行配置表，settings.oidc_client_secret
 // 位于索引 5，oidc_login_states.code_verifier 追加在末尾（索引 6）。
-// 空值忽略；非密文计入 Plaintext；enc:v1 恒计入 LegacyV1；启用加密且 key-id 等于当前
-// provider 对应算法指纹的 v2/v3 密文计入 CurrentKey；其余（跨算法密文，如国际模式下的
-// v3 SM4 或 gm 模式下的 v2 AES、旧密钥密文、未知 key-id、畸形密文与禁用加密时的全部
-// v2/v3）计入 UnknownKey。
+// 空值忽略；非密文计入 Plaintext；enc:v1 恒计入 LegacyV1；启用加密且符合当前 provider
+// 目标格式与算法且 key-id 匹配当前密钥的 v2/v3 密文（crypto.IsTargetCiphertext）计入
+// CurrentKey；其余（跨算法密文，如国际模式下的 v3 SM4 或 gm 模式下的 v2 AES、旧密钥密文、
+// 未知算法或未知 key-id、畸形密文与禁用加密时的全部 v2/v3）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
 	counts := []SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
@@ -236,7 +236,6 @@ func countSecretColumn[T any](
 		return fmt.Errorf("scan %s for ciphertext classification: %w", table, err)
 	}
 	enabled := crypto.Enabled()
-	currentKeyID := crypto.KeyID()
 	for i := range rows {
 		stored := valueOf(&rows[i])
 		switch {
@@ -244,7 +243,7 @@ func countSecretColumn[T any](
 			counts.Plaintext++
 		case crypto.IsLegacyCiphertext(stored):
 			counts.LegacyV1++
-		case enabled && crypto.CiphertextKeyID(stored) == currentKeyID:
+		case enabled && crypto.IsTargetCiphertext(stored):
 			counts.CurrentKey++
 		default:
 			counts.UnknownKey++

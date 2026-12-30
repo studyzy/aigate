@@ -161,8 +161,9 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
   （同一有效期内不重复）；删除上游模型时若仍有下游服务模型的关联边引用它则拒绝。
 - **webhook 事件出口** —— `request.completed`、`quota.exceeded`、`quota.soft_exceeded`、
   `key.disabled`、`key.expired`、`guardrail.blocked`、`guardrail.flagged`、
-  `guardrail.error`、`alert.triggered` 与 `alert.resolved` 异步投递，带 HMAC-SHA256
-  签名与失败重投，投递记录可查（超过 `-webhook-delivery-retention-days` 的记录会被
+  `guardrail.error`、`alert.triggered` 与 `alert.resolved` 异步投递，带按 provider 选择的
+  签名（默认 HMAC-SHA256，`crypto-provider: gm` 下为 HMAC-SM3）与失败重投，投递记录可查
+  （超过 `-webhook-delivery-retention-days` 的记录会被
   自动清理，默认 7 天）。
 - **可观测与审计** —— 可选请求日志（`none` / `sqlite` / `es` / `cls`）、日志回调
   （`langfuse` / `langfuse_otel`）、Prometheus `GET /metrics` 与内置阈值告警（webhook

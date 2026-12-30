@@ -242,6 +242,18 @@ func TestLoad_AllowPrivateUpstreamSourceConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("yaml false overrides dev default", func(t *testing.T) {
+		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "")
+		path := writeYAML(t, "allow-private-upstreams: false\n")
+		cfg, err := config.Load([]string{"-config", path, "-dev"})
+		if err != nil {
+			t.Fatalf("Load(-config %s -dev) err = %v", path, err)
+		}
+		if cfg.AllowPrivateUpstreams || cfg.AllowPrivateUpstreamsSource != config.AllowPrivateSourceConfig {
+			t.Fatalf("allow=%v source=%q, want false/config", cfg.AllowPrivateUpstreams, cfg.AllowPrivateUpstreamsSource)
+		}
+	})
+
 	t.Run("dev default allows", func(t *testing.T) {
 		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "")
 		cfg, err := config.Load([]string{"-dev"})
@@ -395,6 +407,16 @@ func TestLoad_InvalidEnvStillRejectedWithoutOverride(t *testing.T) {
 		t.Setenv("AIGATE_USAGE_BUFFER", "0x10")
 		if _, err := config.Load(nil); err == nil {
 			t.Fatal("Load(nil) with hex usage buffer env succeeded, want error")
+		}
+	})
+
+	t.Run("int env leading zero rejected", func(t *testing.T) {
+		for _, raw := range []string{"010", "08", "-010"} {
+			t.Setenv("AIGATE_USAGE_BUFFER", raw)
+			_, err := config.Load(nil)
+			if err == nil || !strings.Contains(err.Error(), "AIGATE_USAGE_BUFFER") {
+				t.Fatalf("Load(nil) with %q usage buffer env err = %v, want error naming AIGATE_USAGE_BUFFER", raw, err)
+			}
 		}
 	})
 

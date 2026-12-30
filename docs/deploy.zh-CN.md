@@ -744,28 +744,37 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 ### 国密算法切换
 
 国密（SM4-GCM / SM3 / HMAC-SM3）与默认国际算法共用同一把 32 字节主密钥，无需新增密钥格式；
-`crypto-provider` 是进程级启动参数，同时作用于落盘加密与 webhook 签名。推荐切换步骤（先让全部
-实例切到 `gm`，再迁移存量数据）：
+`crypto-provider` 是进程级启动参数，同时作用于落盘加密与 webhook 签名。
 
-1. 在全部实例的配置中设置 `crypto-provider: gm`（或 `-crypto-provider gm` /
+> **先升级二进制再切换。** 早于本次改动的二进制会把 `enc:v3:` 当作明文。必须先在全部实例仍使用
+> `crypto-provider: international` 时，让每个副本运行能识别 `enc:v3:` 的构建，然后再全局切换
+> `crypto-provider`。绝不可混用旧于 v3 的二进制与写入国密密文（`gm`）的实例；也绝不可对可能
+> 含 `enc:v3:` 行的数据库执行旧于 v3 的 `-migrate-encrypt`——旧二进制会把这些行当作明文再包成
+> `enc:v2:`，导致密文损坏。回退到旧于 v3 的二进制前，同样需先在能识别 v3 的构建上用
+> `-migrate-encrypt` 把全部 `enc:v3:` 行转换回去。
+
+推荐切换步骤（先让全部实例切到 `gm`，再迁移存量数据）：
+
+1. 先通知 webhook 订阅方（须早于切换）：`gm` 下 `X-Gateway-Signature` 变为
+   `sm3=<hex(HMAC-SM3(secret, raw body))>`，接收方需在第一个 `gm` 实例开始发送 webhook 前按
+   `sm3=` 前缀验签。
+2. 在全部实例的配置中设置 `crypto-provider: gm`（或 `-crypto-provider gm` /
    `AIGATE_CRYPTO_PROVIDER=gm`）并重启。此时旧密文（`enc:v1:`/`enc:v2:` AES）仍可读，新写入已是
    `enc:v3:sm4gcm:`；启动自检会报告 `encryption.provider=gm`，并在发现残留 `enc:v1:`/`enc:v2:`
    AES 密文时告警、给出 `action: run -migrate-encrypt`。
-2. 以同一份配置执行一次一次性迁移：`aigate -config <file> -migrate-encrypt`（或设置
+3. 以同一份配置执行一次一次性迁移：`aigate -config <file> -migrate-encrypt`（或设置
    `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部七列（含 `oidc_login_states.code_verifier`）
    中的明文与 `enc:v1:`/`enc:v2:` AES 密文转换为 `enc:v3:sm4gcm:`，输出
    `migrated`/`skipped`/`failed`；`failed > 0` 时命令以失败退出。迁移幂等，可重复执行。
-3. 清理 Redis 中 `aigate:pii:*` 旧 tokenvault 条目（或等待其 TTL 过期；未使用 Redis 时重启即
+4. 清理 Redis 中 `aigate:pii:*` 旧 tokenvault 条目（或等待其 TTL 过期；未使用 Redis 时重启即
    清空），避免残留旧算法产物。
-4. 通知 webhook 订阅方：`gm` 下 `X-Gateway-Signature` 为
-   `sm3=<hex(HMAC-SM3(secret, raw body))>`，接收方需按 `sm3=` 前缀验签。
 5. 确认全部实例启动自检无 `legacy_v1` 与 `unknown_key` 告警（`secret_rows` 中两者计数为 0），
    且 `encryption.provider` 为 `gm`。
 
-回退到国际算法同理：全部实例切回 `crypto-provider: international` 并重启，再执行
-`aigate -config <file> -migrate-encrypt` 把 `enc:v3:sm4gcm:` 转回 `enc:v2:`，清理 `aigate:pii:*`
-旧条目，并通知 webhook 接收方改回 `sha256=` 前缀。仅切换 provider 时无需配置
-`-previous-master-key`。
+回退到国际算法同理：先通知 webhook 接收方改按 `sha256=` 前缀验签（须早于第一个
+`international` 实例发送），再让全部实例切回 `crypto-provider: international` 并重启，执行
+`aigate -config <file> -migrate-encrypt` 把 `enc:v3:sm4gcm:` 转回 `enc:v2:`，并清理 `aigate:pii:*`
+旧条目。仅切换 provider 时无需配置 `-previous-master-key`。
 
 ## 管理助手
 

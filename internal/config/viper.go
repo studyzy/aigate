@@ -158,8 +158,9 @@ func envName(key string) string {
 }
 
 // validateEnvValues 对未被显式 flag 覆盖的非空环境变量做严格类型校验：
-// int 用 strconv.Atoi、bool 用 strconv.ParseBool、duration 用 time.ParseDuration，
-// 避免 viper 的弱类型转换静默接受非法值（如 0x10）；显式 flag 优先，被覆盖的 env 不校验。
+// int 只接受规范十进制（拒绝 0x10、前导零的 010/08/-010 等，与 viper/mapstructure 的 base-0
+// 解码口径一致）、bool 用 strconv.ParseBool、duration 用 time.ParseDuration，避免 viper 的弱类型
+// 转换静默接受非法值；显式 flag 优先，被 flag 覆盖的 env 不校验。
 func validateEnvValues(changed map[string]bool, kinds map[string]string) error {
 	for key, kind := range kinds {
 		if changed[key] {
@@ -172,6 +173,9 @@ func validateEnvValues(changed map[string]bool, kinds map[string]string) error {
 		}
 		switch kind {
 		case "int":
+			if !canonicalDecimalInt(raw) {
+				return fmt.Errorf("invalid integer in environment variable %s: %q", envKey, raw)
+			}
 			if _, err := strconv.Atoi(raw); err != nil {
 				return fmt.Errorf("invalid integer in environment variable %s: %q", envKey, raw)
 			}
@@ -186,6 +190,25 @@ func validateEnvValues(changed map[string]bool, kinds map[string]string) error {
 		}
 	}
 	return nil
+}
+
+// canonicalDecimalInt 判断环境变量整数字符串是否为规范十进制：可选 "-" 前缀、至少一位
+// ASCII 数字、除 "0" 本身外无前导零。拒绝 0x10 等基线字面量、+5、010、08、-010，
+// 使校验与 viper/mapstructure 的 base-0 解码得出相同的数值（或同样拒绝）。
+func canonicalDecimalInt(raw string) bool {
+	digits := strings.TrimPrefix(raw, "-")
+	if digits == "" {
+		return false
+	}
+	if len(digits) > 1 && digits[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // allowPrivateEnvSet 判断 AIGATE_ALLOW_PRIVATE_UPSTREAMS 是否显式设置为非空值

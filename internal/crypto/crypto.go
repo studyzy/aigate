@@ -478,6 +478,17 @@ func Reencrypt(stored string) (sealed string, changed bool, err error) {
 	return sealed, true, nil
 }
 
+// IsTargetCiphertext 判断 stored 是否已是当前 provider 与 current 密钥的目标密文：
+// international 要求结构合法的 v2 且 key-id 等于当前 AES 指纹；gm 要求结构合法且算法为
+// sm4gcm 的 v3 且 key-id 等于当前 SM4 指纹。未知算法、畸形密文、旧 v1 与未配置主密钥均返回 false。
+func IsTargetCiphertext(stored string) bool {
+	kr := snapshot()
+	if kr.current == nil {
+		return false
+	}
+	return isTargetCiphertext(kr, stored)
+}
+
 // isTargetCiphertext 判断密文是否已是当前 provider 与 current 密钥的目标密文。
 func isTargetCiphertext(kr keyring, stored string) bool {
 	if kr.provider == ProviderGM {

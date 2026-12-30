@@ -224,3 +224,98 @@ func TestCountSecretRowsGMClassifiesLegacyAESAsUnknown(t *testing.T) {
 		t.Fatalf("credentials classification in gm = %+v, want plaintext=1 currentKey=1 legacyV1=1 unknownKey=2", got)
 	}
 }
+
+// TestCountSecretRowsGMRejectsMalformedAndUnknownAlgV3WithCurrentKeyID 覆盖 gm 分类与
+// crypto.IsTargetCiphertext 共用判定：带当前 SM4 key-id 但算法未知或结构畸形的 v3 密文
+// 不是当前目标密文，计入 UnknownKey 而非 CurrentKey。
+func TestCountSecretRowsGMRejectsMalformedAndUnknownAlgV3WithCurrentKeyID(t *testing.T) {
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	if err := crypto.Configure(testMasterKey, "", crypto.ProviderGM); err != nil {
+		t.Fatalf("configure gm master key: %v", err)
+	}
+	valid, err := crypto.Seal("gm-valid")
+	if err != nil {
+		t.Fatalf("seal gm ciphertext: %v", err)
+	}
+	id := crypto.KeyID()
+	if id == "" {
+		t.Fatal("gm KeyID is empty")
+	}
+	parts := strings.SplitN(valid, ":", 5)
+	if len(parts) != 5 {
+		t.Fatalf("sealed = %q, want 5 segments", valid)
+	}
+	payload := parts[4]
+	unknownAlg := "enc:v3:unknown:" + id + ":" + payload
+	malformed := "enc:v3:sm4gcm:" + id
+	for _, value := range []string{valid, unknownAlg, malformed} {
+		insertSecretRow(t, db, "credentials", value)
+	}
+	counts, err := model.CountSecretRows(ctx, store)
+	if err != nil {
+		t.Fatalf("CountSecretRows: %v", err)
+	}
+	got := counts[0]
+	if got.CurrentKey != 1 || got.UnknownKey != 2 || got.Plaintext != 0 || got.LegacyV1 != 0 {
+		t.Fatalf("credentials classification in gm = %+v, want currentKey=1 unknownKey=2 plaintext=0 legacyV1=0", got)
+	}
+}
+
+// TestReencryptSecretsUndecryptableRowsFailWithoutBlocking 覆盖不可解密行（未知 key-id 与损坏
+// v1 密文）计入 failed 且原值不变，同列其他健康行（明文与旧密钥 v2）仍照常迁移。
+func TestReencryptSecretsUndecryptableRowsFailWithoutBlocking(t *testing.T) {
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	if err := crypto.Configure(testMasterKey, ""); err != nil {
+		t.Fatalf("configure previous master key: %v", err)
+	}
+	oldSealed, err := crypto.Seal("old-key-value")
+	if err != nil {
+		t.Fatalf("seal with previous key: %v", err)
+	}
+	if err := crypto.Configure(otherMasterKey, testMasterKey); err != nil {
+		t.Fatalf("configure current+previous keys: %v", err)
+	}
+	corrupt := crypto.CiphertextPrefix + "AAAA"
+	unknown := crypto.CiphertextPrefixV2 + rotateUnknownKeyID + ":AAAA"
+	corruptID := insertSecretRow(t, db, "webhooks", corrupt)
+	unknownID := insertSecretRow(t, db, "webhooks", unknown)
+	oldID := insertSecretRow(t, db, "webhooks", oldSealed)
+	plainID := insertSecretRow(t, db, "credentials", "plain-value")
+
+	migrated, skipped, failed, err := model.ReencryptSecrets(ctx, store)
+	if err != nil {
+		t.Fatalf("ReencryptSecrets: %v", err)
+	}
+	if migrated != 2 || skipped != 0 || failed != 2 {
+		t.Fatalf("ReencryptSecrets = (migrated=%d skipped=%d failed=%d), want (2, 0, 2)", migrated, skipped, failed)
+	}
+	if got := readSecretValue(t, db, "webhooks", corruptID); got != corrupt {
+		t.Fatalf("corrupt row changed: got %q, want %q", got, corrupt)
+	}
+	if got := readSecretValue(t, db, "webhooks", unknownID); got != unknown {
+		t.Fatalf("unknown-key row changed: got %q, want %q", got, unknown)
+	}
+	wantPrefix := crypto.CiphertextPrefixV2 + crypto.KeyID() + ":"
+	newOld := readSecretValue(t, db, "webhooks", oldID)
+	if !strings.HasPrefix(newOld, wantPrefix) {
+		t.Fatalf("old-key row not migrated to current key: %q, want prefix %q", newOld, wantPrefix)
+	}
+	if plain, err := crypto.Open(newOld); err != nil || plain != "old-key-value" {
+		t.Fatalf("old-key row decrypts to (%q, %v), want old-key-value", plain, err)
+	}
+	newPlain := readSecretValue(t, db, "credentials", plainID)
+	if !strings.HasPrefix(newPlain, wantPrefix) {
+		t.Fatalf("plaintext row not sealed: %q, want prefix %q", newPlain, wantPrefix)
+	}
+	if plain, err := crypto.Open(newPlain); err != nil || plain != "plain-value" {
+		t.Fatalf("plaintext row decrypts to (%q, %v), want plain-value", plain, err)
+	}
+}

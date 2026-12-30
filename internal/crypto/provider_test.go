@@ -341,3 +341,79 @@ func TestKeyID_GMUsesSM3Fingerprint(t *testing.T) {
 		t.Fatalf("CiphertextKeyID(v3) = %q, want %q", got, wantID)
 	}
 }
+
+// TestOpenAndReencrypt_GMWithPreviousKey 覆盖国密双密钥窗口：旧密钥 A 封存的 v3 密文在
+// current=B/previous=A 下可读，Reencrypt 改封为 B 的 v3 目标密文，去掉 previous 后仍可读。
+func TestOpenAndReencrypt_GMWithPreviousKey(t *testing.T) {
+	keyA := gmTestKey
+	keyB := strings.Repeat("cd", 32)
+	configureGM(t, keyA, "")
+	oldSealed, err := crypto.Seal("rotation-secret")
+	if err != nil {
+		t.Fatalf("Seal with keyA: %v", err)
+	}
+	if !strings.HasPrefix(oldSealed, crypto.CiphertextPrefixV3+"sm4gcm:") {
+		t.Fatalf("keyA sealed = %q, want v3 sm4gcm", oldSealed)
+	}
+	configureGM(t, keyB, keyA)
+	if got, err := crypto.Open(oldSealed); err != nil || got != "rotation-secret" {
+		t.Fatalf("Open(keyA ciphertext with current=B previous=A) = (%q, %v), want rotation-secret", got, err)
+	}
+	newSealed, changed, err := crypto.Reencrypt(oldSealed)
+	if err != nil || !changed {
+		t.Fatalf("Reencrypt(keyA ciphertext) = (%q, %v, %v), want changed=true", newSealed, changed, err)
+	}
+	wantPrefix := crypto.CiphertextPrefixV3 + "sm4gcm:" + crypto.KeyID() + ":"
+	if !strings.HasPrefix(newSealed, wantPrefix) {
+		t.Fatalf("reencrypted = %q, want prefix %q", newSealed, wantPrefix)
+	}
+	if got, err := crypto.Open(newSealed); err != nil || got != "rotation-secret" {
+		t.Fatalf("Open(reencrypted) = (%q, %v), want rotation-secret", got, err)
+	}
+	configureGM(t, keyB, "")
+	if got, err := crypto.Open(newSealed); err != nil || got != "rotation-secret" {
+		t.Fatalf("Open after dropping previous = (%q, %v), want rotation-secret", got, err)
+	}
+}
+
+// TestIsTargetCiphertext_GMRejectsMalformedAndUnknownAlgorithm：带当前 SM4 key-id 但算法未知
+// 或结构畸形的 v3 密文不是当前目标密文；禁用主密钥时任何值都不是目标密文。
+func TestIsTargetCiphertext_GMRejectsMalformedAndUnknownAlgorithm(t *testing.T) {
+	configureGM(t, gmTestKey, "")
+	sealed, err := crypto.Seal("target-secret")
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	parts := strings.SplitN(sealed, ":", 5)
+	if len(parts) != 5 {
+		t.Fatalf("sealed = %q, want 5 segments", sealed)
+	}
+	id, payload := parts[3], parts[4]
+	if !crypto.IsTargetCiphertext(sealed) {
+		t.Fatalf("IsTargetCiphertext(sealed) = false, want true")
+	}
+	unknownID := strings.Repeat("0", 16)
+	if unknownID == id {
+		unknownID = strings.Repeat("f", 16)
+	}
+	for _, tc := range []struct{ name, in string }{
+		{name: "unknown-algorithm", in: "enc:v3:unknown:" + id + ":" + payload},
+		{name: "empty-algorithm", in: "enc:v3::" + id + ":" + payload},
+		{name: "missing-payload", in: "enc:v3:sm4gcm:" + id},
+		{name: "missing-id", in: "enc:v3:sm4gcm::" + payload},
+		{name: "unknown-key-id", in: "enc:v3:sm4gcm:" + unknownID + ":" + payload},
+		{name: "v2-under-gm", in: crypto.CiphertextPrefixV2 + id + ":" + payload},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if crypto.IsTargetCiphertext(tc.in) {
+				t.Fatalf("IsTargetCiphertext(%q) = true, want false", tc.in)
+			}
+		})
+	}
+	if err := crypto.Configure("", ""); err != nil {
+		t.Fatalf("Configure(\"\", \"\"): %v", err)
+	}
+	if crypto.IsTargetCiphertext(sealed) {
+		t.Fatal("IsTargetCiphertext(sealed) with master key disabled = true, want false")
+	}
+}

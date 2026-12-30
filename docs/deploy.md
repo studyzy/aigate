@@ -951,31 +951,42 @@ existing TTL. To satisfy the GM requirement that Redis contains no old-algorithm
 
 The GM algorithms (SM4-GCM / SM3 / HMAC-SM3) share the same 32-byte master key as the default
 international algorithms; no new key format is required. `crypto-provider` is a process-level
-startup setting that applies to both encryption at rest and webhook signatures. Recommended
-switch (move every replica to `gm` first, then migrate the stored data):
+startup setting that applies to both encryption at rest and webhook signatures.
 
-1. Set `crypto-provider: gm` (or `-crypto-provider gm` / `AIGATE_CRYPTO_PROVIDER=gm`) on every
+> **Upgrade binaries before switching.** Binaries predating the GM provider treat `enc:v3:` as
+> plaintext. Every replica must first run a build that understands `enc:v3:` while all replicas
+> are still on `crypto-provider: international`, then flip `crypto-provider` globally. Never mix
+> pre-v3 binaries with replicas writing GM ciphertext (`gm`), and never run a pre-v3
+> `-migrate-encrypt` against a database that may contain `enc:v3:` rows: a pre-v3 binary treats
+> them as plaintext and wraps them as `enc:v2:`, which breaks them. Likewise convert all
+> `enc:v3:` rows back with `-migrate-encrypt` on a v3-aware build before rolling back to a pre-v3
+> binary.
+
+Recommended switch (move every replica to `gm` first, then migrate the stored data):
+
+1. Notify webhook subscribers ahead of the switch: under `gm`, `X-Gateway-Signature` changes to
+   `sm3=<hex(HMAC-SM3(secret, raw body))>`, so receivers must verify the `sm3=` prefix before the
+   first `gm` replica starts sending webhooks.
+2. Set `crypto-provider: gm` (or `-crypto-provider gm` / `AIGATE_CRYPTO_PROVIDER=gm`) on every
    replica and restart. Existing ciphertexts (`enc:v1:`/`enc:v2:` AES) stay readable while new
    writes already use `enc:v3:sm4gcm:`; the startup self-check reports `encryption.provider=gm`
    and warns with `action: run -migrate-encrypt` when residual `enc:v1:`/`enc:v2:` AES
    ciphertexts are found.
-2. Run the one-off migration with the same configuration: `aigate -config <file> -migrate-encrypt`
+3. Run the one-off migration with the same configuration: `aigate -config <file> -migrate-encrypt`
    (or set `AIGATE_CRYPTO_PROVIDER=gm` and provide the master key). It converts plaintext and
    `enc:v1:`/`enc:v2:` AES ciphertexts in all seven columns (including
    `oidc_login_states.code_verifier`) to `enc:v3:sm4gcm:`, reporting `migrated`/`skipped`/`failed`
    and exiting non-zero when `failed > 0`. The migration is idempotent and can be re-run.
-3. Clear the old tokenvault entries under `aigate:pii:*` in Redis (or wait for their TTL;
+4. Clear the old tokenvault entries under `aigate:pii:*` in Redis (or wait for their TTL;
    in-process entries without Redis are cleared by a restart) so no old-algorithm artifacts remain.
-4. Notify webhook subscribers: under `gm`, `X-Gateway-Signature` is
-   `sm3=<hex(HMAC-SM3(secret, raw body))>`, and receivers must verify the `sm3=` prefix.
 5. Confirm every replica's startup self-check has no `legacy_v1` or `unknown_key` warnings
    (`secret_rows` counts for both are 0) and reports `encryption.provider=gm`.
 
-Rolling back to the international algorithms works the same way: switch every replica back to
-`crypto-provider: international`, restart, run `aigate -config <file> -migrate-encrypt` to convert
-`enc:v3:sm4gcm:` back to `enc:v2:`, clear old `aigate:pii:*` entries, and notify webhook receivers
-to expect `sha256=`. Switching only the provider does not require
-`-previous-master-key`.
+Rolling back to the international algorithms works the same way: first notify webhook receivers
+to expect `sha256=` before the first `international` replica sends, then switch every replica back
+to `crypto-provider: international`, restart, run `aigate -config <file> -migrate-encrypt` to
+convert `enc:v3:sm4gcm:` back to `enc:v2:`, and clear old `aigate:pii:*` entries. Switching only
+the provider does not require `-previous-master-key`.
 
 ## Management assistant
 

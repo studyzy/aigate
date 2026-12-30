@@ -23,7 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `X-Gateway-Signature` switches to `sm3=<hex(HMAC-SM3(secret, raw body))>`; the startup
   self-check reports `encryption.provider` and guides `action: run -migrate-encrypt`; all seven
   sealed columns now include `oidc_login_states.code_verifier`. Docs (`deploy*.md`, `API*.md`,
-  new `docs/aigate.example.yaml`) updated; no API, route, CLI or schema change.
+  new `docs/aigate.example.yaml`) updated: the GM switch runbook warns that every replica must
+  run a build understanding `enc:v3:` while still `international` before flipping
+  `crypto-provider` globally, that pre-v3 `-migrate-encrypt` and pre-v3 binaries must never touch
+  `enc:v3:` rows, and that webhook subscribers must be notified before the switch and rollback;
+  no API, route, CLI or schema change.
 - **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
   providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
   Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,

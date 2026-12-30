@@ -191,7 +191,8 @@ access are defaults, not add-ons. The full story is in
 - **Webhook event egress** — `request.completed`, `quota.exceeded`,
   `quota.soft_exceeded`, `key.disabled`, `key.expired`, `guardrail.blocked`,
   `guardrail.flagged`, `guardrail.error`, `alert.triggered` and `alert.resolved`
-  are delivered asynchronously with HMAC-SHA256 signatures, retries, and queryable
+  are delivered asynchronously with provider-based signatures (HMAC-SHA256 by default,
+  HMAC-SM3 under `crypto-provider: gm`), retries, and queryable
   delivery records (older rows are pruned after `-webhook-delivery-retention-days`,
   default 7 days).
 - **Observability and audit** — optional request logs (`none` / `sqlite` / `es` /

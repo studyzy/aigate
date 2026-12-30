@@ -4,7 +4,6 @@
 # 优先级：命令行 flag > 环境变量 > 本文件 > 内置默认值；未知键（含值为 null 的键）、已知键的 null 值与类型不符的值都会拒绝启动；`config` 不能写在本文件里。
 # 敏感值（如 master-key、previous-master-key）建议用环境变量 AIGATE_MASTER_KEY / AIGATE_PREVIOUS_MASTER_KEY 或命令行传入，配置文件权限建议 0600。
 
-# 所有键与命令行 flag 一一对应（去掉前导 -）；环境变量为 AIGATE_ + 键名大写、- 换 _
 addr: ":8080"
 db-type: mysql
 db-dsn: "user:CHANGE_ME@tcp(127.0.0.1:3306)/aigate?parseTime=true&charset=utf8mb4&loc=Local"
