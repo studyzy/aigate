@@ -53,7 +53,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` creates every table (59 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
+`sql/init.sql` creates every table (60 tables: `users`, `user_sessions`, `oidc_login_states`, `ai_model`,
 `api_keys`, `llm_usage_logs`, `quota_buckets`, `quota_reservations`,
 `quota_reservation_items`, `usage_outbox`, `daily_usage_summaries`,
 `daily_usage_models`, `daily_usage_keys`, `daily_usage_users`, `daily_usage_groups`,
@@ -65,7 +65,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `api_key_mcp_servers`, `mcp_tool_calls`, `agents`, `api_key_agents`, `agent_calls`, `memory_bindings`,
 `guardrails`, `guardrail_bindings`, `guardrail_runs`, `agent_context_policies`,
 `admin_audit_logs`, `quota_soft_alerts`, `quota_requests`, `notifications`,
-`agent_ua_samples`, `agent_profiles`, `sessions`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
+`agent_ua_samples`, `agent_profiles`, `sessions`, `turns`, `finops_alert_overrides`, `finops_alert_states`, `assistant_config`,
 `assistant_sessions`, `assistant_runs`, `assistant_session_events`, `assistant_run_events`,
 `assistant_approvals`) and seeds the
 singleton `settings` row used for global defaults.
@@ -149,7 +149,7 @@ direct PostgreSQL connections.
 Schema management is explicit: the gateway does **not** auto-migrate KingbaseES,
 openGauss or PostgreSQL, so import `sql/init-postgres.sql` first. It is the single
 source of truth for a fresh install on the PostgreSQL protocol family: it creates all
-59 tables with idempotent `CREATE TABLE IF NOT EXISTS` statements and seeds the
+60 tables with idempotent `CREATE TABLE IF NOT EXISTS` statements and seeds the
 singleton `settings` row. Do not run `sql/init.sql` (MySQL DDL) against these
 databases.
 

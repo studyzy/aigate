@@ -45,7 +45,7 @@ mysql -h 127.0.0.1 -P 3306 -u root \
 mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 ```
 
-`sql/init.sql` 会创建全部表（共 59 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
+`sql/init.sql` 会创建全部表（共 60 张：`users`、`user_sessions`、`oidc_login_states`、`ai_model`、`api_keys`、
 `llm_usage_logs`、`quota_buckets`、`quota_reservations`、`quota_reservation_items`、
 `usage_outbox`、`daily_usage_summaries`、`daily_usage_models`、`daily_usage_keys`、
 `daily_usage_users`、`daily_usage_groups`、`daily_usage_agents`、`daily_usage_errors`、`user_groups`、`user_group_admins`、
@@ -53,7 +53,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
-`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`sessions`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
+`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`sessions`、`turns`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
@@ -117,7 +117,7 @@ AutoMigrate 自动建表）。
 
 Schema 由外部显式管理：网关**不会**对人大金仓、openGauss 或 PostgreSQL 做自动迁移，因此必须
 先导入 `sql/init-postgres.sql`。它是 PostgreSQL 协议族全新安装的单一事实源：以幂等
-`CREATE TABLE IF NOT EXISTS` 创建全部 59 张表并写入单例 `settings` 行。不要把 MySQL 的
+`CREATE TABLE IF NOT EXISTS` 创建全部 60 张表并写入单例 `settings` 行。不要把 MySQL 的
 `sql/init.sql` 导入这些数据库。
 
 ```bash

@@ -58,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the PostgreSQL dialect path over the pure-Go `gorm.io/driver/postgres` (pgx) driver while
   `CGO_ENABLED=0` stays enforced, with a dialect capability layer replacing scattered driver-name
   checks (row locks, upsert expressions, advisory locks, internal SQL). Ships `sql/init-postgres.sql`,
-  the idempotent fresh-install DDL for the whole schema (59 tables and the seeded `settings` row),
+  the idempotent fresh-install DDL for the whole schema (60 tables and the seeded `settings` row),
   guarded against the GORM models by schema-parity tests; like MySQL, these databases are not
   auto-migrated and the schema must be imported before the first start. openGauss does not accept
   PostgreSQL `ON CONFLICT`, so GORM upsert clauses are rewritten to the `ON DUPLICATE KEY UPDATE`
