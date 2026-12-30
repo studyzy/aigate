@@ -569,6 +569,16 @@ export interface AgentWorkdirRule {
   pattern: string;
 }
 
+/**
+ * AgentSessionRule 是一条会话识别规则：Agent 为空时匹配任意 Agent；
+ * header 读取会话标识，parent_header 读取父会话标识（至少填写一个），两个字段各自按规则顺序独立匹配。
+ */
+export interface AgentSessionRule {
+  agent?: string;
+  header?: string;
+  parent_header?: string;
+}
+
 /** AgentProfile 是一个 Agent 名称与自定义图标的绑定；icon 为空串表示未自定义。 */
 export interface AgentProfile {
   name: string;
@@ -650,6 +660,8 @@ export interface Settings {
   agent_identify_rules: AgentIdentifyRule[];
   /** Agent 工作目录提取规则，顺序即优先级。 */
   agent_workdir_rules: AgentWorkdirRule[];
+  /** 会话与父会话识别规则，顺序即优先级。 */
+  session_identify_rules: AgentSessionRule[];
   /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
   smtp_host: string;
   smtp_port: number;
