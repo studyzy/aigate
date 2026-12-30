@@ -1748,8 +1748,8 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
   上游请求，但已产生的用量仍通过脱离取消的上下文记账；响应写出失败只记结构化日志，不追加错误体。
 - 网关自身错误用统一 `ErrorResponse`：鉴权 401；路由名非法/未知/停用/未绑定/无候选 400；配额超限使用
   `-quota-exceeded-status`（默认 429，带 `Retry-After` 与 `unit`/`currency`）；限流或并发超限 429（带
-  `Retry-After`）；无生效价目 503；凭据不可用与上游不可达 502；入库/配置等其它错误 500。上游返回的状态码、
-  响应头与响应体不重包装。
+  `Retry-After`）；无生效价目 503；凭据不可用、上游不可达或库中 base URL 无法解析（上游配置错误）502；
+  入库等其它网关错误 500。上游返回的状态码、响应头与响应体不重包装。
 
 **计价（`custom-passthrough` 价目）**
 
@@ -1816,7 +1816,8 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
 
 - `POST/PUT /admin/provider-models` 与模型组接口的 `protocol_types` 接受单元素 `custom-passthrough`；URL 校验
   如上。模型组更新把 `protocol_types` 切到 `custom-passthrough` 时逐行校验组内每个变体现有的 `url`，任一行非法
-  返回 `400` 并回滚整次更新。连通性探测返回 HTTP 200 `ok:false`（`error_kind=network_unreachable`，消息说明
+  返回 `400` 并回滚整次更新；向 `custom-passthrough` 模型组新增变体时同样校验变体 `url`（非法返回 `400`）。
+  连通性探测返回 HTTP 200 `ok:false`（`error_kind=network_unreachable`，消息说明
   `connectivity probe is not supported for custom-passthrough protocol ...`，不发起上游请求）；`discover` 对
   `model_type=custom-passthrough` 返回 `400 model_type=custom-passthrough is not supported for model discovery`；
   `probe-protocols` 只探测三种对话协议且不会推断自定义协议。
@@ -2426,7 +2427,7 @@ ensure；名称冲突只跳过并告警（见 §3.11）。
 | 状态码 | 条件 |
 |--------|------|
 | 201 | 变体已创建。 |
-| 400 | JSON 非法；id 非法；缺少 `credential_id`；凭据不存在。 |
+| 400 | JSON 非法；id 非法；缺少 `credential_id`；凭据不存在；`custom-passthrough` 模型组的变体 `url` 非法。 |
 | 401 / 403 | 鉴权 / 授权失败。 |
 | 404 | 模型/模型组不存在。 |
 | 409 | `a variant with this credential already exists in the model group`。 |
@@ -4732,7 +4733,11 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 `usage_quantity` 在 token 计价、上游非 2xx、字段未命中或未计费行为 `0`。提取未命中在服务端日志记
 `custom usage field not found` 警告并按数量 `0` 计费（费用 `0`）；只有上游 2xx 计费，3xx/4xx/5xx 记
 `usage_quantity = 0` 与零费用。自定义模型无生效价目时 `/custom` 转发前返回 `503 custom route pricing is not configured`。
-若要免费，必须显式配置 `unit_price_nanos = "0"`。
+若要免费，必须显式配置 `unit_price_nanos = "0"`。按协议族计价：token 计价模型只选择
+`pricing_mode` 为空的快照——模型从 `custom-passthrough` 切到其它协议后遗留的自定义价目快照不参与
+token 计费，若没有生效的 token 快照则按无生效价目 fail-closed（不会按 0 元计费）；`custom-passthrough`
+模型要求最新生效价目为自定义计价，否则也 fail-closed（`no effective custom pricing`），与 `/custom`
+入口的 503 预检口径一致。
 
 **纠错不支持自定义价目**：对自定义计价快照调用
 `POST /admin/model-prices/{id}/correct`（或模型组纠错）返回 `400 custom pricing does not support correction`；

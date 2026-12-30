@@ -218,6 +218,53 @@ func TestModelGroup_CustomPassthroughURLValidationOnUpdate(t *testing.T) {
 	}
 }
 
+// TestModelGroupVariant_CustomPassthroughURLValidation 覆盖向 custom-passthrough 模型组
+// 添加凭据变体时校验变体 URL：非法 URL 返回 400（不是 500），合法 URL 返回 201。
+func TestModelGroupVariant_CustomPassthroughURLValidation(t *testing.T) {
+	t.Parallel()
+
+	srv, _, token := newAdminServer(t)
+	c1 := createCredential(t, srv, token, "custom-variant-c1", []map[string]any{
+		headerSecret("api_key", "sk-1"),
+	}, nil)
+	c2 := createCredential(t, srv, token, "custom-variant-c2", []map[string]any{
+		headerSecret("api_key", "sk-2"),
+	}, nil)
+	req := createGroupReqForModel("custom-variant-url", []uint{c1.ID})
+	req["url"] = customBaseURL
+	req["protocol_types"] = []string{customProtocol}
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", token, req)
+	assertStatus(t, status, http.StatusCreated, body)
+	group := mustDecode[modelGroupResp](t, body).Models
+	if len(group) != 1 {
+		t.Fatalf("created group = %+v, want 1 model", group)
+	}
+	variantsPath := "/admin/provider-model-groups/" + itoa(group[0].ID) + "/variants"
+
+	for _, badURL := range []string{
+		"https://custom.example/api?token=1",
+		"https://user:pass@custom.example/api",
+		"/relative",
+	} {
+		status, body = doRequest(t, srv, http.MethodPost, variantsPath, token,
+			map[string]any{"credential_id": c2.ID, "url": badURL})
+		assertStatus(t, status, http.StatusBadRequest, body)
+		if msg := decodeError(t, body).Error.Message; msg == "" {
+			t.Fatalf("400 for variant url %q must carry an English error message", badURL)
+		}
+	}
+
+	status, body = doRequest(t, srv, http.MethodPost, variantsPath, token,
+		map[string]any{"credential_id": c2.ID, "url": "https://custom.example/api-v2"})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[struct {
+		Model modelResp `json:"model"`
+	}](t, body).Model
+	if created.URL != "https://custom.example/api-v2" || created.firstProtocol() != customProtocol {
+		t.Fatalf("created variant = (url=%q protocol=%q), want custom variant at api-v2", created.URL, created.firstProtocol())
+	}
+}
+
 // TestProviderModel_CustomPassthroughRejectsMixedProtocols 覆盖混合协议族仍被 400 拒绝。
 func TestProviderModel_CustomPassthroughRejectsMixedProtocols(t *testing.T) {
 	t.Parallel()

@@ -603,7 +603,9 @@ func handleCreateModelGroupVariant(store *model.Store, src *billing.StoreSource)
 			switch {
 			case errors.Is(err, model.ErrProviderModelVariantExists):
 				httpx.WriteError(w, http.StatusConflict, "a variant with this credential already exists in the model group")
-			case model.IsNotFound(err):
+			case model.IsValidationError(err), model.IsNotFound(err):
+				// 校验错误（如 custom-passthrough 变体的非法 URL）由 writeLookupError 映射 400；
+				// 不存在映射 404。
 				writeLookupError(w, err, "model")
 			default:
 				writeInternalError(w, err)

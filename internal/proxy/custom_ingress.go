@@ -358,7 +358,8 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		slog.Error("custom passthrough build target url failed",
 			"error", err, "provider_model_id", up.ID)
-		h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
+		// 上游 base URL 无法解析属于上游配置错误，按错误契约映射 502 而非 500。
+		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
 		return
 	}
 	// 请求体直接流式使用 r.Body：不读取、不套 max-request-body-mb 限制；ContentLength 原样透传

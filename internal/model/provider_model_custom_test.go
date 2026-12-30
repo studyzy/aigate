@@ -214,3 +214,63 @@ func TestUpdateProviderModel_CustomPassthroughValidatesMergedURL(t *testing.T) {
 		}
 	})
 }
+
+// TestAddProviderModelVariant_CustomPassthroughURLValidation 覆盖为 custom-passthrough 模型组
+// 添加变体时在 store 层校验变体 URL：非法返回参数校验错误且不落库，合法可创建。
+func TestAddProviderModelVariant_CustomPassthroughURLValidation(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	ctx := testCtx()
+	rep := &model.AIModel{
+		Provider: "test-provider", ModelID: "m-custom-variant", ModelName: "variant",
+		URL: "https://upstream.example/api", Protocols: []string{protocol.TypeCustomPassthrough},
+		QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModel(ctx, rep); err != nil {
+		t.Fatalf("CreateProviderModel: %v", err)
+	}
+	if _, err := store.AddProviderModelVariant(ctx, rep.ID, 2, "https://upstream.example/api?token=1", true); err == nil || !model.IsValidationError(err) {
+		t.Fatalf("AddProviderModelVariant invalid url error = %v, want validation error", err)
+	}
+	rows, err := store.ListProviderModelGroup(ctx, rep.ID)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("group rows after rejected variant = %d err=%v, want 1", len(rows), err)
+	}
+	created, err := store.AddProviderModelVariant(ctx, rep.ID, 2, "https://upstream.example/api-v2", true)
+	if err != nil {
+		t.Fatalf("AddProviderModelVariant valid url: %v", err)
+	}
+	if created.URL != "https://upstream.example/api-v2" || len(created.Protocols) != 1 ||
+		created.Protocols[0] != protocol.TypeCustomPassthrough {
+		t.Fatalf("created variant = %+v, want custom variant at api-v2", created)
+	}
+}
+
+// TestCreateProviderModelWithAutoServiceModel_CustomPassthroughURLValidation 覆盖自动服务模型
+// 创建路径的纵深防御：store 层同样拒绝非法 custom-passthrough URL 且不落库。
+func TestCreateProviderModelWithAutoServiceModel_CustomPassthroughURLValidation(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	ctx := testCtx()
+	m := &model.AIModel{
+		Provider: "test-provider", ModelID: "m-auto-custom-bad", ModelName: "auto-bad",
+		URL: "https://upstream.example/api?token=1", Protocols: []string{protocol.TypeCustomPassthrough},
+		QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModelWithAutoServiceModel(ctx, m, nil); err == nil || !model.IsValidationError(err) {
+		t.Fatalf("CreateProviderModelWithAutoServiceModel error = %v, want validation error", err)
+	}
+	if rows, err := store.ListProviderModels(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("provider models after rejected create = %d err=%v, want 0", len(rows), err)
+	}
+	valid := &model.AIModel{
+		Provider: "test-provider", ModelID: "m-auto-custom-good", ModelName: "auto-good",
+		URL: "https://upstream.example/api", Protocols: []string{protocol.TypeCustomPassthrough},
+		QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModelWithAutoServiceModel(ctx, valid, nil); err != nil {
+		t.Fatalf("CreateProviderModelWithAutoServiceModel valid url: %v", err)
+	}
+}

@@ -165,6 +165,10 @@ func (okSource) PlatformCurrency(context.Context) (string, error) { return "CNY"
 // perCallSource 给出 per_call 自定义计价价目：单价 2_000_000 纳元/次。
 type perCallSource struct{ okSource }
 
+func (perCallSource) Model(context.Context, uint) (billing.ModelInfo, error) {
+	return billing.ModelInfo{Currency: "CNY", UseUpstreamCost: true, CustomPassthrough: true}, nil
+}
+
 func (perCallSource) Prices(context.Context, uint) ([]billing.DatedPrice, error) {
 	return []billing.DatedPrice{{
 		ID:             11,

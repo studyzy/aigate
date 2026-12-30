@@ -16,6 +16,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,7 +144,7 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 
 	t.Run("per_call estimates converted platform unit price", func(t *testing.T) {
 		src := fakeSource{
-			model:    ModelInfo{Currency: "USD"},
+			model:    ModelInfo{Currency: "USD", CustomPassthrough: true},
 			prices:   []DatedPrice{customPrice(model.PricingModePerCall, "USD", 2_000_000)},
 			rate:     []DatedRate{{EffectiveAt: at.Add(-time.Hour), RateMicros: 7_100_000}},
 			platform: "CNY",
@@ -160,7 +161,7 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 
 	t.Run("per_call same currency equals unit price", func(t *testing.T) {
 		src := fakeSource{
-			model:    ModelInfo{Currency: "CNY"},
+			model:    ModelInfo{Currency: "CNY", CustomPassthrough: true},
 			prices:   []DatedPrice{customPrice(model.PricingModePerCall, "CNY", 3_000_000)},
 			platform: "CNY",
 		}
@@ -175,7 +176,7 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 
 	t.Run("field estimates zero with valid price", func(t *testing.T) {
 		src := fakeSource{
-			model:    ModelInfo{Currency: "CNY"},
+			model:    ModelInfo{Currency: "CNY", CustomPassthrough: true},
 			prices:   []DatedPrice{customPrice(model.PricingModeField, "CNY", 1_000_000)},
 			platform: "CNY",
 		}
@@ -190,7 +191,7 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 
 	t.Run("field missing rate returns error", func(t *testing.T) {
 		src := fakeSource{
-			model:    ModelInfo{Currency: "USD"},
+			model:    ModelInfo{Currency: "USD", CustomPassthrough: true},
 			prices:   []DatedPrice{customPrice(model.PricingModeField, "USD", 1_000_000)},
 			platform: "CNY",
 		}
@@ -205,7 +206,7 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 
 	t.Run("custom pricing without effective price returns error", func(t *testing.T) {
 		src := fakeSource{
-			model: ModelInfo{Currency: "CNY"},
+			model: ModelInfo{Currency: "CNY", CustomPassthrough: true},
 			prices: []DatedPrice{{
 				ID: 3, EffectiveAt: at.Add(time.Hour), Currency: "CNY",
 				PricingMode: model.PricingModePerCall, UnitPriceNanos: 1_000_000,
@@ -215,6 +216,93 @@ func TestEstimatePlatformNanos_CustomPricing(t *testing.T) {
 		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{})
 		if err == nil {
 			t.Fatalf("platform nanos = %d, nil; want error when price not yet effective", got)
+		}
+	})
+}
+
+// TestEstimatePlatformNanos_ProtocolAwarePricing 钉住配额预估与 Compute 共用按协议族的选价口径：
+// 非 custom 模型只有自定义快照时返回无生效价目错误（而不是按自定义 per_call 预占），
+// 两者并存时按最新 token 快照预估；custom-passthrough 模型最新生效快照非自定义计价时明确报错。
+func TestEstimatePlatformNanos_ProtocolAwarePricing(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 4, 3, 6, 0, 0, 0, time.UTC)
+	tokenPrice := DatedPrice{ID: 41, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+		Base: BasePrice{Output: 4_000_000}}
+	customPrice := DatedPrice{ID: 42, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+		PricingMode: model.PricingModePerCall, UnitPriceNanos: 2_000_000}
+
+	t.Run("non-custom only custom snapshot errors", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY"},
+			prices:   []DatedPrice{customPrice},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Output: 1_000_000})
+		if err == nil {
+			t.Fatalf("EstimatePlatformNanos = %d, nil; want error when only a custom snapshot exists", got)
+		}
+		if got != 0 {
+			t.Fatalf("EstimatePlatformNanos = %d, want 0 with error", got)
+		}
+		if !strings.Contains(err.Error(), "no effective price") {
+			t.Fatalf("err = %v, want no effective price error", err)
+		}
+	})
+
+	t.Run("non-custom older custom and newer token estimates token math", func(t *testing.T) {
+		olderCustom := customPrice
+		olderCustom.ID = 43
+		olderCustom.EffectiveAt = at.Add(-2 * time.Hour)
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY"},
+			prices:   []DatedPrice{olderCustom, tokenPrice},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Output: 1_000_000})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		if got != 4_000_000 {
+			t.Fatalf("platform nanos = %d, want 4000000 from token price", got)
+		}
+	})
+
+	t.Run("custom-passthrough only token snapshot errors", func(t *testing.T) {
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY", CustomPassthrough: true},
+			prices:   []DatedPrice{tokenPrice},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Output: 1_000_000})
+		if err == nil {
+			t.Fatalf("EstimatePlatformNanos = %d, nil; want error for custom-passthrough token-only price", got)
+		}
+		if got != 0 {
+			t.Fatalf("EstimatePlatformNanos = %d, want 0 with error", got)
+		}
+		if !strings.Contains(err.Error(), "no effective custom pricing") {
+			t.Fatalf("err = %v, want no effective custom pricing error", err)
+		}
+	})
+
+	t.Run("custom-passthrough newer token snapshot hides older custom", func(t *testing.T) {
+		olderCustom := customPrice
+		olderCustom.ID = 44
+		olderCustom.EffectiveAt = at.Add(-2 * time.Hour)
+		src := fakeSource{
+			model:    ModelInfo{Currency: "CNY", CustomPassthrough: true},
+			prices:   []DatedPrice{olderCustom, tokenPrice},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{Output: 1_000_000})
+		if err == nil {
+			t.Fatalf("EstimatePlatformNanos = %d, nil; want error when newest effective snapshot is token-priced", got)
+		}
+		if got != 0 {
+			t.Fatalf("EstimatePlatformNanos = %d, want 0 with error", got)
+		}
+		if !strings.Contains(err.Error(), "no effective custom pricing") {
+			t.Fatalf("err = %v, want no effective custom pricing error", err)
 		}
 	})
 }

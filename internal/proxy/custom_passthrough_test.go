@@ -710,6 +710,32 @@ func TestCustomPassthrough_PreflightFailures(t *testing.T) {
 		}
 		assertNoCustomUsageRows(t, e)
 	})
+
+	t.Run("unparseable stored base url", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, respondConstantJSON(http.StatusOK, `{"ok":true}`))
+		up := mustCreateProviderModel(t, e.store, customPassthroughModel("custom-badbase", e.upstream.URL))
+		mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, 1_000)
+		// 正常入口无法写入非法 URL（创建/更新/变体均校验），这里直接改库模拟存量脏数据，
+		// 验证上游配置错误映射为 502 而不是 500。
+		db := openReadDB(t, e.dsn)
+		if err := db.Model(&model.AIModel{}).Where("id = ?", up.ID).Update("url", "://bad-base-url").Error; err != nil {
+			t.Fatalf("corrupt stored url: %v", err)
+		}
+		_, _, token := bindCustomRoute(t, e, "badbase", up)
+		resp := doCustomRequest(t, e, nil, http.MethodGet, "/custom/badbase", token, nil, nil)
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusBadGateway {
+			t.Fatalf("status = %d, want 502 (body=%s)", resp.StatusCode, body)
+		}
+		if !strings.Contains(body, "upstream request failed") {
+			t.Fatalf("body = %q, want upstream request failed", body)
+		}
+		assertNoCustomUsageRows(t, e)
+		if got := e.rec.Calls(); got != 0 {
+			t.Fatalf("upstream calls = %d, want 0", got)
+		}
+	})
 }
 
 // TestCustomPassthrough_RedirectNotFollowedAndStatusPassthrough 覆盖 3xx 原样透传不跟随

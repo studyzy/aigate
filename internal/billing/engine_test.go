@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -357,7 +358,7 @@ func TestEngine_CustomPricingPerCall(t *testing.T) {
 	sched, _ := ParsePeakSchedule(`{"timezone":"UTC","windows":[{"days":[1],"start":"09:00","end":"12:00"}]}`)
 	calCalled := false
 	src := fakeSource{
-		model: ModelInfo{Currency: "CNY", EnablePeak: true, UseUpstreamCost: true},
+		model: ModelInfo{Currency: "CNY", EnablePeak: true, UseUpstreamCost: true, CustomPassthrough: true},
 		prices: []DatedPrice{{
 			ID: 11, EffectiveAt: at.Add(-time.Hour), Currency: "CNY", Schedule: sched,
 			Base:           BasePrice{Output: 9_000_000},
@@ -401,7 +402,7 @@ func TestEngine_CustomPricingField(t *testing.T) {
 	sched, _ := ParsePeakSchedule(`{"timezone":"UTC","windows":[{"days":[1],"start":"09:00","end":"12:00"}]}`)
 	calCalled := false
 	src := fakeSource{
-		model: ModelInfo{Currency: "USD", EnablePeak: true, UseUpstreamCost: true},
+		model: ModelInfo{Currency: "USD", EnablePeak: true, UseUpstreamCost: true, CustomPassthrough: true},
 		prices: []DatedPrice{{
 			ID: 12, EffectiveAt: at.Add(-time.Hour), Currency: "USD", Schedule: sched,
 			Base:           BasePrice{Input: 5_000_000, Output: 9_000_000},
@@ -439,7 +440,7 @@ func TestEngine_CustomPricingField(t *testing.T) {
 func TestEngine_CustomPricingSaturates(t *testing.T) {
 	at := offpeakAt
 	src := fakeSource{
-		model: ModelInfo{Currency: "CNY"},
+		model: ModelInfo{Currency: "CNY", CustomPassthrough: true},
 		prices: []DatedPrice{{
 			ID: 13, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
 			PricingMode: model.PricingModeField, UnitPriceNanos: math.MaxInt64,
@@ -468,4 +469,145 @@ func TestEngine_CustomPricingSaturates(t *testing.T) {
 			t.Fatalf("CustomCostNanos(%d, %d) = %d, want %d", tc.unit, tc.qty, got, tc.want)
 		}
 	}
+}
+
+// TestEngine_NonCustomIgnoresCustomSnapshots 钉住按协议族的选价口径：
+// 非 custom-passthrough 模型不选择自定义计价快照（PricingMode 非空），
+// 避免协议切换后遗留的自定义快照把 token 流量按 Quantity=0 记成 0 元；
+// token 与自定义快照并存时只按最新生效的 token 快照计价。
+func TestEngine_NonCustomIgnoresCustomSnapshots(t *testing.T) {
+	at := offpeakAt
+	t.Run("only custom snapshot returns error not computed zero", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY"},
+			prices: []DatedPrice{{
+				ID: 21, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+				PricingMode: model.PricingModePerCall, UnitPriceNanos: 2_000_000,
+			}},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}})
+		if err == nil {
+			t.Fatalf("Compute = %+v, nil; want error when only a custom snapshot exists for a non-custom model", r)
+		}
+		if r != (Result{}) {
+			t.Fatalf("Compute result = %+v, want zero Result on no effective price", r)
+		}
+		if !strings.Contains(err.Error(), "no effective price") {
+			t.Fatalf("err = %v, want no effective price error", err)
+		}
+	})
+	t.Run("older custom snapshot and newer token snapshot uses token math", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY"},
+			prices: []DatedPrice{
+				{ID: 22, EffectiveAt: at.Add(-2 * time.Hour), Currency: "CNY",
+					PricingMode: model.PricingModePerCall, UnitPriceNanos: 9_000_000},
+				{ID: 23, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+					Base: BasePrice{Output: 4_000_000}},
+			},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}})
+		if err != nil {
+			t.Fatalf("Compute: %v", err)
+		}
+		if r.PriceID != 23 || r.VendorNanos != 4_000_000 || r.PlatformNanos != 4_000_000 ||
+			r.FromUpstream || r.PricingPeriod != "" {
+			t.Fatalf("token snapshot result = %+v, want price 23 at 4000000 computed", r)
+		}
+	})
+	t.Run("newer custom snapshot is ignored in favor of older token snapshot", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY"},
+			prices: []DatedPrice{
+				{ID: 24, EffectiveAt: at.Add(-2 * time.Hour), Currency: "CNY",
+					Base: BasePrice{Output: 4_000_000}},
+				{ID: 25, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+					PricingMode: model.PricingModePerCall, UnitPriceNanos: 9_000_000},
+			},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}})
+		if err != nil {
+			t.Fatalf("Compute: %v", err)
+		}
+		if r.PriceID != 24 || r.VendorNanos != 4_000_000 || r.PlatformNanos != 4_000_000 {
+			t.Fatalf("older token snapshot result = %+v, want price 24 at 4000000 computed", r)
+		}
+	})
+}
+
+// TestEngine_CustomPassthroughRequiresCustomPricing 钉住 custom-passthrough 模型的选价口径：
+// 取最新生效快照且必须为自定义计价（与 /custom 入口 preflight 一致）；
+// 最新生效快照是 token 计价时返回明确错误，不能按 token 口径算出 0 元。
+func TestEngine_CustomPassthroughRequiresCustomPricing(t *testing.T) {
+	at := offpeakAt
+	t.Run("only token snapshot returns clear error", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY", CustomPassthrough: true},
+			prices: []DatedPrice{{
+				ID: 31, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+				Base: BasePrice{Output: 4_000_000},
+			}},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}})
+		if err == nil {
+			t.Fatalf("Compute = %+v, nil; want error for custom-passthrough model with token-only price", r)
+		}
+		if r != (Result{}) {
+			t.Fatalf("Compute result = %+v, want zero Result", r)
+		}
+		if !strings.Contains(err.Error(), "no effective custom pricing") {
+			t.Fatalf("err = %v, want no effective custom pricing error", err)
+		}
+	})
+	t.Run("newer token snapshot hides older custom snapshot", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY", CustomPassthrough: true},
+			prices: []DatedPrice{
+				{ID: 32, EffectiveAt: at.Add(-2 * time.Hour), Currency: "CNY",
+					PricingMode: model.PricingModePerCall, UnitPriceNanos: 2_000_000},
+				{ID: 33, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+					Base: BasePrice{Output: 4_000_000}},
+			},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}, Quantity: 1})
+		if err == nil {
+			t.Fatalf("Compute = %+v, nil; want error when newest effective snapshot is token-priced", r)
+		}
+		if r != (Result{}) {
+			t.Fatalf("Compute result = %+v, want zero Result", r)
+		}
+		if !strings.Contains(err.Error(), "no effective custom pricing") {
+			t.Fatalf("err = %v, want no effective custom pricing error", err)
+		}
+	})
+	t.Run("newer custom snapshot overrides older token snapshot", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY", CustomPassthrough: true},
+			prices: []DatedPrice{
+				{ID: 34, EffectiveAt: at.Add(-2 * time.Hour), Currency: "CNY",
+					Base: BasePrice{Output: 4_000_000}},
+				{ID: 35, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+					PricingMode: model.PricingModePerCall, UnitPriceNanos: 2_000_000},
+			},
+			platform: "CNY",
+		}
+		r, err := NewEngine(src, time.UTC).Compute(context.Background(), 1,
+			Input{At: at, Tokens: Tokens{Output: 1_000_000}, Quantity: 1})
+		if err != nil {
+			t.Fatalf("Compute: %v", err)
+		}
+		if r.PriceID != 35 || r.VendorNanos != 2_000_000 || r.PlatformNanos != 2_000_000 {
+			t.Fatalf("custom snapshot result = %+v, want price 35 at 2000000", r)
+		}
+	})
 }

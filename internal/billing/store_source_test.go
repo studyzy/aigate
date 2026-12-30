@@ -21,6 +21,7 @@ import (
 
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/protocol"
 	"aigate/internal/testdb"
 )
 
@@ -559,5 +560,37 @@ func TestStoreSource_PricesCarryCustomPricingFields(t *testing.T) {
 		dp.UsageField != "usage.total_tokens" || dp.UsageAggregate != model.UsageAggregateSum {
 		t.Fatalf("DatedPrice custom pricing = mode %q/unit %d/field %q/agg %q, want field/2500/usage.total_tokens/sum",
 			dp.PricingMode, dp.UnitPriceNanos, dp.UsageField, dp.UsageAggregate)
+	}
+}
+
+// TestStoreSource_ModelMapsCustomPassthrough 钉住计价协议族标记从模型协议集合映射：
+// 含 custom-passthrough 协议时为 true，其余（如 chat 协议）为 false。
+func TestStoreSource_ModelMapsCustomPassthrough(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	custom := &model.AIModel{
+		Provider: "test-provider", ModelID: "m-custom-billing", ModelName: "custom",
+		URL: "https://custom.example/api", Protocols: []string{protocol.TypeCustomPassthrough},
+		QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModel(ctx, custom); err != nil {
+		t.Fatalf("CreateProviderModel(custom): %v", err)
+	}
+	chat := &model.AIModel{
+		Provider: "test-provider", ModelID: "m-chat-billing", ModelName: "chat",
+		URL: "https://chat.example/v1", Protocols: []string{model.ModelTypeOpenAI},
+		QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModel(ctx, chat); err != nil {
+		t.Fatalf("CreateProviderModel(chat): %v", err)
+	}
+	src := billing.NewStoreSource(store)
+	mi, err := src.Model(ctx, custom.ID)
+	if err != nil || !mi.CustomPassthrough {
+		t.Fatalf("custom model info = %+v err=%v, want CustomPassthrough=true", mi, err)
+	}
+	mi, err = src.Model(ctx, chat.ID)
+	if err != nil || mi.CustomPassthrough {
+		t.Fatalf("chat model info = %+v err=%v, want CustomPassthrough=false", mi, err)
 	}
 }

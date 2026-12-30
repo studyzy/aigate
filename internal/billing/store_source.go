@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/provider"
 )
 
 // DefaultStoreSourceTTL 是 StoreSource 缓存条目的默认存活时间。多副本部署下，
@@ -135,9 +136,10 @@ func (s *StoreSource) Model(ctx context.Context, modelID uint) (ModelInfo, error
 		return ModelInfo{}, fmt.Errorf("get provider model %d: %w", modelID, err)
 	}
 	mi := ModelInfo{
-		Currency:        m.Currency,
-		EnablePeak:      m.EnablePeakPricing,
-		UseUpstreamCost: m.UseUpstreamCost,
+		Currency:          m.Currency,
+		EnablePeak:        m.EnablePeakPricing,
+		UseUpstreamCost:   m.UseUpstreamCost,
+		CustomPassthrough: provider.HasProtocolFamily(m.Protocols, provider.FamilyPassthrough),
 	}
 
 	s.mu.Lock()

@@ -515,6 +515,9 @@ func (s *Store) AddProviderModelVariant(ctx context.Context, representativeID, c
 				return fmt.Errorf("create provider model variant: %w", err)
 			}
 			created.Protocols = normalized
+			if err := ValidateProviderModelURL(created.Protocols, created.URL); err != nil {
+				return fmt.Errorf("create provider model variant: %w", err)
+			}
 			if err := tx.Create(&created).Error; err != nil {
 				return fmt.Errorf("create provider model variant: %w", err)
 			}

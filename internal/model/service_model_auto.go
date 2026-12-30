@@ -435,6 +435,9 @@ func (s *Store) CreateProviderModelWithAutoServiceModel(
 				return fmt.Errorf("create provider model: %w", normErr)
 			}
 			m.Protocols = normalized
+			if err := ValidateProviderModelURL(m.Protocols, m.URL); err != nil {
+				return fmt.Errorf("create provider model: %w", err)
+			}
 			if err := tx.Create(m).Error; err != nil {
 				return fmt.Errorf("create provider model: %w", err)
 			}

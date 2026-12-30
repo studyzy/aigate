@@ -28,6 +28,10 @@ type ModelInfo struct {
 	EnablePeak bool
 	// UseUpstreamCost 表示是否优先采信上游自报的 usage.cost。
 	UseUpstreamCost bool
+	// CustomPassthrough 表示模型协议包含 custom-passthrough 协议族。
+	// 用于按协议族选择价目口径：非 custom 模型忽略自定义计价快照，
+	// custom 模型只接受自定义计价快照。
+	CustomPassthrough bool
 }
 
 // Source 是计价引擎的全部数据来源。引擎本身不访问数据库、不读时钟，
@@ -98,13 +102,16 @@ func NewEngine(src Source, loc *time.Location) *Engine {
 
 // Compute 计算一笔请求的两个金额。
 //
-// 计价口径：选中快照 PricingMode 非空时为自定义计价，按快照单价 × in.Quantity 自算，
-// 忽略上游自报、峰谷与基础价/费率，且不读取日历。token 计价按上游自报优先
-// （UseUpstreamCost 且 ReportedCost > 0），否则按记账时刻判定峰谷后取对应费率自算；
+// 计费口径：选价按模型协议族判定（见 selectEffectivePrice）——非 custom-passthrough 模型
+// 只选 PricingMode 为空的 token 快照，协议切换后遗留的自定义快照不参与计费；
+// custom-passthrough 模型取最新生效快照并要求其为自定义计价。选中自定义快照时按快照单价
+// × in.Quantity 自算，忽略上游自报、峰谷与基础价/费率，且不读取日历。token 计价按上游
+// 自报优先（UseUpstreamCost 且 ReportedCost > 0），否则按记账时刻判定峰谷后取对应费率自算；
 // 峰谷时段无法评估时 fail-closed 按高峰价计价。两种口径共用后续币种折算与平台金额逻辑。
 //
-// 错误语义：无生效价目返回零值 Result 与错误；跨币种折算缺汇率时**仍返回带
-// VendorNanos 的 Result** 与非 nil 错误，调用方应照常落库模型币种金额。
+// 错误语义：无生效价目（或 custom-passthrough 模型的最新生效快照非自定义计价）返回零值
+// Result 与错误；跨币种折算缺汇率时**仍返回带 VendorNanos 的 Result** 与非 nil 错误，
+// 调用方应照常落库模型币种金额。
 func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, error) {
 	mi, err := e.src.Model(ctx, modelID)
 	if err != nil {
@@ -115,9 +122,9 @@ func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, e
 	if err != nil {
 		return Result{}, fmt.Errorf("load prices for model %d: %w", modelID, err)
 	}
-	selected, ok := SelectPrice(prices, in.At)
-	if !ok {
-		return Result{}, fmt.Errorf("no effective price for model %d at %s", modelID, in.At.In(e.loc).Format(time.RFC3339))
+	selected, err := e.selectEffectivePrice(modelID, prices, mi, in.At)
+	if err != nil {
+		return Result{}, err
 	}
 
 	// 金额币种取**生效价目快照**的币种，而不是模型当前币种：
@@ -129,8 +136,8 @@ func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, e
 		res.ModelCurrency = mi.Currency
 	}
 	if selected.PricingMode != "" {
-		// 自定义计价（按次/按字段）：按选中快照的单价 × 数量计费，
-		// 忽略上游自报成本、峰谷定价与基础价/扩展费率，也不读取日历。
+		// 自定义计价（按次/按字段）：只有 custom-passthrough 模型会选中自定义快照，
+		// 按选中快照的单价 × 数量计费，忽略上游自报成本、峰谷定价与基础价/扩展费率，也不读取日历。
 		res.VendorNanos = CustomCostNanos(selected.UnitPriceNanos, in.Quantity)
 	} else {
 		switch {
@@ -187,6 +194,37 @@ func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, e
 	res.FXRateMicros = rateMicros
 	res.PlatformNanos = ConvertNanos(res.VendorNanos, rateMicros)
 	return res, nil
+}
+
+// selectEffectivePrice 按模型协议族口径选出 at 时刻生效的价目快照。
+//
+// 非 custom-passthrough 模型排除自定义计价快照（PricingMode 非空）：自定义快照与 token
+// 流量的 Quantity（恒为 0）相乘会静默记成 0 元，故协议切换后的遗留自定义快照不得参与
+// token 计费。custom-passthrough 模型取最新生效快照且要求最新快照 PricingMode 非空
+// （与 /custom 入口 preflight 口径一致）。
+func (e *Engine) selectEffectivePrice(modelID uint, prices []DatedPrice, mi ModelInfo, at time.Time) (DatedPrice, error) {
+	atText := at.In(e.loc).Format(time.RFC3339)
+	if mi.CustomPassthrough {
+		selected, ok := SelectPrice(prices, at)
+		if !ok {
+			return DatedPrice{}, fmt.Errorf("no effective price for model %d at %s", modelID, atText)
+		}
+		if selected.PricingMode == "" {
+			return DatedPrice{}, fmt.Errorf("no effective custom pricing for model %d at %s", modelID, atText)
+		}
+		return selected, nil
+	}
+	tokenPrices := make([]DatedPrice, 0, len(prices))
+	for _, p := range prices {
+		if p.PricingMode == "" {
+			tokenPrices = append(tokenPrices, p)
+		}
+	}
+	selected, ok := SelectPrice(tokenPrices, at)
+	if !ok {
+		return DatedPrice{}, fmt.Errorf("no effective price for model %d at %s", modelID, atText)
+	}
+	return selected, nil
 }
 
 // ErrMissingRate 表示记账时刻缺少模型币种到平台结算币种的生效汇率。
