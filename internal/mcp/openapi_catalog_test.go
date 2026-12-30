@@ -29,7 +29,7 @@ import (
 
 var hashedGroupPattern = regexp.MustCompile(`^group-[0-9a-f]{10,}$`)
 
-// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：211 操作、其中 admin tag 151 个。
+// realAIGateSpec 用仓库的 docs/openapi.yaml 作真实规格：229 操作、其中 admin tag 154 个。
 func realAIGateSpec(t *testing.T) *OpenAPISpec {
 	t.Helper()
 	data, err := os.ReadFile("../../docs/openapi.yaml")
@@ -85,8 +85,8 @@ func TestPreviewGroupsUncut(t *testing.T) {
 	}
 }
 
-// TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤27 组、
-// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 214 个操作不丢不重（合并后实测 45 组，断言上限 50，低于运行期硬上限 64）。
+// TestTagGroupingWithCapacitySplit 用真实规格断言容量拆分：admin 按路径前 2 段拆出 ≤28 组、
+// 最大组 ≤12 操作、单组描述 ≤8 KiB，且 229 个操作不丢不重（整份组数上限 49，低于运行期硬上限 64）。
 func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	spec := realAIGateSpec(t)
 	groups, err := BuildGroupTools(testCatalogServer(), spec)
@@ -99,8 +99,8 @@ func TestTagGroupingWithCapacitySplit(t *testing.T) {
 			adminOps++
 		}
 	}
-	if adminOps != 151 {
-		t.Fatalf("admin tag 操作数 = %d, 期望 151", adminOps)
+	if adminOps != 154 {
+		t.Fatalf("admin tag 操作数 = %d, 期望 154", adminOps)
 	}
 	if len(groups) > 49 {
 		t.Errorf("整份组数 = %d, 期望 ≤49", len(groups))
@@ -135,8 +135,8 @@ func TestTagGroupingWithCapacitySplit(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("组名未按字典序: %v", names)
 	}
-	if adminGroups > 27 || adminGroups == 0 {
-		t.Errorf("admin 拆出的组数 = %d, 期望 1..27", adminGroups)
+	if adminGroups > 28 || adminGroups == 0 {
+		t.Errorf("admin 拆出的组数 = %d, 期望 1..28", adminGroups)
 	}
 	if maxAdminOps > 12 {
 		t.Errorf("admin 最大组操作数 = %d, 期望 ≤12", maxAdminOps)

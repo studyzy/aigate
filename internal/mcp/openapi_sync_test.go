@@ -117,10 +117,10 @@ func TestBuiltinOpenAPIFilesTools(t *testing.T) {
 			groupByOp[id] = g.Name
 		}
 	}
-	// 既有 214 个操作 + 8 个 Files 操作 + 4 个批处理操作全部进入目录；admin 组规模不变。
+	// 既有 217 个操作 + 8 个 Files 操作 + 4 个批处理操作全部进入目录；admin 组规模含 3 个代理管理操作。
 	const builtinBatchToolOps = 4
-	if len(spec.Operations) != 214+len(builtinFilesToolOps)+builtinBatchToolOps {
-		t.Errorf("内置规格操作数 = %d, 期望 %d", len(spec.Operations), 214+len(builtinFilesToolOps)+builtinBatchToolOps)
+	if len(spec.Operations) != 217+len(builtinFilesToolOps)+builtinBatchToolOps {
+		t.Errorf("内置规格操作数 = %d, 期望 %d", len(spec.Operations), 217+len(builtinFilesToolOps)+builtinBatchToolOps)
 	}
 	if total != len(spec.Operations) {
 		t.Errorf("组工具枚举覆盖 %d 个操作, 期望 %d（不得静默丢弃既有工具）", total, len(spec.Operations))
@@ -133,8 +133,8 @@ func TestBuiltinOpenAPIFilesTools(t *testing.T) {
 			adminOps++
 		}
 	}
-	if adminOps != 151 {
-		t.Errorf("admin tag 操作数 = %d, 期望 151", adminOps)
+	if adminOps != 154 {
+		t.Errorf("admin tag 操作数 = %d, 期望 154", adminOps)
 	}
 	// Files 的两个 multipart 上传按既有判定跳过；其他 multipart 操作（如 /v1/images/edits）同样跳过。
 	// 不钉死跳过总数：新增 multipart 端点不应让本用例失效，具体 ID 由下方循环逐个断言。
