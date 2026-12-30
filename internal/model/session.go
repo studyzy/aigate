@@ -70,6 +70,8 @@ func (s *Store) upsertSessionRow(ctx context.Context, row Session) error {
 	if row.LastSeenAt.IsZero() {
 		row.LastSeenAt = row.CreatedAt
 	}
+	row.CreatedAt = s.pgTime(row.CreatedAt)
+	row.LastSeenAt = s.pgTime(row.LastSeenAt)
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "session_key"}},
 		DoUpdates: clause.Assignments(map[string]any{
@@ -129,6 +131,8 @@ func (s *Store) EnsureSessionWorkdir(ctx context.Context, row Session) (bool, er
 	if row.LastSeenAt.IsZero() {
 		row.LastSeenAt = now
 	}
+	row.CreatedAt = s.pgTime(row.CreatedAt)
+	row.LastSeenAt = s.pgTime(row.LastSeenAt)
 	res := s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if res.Error != nil {
 		return false, fmt.Errorf("create session: %w", res.Error)
