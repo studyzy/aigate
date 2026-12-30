@@ -756,7 +756,8 @@ paths:
         - **入站**：只接受 `multipart/form-data`；非 multipart → `415`，缺 boundary 或解析失败 → `400`，
           `model` 必须为恰好一个、无 filename 的非空表单字段 → 否则 `400`；
           `stream` 为 `true` / `1` / `t`（大小写不敏感）→ `400 不支持流式`；
-          `prompt` 缺失不报错，`n` 能解析为数值时按数值进入配额/限流估算，解析失败原样透传由上游校验。
+          `prompt` 缺失不报错；`n` 原样透传给上游，网关不按张数做配额/限流估算（配额预占只按
+          `prompt` 文本估算），非数值或 `NaN` 等值网关不拦截，由上游校验。
           `image` / `image[]` / `mask` / `markup` 等文件字段的必填、互斥与内容校验完全交给上游。
         - **转发**：按 part 顺序重组 multipart，仅把 `model` 表单字段替换为解析出的上游 `model_id`；
           其余 part 的字段名、顺序、filename、part `Content-Type`、重复字段与文件字节原样保留，
