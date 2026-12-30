@@ -217,8 +217,8 @@ func (s *quotaState) stopHeartbeat() {
 }
 
 // reserveTokenEstimateFor 按入口 kind 与（已收敛的）请求体估算本次请求的 token 预占估值：
-// 嵌入/生图/重排只估算输入 token；实时入口没有单请求体，配额预占为 0；
-// 其余入口为输入估算加输出预留。
+// 嵌入/生图/重排只估算输入 token；实时入口没有单请求体、自定义透传入口按价目快照
+// （按次/字段）结算，两者的配额预占均为 0；其余入口为输入估算加输出预留。
 // 该结构同时供配额准入预占与限流 TPM 预留使用，避免两处口径分叉。
 func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.Tokens {
 	switch kind {
@@ -228,7 +228,7 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 		return billing.Tokens{Input: int64(estimateImageInputTokens(reqBody))}
 	case KindRerank:
 		return billing.Tokens{Input: int64(estimateRerankInputTokens(reqBody))}
-	case KindRealtime, KindGeminiLive:
+	case KindRealtime, KindGeminiLive, KindCustom:
 		return billing.Tokens{}
 	default:
 		return billing.Tokens{

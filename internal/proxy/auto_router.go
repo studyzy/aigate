@@ -33,17 +33,20 @@ import (
 	"aigate/internal/provider"
 )
 
-// candidatesForKind 按入口 kind 过滤候选：七种入口族互斥
-// （chat / decision / embedding / image / rerank / realtime / gemini-live）。
-// chat/Responses 排除决策、嵌入、生图、重排与实时协议模型；其余入口只保留各自协议族模型。
+// candidatesForKind 按入口 kind 过滤候选：八种入口族互斥
+// （chat / decision / embedding / image / rerank / realtime / gemini-live / custom）。
+// chat/Responses 排除决策、嵌入、生图、重排、实时与自定义协议模型；其余入口只保留各自协议族模型。
 //
-// down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族，对所有入口放行；
-// 递归解析后它自己的候选集再按 kind 过滤，因此入口协议口径一致。
+// down 候选（IsDownstream=true、Protocols 为空集合）不承载协议族，对推理入口放行；
+// 递归解析后它自己的候选集再按 kind 过滤，因此入口协议口径一致。自定义入口只接受叶子
+// custom 候选，不放行 down 候选。
 func candidatesForKind(pool []model.Candidate, kind IngressKind) []model.Candidate {
 	out := make([]model.Candidate, 0, len(pool))
 	for _, c := range pool {
 		if c.IsDownstream {
-			out = append(out, c)
+			if kind != KindCustom {
+				out = append(out, c)
+			}
 			continue
 		}
 		if protocolMatchesKind(c.Protocols, kind) {
@@ -74,13 +77,15 @@ func protocolMatchesKind(protocols []string, kind IngressKind) bool {
 			}
 		}
 		return false
+	case KindCustom:
+		return provider.HasProtocolFamily(protocols, provider.FamilyPassthrough)
 	default:
 		return provider.HasProtocolFamily(protocols, provider.FamilyChat)
 	}
 }
 
 // candidatesKind 从候选集推断入口种类（预览契约里没有 kind 参数）：
-// 全为决策 / 嵌入 / 生图 / 重排 / 实时协议时按各自入口预览（gemini-live 单独推断原生入口，
+// 全为决策 / 嵌入 / 生图 / 重排 / 实时 / 自定义透传协议时按各自入口预览（gemini-live 单独推断原生入口，
 // 两种实时协议混合时按 OpenAI 实时入口；混入其它族或 down 行时按 chat 入口），
 // 与线上链的互斥过滤口径一致。
 func candidatesKind(pool []model.Candidate) IngressKind {
@@ -97,8 +102,9 @@ func candidatesKind(pool []model.Candidate) IngressKind {
 	return ingressKindForProtocols(protocols)
 }
 
-// ingressKindForProtocols 从一组叶子协议推断入口种类：全部属于同一族时取该族，
-// 混合族或空集回退 chat；实时族内全为 gemini-live 时取原生入口，否则取 OpenAI 实时入口。
+// ingressKindForProtocols 从一组叶子协议推断入口种类：全部属于同一族时取该族
+// （passthrough 族为自定义透传入口）；混合族或空集回退 chat；
+// 实时族内全为 gemini-live 时取原生入口，否则取 OpenAI 实时入口。
 func ingressKindForProtocols(protocols []string) IngressKind {
 	all := func(family string) bool {
 		for _, p := range protocols {
@@ -125,6 +131,8 @@ func ingressKindForProtocols(protocols []string) IngressKind {
 		return KindImage
 	case all(provider.FamilyRerank):
 		return KindRerank
+	case all(provider.FamilyPassthrough):
+		return KindCustom
 	case all(provider.FamilyRealtime):
 		if allType(protocol.TypeGeminiLive) {
 			return KindGeminiLive

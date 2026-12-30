@@ -65,6 +65,9 @@ const (
 	KindRealtime
 	// KindGeminiLive 覆盖 Gemini Live 原生入口：只保留 gemini-live 协议模型。
 	KindGeminiLive
+	// KindCustom 覆盖 /custom/{name} 自定义 API 透传入口：只保留 custom-passthrough
+	// 协议族的叶子候选，不放行 down 候选。
+	KindCustom
 )
 
 // isRealtimeKind 报告入口是否为 WebSocket 实时语音入口。

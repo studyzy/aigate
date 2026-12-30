@@ -114,6 +114,23 @@ func (h *Handler) Preview(
 	if len(candidates) == 0 {
 		return dto.RouterPreviewResult{}, errors.New("this service model has no routable candidates")
 	}
+	// 自定义透传入口不执行服务模型路由策略、不递归 down、也不要求请求体：按候选顺序
+	// （priority, upstream_id）直接返回首个 custom 叶子候选。
+	if kind == KindCustom {
+		up, err := h.store.GetProviderModel(ctx, candidates[0].ProviderModelID)
+		if err != nil {
+			return dto.RouterPreviewResult{}, fmt.Errorf("get provider model %d: %w", candidates[0].ProviderModelID, err)
+		}
+		return dto.RouterPreviewResult{
+			ServiceModelID:  svc.ID,
+			Strategy:        svc.RoutingStrategy,
+			ProviderModelID: up.ID,
+			ModelID:         up.ModelID,
+			ModelName:       up.ModelName,
+			Cause:           "custom_priority",
+			Detail:          map[string]any{},
+		}, nil
+	}
 
 	shape := requestShapeForKind(reqBody, kind)
 	// 预览没有准入/限流上下文：只计入候选上游的 TPM 上限（密钥与密钥模型上限按 0 处理），
