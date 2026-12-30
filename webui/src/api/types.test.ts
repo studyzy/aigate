@@ -196,6 +196,14 @@ describe("TestServiceModelTypes", () => {
     // 请求体用协议集合 protocol_types（创建/更新 payload 同字段）。
     const protocolInput: ProviderModelInput = { ...input, protocol_types: ["openai-responses", "openai-completions"] };
     expect(protocolInput.protocol_types).toEqual(["openai-responses", "openai-completions"]);
+    // 自定义 API 透传协议同样以字符串集合表达，模型类型派生为 passthrough。
+    const passthroughModel: ProviderModel = {
+      ...model,
+      protocol_types: ["custom-passthrough"],
+      mode: "passthrough",
+    };
+    expect(passthroughModel.protocol_types).toEqual(["custom-passthrough"]);
+    expect(passthroughModel.mode).toBe("passthrough");
     // @ts-expect-error 旧标量协议字段 model_type 不再属于请求契约
     input.model_type = "openai-completions";
     // 上游模型不再接受模型自带的 api_key（裁决 36），BYOK 的 user_key_required 也一并删除。
@@ -240,6 +248,8 @@ describe("TestServiceModelTypes", () => {
           amount_nanos: "3000000000",
         },
       ],
+      pricing_mode: "",
+      unit_price_nanos: "0",
       usage_count: 0,
       created_at: "",
     };
@@ -267,6 +277,21 @@ describe("TestServiceModelTypes", () => {
       amount_nanos: "3000000000",
     });
     expect(typeof price.rates[0].amount_nanos).toBe("string");
+    // 自定义 API 价目快照携带计价方式、纳元单价与字段计价配置；token 价目给空值。
+    expect(price.pricing_mode).toBe("");
+    expect(price.unit_price_nanos).toBe("0");
+    expect(price.usage_field).toBeUndefined();
+    const fieldPrice: ProviderModelPrice = {
+      ...price,
+      pricing_mode: "field",
+      unit_price_nanos: "125",
+      usage_field: "usage.total_tokens",
+      usage_aggregate: "sum",
+    };
+    expect(fieldPrice.pricing_mode).toBe("field");
+    expect(fieldPrice.unit_price_nanos).toBe("125");
+    expect(fieldPrice.usage_field).toBe("usage.total_tokens");
+    expect(fieldPrice.usage_aggregate).toBe("sum");
 
     const priceInput: PriceInput = {
       effective_at: "2026-12-15T00:00:00Z",
@@ -346,12 +371,15 @@ describe("TestServiceModelTypes", () => {
       currency: "USD",
       cost_vendor_nanos: "125000000",
       cost_platform_nanos: "1000000000",
+      usage_quantity: 0,
       created_at: "",
     };
     // 明细行同时带上下游两个维度：前者计价，后者是请求命中的对外名。
     expect([log.provider_model_id, log.service_model_id]).toEqual([2, 1]);
     expect(typeof log.cost_vendor_nanos).toBe("string");
     expect(typeof log.cost_platform_nanos).toBe("string");
+    expect(log.usage_quantity).toBe(0);
+    expect(typeof log.usage_quantity).toBe("number");
     expect(log.cost_vendor_nanos).toBe("125000000");
     expect(log.cost_platform_nanos).toBe("1000000000");
 

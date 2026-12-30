@@ -63,6 +63,7 @@ const NON_CHAT_PROTOCOLS = [
   "cohere-rerank",
   "openai-realtime",
   "gemini-live",
+  "custom-passthrough",
 ] as const;
 
 // PROTOCOL_LABEL_KEYS 是「其他协议」下拉的逐协议 i18n 标签，提交值仍是协议字符串。
@@ -75,6 +76,7 @@ const PROTOCOL_LABEL_KEYS: Record<(typeof NON_CHAT_PROTOCOLS)[number], MessageKe
   "cohere-rerank": "provider.protocol.cohereRerank",
   "openai-realtime": "provider.protocol.openaiRealtime",
   "gemini-live": "provider.protocol.geminiLive",
+  "custom-passthrough": "provider.protocol.customPassthrough",
 };
 
 // protocolsForMode：导入时按上游 mode 选协议（嵌入 → openai-embeddings，
@@ -640,7 +642,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
           <Field label={t("provider.name")}>
             <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="provider-input" />
           </Field>
-          <Field label={t("provider.endpoint")}>
+          <Field
+            label={t("provider.endpoint")}
+            hint={otherProtocol === "custom-passthrough" ? t("provider.customBaseUrlHint") : undefined}
+          >
             <Input
               value={url}
               onChange={(e) => {

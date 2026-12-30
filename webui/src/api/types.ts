@@ -33,8 +33,8 @@ export interface ProviderModel {
   credential_id: ID;
   /** 协议集合（对话协议可多值）；响应字段名 protocol_types。 */
   protocol_types: string[];
-  /** 只读模型类型（chat / embedding / decisions / rerank / realtime），由 protocol_types 派生。 */
-  mode?: "chat" | "embedding" | "decisions" | "rerank" | "realtime";
+  /** 只读模型类型（chat / embedding / decisions / rerank / realtime / passthrough），由 protocol_types 派生。 */
+  mode?: "chat" | "embedding" | "decisions" | "rerank" | "realtime" | "passthrough";
   billing_mode: string;
   custom_http_headers: Record<string, string> | null;
   compat_options?: Record<string, unknown>;
@@ -224,6 +224,14 @@ export interface ProviderModelPrice {
   peak_hours: string;
   base: PriceBase;
   rates: PriceRate[];
+  /** 计价方式：空串为 token 计价，per_call 为按次固定价，field 为按响应字段计价。 */
+  pricing_mode: string;
+  /** 自定义计价的单价（纳元十进制整数字符串）；token 计价为 "0"。 */
+  unit_price_nanos: string;
+  /** field 模式从响应中提取数量的字段路径；仅 field 模式有意义。 */
+  usage_field?: string;
+  /** field 模式 SSE 多帧聚合方式：last / sum；仅 field 模式有意义。 */
+  usage_aggregate?: string;
   usage_count: number;
   created_at: string;
 }
@@ -235,6 +243,17 @@ export interface PriceInput {
   peak_hours: string;
   base: PriceBase;
   rates: PriceRate[];
+}
+
+/** CustomPriceInput 是 custom-passthrough 模型追加快照的请求体：只带自定义计价字段，不带 base/rates/peak_hours。 */
+export interface CustomPriceInput {
+  currency?: string;
+  effective_at: string;
+  pricing_mode: "per_call" | "field";
+  /** 纳元十进制整数字符串。 */
+  unit_price_nanos: string;
+  usage_field?: string;
+  usage_aggregate?: "last" | "sum";
 }
 
 export interface PriceCorrectionInput {
@@ -779,6 +798,8 @@ export interface UsageLogRow {
   cost_vendor_nanos: string;
   /** 记账时的平台结算币种金额（纳元十进制字符串），币种见 currency。 */
   cost_platform_nanos: string;
+  /** 计费数量：per_call 记 1，field 记提取数量，token 计价或未计费为 0。 */
+  usage_quantity: number;
   created_at: string;
 }
 
@@ -1158,7 +1179,7 @@ export interface ServiceModel {
   kind?: string;
   protocol_type?: string;
   /** 只读模型类型，由直接 up 候选的上游协议族派生；仅列表响应返回。 */
-  mode?: "chat" | "embedding" | "decisions" | "rerank";
+  mode?: "chat" | "embedding" | "decisions" | "rerank" | "passthrough";
   /** 只读：候选上游协议集合；仅列表响应返回。 */
   protocols?: string[];
   /** 只读：是否满足管理助手审查模型协议白名单；仅列表响应返回。 */

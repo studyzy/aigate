@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type {
+  CustomPriceInput,
   PriceCorrectionInput,
   PriceCorrectionResp,
   PriceInput,
@@ -33,8 +34,48 @@ function timestampOf(local: string): number {
   return local ? new Date(local).getTime() : Number.NaN;
 }
 
+/** MAX_CUSTOM_UNIT_PRICE_NANOS 是纳元单价的 int64 上限；自定义单价为十进制整数字符串。 */
+const MAX_CUSTOM_UNIT_PRICE_NANOS = 9223372036854775807n;
+
+/** parseCustomUnitPrice 校验自定义纳元单价（非负十进制整数且不超 int64），非法返回 null。 */
+function parseCustomUnitPrice(raw: string): string | null {
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return null;
+  return BigInt(text) > MAX_CUSTOM_UNIT_PRICE_NANOS ? null : text;
+}
+
+/** isCustomPassthrough 判断模型是否使用 custom-passthrough 协议（自定义计价走独立表单）。 */
+function isCustomPassthrough(model: ProviderModel): boolean {
+  return (model.protocol_types ?? []).includes("custom-passthrough");
+}
+
+/** isCustomPrice 判断价目快照是否自定义计价；token 价目的 pricing_mode 为空串。 */
+function isCustomPrice(price: ProviderModelPrice): boolean {
+  return price.pricing_mode === "per_call" || price.pricing_mode === "field";
+}
+
+/** CustomPriceSummary 在版本列表展示自定义计价方式、纳元单价与字段路径/聚合方式。 */
+function CustomPriceSummary({ price }: { price: ProviderModelPrice }) {
+  const { t } = useI18n();
+  const fieldMode = price.pricing_mode === "field";
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600" data-testid="price-row-custom">
+      <span>{t(fieldMode ? "price.custom.pricingMode.field" : "price.custom.pricingMode.perCall")}</span>
+      <span>{t("price.custom.unitPriceSummary", { price: price.unit_price_nanos })}</span>
+      {fieldMode ? (
+        <span>
+          {t("price.custom.fieldSummary", {
+            field: price.usage_field || "—",
+            aggregate: t(price.usage_aggregate === "sum" ? "price.custom.aggregate.sum" : "price.custom.aggregate.last"),
+          })}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 type PendingSubmit =
-  | { mode: "append"; body: PriceInput }
+  | { mode: "append"; body: PriceInput | CustomPriceInput }
   | { mode: "correct"; priceID: number; body: PriceCorrectionInput };
 
 const COMPONENT_LABELS: Record<PriceComponent, MessageKey> = {
@@ -65,8 +106,13 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
 
   const prices = query.data?.prices ?? [];
   const latest = prices[0] ?? null;
+  const custom = isCustomPassthrough(model);
   const [draft, setDraft] = useState<TierDraft[]>(() => draftFromPrice(null, model.enable_peak_pricing));
   const [currency, setCurrency] = useState(model.currency);
+  const [customMode, setCustomMode] = useState<"per_call" | "field">("per_call");
+  const [unitPrice, setUnitPrice] = useState("0");
+  const [usageField, setUsageField] = useState("");
+  const [usageAggregate, setUsageAggregate] = useState<"last" | "sum">("last");
   // 已有币种不在常见选项里时，下拉切到「手输」并保留原值。
   const [customCurrency, setCustomCurrency] = useState(
     model.currency !== "" && !CURRENCY_OPTIONS.includes(model.currency),
@@ -96,6 +142,12 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       setDraft(draftFromPrice(latest, peakEnabled));
       setPeakHours(latest.peak_hours || "{}");
       if (!model.currency) setCurrency(latest.currency);
+      if (custom) {
+        setCustomMode(latest.pricing_mode === "field" ? "field" : "per_call");
+        setUnitPrice(latest.unit_price_nanos || "0");
+        setUsageField(latest.usage_field ?? "");
+        setUsageAggregate(latest.usage_aggregate === "sum" ? "sum" : "last");
+      }
     }
     setHydrated(true);
   }
@@ -163,8 +215,50 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setPeakHours(latest?.peak_hours || "{}");
   }
 
+  function submitCustom() {
+    const currencyCode = currency.trim().toUpperCase();
+    if (currencyCode === "") {
+      setError(t("price.currencyRequired"));
+      return;
+    }
+    const when = timestampOf(effectiveAt);
+    if (Number.isNaN(when)) {
+      setError(t("price.effectiveRequired"));
+      return;
+    }
+    if (latest && when === timestampOf(toLocalInput(new Date(latest.effective_at)))) {
+      setError(t("price.duplicateEffective"));
+      return;
+    }
+    const unit = parseCustomUnitPrice(unitPrice);
+    if (unit === null) {
+      setError(t("price.custom.unitInvalid"));
+      return;
+    }
+    const body: CustomPriceInput = {
+      currency: currencyCode,
+      effective_at: new Date(when).toISOString(),
+      pricing_mode: customMode,
+      unit_price_nanos: unit,
+    };
+    if (customMode === "field") {
+      const field = usageField.trim();
+      if (field === "") {
+        setError(t("price.custom.fieldRequired"));
+        return;
+      }
+      body.usage_field = field;
+      body.usage_aggregate = usageAggregate;
+    }
+    void execute({ mode: "append", body });
+  }
+
   function submit() {
     setError("");
+    if (custom) {
+      submitCustom();
+      return;
+    }
     // 峰谷关闭时新增快照不写高峰费率：草稿里可能残留上次水合出来的 peak 值，
     // 但此时 peak_hours 恒为 "{}"，留下费率会形成没有峰谷窗口的高峰价。
     const compiled = compileDraft(
@@ -394,38 +488,44 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                 />
               </Field>
             ) : null}
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={peakPricing}
-                onChange={(e) => {
-                  setPeakPricing(e.target.checked);
-                  setSettingsDirty(true);
-                }}
-                data-testid="price-peak-pricing"
-              />
-              {t("price.enablePeakPricing")}
-            </label>
-            <p className="text-xs text-slate-500">{t("price.enablePeakPricingHint")}</p>
-            {peakEnabled ? null : (
-              <p className="text-xs text-amber-700" data-testid="price-peak-disabled-hint">
-                {t("price.peakDisabledRatesHint")}
-              </p>
+            {custom ? (
+              <p className="text-xs text-slate-500">{t("price.custom.hint")}</p>
+            ) : (
+              <>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={peakPricing}
+                    onChange={(e) => {
+                      setPeakPricing(e.target.checked);
+                      setSettingsDirty(true);
+                    }}
+                    data-testid="price-peak-pricing"
+                  />
+                  {t("price.enablePeakPricing")}
+                </label>
+                <p className="text-xs text-slate-500">{t("price.enablePeakPricingHint")}</p>
+                {peakEnabled ? null : (
+                  <p className="text-xs text-amber-700" data-testid="price-peak-disabled-hint">
+                    {t("price.peakDisabledRatesHint")}
+                  </p>
+                )}
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={upstreamCost}
+                    onChange={(e) => {
+                      setUpstreamCost(e.target.checked);
+                      setSettingsDirty(true);
+                    }}
+                    data-testid="price-upstream-cost"
+                  />
+                  {t("price.useUpstreamCost")}
+                </label>
+                <p className="text-xs text-slate-500">{t("price.useUpstreamCostHint")}</p>
+                <p className="text-xs text-slate-500">{t("price.settingsHint")}</p>
+              </>
             )}
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={upstreamCost}
-                onChange={(e) => {
-                  setUpstreamCost(e.target.checked);
-                  setSettingsDirty(true);
-                }}
-                data-testid="price-upstream-cost"
-              />
-              {t("price.useUpstreamCost")}
-            </label>
-            <p className="text-xs text-slate-500">{t("price.useUpstreamCostHint")}</p>
-            <p className="text-xs text-slate-500">{t("price.settingsHint")}</p>
             {settingsError ? <ErrorText>{settingsError}</ErrorText> : null}
             <Button variant="secondary" onClick={() => void saveSettings()} disabled={savingSettings}>
               {t("price.saveSettings")}
@@ -457,14 +557,16 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                           <Badge>{price.currency}</Badge>
                         </div>
                         <div className="flex items-center gap-1">
-                          <Button
-                            variant="ghost"
-                            onClick={() => startCorrect(price)}
-                            disabled={busy}
-                            data-testid={"price-row-correct-" + price.id}
-                          >
-                            {t("price.correct")}
-                          </Button>
+                          {custom ? null : (
+                            <Button
+                              variant="ghost"
+                              onClick={() => startCorrect(price)}
+                              disabled={busy}
+                              data-testid={"price-row-correct-" + price.id}
+                            >
+                              {t("price.correct")}
+                            </Button>
+                          )}
                           <Button
                             variant="danger-ghost"
                             onClick={() => setDeleting(price)}
@@ -483,10 +585,14 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                         </div>
                       </div>
                       <div className="mt-2 grid gap-1">
-                        <PriceTierSummary
-                          tiers={draftFromPrice(price, peakEnabled)}
-                          showPeak={peakEnabled}
-                        />
+                        {isCustomPrice(price) ? (
+                          <CustomPriceSummary price={price} />
+                        ) : (
+                          <PriceTierSummary
+                            tiers={draftFromPrice(price, peakEnabled)}
+                            showPeak={peakEnabled}
+                          />
+                        )}
                       </div>
                     </div>
                   );
@@ -538,9 +644,55 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
               </>
             )}
 
-            <PriceTierEditor tiers={draft} onChange={setDraft} peakEnabled={peakEnabled} currency={activeCurrency} />
+            {custom ? (
+              <>
+                <Field label={t("price.custom.pricingMode")}>
+                  <Select
+                    value={customMode}
+                    onChange={(e) => setCustomMode(e.target.value === "field" ? "field" : "per_call")}
+                    data-testid="price-pricing-mode"
+                  >
+                    <option value="per_call">{t("price.custom.pricingMode.perCall")}</option>
+                    <option value="field">{t("price.custom.pricingMode.field")}</option>
+                  </Select>
+                </Field>
+                <Field label={t("price.custom.unitPrice")} hint={t("price.custom.unitPriceHint")}>
+                  <Input
+                    type="text"
+                    inputMode="numeric"
+                    value={unitPrice}
+                    onChange={(e) => setUnitPrice(e.target.value)}
+                    data-testid="price-unit-price"
+                  />
+                </Field>
+                {customMode === "field" ? (
+                  <>
+                    <Field label={t("price.custom.usageField")} hint={t("price.custom.usageFieldHint")}>
+                      <Input
+                        value={usageField}
+                        onChange={(e) => setUsageField(e.target.value)}
+                        placeholder="usage.total_tokens"
+                        data-testid="price-usage-field"
+                      />
+                    </Field>
+                    <Field label={t("price.custom.usageAggregate")}>
+                      <Select
+                        value={usageAggregate}
+                        onChange={(e) => setUsageAggregate(e.target.value === "sum" ? "sum" : "last")}
+                        data-testid="price-usage-aggregate"
+                      >
+                        <option value="last">{t("price.custom.aggregate.last")}</option>
+                        <option value="sum">{t("price.custom.aggregate.sum")}</option>
+                      </Select>
+                    </Field>
+                  </>
+                ) : null}
+              </>
+            ) : (
+              <PriceTierEditor tiers={draft} onChange={setDraft} peakEnabled={peakEnabled} currency={activeCurrency} />
+            )}
 
-            {peakEditorVisible ? (
+            {!custom && peakEditorVisible ? (
               <div>
                 <div className="mb-1 text-sm font-medium text-slate-700">{t("price.peakHours")}</div>
                 <PeakHoursEditor value={peakHours} onChange={setPeakHours} />

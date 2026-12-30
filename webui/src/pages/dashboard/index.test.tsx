@@ -289,6 +289,8 @@ describe("DashboardPage", () => {
           peak_hours: "{}",
           base: { input_nanos: "1000000000", output_nanos: "2000000000", cache_read_nanos: "0", cache_write_nanos: "0" },
           rates: [],
+          pricing_mode: "",
+          unit_price_nanos: "0",
           usage_count: 0,
           created_at: "2026-01-01T00:00:00Z",
         },

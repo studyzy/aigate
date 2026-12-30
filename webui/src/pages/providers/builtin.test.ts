@@ -125,6 +125,8 @@ describe("builtin catalog helpers", () => {
       peak_hours: JSON.stringify(peakHours),
       base: price?.base,
       rates: price?.rates,
+      pricing_mode: "",
+      unit_price_nanos: "0",
       usage_count: 0,
       created_at: "",
     });

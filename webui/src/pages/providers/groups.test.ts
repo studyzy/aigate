@@ -42,6 +42,8 @@ describe("provider groups", () => {
         peak_hours: "{}",
         base: { input_nanos: "1000000000", output_nanos: "2000000000", cache_read_nanos: "0", cache_write_nanos: "0" },
         rates: [{ id: r.id, component: "output" as const, period: "peak" as const, context_min_tokens: 0, amount_nanos: "3000000000" }],
+        pricing_mode: "",
+        unit_price_nanos: "0",
         usage_count: 0,
         created_at: "",
       },

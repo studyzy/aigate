@@ -61,6 +61,10 @@ function priceSignature(r: ProviderModel): string | null {
     p.effective_at,
     p.peak_hours,
     p.base,
+    p.pricing_mode,
+    p.unit_price_nanos,
+    p.usage_field ?? "",
+    p.usage_aggregate ?? "",
     (p.rates ?? []).map((rate) => ({
       component: rate.component,
       period: rate.period,

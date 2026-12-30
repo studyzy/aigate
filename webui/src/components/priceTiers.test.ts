@@ -19,6 +19,8 @@ function makePrice(overrides: Partial<ProviderModelPrice> = {}): ProviderModelPr
       cache_write_nanos: "4000000000",
     },
     rates: [],
+    pricing_mode: "",
+    unit_price_nanos: "0",
     usage_count: 0,
     created_at: "2026-01-01T00:00:00Z",
     ...overrides,

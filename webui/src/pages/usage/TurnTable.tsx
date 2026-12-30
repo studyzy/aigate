@@ -306,6 +306,7 @@ export function TurnDetail({
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.prompt")}</th>
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.completion")}</th>
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.cacheRead")}</th>
+              <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.usageQuantity")}</th>
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.costVendor")}</th>
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.costSettlement")}</th>
               <th scope="col" className="whitespace-nowrap px-2 py-1.5">{t("usage.turn.request")}</th>
@@ -338,6 +339,7 @@ export function TurnDetail({
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums">{formatNumber(call.prompt_tokens)}</td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums">{formatNumber(call.completion_tokens)}</td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums">{formatNumber(call.prompt_cache_read_tokens)}</td>
+                <td className="whitespace-nowrap px-2 py-2 tabular-nums">{formatNumber(call.usage_quantity ?? 0)}</td>
                 <td className="whitespace-nowrap px-2 py-2 tabular-nums">
                   {formatNanos(call.cost_vendor_nanos, modelCurrencies.get(call.provider_model_id) ?? currency)}
                 </td>

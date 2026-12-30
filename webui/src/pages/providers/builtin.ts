@@ -73,6 +73,8 @@ export function catalogPriceSnapshot(model: ProviderCatalogModel): ProviderModel
     peak_hours: pricing.peak_hours ? JSON.stringify(pricing.peak_hours) : "{}",
     base,
     rates: catalogPriceRates(model),
+    pricing_mode: "",
+    unit_price_nanos: "0",
     usage_count: 0,
     created_at: "",
   };

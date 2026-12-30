@@ -2419,6 +2419,13 @@ describe("service model page", () => {
     expect(screen.getByTestId("service-model-mode-5").textContent).toBe("Embedding");
   });
 
+  it("renders the passthrough mode label for custom API routes", async () => {
+    SERVICE_MODELS = [{ ...SERVICE_MODEL, mode: "passthrough" }];
+    renderPage();
+    await screen.findByText("GPT-4o");
+    expect(screen.getByTestId("service-model-mode-5").textContent).toBe("Passthrough");
+  });
+
   it("keeps the model type and routing strategy headers and cells on one line", async () => {
     renderPage();
     await screen.findByText("GPT-4o");

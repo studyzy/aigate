@@ -7,5 +7,6 @@ export function modeLabelKey(mode: string | undefined): MessageKey | null {
   if (mode === "decisions") return "provider.mode.decisions";
   if (mode === "rerank") return "provider.mode.rerank";
   if (mode === "realtime") return "provider.mode.realtime";
+  if (mode === "passthrough") return "provider.mode.passthrough";
   return null;
 }

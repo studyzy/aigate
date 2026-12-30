@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { setLang } from "@/i18n";
+import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 
@@ -114,6 +114,7 @@ const mockApi = vi.hoisted(() => {
           currency: "CNY",
           cost_vendor_nanos: "0",
           cost_platform_nanos: "0",
+          usage_quantity: 3,
           count_toward_quota: true,
           request_id: "req-log-1",
         },
@@ -139,6 +140,7 @@ const mockApi = vi.hoisted(() => {
           currency: "CNY",
           cost_vendor_nanos: "0",
           cost_platform_nanos: "0",
+          usage_quantity: 0,
           count_toward_quota: false,
           request_id: "",
         },
@@ -186,6 +188,7 @@ const mockApi = vi.hoisted(() => {
           currency: "CNY",
           cost_vendor_nanos: "0",
           cost_platform_nanos: "0",
+          usage_quantity: 0,
           count_toward_quota: true,
           request_id: "req-log-2",
         },
@@ -233,6 +236,7 @@ const mockApi = vi.hoisted(() => {
           currency: "CNY",
           cost_vendor_nanos: "0",
           cost_platform_nanos: "0",
+          usage_quantity: 0,
           count_toward_quota: true,
           request_id: "",
         },
@@ -739,6 +743,27 @@ describe("UsagePage dashboard", () => {
     expect(links).toHaveLength(1);
     expect(links[0].getAttribute("href")).toContain("/request-logs?request_log_id=req-log-1");
     expect(links[0].getAttribute("target")).toBe("_blank");
+  });
+
+  it("shows the billed quantity column in expanded call rows", async () => {
+    renderPage("/usage?tab=logs");
+
+    const table = (await screen.findByRole("table")) as HTMLTableElement;
+    await waitFor(() => {
+      expect(table.tBodies[0].rows).toHaveLength(3);
+    });
+    fireEvent.click(within(table.tBodies[0].rows[0] as HTMLElement).getByRole("button", { name: "Expand" }));
+    await screen.findByText("Turn ID");
+
+    const callsTable = screen.getAllByRole("table")[1] as HTMLTableElement;
+    const headers = within(callsTable)
+      .getAllByRole("columnheader")
+      .map((cell) => cell.textContent?.trim());
+    const quantityIndex = headers.indexOf(translate("en", "usage.usageQuantity"));
+    expect(quantityIndex).toBeGreaterThanOrEqual(0);
+    expect(callsTable.tBodies[0].rows).toHaveLength(2);
+    expect(callsTable.tBodies[0].rows[0].cells[quantityIndex].textContent).toBe("3");
+    expect(callsTable.tBodies[0].rows[1].cells[quantityIndex].textContent).toBe("0");
   });
 
   it("passes filters from URL to the turns query", async () => {

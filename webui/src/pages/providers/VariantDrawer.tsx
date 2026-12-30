@@ -27,6 +27,7 @@ export function VariantDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const currentInList = credentials.some((c) => c.id === model.credential_id);
+  const customPassthrough = (model.protocol_types ?? []).includes("custom-passthrough");
 
   async function submit() {
     setError("");
@@ -77,7 +78,7 @@ export function VariantDrawer({
             ) : null}
           </Select>
         </Field>
-        <Field label={t("model.url")}>
+        <Field label={t("model.url")} hint={customPassthrough ? t("provider.customBaseUrlHint") : undefined}>
           <Input value={url} onChange={(e) => setUrl(e.target.value)} data-testid="variant-url" />
         </Field>
         <label className="flex items-center gap-2 text-sm">

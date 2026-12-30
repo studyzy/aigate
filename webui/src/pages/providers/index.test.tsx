@@ -19,7 +19,7 @@ import type {
   ProviderModel,
 } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
-import { setLang } from "@/i18n";
+import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
 
 import { ProvidersPage } from "./index";
@@ -867,6 +867,33 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-model-groups/30", "PUT")).toEqual([{ protocol_types: ["gemini-live"] }]);
+    });
+  });
+
+  it("offers custom-passthrough in the other protocol select and explains the endpoint is a base URL", async () => {
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toContain("custom-passthrough");
+    expect([...select.options].map((o) => o.textContent)).toContain("Custom API passthrough");
+    expect(within(drawer).queryByText(translate("en", "provider.customBaseUrlHint"))).toBeNull();
+
+    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "custom-prov" } });
+    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://custom/base" } });
+    fireEvent.change(select, { target: { value: "custom-passthrough" } });
+    expect(within(drawer).getByText(translate("en", "provider.customBaseUrlHint"))).toBeTruthy();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
+    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "custom-model" } });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
+    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(apiCalls("/admin/provider-model-groups", "POST")[0]).toMatchObject({
+        protocol_types: ["custom-passthrough"],
+      });
     });
   });
 

@@ -113,6 +113,8 @@ function makePrice(overrides: Partial<ProviderModelPrice> = {}): ProviderModelPr
     peak_hours: "{}",
     base,
     rates,
+    pricing_mode: "",
+    unit_price_nanos: "0",
     usage_count: 0,
     created_at: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -453,6 +455,97 @@ describe("PriceEditor", () => {
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     expect((await screen.findAllByText("settings rejected")).length).toBeGreaterThan(0);
+    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
+  });
+
+  it("renders custom pricing fields and submits a per_call payload without token fields", async () => {
+    renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
+    const mode = (await screen.findByTestId("price-pricing-mode")) as HTMLSelectElement;
+    expect(mode.value).toBe("per_call");
+    expect(screen.getByTestId("price-unit-price")).toBeInTheDocument();
+    expect(screen.queryByTestId("price-usage-field")).toBeNull();
+    expect(screen.queryByTestId("price-usage-aggregate")).toBeNull();
+    // token 基础价、峰谷费率与峰谷时段编辑都不应出现在自定义协议下。
+    expect(screen.queryByTestId("price-base-input")).toBeNull();
+    expect(screen.queryByTestId("price-base-output")).toBeNull();
+    expect(screen.queryByTestId("price-peak-output")).toBeNull();
+    expect(screen.queryByTestId("price-tier-add")).toBeNull();
+    expect(screen.queryByTestId("peak-timezone")).toBeNull();
+
+    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "1000000000" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices$/);
+    expect(body).toMatchObject({
+      currency: "CNY",
+      pricing_mode: "per_call",
+      unit_price_nanos: "1000000000",
+    });
+    expect(typeof body.effective_at).toBe("string");
+    expect(body).not.toHaveProperty("base");
+    expect(body).not.toHaveProperty("rates");
+    expect(body).not.toHaveProperty("peak_hours");
+    expect(body).not.toHaveProperty("usage_field");
+    expect(body).not.toHaveProperty("usage_aggregate");
+  });
+
+  it("submits a field payload with field path and aggregation when field pricing is selected", async () => {
+    renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
+    fireEvent.change(await screen.findByTestId("price-pricing-mode"), { target: { value: "field" } });
+    const aggregate = screen.getByTestId("price-usage-aggregate") as HTMLSelectElement;
+    expect(aggregate.value).toBe("last");
+    fireEvent.change(screen.getByTestId("price-usage-field"), { target: { value: "usage.total_tokens" } });
+    fireEvent.change(aggregate, { target: { value: "sum" } });
+    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "250" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices$/);
+    expect(body).toMatchObject({
+      pricing_mode: "field",
+      unit_price_nanos: "250",
+      usage_field: "usage.total_tokens",
+      usage_aggregate: "sum",
+    });
+    expect(body).not.toHaveProperty("base");
+    expect(body).not.toHaveProperty("rates");
+    expect(body).not.toHaveProperty("peak_hours");
+  });
+
+  it("prefills custom pricing from the latest snapshot and hides correction", async () => {
+    STATE.prices = [
+      makePrice({
+        id: 8,
+        pricing_mode: "field",
+        unit_price_nanos: "125",
+        usage_field: "data.credits",
+        usage_aggregate: "sum",
+        base: { input_nanos: "0", output_nanos: "0", cache_read_nanos: "0", cache_write_nanos: "0" },
+        rates: [],
+      }),
+    ];
+    renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
+    const mode = (await screen.findByTestId("price-pricing-mode")) as HTMLSelectElement;
+    await waitFor(() => expect(mode.value).toBe("field"));
+    expect((screen.getByTestId("price-unit-price") as HTMLInputElement).value).toBe("125");
+    expect((screen.getByTestId("price-usage-field") as HTMLInputElement).value).toBe("data.credits");
+    expect((screen.getByTestId("price-usage-aggregate") as HTMLSelectElement).value).toBe("sum");
+    expect(screen.getByTestId("price-row-custom")).toBeInTheDocument();
+    expect(screen.queryByTestId("price-row-correct-8")).toBeNull();
+  });
+
+  it("rejects an invalid custom unit price and missing field path without posting", async () => {
+    renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
+    fireEvent.change(await screen.findByTestId("price-unit-price"), { target: { value: "1.5" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    expect(await screen.findByText(translate("en", "price.custom.unitInvalid"))).toBeInTheDocument();
+    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
+
+    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "10" } });
+    fireEvent.change(screen.getByTestId("price-pricing-mode"), { target: { value: "field" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    expect(await screen.findByText(translate("en", "price.custom.fieldRequired"))).toBeInTheDocument();
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
   });
 });
