@@ -423,7 +423,7 @@ func (s *Store) DeleteCurrencyRate(ctx context.Context, id uint) error {
 // SQLite 依赖单写事务，不加锁子句）。查不到返回包装后的 gorm.ErrRecordNotFound。
 func (s *Store) GetProviderModelPriceForUpdate(ctx context.Context, id uint) (AIModelPrice, error) {
 	q := s.db.WithContext(ctx)
-	if s.db.Dialector.Name() == "mysql" {
+	if s.hasRowLock() {
 		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
 	var price AIModelPrice

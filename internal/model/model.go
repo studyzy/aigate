@@ -26,6 +26,7 @@ import (
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -35,11 +36,18 @@ const (
 	DBTypeSQLite = "sqlite"
 	// DBTypeMySQL 生产部署。
 	DBTypeMySQL = "mysql"
+	// DBTypePostgres PostgreSQL 族数据库（含 openGauss / 人大金仓等兼容协议）。
+	DBTypePostgres = "postgres"
+	// DBTypeKingbase 人大金仓（PostgreSQL 兼容协议）。
+	DBTypeKingbase = "kingbase"
+	// DBTypeOpenGauss openGauss（PostgreSQL 兼容协议）。
+	DBTypeOpenGauss = "opengauss"
 )
 
 // Store 数据访问入口。
 type Store struct {
-	db *gorm.DB
+	db      *gorm.DB
+	dialect Dialect
 }
 
 // Open 按类型打开数据库连接。
@@ -50,16 +58,12 @@ func Open(dbType, dsn string) (*Store, error) {
 		dialector = sqlite.Open(sqliteDSNWithPragmas(dsn))
 	case DBTypeMySQL:
 		dialector = mysql.Open(dsn)
+	case DBTypeKingbase, DBTypeOpenGauss, DBTypePostgres:
+		dialector = postgres.Open(dsn)
 	default:
 		return nil, fmt.Errorf("unsupported db type %q", dbType)
 	}
-	db, err := gorm.Open(dialector, &gorm.Config{
-		Logger: newDBLogger(),
-		// TranslateError 把驱动级错误翻译成 gorm 的可判定哨兵（如 gorm.ErrDuplicatedKey）。
-		// 没有它，唯一键冲突只是一句 "UNIQUE constraint failed" 文本，调用方无法与真正的
-		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
-		TranslateError: true,
-	})
+	db, err := gorm.Open(dialector, openConfig(dbType))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -68,7 +72,18 @@ func Open(dbType, dsn string) (*Store, error) {
 		sqlDB.SetMaxIdleConns(10)
 		sqlDB.SetConnMaxLifetime(time.Hour)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dialect: dialectOfDB(db)}, nil
+}
+
+// openConfig 返回 GORM 配置；后续 openGauss 等方言可在此追加 ClauseBuilders。
+func openConfig(dbType string) *gorm.Config {
+	return &gorm.Config{
+		Logger: newDBLogger(),
+		// TranslateError 把驱动级错误翻译成 gorm 的可判定哨兵（如 gorm.ErrDuplicatedKey）。
+		// 没有它，唯一键冲突只是一句 "UNIQUE constraint failed" 文本，调用方无法与真正的
+		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
+		TranslateError: true,
+	}
 }
 
 // newDBLogger 构造 GORM 日志器：警告级别、忽略 record-not-found 噪声，并开启

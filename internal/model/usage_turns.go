@@ -50,14 +50,7 @@ type usageTurnPageRow struct {
 // usageTurnKeyExprFor 返回带可选表别名（如 "o."）的轮次分组键方言表达式：新行取 turn_key，
 // 历史空 turn_key 行回退为 r:<id>。
 func (s *Store) usageTurnKeyExprFor(alias string) string {
-	prefix := ""
-	if alias != "" {
-		prefix = alias + "."
-	}
-	if s.db.Dialector.Name() == "mysql" {
-		return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE CONCAT('r:', " + prefix + "id) END"
-	}
-	return "CASE WHEN " + prefix + "turn_key <> '' THEN " + prefix + "turn_key ELSE 'r:' || " + prefix + "id END"
+	return usageTurnKeyExprForDialect(s.dialect, alias)
 }
 
 // usageTurnKeyExpr 是 usageTurnKeyExprFor 的无别名形式。
