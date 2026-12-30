@@ -105,12 +105,16 @@ type Setting struct {
 	// OIDC 单点登录：由系统管理员在管理后台配置。
 	// OIDCClientSecret 落库为密文（按 provider 为 enc:v2:/enc:v3:，未配置主密钥时明文），只写不读回；
 	// 读取明文统一走 GetOIDCSettings。
-	OIDCEnabled      bool      `gorm:"column:oidc_enabled;not null;default:false"`
-	OIDCIssuerURL    string    `gorm:"column:oidc_issuer_url;size:512;not null;default:''"`
-	OIDCClientID     string    `gorm:"column:oidc_client_id;size:255;not null;default:''"`
-	OIDCClientSecret string    `gorm:"column:oidc_client_secret;size:512;not null;default:''"`
-	OIDCDisplayName  string    `gorm:"column:oidc_display_name;size:64;not null;default:''"`
-	UpdatedAt        time.Time `gorm:"not null"`
+	OIDCEnabled      bool   `gorm:"column:oidc_enabled;not null;default:false"`
+	OIDCIssuerURL    string `gorm:"column:oidc_issuer_url;size:512;not null;default:''"`
+	OIDCClientID     string `gorm:"column:oidc_client_id;size:255;not null;default:''"`
+	OIDCClientSecret string `gorm:"column:oidc_client_secret;size:512;not null;default:''"`
+	OIDCDisplayName  string `gorm:"column:oidc_display_name;size:64;not null;default:''"`
+	// Agent HTTPS 透明代理：主机策略 JSON、根 CA 公钥证书 PEM 与密文私钥（ProxyCAKey 只写不读回）。
+	ProxyHosts  string    `gorm:"column:proxy_hosts;type:text;not null;default:''"`
+	ProxyCACert string    `gorm:"column:proxy_ca_cert;type:text;not null;default:''"`
+	ProxyCAKey  string    `gorm:"column:proxy_ca_key;type:text;not null;default:''"`
+	UpdatedAt   time.Time `gorm:"not null"`
 }
 
 // SMTPSettings 是解密后的 SMTP 发送配置（明文密码仅在此结构内存在，不进日志与响应）。
@@ -289,6 +293,21 @@ func (s *Store) SeedSessionIdentifyRules(ctx context.Context, raw string) (bool,
 	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND session_identify_rules = ?", 1, "").Updates(map[string]any{"session_identify_rules": raw})
 	if res.Error != nil {
 		return false, fmt.Errorf("seed session_identify_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// SaveProxyCAIfEmpty 仅在 proxy_ca_cert 与 proxy_ca_key 均为空串（CA 尚未生成）时写入；
+// 条件更新保证多实例并发首次启动只生成一张 CA，返回是否真的写入。
+func (s *Store) SaveProxyCAIfEmpty(ctx context.Context, certPEM, sealedKey string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).
+		Where("id = ? AND proxy_ca_cert = ? AND proxy_ca_key = ?", 1, "", "").
+		Updates(map[string]any{"proxy_ca_cert": certPEM, "proxy_ca_key": sealedKey})
+	if res.Error != nil {
+		return false, fmt.Errorf("save proxy ca: %w", res.Error)
 	}
 	return res.RowsAffected > 0, nil
 }

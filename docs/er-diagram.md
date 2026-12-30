@@ -1011,6 +1011,9 @@ erDiagram
         varchar oidc_client_id "OIDC客户端ID"
         varchar oidc_client_secret "OIDC客户端密钥(密文，只写)"
         varchar oidc_display_name "登录按钮显示名"
+        text proxy_hosts "代理主机规则(JSON，inspect/tunnel)"
+        text proxy_ca_cert "代理根CA公钥证书(PEM)"
+        text proxy_ca_key "代理根CA私钥(密文，只写)"
         datetime updated_at "更新时间"
     }
 

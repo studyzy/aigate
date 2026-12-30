@@ -75,6 +75,7 @@ const (
 type Config struct {
 	ConfigFile                   string        `mapstructure:"-"`                               // YAML 配置文件路径（-config / AIGATE_CONFIG；不来自 YAML/viper）
 	Addr                         string        `mapstructure:"addr"`                            // 监听地址，如 127.0.0.1:8080
+	ProxyAddr                    string        `mapstructure:"proxy-addr"`                      // Agent HTTPS 透明代理监听地址（空 = 关闭）
 	DBType                       string        `mapstructure:"db-type"`                         // sqlite | mysql | postgres | kingbase | opengauss
 	DBDSN                        string        `mapstructure:"db-dsn"`                          // SQLite 文件路径；MySQL DSN；PostgreSQL 协议 DSN（postgres/kingbase/opengauss）
 	Timezone                     string        `mapstructure:"timezone"`                        // IANA 时区名（配额窗口与日聚合的业务口径）

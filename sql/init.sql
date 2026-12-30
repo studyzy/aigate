@@ -553,6 +553,10 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `oidc_client_id`                 VARCHAR(255)    NOT NULL DEFAULT '',
     `oidc_client_secret`             VARCHAR(512)    NOT NULL DEFAULT '',
     `oidc_display_name`              VARCHAR(64)     NOT NULL DEFAULT '',
+    -- agent HTTPS forward proxy: host rules JSON, root CA cert PEM, and encrypted CA private key (write-only)
+    `proxy_hosts`                    TEXT            NOT NULL DEFAULT (''),
+    `proxy_ca_cert`                  TEXT            NOT NULL DEFAULT (''),
+    `proxy_ca_key`                   TEXT            NOT NULL DEFAULT (''),
     `updated_at`                     DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;

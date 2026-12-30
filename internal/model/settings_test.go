@@ -309,3 +309,97 @@ func TestGroup_CRUDAndDefaults(t *testing.T) {
 		t.Fatalf("GetGroup(unknown) err = %v, want not found", err)
 	}
 }
+
+// proxy_hosts/proxy_ca_cert/proxy_ca_key 经 UpdateSettings 写入后落库持久。
+func TestSettingsProxyFieldsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	if _, err := store.GetSettings(ctx); err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+
+	const hosts = `[{"host":"api.anthropic.com","action":"inspect"}]`
+	const cert = "CERT-PEM"
+	const key = "SEALED-KEY"
+	updated, err := store.UpdateSettings(ctx, map[string]any{
+		"proxy_hosts":   hosts,
+		"proxy_ca_cert": cert,
+		"proxy_ca_key":  key,
+	})
+	if err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	if updated.ProxyHosts != hosts || updated.ProxyCACert != cert || updated.ProxyCAKey != key {
+		t.Fatalf("returned proxy fields = (%q, %q, %q), want (%q, %q, %q)",
+			updated.ProxyHosts, updated.ProxyCACert, updated.ProxyCAKey, hosts, cert, key)
+	}
+
+	reread, err := store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(after update): %v", err)
+	}
+	if reread.ProxyHosts != hosts || reread.ProxyCACert != cert || reread.ProxyCAKey != key {
+		t.Fatalf("GetSettings proxy fields = (%q, %q, %q), want (%q, %q, %q)",
+			reread.ProxyHosts, reread.ProxyCACert, reread.ProxyCAKey, hosts, cert, key)
+	}
+
+	// 另一条连接直接读表行，确认落库。
+	var row model.Setting
+	if err := db.First(&row, 1).Error; err != nil {
+		t.Fatalf("read settings row: %v", err)
+	}
+	if row.ProxyHosts != hosts || row.ProxyCACert != cert || row.ProxyCAKey != key {
+		t.Fatalf("persisted proxy fields = (%q, %q, %q), want (%q, %q, %q)",
+			row.ProxyHosts, row.ProxyCACert, row.ProxyCAKey, hosts, cert, key)
+	}
+}
+
+// SaveProxyCAIfEmpty 仅在两列均为空时写入；已有 CA 时返回 false 且不覆盖。
+func TestSaveProxyCAIfEmpty(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	ctx := testCtx()
+
+	st, err := store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if st.ProxyCACert != "" || st.ProxyCAKey != "" {
+		t.Fatalf("new settings CA fields = (%q, %q), want empty", st.ProxyCACert, st.ProxyCAKey)
+	}
+
+	wrote, err := store.SaveProxyCAIfEmpty(ctx, "CERT1", "KEY1")
+	if err != nil {
+		t.Fatalf("SaveProxyCAIfEmpty: %v", err)
+	}
+	if !wrote {
+		t.Fatal("SaveProxyCAIfEmpty wrote = false, want true on empty columns")
+	}
+	got, err := store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(after save): %v", err)
+	}
+	if got.ProxyCACert != "CERT1" || got.ProxyCAKey != "KEY1" {
+		t.Fatalf("CA fields after save = (%q, %q), want (CERT1, KEY1)", got.ProxyCACert, got.ProxyCAKey)
+	}
+
+	wrote, err = store.SaveProxyCAIfEmpty(ctx, "CERT2", "KEY2")
+	if err != nil {
+		t.Fatalf("SaveProxyCAIfEmpty(second): %v", err)
+	}
+	if wrote {
+		t.Fatal("SaveProxyCAIfEmpty(second) wrote = true, want false when already set")
+	}
+	got, err = store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings(after second save): %v", err)
+	}
+	if got.ProxyCACert != "CERT1" || got.ProxyCAKey != "KEY1" {
+		t.Fatalf("CA fields after second save = (%q, %q), want (CERT1, KEY1)", got.ProxyCACert, got.ProxyCAKey)
+	}
+}

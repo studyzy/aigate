@@ -932,3 +932,52 @@ func TestLoad_DomesticDBTypes(t *testing.T) {
 		}
 	}
 }
+
+// TestLoad_ProxyAddr：代理监听地址默认空（关闭），flag/env/YAML 逐级覆盖且 flag 优先。
+func TestLoad_ProxyAddr(t *testing.T) {
+	t.Setenv("AIGATE_PROXY_ADDR", "")
+
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(nil) err = %v", err)
+	}
+	if cfg.ProxyAddr != "" {
+		t.Fatalf("ProxyAddr default = %q, want empty", cfg.ProxyAddr)
+	}
+
+	cfg, err = config.Load([]string{"-proxy-addr", "127.0.0.1:18080"})
+	if err != nil {
+		t.Fatalf("Load(-proxy-addr flag) err = %v", err)
+	}
+	if cfg.ProxyAddr != "127.0.0.1:18080" {
+		t.Fatalf("ProxyAddr flag = %q, want 127.0.0.1:18080", cfg.ProxyAddr)
+	}
+
+	t.Setenv("AIGATE_PROXY_ADDR", "127.0.0.1:18081")
+	cfg, err = config.Load(nil)
+	if err != nil {
+		t.Fatalf("Load(env) err = %v", err)
+	}
+	if cfg.ProxyAddr != "127.0.0.1:18081" {
+		t.Fatalf("ProxyAddr env = %q, want 127.0.0.1:18081", cfg.ProxyAddr)
+	}
+
+	t.Setenv("AIGATE_PROXY_ADDR", "")
+	path := writeYAML(t, "addr: \":8080\"\nproxy-addr: \"127.0.0.1:18082\"\n")
+	cfg, err = config.Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("Load(yaml) err = %v", err)
+	}
+	if cfg.ProxyAddr != "127.0.0.1:18082" {
+		t.Fatalf("ProxyAddr yaml = %q, want 127.0.0.1:18082", cfg.ProxyAddr)
+	}
+
+	t.Setenv("AIGATE_PROXY_ADDR", "127.0.0.1:18081")
+	cfg, err = config.Load([]string{"-config", path, "-proxy-addr", "127.0.0.1:18083"})
+	if err != nil {
+		t.Fatalf("Load(flag over env/yaml) err = %v", err)
+	}
+	if cfg.ProxyAddr != "127.0.0.1:18083" {
+		t.Fatalf("ProxyAddr flag precedence = %q, want 127.0.0.1:18083", cfg.ProxyAddr)
+	}
+}
