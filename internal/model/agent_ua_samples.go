@@ -98,7 +98,9 @@ func (s *Store) RecordAgentUASample(ctx context.Context, userAgent string, at ti
 	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "user_agent"}},
 		DoUpdates: clause.Assignments(map[string]any{
-			"request_count": gorm.Expr("request_count + 1"),
+			// PostgreSQL 的 ON CONFLICT DO UPDATE 要求表达式里的目标列带表名限定，
+			// 否则与 excluded 的同名列冲突报 ambiguous（MySQL/SQLite 也接受限定写法）。
+			"request_count": gorm.Expr("agent_ua_samples.request_count + 1"),
 			"last_seen_at":  at,
 		}),
 	}).Create(&AgentUASample{

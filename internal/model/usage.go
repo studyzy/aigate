@@ -194,15 +194,17 @@ func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error 
 			{Name: "provider_model_id"}, {Name: "service_model_id"}, {Name: "group_id"},
 		},
 		// currency 不在累加列里：聚合键已含 provider_model_id，同一行币种唯一，首写即定。
+		// PostgreSQL 的 ON CONFLICT DO UPDATE 要求表达式里的目标列带表名限定，
+		// 否则与 excluded 的同名列冲突报 ambiguous（MySQL/SQLite 也接受限定写法）。
 		DoUpdates: clause.Assignments(map[string]any{
-			"prompt_tokens":             gorm.Expr("prompt_tokens + ?", entry.PromptTokens),
-			"completion_tokens":         gorm.Expr("completion_tokens + ?", entry.CompletionTokens),
-			"total_tokens":              gorm.Expr("total_tokens + ?", entry.TotalTokens),
-			"prompt_cache_read_tokens":  gorm.Expr("prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
-			"prompt_cache_write_tokens": gorm.Expr("prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
-			"request_count":             gorm.Expr("request_count + 1"),
-			"cost_vendor_nanos":         gorm.Expr("cost_vendor_nanos + ?", entry.CostVendorNanos),
-			"cost_platform_nanos":       gorm.Expr("cost_platform_nanos + ?", entry.CostPlatformNanos),
+			"prompt_tokens":             gorm.Expr("daily_usage_summaries.prompt_tokens + ?", entry.PromptTokens),
+			"completion_tokens":         gorm.Expr("daily_usage_summaries.completion_tokens + ?", entry.CompletionTokens),
+			"total_tokens":              gorm.Expr("daily_usage_summaries.total_tokens + ?", entry.TotalTokens),
+			"prompt_cache_read_tokens":  gorm.Expr("daily_usage_summaries.prompt_cache_read_tokens + ?", entry.PromptCacheReadTokens),
+			"prompt_cache_write_tokens": gorm.Expr("daily_usage_summaries.prompt_cache_write_tokens + ?", entry.PromptCacheWriteTokens),
+			"request_count":             gorm.Expr("daily_usage_summaries.request_count + 1"),
+			"cost_vendor_nanos":         gorm.Expr("daily_usage_summaries.cost_vendor_nanos + ?", entry.CostVendorNanos),
+			"cost_platform_nanos":       gorm.Expr("daily_usage_summaries.cost_platform_nanos + ?", entry.CostPlatformNanos),
 		}),
 	}).Create(&row).Error
 	if err != nil {
