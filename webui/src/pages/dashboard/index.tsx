@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
@@ -22,39 +22,21 @@ import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { AgentIconsContext } from "@/lib/agentIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
+import {
+  CHART_AXIS_TICK,
+  CHART_GRID,
+  CHART_SERIES,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  formatCompactNumber,
+} from "@/lib/chartStyle";
 import { formatNanosCompact, formatNumber, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 import { useTheme } from "@/theme";
 
+export { formatCompactNumber } from "@/lib/chartStyle";
+
 type Range = "today" | "7d" | "30d";
-
-// SVG presentation attribute 不解析 var()，通过内联 style 应用 CSS 变量；stroke 保留合法 hex 供图例与降级使用。
-const CHART_GRID = { stroke: "#e2e8f0", style: { stroke: "rgb(var(--chart-grid))" } };
-const CHART_AXIS_TICK = { fill: "#64748b", style: { fill: "rgb(var(--slate-500))" } };
-const CHART_SERIES: Record<
-  "light" | "dark",
-  Record<"requests" | "tokens", { stroke: string; style: CSSProperties }>
-> = {
-  light: {
-    requests: { stroke: "#2563eb", style: { stroke: "rgb(var(--chart-requests))" } },
-    tokens: { stroke: "#059669", style: { stroke: "rgb(var(--chart-tokens))" } },
-  },
-  dark: {
-    requests: { stroke: "#60a5fa", style: { stroke: "rgb(var(--chart-requests))" } },
-    tokens: { stroke: "#4ed17e", style: { stroke: "rgb(var(--chart-tokens))" } },
-  },
-};
-const CHART_TOOLTIP_STYLE: CSSProperties = {
-  backgroundColor: "rgb(var(--surface-overlay))",
-  borderColor: "rgb(var(--border))",
-  color: "rgb(var(--slate-700))",
-};
-const CHART_TOOLTIP_LABEL_STYLE: CSSProperties = { color: "rgb(var(--slate-500))" };
-
-/** formatCompactNumber 把坐标轴刻度按当前语言缩写（en: 26M，zh-CN: 2.6亿）。 */
-export function formatCompactNumber(value: number, locale: string): string {
-  return new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(value);
-}
 
 export function DashboardPage() {
   const { t, lang } = useI18n();

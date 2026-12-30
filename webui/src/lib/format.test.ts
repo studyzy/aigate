@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatNanos, formatNanosCompact, isValidDateLabel } from "./format";
+import { formatCompactCurrency, formatNanos, formatNanosCompact, isValidDateLabel } from "./format";
 
 describe("isValidDateLabel", () => {
   it("accepts real calendar dates in YYYY-MM-DD", () => {
@@ -13,6 +13,20 @@ describe("isValidDateLabel", () => {
     expect(isValidDateLabel("2026-02-30")).toBe(false);
     expect(isValidDateLabel("2025-02-29")).toBe(false);
     expect(isValidDateLabel("")).toBe(false);
+  });
+});
+
+describe("formatCompactCurrency", () => {
+  it("abbreviates currency amounts with known symbols", () => {
+    expect(formatCompactCurrency(0, "CNY")).toBe("¥0");
+    expect(formatCompactCurrency(2.5, "USD")).toBe("$2.5");
+    expect(formatCompactCurrency(1234, "USD")).toBe("$1.2K");
+    expect(formatCompactCurrency(-1234, "USD")).toBe("-$1.2K");
+  });
+
+  it("falls back to the ISO code for unknown currencies", () => {
+    expect(formatCompactCurrency(1234, "XYZ")).toBe("1.2K XYZ");
+    expect(formatCompactCurrency(1234, "")).toBe("1.2K");
   });
 });
 

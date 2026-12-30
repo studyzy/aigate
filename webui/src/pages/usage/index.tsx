@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import type {
   ApiKey,
@@ -23,10 +24,19 @@ import { api, downloadFile } from "@/lib/api";
 import { AgentIconsContext } from "@/lib/agentIcons";
 import type { BrandIcon } from "@/lib/brandIcons";
 import { resolveAgentIcon, resolveModelIcon } from "@/lib/brandIcons";
-import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
+import {
+  CHART_AXIS_TICK,
+  CHART_GRID,
+  CHART_SERIES,
+  CHART_TOOLTIP_LABEL_STYLE,
+  CHART_TOOLTIP_STYLE,
+  formatCompactNumber,
+} from "@/lib/chartStyle";
+import { formatCompactCurrency, formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
+import { useTheme } from "@/theme";
 
-import { cacheReadRatio, compareNanos, sharePercent, successRate } from "./aggregation";
+import { cacheReadRatio, sharePercent, successRate } from "./aggregation";
 import { RankingTable, dashboardPath, type RankingOrder, type RankingSort } from "./RankingTable";
 import { SessionsTab } from "./SessionsTab";
 import { TurnsTab } from "./TurnsTab";
@@ -138,6 +148,14 @@ function formatRate(value: number | null): string {
   if (value === null) return "—";
   return Number.isInteger(value) ? value.toFixed(0) + "%" : value.toFixed(1) + "%";
 }
+
+// 折线图只能画数值：纳元字符串折算成币种单位，仅用于绘图；精确值仍由 formatNanosCompact 输出。
+function nanosToUnits(nanos: string): number {
+  const digits = nanos.trim();
+  return /^-?\d+$/.test(digits) ? Number(BigInt(digits)) / 1_000_000_000 : 0;
+}
+
+type TrendPoint = { date: string; value: number | null; exact: string };
 
 // 名称映射命中时显示名称，未命中回退 "#id"。
 function nameOrId(names: Map<number, string>, id?: number | null): string {
@@ -658,7 +676,8 @@ export function UsagePage() {
 }
 
 function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  const { resolved } = useTheme();
   const [metric, setMetric] = useState<TrendMetric>("cost");
   const sorted = rows.slice().sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
   const values = sorted.map((row) => {
@@ -673,33 +692,6 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
     };
   });
   const activeOption = TREND_OPTIONS.find((option) => option.key === metric) ?? TREND_OPTIONS[0];
-  const numericValue = (value: (typeof values)[number]): number | null => {
-    switch (metric) {
-      case "requests":
-        return value.requests;
-      case "success_rate":
-        return value.successRate;
-      case "cache_read_ratio":
-        return value.cacheRatio;
-      default:
-        return null;
-    }
-  };
-  const maxNumeric = values.reduce((max, value) => {
-    const numeric = numericValue(value);
-    return numeric !== null && numeric > max ? numeric : max;
-  }, 0);
-  const maxCost = values.reduce(
-    (max, value) => (compareNanos(value.costNanos, max) > 0 ? value.costNanos : max),
-    "0",
-  );
-  const widthFor = (value: (typeof values)[number]): number => {
-    if (metric === "cost") {
-      return sharePercent(value.costNanos, maxCost);
-    }
-    const numeric = numericValue(value) ?? 0;
-    return maxNumeric > 0 ? Math.floor((numeric / maxNumeric) * 100) : 0;
-  };
   const labelFor = (value: (typeof values)[number]): string => {
     switch (metric) {
       case "requests":
@@ -710,6 +702,38 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
         return formatRate(value.cacheRatio);
       default:
         return formatNanosCompact(value.costNanos, currency);
+    }
+  };
+  const valueFor = (value: (typeof values)[number]): number | null => {
+    switch (metric) {
+      case "requests":
+        return value.requests;
+      case "success_rate":
+        return value.successRate;
+      case "cache_read_ratio":
+        return value.cacheRatio;
+      default:
+        return nanosToUnits(value.costNanos);
+    }
+  };
+  const chartData: TrendPoint[] = values.map((value) => ({
+    date: value.date,
+    value: valueFor(value),
+    exact: labelFor(value),
+  }));
+  // 孤立点（含只有一个数据点）不画线也要看得见；比率为 null 的日子留空档，不补 0。
+  const showDots = chartData.some((point, index) => {
+    if (point.value === null) return false;
+    return (chartData[index - 1]?.value ?? null) === null && (chartData[index + 1]?.value ?? null) === null;
+  });
+  const axisFormatter = (value: number): string => {
+    switch (metric) {
+      case "cost":
+        return formatCompactCurrency(value, currency);
+      case "requests":
+        return formatCompactNumber(value, lang);
+      default:
+        return formatRate(value);
     }
   };
 
@@ -739,30 +763,39 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
       {values.length === 0 ? (
         <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead className="text-left text-xs text-slate-500">
-              <tr>
-                <th scope="col" className="py-1 pr-4">{t("usage.group.date")}</th>
-                <th scope="col" className="py-1">{t(activeOption.label)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {values.map((value) => (
-                <tr key={value.date}>
-                  <td className="whitespace-nowrap py-1 pr-4">{value.date}</td>
-                  <td className="py-1">
-                    <div className="flex items-center gap-2">
-                      <div className="h-2 w-32 overflow-hidden rounded-full bg-surface-muted">
-                        <div className="h-full rounded-full bg-blue-600 dark:bg-blue-400" style={{ width: widthFor(value) + "%" }} />
-                      </div>
-                      <span className="tabular-nums">{labelFor(value)}</span>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="h-64" data-testid="usage-trend-chart" role="img" aria-label={t("usage.trend")}>
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} {...CHART_GRID} />
+              <XAxis dataKey="date" fontSize={12} tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} />
+              <YAxis
+                width={56}
+                fontSize={12}
+                tick={CHART_AXIS_TICK}
+                tickLine={false}
+                axisLine={false}
+                tickFormatter={axisFormatter}
+              />
+              <Tooltip
+                contentStyle={CHART_TOOLTIP_STYLE}
+                labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                formatter={(value: unknown, _name: unknown, item: unknown) => {
+                  const point = (item as { payload?: TrendPoint } | undefined)?.payload;
+                  return point?.exact ?? (value === null ? "—" : String(value));
+                }}
+              />
+              <Legend iconType="circle" wrapperStyle={{ fontSize: 12, paddingTop: 8 }} />
+              <Line
+                type="monotone"
+                dataKey="value"
+                name={t(activeOption.label)}
+                dot={showDots ? { r: 3, strokeWidth: 0 } : false}
+                strokeWidth={2.5}
+                activeDot={{ r: 4, strokeWidth: 0 }}
+                {...CHART_SERIES[resolved].requests}
+              />
+            </LineChart>
+          </ResponsiveContainer>
         </div>
       )}
     </div>
