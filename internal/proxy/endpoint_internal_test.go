@@ -33,6 +33,7 @@ func TestEndpointContext(t *testing.T) {
 		"/v1/systemone",
 		"/v1/embeddings",
 		"/v1/images/generations",
+		"/v1/images/edits",
 		"/v1/rerank",
 	}
 	for _, endpoint := range endpoints {

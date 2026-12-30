@@ -27,6 +27,7 @@ var inferenceEndpoints = map[string]struct{}{
 	"/v1/embeddings":         {},
 	"/v1/rerank":             {},
 	"/v1/images/generations": {},
+	"/v1/images/edits":       {},
 	"/v1/decisions":          {},
 	"/v1/systemone":          {},
 }
