@@ -85,6 +85,12 @@ func openConfig(dbType string) *gorm.Config {
 		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
 		TranslateError: true,
 	}
+	switch dbType {
+	case DBTypeKingbase, DBTypeOpenGauss, DBTypePostgres:
+		// PostgreSQL 族的时间列是 timestamp without time zone，pgx 只保留墙上时钟字段并丢弃时区；
+		// GORM 自动时间统一按 UTC 写入，避免进程本地时区（如 Asia/Shanghai）导致时间偏移。
+		cfg.NowFunc = func() time.Time { return time.Now().UTC() }
+	}
 	if dbType == DBTypeOpenGauss {
 		// openGauss 不支持 PostgreSQL 的 ON CONFLICT 语法，改写成 ON DUPLICATE KEY UPDATE。
 		cfg.ClauseBuilders = openGaussClauseBuilders()
@@ -301,4 +307,17 @@ func LocalDate(t time.Time) time.Time { return localDate(t) }
 // LocalToday 返回业务时区「今天」的日期标签。
 func LocalToday() time.Time {
 	return localDate(time.Now())
+}
+
+// normalizeTimeFields 把字段 map 中的绝对时间归一为 UTC（仅处理 time.Time 与 *time.Time），
+// 供 Updates(map) 类写库入口复用，避免调用方传入带本地偏移的时间导致 PostgreSQL 落库偏移。
+func normalizeTimeFields(fields map[string]any) {
+	for k, v := range fields {
+		switch tv := v.(type) {
+		case time.Time:
+			fields[k] = tv.UTC()
+		case *time.Time:
+			fields[k] = utcTimePtr(tv)
+		}
+	}
 }

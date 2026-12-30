@@ -69,6 +69,8 @@ func (s *Store) RecordAgentUASample(ctx context.Context, userAgent string, at ti
 	}
 	if at.IsZero() {
 		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
 	}
 
 	var count int64

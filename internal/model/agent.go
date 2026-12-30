@@ -391,7 +391,7 @@ func (s *Store) InsertAgentCall(ctx context.Context, call *AgentCall) error {
 
 // DeleteAgentCallsBefore 按保留期清理审计行，返回删除行数。
 func (s *Store) DeleteAgentCallsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	res := s.db.WithContext(ctx).Where("created_at < ?", cutoff).Delete(&AgentCall{})
+	res := s.db.WithContext(ctx).Where("created_at < ?", cutoff.UTC()).Delete(&AgentCall{})
 	if res.Error != nil {
 		return 0, fmt.Errorf("delete agent calls before cutoff: %w", res.Error)
 	}

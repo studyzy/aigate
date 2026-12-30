@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHasRowLock(t *testing.T) {
@@ -102,5 +103,25 @@ func TestAssistantSessionEventsBatchSQLDialectQuoting(t *testing.T) {
 	}
 	if got := quoteIdentifierForDialect(DialectMySQL, "event"); got != "`event`" {
 		t.Errorf("quoteIdentifierForDialect(mysql) = %q, want backticks", got)
+	}
+}
+
+// TestOpenConfigNowFuncUTCForPostgresFamily 覆盖自动时间戳的写入时区：PostgreSQL 族把
+// GORM 自动时间统一为 UTC（timestamp 列只存墙上时钟），MySQL/SQLite 保持 GORM 默认。
+func TestOpenConfigNowFuncUTCForPostgresFamily(t *testing.T) {
+	for _, dbType := range []string{DBTypePostgres, DBTypeKingbase, DBTypeOpenGauss} {
+		cfg := openConfig(dbType)
+		if cfg.NowFunc == nil {
+			t.Fatalf("openConfig(%s).NowFunc is nil, want UTC clock", dbType)
+		}
+		if got := cfg.NowFunc(); got.Location() != time.UTC {
+			t.Errorf("openConfig(%s).NowFunc() location = %v, want UTC", dbType, got.Location())
+		}
+	}
+	for _, dbType := range []string{DBTypeMySQL, DBTypeSQLite} {
+		cfg := openConfig(dbType)
+		if cfg.NowFunc != nil {
+			t.Errorf("openConfig(%s).NowFunc is non-nil, want nil (GORM default unchanged)", dbType)
+		}
 	}
 }
