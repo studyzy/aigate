@@ -51,6 +51,7 @@ func buildSecurityFindings(
 	enabled := crypto.Enabled()
 	encryptionAttrs := []any{
 		"enabled", enabled,
+		"provider", crypto.Provider(),
 		"key_id", crypto.KeyID(),
 		"previous_key_id", crypto.PreviousKeyID(),
 	}
@@ -88,8 +89,10 @@ func buildSecurityFindings(
 				"legacy_v1", c.LegacyV1,
 				"unknown_key", c.UnknownKey,
 			}
-			if c.Plaintext > 0 {
-				// 明文行不会自动加密：提示运维执行一次性迁移，不打印任何明文值。
+			needAction := c.Plaintext > 0 ||
+				(crypto.Provider() == crypto.ProviderGM && (c.LegacyV1 > 0 || c.UnknownKey > 0))
+			if needAction {
+				// 明文行不会自动加密；国密模式下残留 v1/v2 AES 密文需显式迁移。提示运维执行一次性迁移，不打印任何明文值。
 				attrs = append(attrs, "action", "run -migrate-encrypt")
 			}
 			findings = append(findings, securityFinding{

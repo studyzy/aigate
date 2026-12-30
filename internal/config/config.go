@@ -11,24 +11,21 @@
 //
 //
 
-// Package config 负责网关的运行配置：命令行 flag 与 AIGATE_* 环境变量（flag 优先，其次环境变量，最后默认值）。
+// Package config 负责网关的运行配置：命令行 flag、AIGATE_* 环境变量与 YAML 配置文件（flag > env > YAML > 默认值）。
 // 配置非法时直接返回错误，由启动流程拒绝启动（不做静默兜底）。
 package config
 
 import (
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"aigate/internal/crypto"
 	"aigate/internal/mcp"
 )
 
@@ -60,309 +57,57 @@ const (
 	AllowPrivateSourceFlag = "flag"
 	// AllowPrivateSourceEnv 值来自显式环境变量 AIGATE_ALLOW_PRIVATE_UPSTREAMS。
 	AllowPrivateSourceEnv = "env"
+	// AllowPrivateSourceConfig 值来自 YAML 配置文件中的 allow-private-upstreams 键。
+	AllowPrivateSourceConfig = "config"
 	// AllowPrivateSourceDefault 值来自模式默认（-dev 下 true，否则 false）。
 	AllowPrivateSourceDefault = "default"
 )
 
 // Config 网关运行配置。
+// 进入 viper 的字段都带 kebab-case mapstructure tag（与 flag 名一致）；ConfigFile 与
+// AllowPrivateUpstreamsSource 不来自 YAML/viper，tag 为 "-"。
 type Config struct {
-	Addr                         string        // 监听地址，如 127.0.0.1:8080
-	DBType                       string        // sqlite | mysql
-	DBDSN                        string        // SQLite 文件路径；MySQL DSN
-	Timezone                     string        // IANA 时区名（配额窗口与日聚合的业务口径）
-	Dev                          bool          // 开发模式（-dev / AIGATE_DEV，默认 false）：仅放宽缺主密钥与私网上游默认拒绝两项
-	UsageBuffer                  int           // 已废弃的异步用量队列容量；为兼容保留解析与 >= 1 校验（当前 no-op）
-	WebhookBuffer                int           // webhook 事件投递队列容量
-	WebhookDeliveryRetentionDays int           // webhook 投递记录保留天数（0 = 不清理）
-	AllowResponseStorage         bool          // Responses 站点级存储开关（默认 true；false 时有状态能力整体不可用）
-	ResponseRetentionDays        int           // Responses 会话状态保留天数（0 = 不清理）
-	MCPCallRetentionDays         int           // MCP 工具调用记录保留天数（默认 30；0 = 不清理）
-	AgentCallRetentionDays       int           // Agent 调用记录保留天数（默认 30；0 = 不清理）
-	ResponseBackgroundTimeout    time.Duration // Responses background:true 的后台执行超时（默认 30 分钟）
-	GuardrailRunRetentionDays    int           // 护栏运行记录保留天数（0 = 不清理）
-	NotificationRetentionDays    int           // 通知保留天数（默认 90；0 = 不清理）
-	MaxRequestBodyMB             int           // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
-	QuotaExceededStatus          int           // 配额超限状态码（M2 使用；默认 429）
-	QuotaFailOpen                bool          // 配额预占基础设施失败时是否放行（默认 false = fail-closed）
-	InitAdminToken               string        // 初始管理员 token（为空时首次启动自动生成并打印一次）
-	AllowPrivateUpstreams        bool          // 是否放行私网/回环上游地址（SSRF 严格模式开关；默认 false，-dev 下默认 true；显式 true 才放行）
-	AllowPrivateUpstreamsSource  string        // AllowPrivateUpstreams 生效值的来源：flag / env / default（不能从布尔值回推）
-	MasterKey                    string        // 主密钥（64 位 hex 或 base64，解码后 32 字节）；空 = 禁用加密（仅 -dev 允许）
-	PreviousMasterKey            string        // 轮换期间的旧主密钥（-previous-master-key / AIGATE_PREVIOUS_MASTER_KEY）；需同时有主密钥
-	MigrateEncrypt               bool          // 启动开关：把存量明文密钥类字段加密后退出（需主密钥）
-	RequestLog                   string        // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
-	RequestLogConfig             string        // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
-	RequestLogConfigFile         string        // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
-	Callback                     string        // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
-	CallbackConfig               string        // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
-	CallbackConfigFile           string        // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
-	Memory                       string        // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
-	MemoryConfig                 string        // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
-	MemoryConfigFile             string        // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
-	RedisURL                     string        // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
-	MetricsPublic                bool          // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
-	AlertConfig                  string        // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
-	AlertConfigFile              string        // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
-	MCPOpenAPIManifest           string        // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
-	MCPOpenAPISpecRoot           string        // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
-}
-
-// Load 解析配置。args 为命令行参数（不含程序名）。
-func Load(args []string) (*Config, error) {
-	usageBufferDefault, err := envInt("AIGATE_USAGE_BUFFER", 256)
-	if err != nil {
-		return nil, err
-	}
-	webhookBufferDefault, err := envInt("AIGATE_WEBHOOK_BUFFER", 256)
-	if err != nil {
-		return nil, err
-	}
-	webhookRetentionDefault, err := envInt("AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS", 7)
-	if err != nil {
-		return nil, err
-	}
-	quotaStatusDefault, err := envInt("AIGATE_QUOTA_EXCEEDED_STATUS", 429)
-	if err != nil {
-		return nil, err
-	}
-	// 开发模式开关：仅放宽「缺主密钥」与「私网/回环上游默认拒绝」两项默认值，
-	// 其余一律按生产规则校验；非法取值按环境变量解析错误拒绝启动。
-	devDefault, err := envBool("AIGATE_DEV", false)
-	if err != nil {
-		return nil, err
-	}
-	// -allow-private-upstreams 的显式 env 值：非空即视为显式配置（空值沿用 envBool 口径视为未设置），
-	// 合法性在此校验，优先级低于显式 flag、高于模式默认（来源判定见 fs.Parse 之后）。
-	allowPrivateEnvRaw, allowPrivateEnvSet := os.LookupEnv("AIGATE_ALLOW_PRIVATE_UPSTREAMS")
-	allowPrivateEnvSet = allowPrivateEnvSet && allowPrivateEnvRaw != ""
-	allowPrivateEnvValue := false
-	if allowPrivateEnvSet {
-		b, parseErr := strconv.ParseBool(allowPrivateEnvRaw)
-		if parseErr != nil {
-			return nil, fmt.Errorf("invalid boolean in environment variable AIGATE_ALLOW_PRIVATE_UPSTREAMS: %q", allowPrivateEnvRaw)
-		}
-		allowPrivateEnvValue = b
-	}
-	allowResponseStorageDefault, err := envBool("AIGATE_ALLOW_RESPONSE_STORAGE", true)
-	if err != nil {
-		return nil, err
-	}
-	responseRetentionDefault, err := envInt("AIGATE_RESPONSE_RETENTION_DAYS", 7)
-	if err != nil {
-		return nil, err
-	}
-	mcpCallRetentionDefault, err := envInt("AIGATE_MCP_CALL_RETENTION_DAYS", 30)
-	if err != nil {
-		return nil, err
-	}
-	agentCallRetentionDefault, err := envInt("AIGATE_AGENT_CALL_RETENTION_DAYS", 30)
-	if err != nil {
-		return nil, err
-	}
-	guardrailRunRetentionDefault, err := envInt("AIGATE_GUARDRAIL_RUN_RETENTION_DAYS", 0)
-	if err != nil {
-		return nil, err
-	}
-	notifyRetentionDefault, err := envInt("AIGATE_NOTIFICATION_RETENTION_DAYS", 90)
-	if err != nil {
-		return nil, err
-	}
-	responseBackgroundTimeoutDefault, err := envDuration("AIGATE_RESPONSE_BACKGROUND_TIMEOUT", 30*time.Minute)
-	if err != nil {
-		return nil, err
-	}
-
-	maxRequestBodyDefault, err := envInt("AIGATE_MAX_REQUEST_BODY_MB", 200)
-	if err != nil {
-		return nil, err
-	}
-	metricsPublicDefault, err := envBool("AIGATE_METRICS_PUBLIC", false)
-	if err != nil {
-		return nil, err
-	}
-	quotaFailOpenDefault, err := envBool("AIGATE_QUOTA_FAIL_OPEN", false)
-	if err != nil {
-		return nil, err
-	}
-
-	fs := flag.NewFlagSet("aigate", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	cfg := &Config{}
-	fs.StringVar(&cfg.Addr, "addr", envOr("AIGATE_ADDR", ":8080"), "listen address")
-	fs.StringVar(&cfg.DBType, "db-type", envOr("AIGATE_DB_TYPE", DBTypeSQLite), "database type: sqlite | mysql")
-	fs.StringVar(&cfg.DBDSN, "db-dsn", envOr("AIGATE_DB_DSN", "aigate.db"), "SQLite file path or MySQL DSN")
-	fs.BoolVar(
-		&cfg.Dev,
-		"dev",
-		devDefault,
-		"development mode: allow a missing master key and private/loopback upstreams by default (default false)",
-	)
-	fs.StringVar(
-		&cfg.Timezone,
-		"timezone",
-		envOr("AIGATE_TIMEZONE", "Asia/Shanghai"),
-		"IANA timezone name (quota windows and daily aggregation)",
-	)
-	fs.IntVar(&cfg.UsageBuffer, "usage-buffer", usageBufferDefault, "deprecated no-op; retained for compatibility (must be >= 1)")
-	fs.IntVar(&cfg.WebhookBuffer, "webhook-buffer", webhookBufferDefault, "capacity of the webhook event queue")
-	fs.IntVar(
-		&cfg.WebhookDeliveryRetentionDays,
-		"webhook-delivery-retention-days",
-		webhookRetentionDefault,
-		"days to retain webhook delivery records (0 = keep forever)",
-	)
-	fs.BoolVar(
-		&cfg.AllowResponseStorage,
-		"allow-response-storage",
-		allowResponseStorageDefault,
-		"allow POST /v1/responses to persist response state (false disables store/previous_response_id/conversation)",
-	)
-	fs.IntVar(
-		&cfg.ResponseRetentionDays,
-		"response-retention-days",
-		responseRetentionDefault,
-		"days to retain stored responses (0 = keep forever)",
-	)
-	fs.IntVar(
-		&cfg.MCPCallRetentionDays,
-		"mcp-call-retention-days",
-		mcpCallRetentionDefault,
-		"days to retain MCP tool call records (0 = keep forever)",
-	)
-	fs.IntVar(
-		&cfg.AgentCallRetentionDays,
-		"agent-call-retention-days",
-		agentCallRetentionDefault,
-		"days to retain agent call records (0 = keep forever)",
-	)
-	fs.IntVar(
-		&cfg.GuardrailRunRetentionDays,
-		"guardrail-run-retention-days",
-		guardrailRunRetentionDefault,
-		"days to retain guardrail run records (0 = keep forever)",
-	)
-	fs.IntVar(
-		&cfg.NotificationRetentionDays,
-		"notification-retention-days",
-		notifyRetentionDefault,
-		"days to retain notifications (0 = keep forever)",
-	)
-	fs.DurationVar(
-		&cfg.ResponseBackgroundTimeout,
-		"response-background-timeout",
-		responseBackgroundTimeoutDefault,
-		"max run time of a background:true Responses job (e.g. 30m, 90s)",
-	)
-	fs.IntVar(
-		&cfg.MaxRequestBodyMB,
-		"max-request-body-mb",
-		maxRequestBodyDefault,
-		"data-plane request body limit in MiB (admin API stays at 1 MiB)",
-	)
-	fs.IntVar(
-		&cfg.QuotaExceededStatus,
-		"quota-exceeded-status",
-		quotaStatusDefault,
-		"quota-exceeded status code (429 or 403)",
-	)
-	fs.BoolVar(
-		&cfg.QuotaFailOpen,
-		"quota-fail-open",
-		quotaFailOpenDefault,
-		"allow requests when quota reservation infrastructure fails (default false = fail-closed)",
-	)
-	fs.StringVar(
-		&cfg.InitAdminToken,
-		"init-admin-token",
-		os.Getenv("AIGATE_INIT_ADMIN_TOKEN"),
-		"bootstrap admin token (generated and printed once when empty)",
-	)
-	fs.BoolVar(
-		&cfg.AllowPrivateUpstreams,
-		"allow-private-upstreams",
-		false,
-		"default false (true with -dev); set true to allow private/loopback upstreams",
-	)
-	fs.StringVar(
-		&cfg.MasterKey,
-		"master-key",
-		os.Getenv("AIGATE_MASTER_KEY"),
-		"AES-256-GCM master key (64 hex or base64, 32 bytes decoded; empty = plaintext storage)",
-	)
-	fs.StringVar(
-		&cfg.PreviousMasterKey,
-		"previous-master-key",
-		os.Getenv("AIGATE_PREVIOUS_MASTER_KEY"),
-		"previous AES-256-GCM master key for rotation (requires -master-key)",
-	)
-	fs.BoolVar(
-		&cfg.MigrateEncrypt,
-		"migrate-encrypt",
-		false,
-		"encrypt existing plaintext secret rows and exit (requires -master-key)",
-	)
-	fs.StringVar(
-		&cfg.RequestLog,
-		"request-log",
-		envOr("AIGATE_REQUEST_LOG", "none"),
-		"request log implementation name",
-	)
-	fs.StringVar(
-		&cfg.RequestLogConfig,
-		"request-log-config",
-		envOr("AIGATE_REQUEST_LOG_CONFIG", ""),
-		"inline request log plugin config (JSON object)",
-	)
-	fs.StringVar(
-		&cfg.RequestLogConfigFile,
-		"request-log-config-file",
-		envOr("AIGATE_REQUEST_LOG_CONFIG_FILE", ""),
-		"path to request log plugin config file (JSON object)",
-	)
-	fs.StringVar(&cfg.Callback, "callback", envOr("AIGATE_CALLBACK", "none"), "log callback implementation name")
-	fs.StringVar(&cfg.CallbackConfig, "callback-config", envOr("AIGATE_CALLBACK_CONFIG", ""), "inline log callback plugin config (JSON object)")
-	fs.StringVar(&cfg.CallbackConfigFile, "callback-config-file", envOr("AIGATE_CALLBACK_CONFIG_FILE", ""), "path to log callback plugin config file (JSON object)")
-	fs.StringVar(&cfg.Memory, "memory", envOr("AIGATE_MEMORY", "none"), "memory integration mode: none | core")
-	fs.StringVar(&cfg.MemoryConfig, "memory-config", envOr("AIGATE_MEMORY_CONFIG", ""), "inline memory core config (JSON object)")
-	fs.StringVar(&cfg.MemoryConfigFile, "memory-config-file", envOr("AIGATE_MEMORY_CONFIG_FILE", ""), "path to memory core config file (JSON object)")
-	fs.StringVar(&cfg.RedisURL, "redis-url", envOr("AIGATE_REDIS_URL", ""), "Redis URL for shared rate limiting and routing runtime state (empty = in-process)")
-	fs.BoolVar(&cfg.MetricsPublic, "metrics-public", metricsPublicDefault, "expose /metrics without admin authentication (default false)")
-	fs.StringVar(&cfg.AlertConfig, "alert-config", envOr("AIGATE_ALERT_CONFIG", ""), "inline alert rules config (JSON object)")
-	fs.StringVar(&cfg.AlertConfigFile, "alert-config-file", envOr("AIGATE_ALERT_CONFIG_FILE", ""), "path to alert rules config file (JSON object)")
-	fs.StringVar(&cfg.MCPOpenAPIManifest, "mcp-openapi-manifest", envOr("AIGATE_MCP_OPENAPI_MANIFEST", ""), "path to the startup OpenAPI manifest file (empty = no startup sync)")
-	fs.StringVar(&cfg.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", envOr("AIGATE_MCP_OPENAPI_SPEC_ROOT", ""), "trusted absolute root for local OpenAPI specs (empty = URL-only)")
-	if err := fs.Parse(args); err != nil {
-		// -h/--help：把用法与 flag 列表打印到 stdout，交给调用方以成功退出。
-		if errors.Is(err, flag.ErrHelp) {
-			fs.SetOutput(os.Stdout)
-			fmt.Fprintln(os.Stdout, "Usage: aigate [flags]")
-			fs.PrintDefaults()
-			return nil, flag.ErrHelp
-		}
-		return nil, err
-	}
-	// allow-private-upstreams 的生效值与来源：显式 flag > 显式 env > 模式默认（Dev）。
-	// 来源必须按「是否显式设置」判定，不能从解析后的布尔值回推（显式 false 与缺省 false 语义不同）。
-	allowPrivateFlagSet := false
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "allow-private-upstreams" {
-			allowPrivateFlagSet = true
-		}
-	})
-	switch {
-	case allowPrivateFlagSet:
-		cfg.AllowPrivateUpstreamsSource = AllowPrivateSourceFlag
-	case allowPrivateEnvSet:
-		cfg.AllowPrivateUpstreams = allowPrivateEnvValue
-		cfg.AllowPrivateUpstreamsSource = AllowPrivateSourceEnv
-	default:
-		cfg.AllowPrivateUpstreams = cfg.Dev
-		cfg.AllowPrivateUpstreamsSource = AllowPrivateSourceDefault
-	}
-	if err := cfg.validate(); err != nil {
-		return nil, err
-	}
-	return cfg, nil
+	ConfigFile                   string        `mapstructure:"-"`                               // YAML 配置文件路径（-config / AIGATE_CONFIG；不来自 YAML/viper）
+	Addr                         string        `mapstructure:"addr"`                            // 监听地址，如 127.0.0.1:8080
+	DBType                       string        `mapstructure:"db-type"`                         // sqlite | mysql
+	DBDSN                        string        `mapstructure:"db-dsn"`                          // SQLite 文件路径；MySQL DSN
+	Timezone                     string        `mapstructure:"timezone"`                        // IANA 时区名（配额窗口与日聚合的业务口径）
+	Dev                          bool          `mapstructure:"dev"`                             // 开发模式（-dev / AIGATE_DEV，默认 false）：仅放宽缺主密钥与私网上游默认拒绝两项
+	UsageBuffer                  int           `mapstructure:"usage-buffer"`                    // 已废弃的异步用量队列容量；为兼容保留解析与 >= 1 校验（当前 no-op）
+	WebhookBuffer                int           `mapstructure:"webhook-buffer"`                  // webhook 事件投递队列容量
+	WebhookDeliveryRetentionDays int           `mapstructure:"webhook-delivery-retention-days"` // webhook 投递记录保留天数（0 = 不清理）
+	AllowResponseStorage         bool          `mapstructure:"allow-response-storage"`          // Responses 站点级存储开关（默认 true；false 时有状态能力整体不可用）
+	ResponseRetentionDays        int           `mapstructure:"response-retention-days"`         // Responses 会话状态保留天数（0 = 不清理）
+	MCPCallRetentionDays         int           `mapstructure:"mcp-call-retention-days"`         // MCP 工具调用记录保留天数（默认 30；0 = 不清理）
+	AgentCallRetentionDays       int           `mapstructure:"agent-call-retention-days"`       // Agent 调用记录保留天数（默认 30；0 = 不清理）
+	ResponseBackgroundTimeout    time.Duration `mapstructure:"response-background-timeout"`     // Responses background:true 的后台执行超时（默认 30 分钟）
+	GuardrailRunRetentionDays    int           `mapstructure:"guardrail-run-retention-days"`    // 护栏运行记录保留天数（0 = 不清理）
+	NotificationRetentionDays    int           `mapstructure:"notification-retention-days"`     // 通知保留天数（默认 90；0 = 不清理）
+	MaxRequestBodyMB             int           `mapstructure:"max-request-body-mb"`             // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
+	QuotaExceededStatus          int           `mapstructure:"quota-exceeded-status"`           // 配额超限状态码（M2 使用；默认 429）
+	QuotaFailOpen                bool          `mapstructure:"quota-fail-open"`                 // 配额预占基础设施失败时是否放行（默认 false = fail-closed）
+	InitAdminToken               string        `mapstructure:"init-admin-token"`                // 初始管理员 token（为空时首次启动自动生成并打印一次）
+	AllowPrivateUpstreams        bool          `mapstructure:"allow-private-upstreams"`         // 是否放行私网/回环上游地址（SSRF 严格模式开关；默认 false，-dev 下默认 true；显式 true 才放行）
+	AllowPrivateUpstreamsSource  string        `mapstructure:"-"`                               // AllowPrivateUpstreams 生效值的来源：flag / env / config / default（不能从布尔值回推）
+	CryptoProvider               string        `mapstructure:"crypto-provider"`                 // 加密算法提供者：international | gm（默认 international）
+	MasterKey                    string        `mapstructure:"master-key"`                      // 主密钥（64 位 hex 或 base64，解码后 32 字节）；空 = 禁用加密（仅 -dev 允许）
+	PreviousMasterKey            string        `mapstructure:"previous-master-key"`             // 轮换期间的旧主密钥（-previous-master-key / AIGATE_PREVIOUS_MASTER_KEY）；需同时有主密钥
+	MigrateEncrypt               bool          `mapstructure:"migrate-encrypt"`                 // 启动开关：把存量明文密钥类字段加密后退出（需主密钥）
+	RequestLog                   string        `mapstructure:"request-log"`                     // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
+	RequestLogConfig             string        `mapstructure:"request-log-config"`              // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
+	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`         // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
+	Callback                     string        `mapstructure:"callback"`                        // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
+	CallbackConfig               string        `mapstructure:"callback-config"`                 // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
+	CallbackConfigFile           string        `mapstructure:"callback-config-file"`            // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
+	Memory                       string        `mapstructure:"memory"`                          // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
+	MemoryConfig                 string        `mapstructure:"memory-config"`                   // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
+	MemoryConfigFile             string        `mapstructure:"memory-config-file"`              // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
+	RedisURL                     string        `mapstructure:"redis-url"`                       // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
+	MetricsPublic                bool          `mapstructure:"metrics-public"`                  // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
+	AlertConfig                  string        `mapstructure:"alert-config"`                    // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
+	AlertConfigFile              string        `mapstructure:"alert-config-file"`               // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
+	MCPOpenAPIManifest           string        `mapstructure:"mcp-openapi-manifest"`            // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
+	MCPOpenAPISpecRoot           string        `mapstructure:"mcp-openapi-spec-root"`           // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
 }
 
 // Location 返回业务时区。
@@ -373,6 +118,12 @@ func (c *Config) Location() (*time.Location, error) {
 func (c *Config) validate() error {
 	if c.Addr == "" {
 		return fmt.Errorf("addr must not be empty")
+	}
+	// crypto-provider 只允许两个算法提供者常量；非法值启动期拒绝，不做静默兜底。
+	switch c.CryptoProvider {
+	case crypto.ProviderInternational, crypto.ProviderGM:
+	default:
+		return fmt.Errorf("crypto-provider must be international or gm")
 	}
 	switch c.DBType {
 	case DBTypeSQLite, DBTypeMySQL:
@@ -520,52 +271,8 @@ func (c *Config) validate() error {
 	return nil
 }
 
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
-}
-
 // isJSONObject 判断 s 是否为合法 JSON 对象：首个非空字符为 '{' 且整体为合法 JSON。
 func isJSONObject(s string) bool {
 	trimmed := strings.TrimSpace(s)
 	return len(trimmed) > 0 && trimmed[0] == '{' && json.Valid([]byte(s))
-}
-
-func envInt(key string, def int) (int, error) {
-	v := os.Getenv(key)
-	if v == "" {
-		return def, nil
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return 0, fmt.Errorf("invalid integer in environment variable %s: %q", key, v)
-	}
-	return n, nil
-}
-
-// envDuration 解析时长类环境变量（time.ParseDuration 语法，如 "30m"、"90s"）。
-func envDuration(key string, def time.Duration) (time.Duration, error) {
-	v := os.Getenv(key)
-	if v == "" {
-		return def, nil
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil {
-		return 0, fmt.Errorf("invalid duration in environment variable %s: %q", key, v)
-	}
-	return d, nil
-}
-
-func envBool(key string, def bool) (bool, error) {
-	v := os.Getenv(key)
-	if v == "" {
-		return def, nil
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return false, fmt.Errorf("invalid boolean in environment variable %s: %q", key, v)
-	}
-	return b, nil
 }

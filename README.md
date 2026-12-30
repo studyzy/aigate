@@ -169,8 +169,9 @@ access are defaults, not add-ons. The full story is in
   showback reports with CSV export.
 - **Credential vault** — upstream credentials are managed separately from
   models and referenced by `credential_id`; secrets are masked on read and
-  encrypted at rest as `enc:v2` AES-256-GCM ciphertexts with the master key
-  (required unless `-dev`); `-previous-master-key` enables online rotation.
+  encrypted at rest with the master key (required unless `-dev`): AES-256-GCM
+  `enc:v2` ciphertexts by default, or SM4-GCM `enc:v3:sm4gcm` ciphertexts with
+  `-crypto-provider gm`; `-previous-master-key` enables online rotation.
 - **Legacy import** — `POST /admin/import` ingests existing groups, users,
   credentials, provider models, service models, routing edges, and keys in one
   idempotent, dry-run-capable call.
@@ -190,7 +191,8 @@ access are defaults, not add-ons. The full story is in
 - **Webhook event egress** — `request.completed`, `quota.exceeded`,
   `quota.soft_exceeded`, `key.disabled`, `key.expired`, `guardrail.blocked`,
   `guardrail.flagged`, `guardrail.error`, `alert.triggered` and `alert.resolved`
-  are delivered asynchronously with HMAC-SHA256 signatures, retries, and queryable
+  are delivered asynchronously with provider-based signatures (HMAC-SHA256 by default,
+  HMAC-SM3 under `crypto-provider: gm`), retries, and queryable
   delivery records (older rows are pruned after `-webhook-delivery-retention-days`,
   default 7 days).
 - **Observability and audit** — optional request logs (`none` / `sqlite` / `es` /
@@ -270,10 +272,14 @@ and prints it once on stdout.
 
 `-master-key` / `AIGATE_MASTER_KEY` is **required** unless `-dev` is set: without
 either, the gateway refuses to start. In `-dev` it may be omitted, which stores
-credential secrets (`credentials.secrets_json`), webhook secrets and the SMTP
-password in plaintext and logs a startup warning. Set it to encrypt them at rest
-as `enc:v2` ciphertexts, with online rotation via `-previous-master-key` (see
-[docs/deploy.md](docs/deploy.md)).
+the secret columns (credential secrets `credentials.secrets_json`, webhook
+secrets, the SMTP password, the OIDC client secret, the assistant internal key,
+sealed approval arguments and the OIDC PKCE code verifier) in plaintext and logs
+a startup warning. Set it to encrypt them at rest: `enc:v2` AES-256-GCM
+ciphertexts by default (`-crypto-provider international`), or `enc:v3:sm4gcm`
+SM4-GCM ciphertexts under `-crypto-provider gm`, with online rotation via
+`-previous-master-key`; `-migrate-encrypt` converts plaintext and legacy
+ciphertexts (see [docs/deploy.md](docs/deploy.md)).
 
 ### Minimal end-to-end example
 
@@ -371,12 +377,17 @@ in [docs/deploy.md](docs/deploy.md).
 
 ## Configuration
 
-Every option is available as both a flag and a `AIGATE_*` environment
-variable; a flag takes precedence over the environment variable, which takes
-precedence over the default.
+Every option is available as a command-line flag, an `AIGATE_*` environment
+variable and, when selected with `-config <path>` / `AIGATE_CONFIG`, a YAML
+configuration file; precedence is command-line flag > environment variable >
+YAML file > built-in default. YAML keys are the flat flag names without the
+leading `-` (example: [`docs/aigate.example.yaml`](docs/aigate.example.yaml));
+unknown keys, `null` values and type mismatches refuse startup, and `-config`
+is the only way to point at a YAML file (no implicit discovery).
 
 | Flag | Environment variable | Default | Purpose |
 |------|----------------------|---------|---------|
+| `-config` | `AIGATE_CONFIG` | (empty) | YAML configuration file path; empty = no file read (no implicit discovery); unknown keys, `null` values and type mismatches refuse startup |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite` or `mysql` |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path or MySQL DSN |
@@ -393,9 +404,10 @@ precedence over the default.
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | Admit requests when quota reservation infrastructure fails (`false` = fail-closed with `503`) |
 | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | (empty) | Bootstrap admin token; generated and printed once when empty |
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams; opt in explicitly with `true` |
-| `-master-key` | `AIGATE_MASTER_KEY` | (empty) | 64-hex or base64 32-byte key for AES-256-GCM; required unless `-dev` is set (`-dev`: empty = plaintext + warning) |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old key for an online rotation window; requires `-master-key` and must differ from it |
-| `-migrate-encrypt` | — | `false` | One-off: encrypt existing plaintext secret rows, then exit (requires a master key) |
+| `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to encryption at rest and webhook signatures |
+| `-master-key` | `AIGATE_MASTER_KEY` | (empty) | 64-hex or base64 32-byte master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`, SM4 key derived via HKDF-SM3); required unless `-dev` is set (`-dev`: empty = plaintext + warning) |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old key for an online rotation window; requires `-master-key` and must differ from it; rotates seven encrypted columns to the current key and algorithm (provider-only switch does not start rotation) |
+| `-migrate-encrypt` | — | `false` | One-off: convert plaintext and legacy/old-algorithm ciphertexts to the current key and algorithm across seven columns, then exit; `failed > 0` exits non-zero (requires a master key) |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `es` or `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON config passed verbatim to the request-log plugin |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | JSON config file path (takes precedence); put ES/CLS credentials here so they stay out of argv |

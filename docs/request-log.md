@@ -26,7 +26,7 @@ differences"; its call audit is the `mcp_tool_calls` rows described in [mcp.md](
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | Inline JSON object, handed verbatim to the implementation. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | `""` | JSON file path; takes precedence over the inline value. |
 
-Precedence is flag > env > default, and a file wins over the inline config. The core only
+Precedence is flag > env > YAML > default, and a file wins over the inline config. The core only
 validates the *shape*: a non-empty name, a non-empty file path, and that a non-empty inline
 value is a JSON object; the loaded file or inline payload must itself be a JSON object.
 The content of that object belongs to the implementation — the core has no

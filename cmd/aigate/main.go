@@ -133,13 +133,13 @@ func run() error {
 	}
 
 	// 主密钥：非法配置直接拒绝启动；未配置时密钥类字段明文存储并输出安全告警。
-	if err := crypto.Configure(cfg.MasterKey, cfg.PreviousMasterKey); err != nil {
+	if err := crypto.Configure(cfg.MasterKey, cfg.PreviousMasterKey, cfg.CryptoProvider); err != nil {
 		return err
 	}
 	if !crypto.Enabled() {
 		slog.Warn(
 			"AIGATE_MASTER_KEY is not configured: credential secrets and upstream api keys will be " +
-				"stored in plaintext; set -master-key or AIGATE_MASTER_KEY to enable AES-256-GCM encryption",
+				"stored in plaintext; set -master-key or AIGATE_MASTER_KEY to enable encryption",
 		)
 	}
 	if cfg.MigrateEncrypt && !crypto.Enabled() {

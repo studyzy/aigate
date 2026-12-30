@@ -22,6 +22,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the embedded OpenAPI snapshot are updated; no database schema change, no `aigatectl` command
   and no new flag or environment variable.
 
+- **YAML configuration file and GM crypto provider.** Adds `-config <path>` / `AIGATE_CONFIG`
+  selecting a YAML master configuration file (top-level flat keys equal flag names without `-`;
+  env = `AIGATE_` + upper-case key with `-`→`_`; precedence flag > env > YAML > built-in default;
+  unknown keys including `null` ones, known keys with `null` values, type mismatches, syntax
+  errors and missing files refuse startup, and `config` is never a YAML key; no implicit file
+  discovery). Adds `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (`international` default or
+  `gm`) selecting encryption-at-rest and webhook-signature algorithms: AES-256-GCM / SHA-256 /
+  HMAC-SHA256 under `international`, SM4-GCM / SM3 / HMAC-SM3 under `gm`. Under `gm` new
+  ciphertexts use `enc:v3:sm4gcm:<sm3 key-id>:...` (SM4 key derived from the same 32-byte master
+  key via HKDF-SM3; v1/v2 AES stay readable in both modes and `-migrate-encrypt` / rotation
+  convert both ways), guardrail `tokenize` dedupe uses HMAC-SM3/HKDF-SM3, and webhook
+  `X-Gateway-Signature` switches to `sm3=<hex(HMAC-SM3(secret, raw body))>`; the startup
+  self-check reports `encryption.provider` and guides `action: run -migrate-encrypt`; all seven
+  sealed columns now include `oidc_login_states.code_verifier`. Docs (`deploy*.md`, `API*.md`,
+  new `docs/aigate.example.yaml`) updated: the GM switch runbook warns that every replica must
+  run a build understanding `enc:v3:` while still `international` before flipping
+  `crypto-provider` globally, that pre-v3 `-migrate-encrypt` and pre-v3 binaries must never touch
+  `enc:v3:` rows, and that webhook subscribers must be notified before the switch and rollback;
+  no API, route, CLI or schema change.
 - **Image edits ingress.** Adds `POST /v1/images/edits`, a `multipart/form-data` OpenAI-compatible
   passthrough for the existing `openai-images` upstream protocol family (`<url>/images/edits`).
   The ingress reuses the `/v1/images/generations` admission chain (API key auth, service-model
@@ -181,6 +200,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and session and turn time ranges now use `started_at = min(created_at)` and
   `ended_at = max(created_at + latency)`. Historical rows have no session fields and are not
   backfilled, and requests without a session identifier never appear in the sessions tab.
+- **`turns` entity table.** New `turns` table (API-Key-scoped 64-hex `turn_key` primary key, written in
+  the same transaction as every usage ledger row; `CREATE TABLE IF NOT EXISTS` in
+  `sql/20261230-turns.sql` and `sql/init.sql`) stores the turn source (`header` / `inferred`), the raw
+  header `turn_id`, the ownership snapshot (`session_key` / `api_key_id` / `user_id` / `group_id`),
+  `agent`, and `created_at` / `last_seen_at`; non-empty metadata is fixed on first write and blank
+  fields are only filled in. This round writes the table only: existing read paths keep aggregating
+  from `llm_usage_logs`, and historical rows are not backfilled (legacy rows without `turn_key` still
+  fall back to single turns). `docs/er-diagram.md` updated.
 - **Memory library page.** The WebUI adds a Security → Memory library page at /ui/memory for
   creating, editing and deleting API-key-to-MemoryCore identity bindings; bindings apply only when
   the gateway runs with -memory=core. With no bindings yet, the page shows a step-by-step setup
@@ -193,6 +220,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Configurable workdir rules and `/my` workdir usage dashboard.** `settings.agent_workdir_rules` holds up to 100 ordered `{agent, pattern}` rules (each `pattern` a Go RE2 regex of at most 512 bytes with exactly one capture group, each `agent` a canonical Agent name); the default seed covers `codex`, `kilo-code` and `dsh`, is written once on startup when the column is still empty, and an explicit `[]` saved by an administrator is never re-seeded. `GET` and `PUT /admin/settings` add `agent_workdir_rules` (always an array; `null` or invalid rules return `400` with an `agent_workdir_rules` prefix; `[]` clears it; omitted keeps the current value; only the `agent_workdir_rules` column is written; saving reloads the rule snapshot immediately on the writing instance and other instances converge within 30 seconds; `settings` audit records the before/after rule text only). On the three chat ingresses (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) the gateway extracts a candidate working directory from the pre-rewrite raw request body (system prompt and user text up to 16 KiB, never assistant/tool output or prompt text stored), after the Agent is resolved and before Agent context prompt rewriting/injection and Responses history merging. The first successfully extracted directory is fixed per API-Key-scoped session in the new `session_workdirs` table (earlier empty `work_dir` rows of that session are backfilled once); sessionless requests only record the candidate on their own row; extraction or session-table failures only log warnings and never block or alter requests. Every usage row gains `work_dir` (empty when unknown or non-chat). `GET /api/user/usage/dashboard` adds `group_by=work_dir` (rows carry `work_dir`, empty string = unknown directory) and the `/my` dashboard adds a 「工作目录使用汇总」 / Working directory usage tab; this dimension serves only the `/my` personal dashboard with the existing isolation and does not appear in admin dashboards, exports, usage logs or request logs, and historical `work_dir` values are not backfilled. Schema changes: `llm_usage_logs.work_dir`, `settings.agent_workdir_rules`, new `session_workdirs` table, incremental script `sql/20261230-agent-workdir.sql`, `sql/init.sql` and the ER diagram updated. No new control-plane route, `aigatectl` command or flag; docs (`API*.md`, `openapi.yaml` plus snapshot, `deploy*.md`, `WEBUI.zh-CN.md`) updated.
 
 ### Changed
+
+- **Unified configuration precedence and help text.** Configuration is resolved as command-line
+  flag > environment variable > YAML file > built-in default (previously flag > env > default),
+  and `-config` is the only way to point at a configuration file (no implicit discovery). An
+  invalid environment variable overridden by an explicit flag is no longer validated (previously
+  all environment defaults were parsed and rejected regardless of flags); unoverridden invalid
+  env/YAML values still refuse startup. The `-master-key`, `-previous-master-key` and
+  `-migrate-encrypt` help strings no longer hardcode AES-256-GCM and describe migration of
+  plaintext and legacy ciphertexts.
+- **Generic turn inference and derived sessions.** Turn grouping now runs for all chat clients rather
+  than only the known profiles: without a turn header, a chat request that is not auxiliary, is not a
+  stateful Responses continuation (`previous_response_id` / `conversation`), and carries counted human
+  user messages is grouped by its explicit session identifier (`settings.session_identify_rules` header
+  rules plus request-body fallbacks) and the counted user-message sequence. Clients with no explicit
+  session identifier (opencode without session headers, bare requests, and other clients outside the
+  declared profiles) derive `aigate-auto:<first 32 hex of sha256(first counted user message)>` as their
+  session identifier, and that derived session enters `sessions` / `GET /admin/usage/sessions` under an
+  API-Key-scoped key. Codex `turn_id` grouping and the existing injection/auxiliary rules for DSH, omp,
+  Claude Code CLI, pi, Kilo Code and Codex are unchanged; auxiliary requests, stateful Responses,
+  non-chat ingresses and requests with no counted user messages remain `single`. Known limitation:
+  derived identifiers collide on content — under one API key, different conversations with the same
+  first counted user message merge into one session, and identical counted message sequences (for
+  example repeated identical scripts) merge into one turn. A Codex request without `turn_id` that
+  only continues a conversation via `previous_response_id` / `conversation` (stateful Responses) now
+  classifies as `single`; the previous implementation inferred a turn from the request body. This
+  change adds no route, parameter, field or CLI command; OpenAPI/API edits in this release are
+  description-only.
 
 - **Request log headers switch from allowlist to denylist.** `request_headers` and
   `response_headers` now record every request/response header as-is as a JSON object except
@@ -327,6 +381,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table and must not run it. SQLite picks it up through AutoMigrate.
 - **MySQL: `sql/20261230-agent-workdir.sql`.** Adds `llm_usage_logs.work_dir`, the `settings.agent_workdir_rules` column and the historical `session_workdirs` table. Run it before starting the upgraded binary. `CREATE TABLE IF NOT EXISTS` is safe to re-run, but the two `ALTER TABLE ... ADD COLUMN` statements are not (a second run fails with `Duplicate column name`, deliberately); the `llm_usage_logs` column is added without `AFTER`. Fresh installs from `sql/init.sql` already contain the columns and must not run it; SQLite uses AutoMigrate. The old table is migrated into `sessions` and dropped by the next script.
 - **MySQL: `sql/20261230-session-identify.sql`.** Adds `settings.session_identify_rules`, creates `sessions` (including `parent_session_id` and ownership/last-seen indexes), copies old `session_workdirs` rows and historical `llm_usage_logs` sessions (non-empty `session_key`) into `sessions`, then drops `session_workdirs`. Run it after `sql/20261230-agent-workdir.sql` and before starting the upgraded binary. Its `ALTER TABLE` is non-idempotent; fresh installs from `sql/init.sql` already include `sessions` and must not run it. Historical `parent_session_id` remains empty. SQLite creates `sessions` via AutoMigrate and runs `store.BackfillSessions` at startup (idempotent, retried after a logged failure). After the script drops the old table, old binaries fail workdir reads/writes and log them without blocking data-plane requests, so finish the rollout in one window. On first start with an empty `session_identify_rules` column the engine writes the default seed; an explicit `[]` is never re-seeded.
+- **MySQL: `sql/20261230-turns.sql`.** Creates the `turns` table (`CREATE TABLE IF NOT EXISTS` only,
+  so re-running it is safe) that stores explicit and inferred turn entities written in the same
+  transaction as usage. It has no ordering dependency on the other `20261230` scripts and may be
+  applied at any time before starting the upgraded binary. The new table is write-only in this round
+  (existing read paths still aggregate from `llm_usage_logs`) and historical rows are not backfilled.
+  Fresh installs from the updated `sql/init.sql` already include the table and must not run it; SQLite
+  creates it through AutoMigrate.
 - **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
 
 ### Database migration

@@ -58,7 +58,7 @@ always kept in event `metadata` as `request_id`; use that field to reconcile per
 | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
 | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
 
-Precedence is flag > env > default, and a file wins over the inline config. The core only
+Precedence is flag > env > YAML > default, and a file wins over the inline config. The core only
 validates the *shape*: a non-empty name, a valid JSON object for a non-empty inline config, and
 a non-empty file path. The object's content belongs to the implementation. Built-in
 implementations are `none` (no-op), `langfuse` and `langfuse_otel`.

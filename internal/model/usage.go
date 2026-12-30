@@ -166,6 +166,11 @@ func (s *Store) InsertUsageLog(ctx context.Context, entry *LLMUsageLog) error {
 			return fmt.Errorf("insert usage log: %w", err)
 		}
 	}
+	if entry.TurnKey != "" {
+		if err := s.UpsertTurnFromUsage(ctx, entry); err != nil {
+			return fmt.Errorf("insert usage log: %w", err)
+		}
+	}
 	return nil
 }
 

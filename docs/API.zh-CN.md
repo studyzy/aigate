@@ -3160,44 +3160,59 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 可能命中不同的轮次集合。
 
 `source` 取值：`header`（请求头 `X-Conversation-Request-ID` 显式指定，`turn_id` 为该头原始值）、
-`inferred`（无轮次请求头，Codex 按客户端 `turn_id` 或回退会话与最新用户提问推断，或由 dsh、omp、Claude Code CLI、pi、Kilo Code 会话与最新用户提问推断）、`single`（单条轮；包括 `turn_key`
-为空的历史行，接口把空的存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、
-`turn_id` 为空串。`currency` 取 `settings.platform_currency`，轮与调用金额均以该币种计。
+`inferred`（无轮次请求头：按显式或派生会话标识 + 计入的真人用户消息序列推断；Codex 提供 `turn_id`
+时按会话 + `turn_id` 精确分组）、`single`（单条轮；包括 `turn_key` 为空的历史行，接口把空的
+存储 `source` 映射为 `single`）。历史行 `key` 为 `r:<用量行 id>`、`turn_id` 为空串。`currency`
+取 `settings.platform_currency`，轮与调用金额均以该币种计。
+
+通用推断适用于所有 chat 客户端（含无会话头、无轮次头的 opencode 等未命中声明表的客户端）：在非
+辅助请求、非有状态 Responses（仅带 `previous_response_id` / `conversation` 续接且无 `turn_id`）且
+请求体存在计入的真人用户消息时，按「显式会话标识（或派生会话标识）+ 计入用户消息序列」推断；显式
+会话标识来自 `settings.session_identify_rules` 头部规则与请求体兜底（见下文「会话识别规则」），全部
+缺失时由首条计入用户消息派生 `aigate-auto:<sha256(首条计入消息)前32位>`（44 字节）会话标识并按
+API Key 作用域填入会话键（同一首条消息的不同会话会合并）。Codex 提供 `turn_id` 时仍精确分组；已知
+客户端（DSH、omp、Claude Code CLI、pi、Kilo Code、Codex）的注入消息过滤与辅助请求判定规则保持不变
+（见下）。辅助请求、有状态 Responses、非 chat 入口或没有计入用户消息的请求按 `single` 处理且不派生
+会话。
+
 DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
 `session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
-`prompt_cache_key`；推断时忽略 DSH 注入的上下文与通知消息，以会话内最新开轮消息（真人提问，
-或模型最终回复之后的 DSH 通知 / 代理消息）分组；DSH 的会话标题、摘要修复、压缩摘要等辅助请求
-按 `single` 处理。
+`prompt_cache_key`；推断时忽略 DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
+新增真人提问，或满足条件（非紧跟带工具调用的 assistant 之后）的 DSH 通知 / 代理消息会改变序列，
+工具续跑保持同一序列；DSH 的会话标题、摘要修复、压缩摘要等辅助请求按 `single` 处理。
 
 omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
 `x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
 `x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
 （`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
 `user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
-`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，以最新
-真人提问（用户工作期间插话算真人提问）分组；只有注入/辅助消息的请求按 `single` 处理。
+`<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，按计入的
+用户消息序列分组（新增真人提问——含用户工作期间的插话——会改变序列，工具续跑保持同一序列）；
+只有注入/辅助消息的请求按 `single` 处理。
 
 pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
 `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
 `prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
 注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
-`[End of prior conversation context. ...]` 标记之后的真实提问，以最新真人提问分组；下一条指令
-预测与上下文摘要等辅助请求按 `single` 处理。
+`[End of prior conversation context. ...]` 标记之后的真实提问，按计入的用户消息序列分组（新增
+真人提问会改变序列，工具续跑保持同一序列）；下一条指令预测与上下文摘要等辅助请求按 `single`
+处理。
 
-Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识取
-`x-claude-code-session-id`，其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`（也接受
-对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 Claude Code 的本地
-斜杠命令及其输出、`Tool loaded.`、transcript 包装与注入的 `user` 消息，以最新真人提问分组；
-会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
+Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识按
+`settings.session_identify_rules` 解析（子代理场景默认优先 `x-claude-code-agent-id`，其次
+`x-claude-code-session-id` 等），其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
+（也接受对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`；轮次键基于该会话标识
+与计入用户消息序列生成。推断时忽略 Claude Code 的本地斜杠命令及其输出、`Tool loaded.`、
+transcript 包装与注入的 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑
+保持同一序列）；会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
 
 Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识取 `x-session-id`，其次
 `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
 `x-client-request-id` / `x-kilocode-taskid`，最后请求体 `prompt_cache_key`
 （`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略合成的
 `<environment_details>` 块、`<system-reminder>` 块以及最大步数提示、后台任务续跑等内部注入的
-`user` 消息，以最新真人提问分组；会话标题生成、上下文压缩与对话摘要等辅助请求按 `single`
-处理。
+`user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑保持同一序列）；会话标题
+生成、上下文压缩与对话摘要等辅助请求按 `single` 处理。
 
 Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `codex_exec` / `Codex Desktop`，
 或带 `originator: codex*` / `x-codex-turn-metadata`）：有 `turn_id` 时按 `thread_id`（缺省回退
@@ -3206,8 +3221,10 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 独立成轮）。`turn_id` 依次取请求体 `client_metadata["x-codex-turn-metadata"]`（权威）、HTTP 头
 `x-codex-turn-metadata`、扁平 `client_metadata.turn_id`。请求头 `session-id`、`thread-id`、
 `x-client-request-id`（Codex 中其值等于 `thread_id`）与请求体 `prompt_cache_key` 用于补充会话标识。
-无 `turn_id` 时回退为「会话 + 最新真人提问」推断，忽略 `# AGENTS.md instructions`、
-`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user` 上下文包装；`request_kind` 为
+无 `turn_id` 时回退为「会话 + 计入用户消息序列」推断（仅带 `previous_response_id` /
+`conversation` 续接且无 `turn_id` 的有状态 Responses 仍按 `single` 处理），忽略
+`# AGENTS.md instructions`、`<environment_context>`、`<turn_aborted>` 等 Codex 注入的 `user`
+上下文包装；`request_kind` 为
 `prewarm` / `compaction` / `memory` 的请求以及 `thread_title` / `memory_consolidation`
 来源的辅助请求按 `single` 处理。
 
@@ -3324,6 +3341,13 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 控制字符的标识按缺失处理。`session_id` 与 `parent_session_id` 取自 `sessions` 实体。会话键包含
 API Key 作用域（`api_key_id` + 标识哈希）：同一 `session_id` 在不同 API Key 下是互不合并的两个会话。
 历史 `llm_usage_logs` 会话在升级/启动时一次性回填 `sessions`（无会话标识的旧行不出现）。
+
+无显式会话标识的 chat 请求在轮次推断成功时由派生标识进入会话列表：派生标识为
+`aigate-auto:<sha256(首条计入用户消息)前32位>`，`session_id` 以 `aigate-auto:` 开头（非 chat 入口、
+辅助请求、有状态 Responses 与无计入用户消息的请求不派生，仍不进入会话列表）。派生会话只按
+API Key 作用域与首条计入用户消息分组；已知限制是同一 API Key 下首条计入用户消息相同的不同会话会
+合并为一个会话，计入用户消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）；不同 API Key
+之间不合并。
 
 归属与元数据：`api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` 取自
 `sessions` 实体。实体在首次写入用量账本时记录当时的归属快照；后续只补空字段，不覆盖已有归属。
@@ -4024,7 +4048,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
 - **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
 - **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
-- **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。
+- **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。显式会话缺失时，chat 轮次推断成功会派生 `aigate-auto:` 会话并写入 `sessions`（见 `/admin/usage/turns`）。
 
 `sessions` 表与合并迁移：
 
@@ -7285,10 +7309,12 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | `Content-Type` | `application/json` |
 | `X-Gateway-Event` | 事件类型（如 `request.completed`） |
 | `X-Gateway-Delivery` | 投递 ID |
-| `X-Gateway-Signature` | `sha256=<hex(hmac-sha256(secret, 原始 body))>` |
+| `X-Gateway-Signature` | `crypto-provider=international`（默认）时为 `sha256=<hex(hmac-sha256(secret, 原始 body))>`；`crypto-provider=gm` 时为 `sm3=<hex(hmac-sm3(secret, 原始 body))>` |
 
-校验签名：用订阅 secret 对**原始请求 body** 计算 HMAC-SHA256 并 hex 编码，与 `sha256=`
-之后的值比较。
+`X-Gateway-Signature` 的前缀取决于 `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER`（YAML
+`crypto-provider`）：`international` 下为 `sha256=<hex(HMAC-SHA256(secret, 原始 body))>`，`gm`
+下为 `sm3=<hex(HMAC-SM3(secret, 原始 body))>`。校验签名：用订阅 secret 对**原始请求 body**
+计算对应的 HMAC 并 hex 编码，与匹配前缀之后的值比较；接收方应按前缀分别验签并支持国密环境。
 
 **投递语义。**
 
@@ -7321,18 +7347,19 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 ### 密钥加密
 
-网关可用 AES-256-GCM 对密钥类列做静态加密：
+网关可用 AES-256-GCM（`international`，默认）或 SM4-GCM（`gm`）对密钥类列做静态加密，由
+`-crypto-provider` / `AIGATE_CRYPTO_PROVIDER`（YAML `crypto-provider`）选择：
 
 | 事项 | 说明 |
 |------|------|
-| 覆盖列 | 共六列在写入时按同一策略加密：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`（OIDC 客户端密钥，只写）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）与 `assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
-| 密文格式 | `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`，`key-id` 为主密钥原始 32 字节 SHA-256 前 8 字节的 16 位小写 hex；历史 `enc:v1:` + base64(nonce ‖ ciphertext) 继续可读（不带 key id，依次按当前密钥、旧密钥尝试）；两种前缀都不带的值按明文。 |
-| 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
+| 覆盖列 | 共七列在写入时按同一策略加密：`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`（OIDC 客户端密钥，只写）、`assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写）、`assistant_approvals.arguments_enc`（审批待执行参数密文，终态清空）与 `oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随登录创建，消费或过期后机会式清理）。模型行不再自带密钥，上游密钥只存在于凭据库。 |
+| 密文格式 | `international` 写 `enc:v2:<key-id>:<base64(nonce ‖ ciphertext)>`（AES-256-GCM），`key-id` 为主密钥原始 32 字节 SHA-256 前 8 字节的 16 位小写 hex；`gm` 写 `enc:v3:sm4gcm:<key-id>:<base64(nonce ‖ ciphertext)>`（SM4-GCM），`key-id` 为同一 32 字节 SM3 前 8 字节的 16 位小写 hex，SM4 密钥由主密钥经 `HKDF-SM3(ikm=主密钥, salt=nil, info="aigate:crypto:sm4-key", L=16)` 派生。历史 `enc:v1:` + base64(nonce ‖ ciphertext) 继续可读（AES，不带 key id，依次按当前密钥、旧密钥尝试）；两种模式都能读 v1/v2/v3（按密文自身算法匹配密钥），读取不依赖当前 `crypto-provider`；未知算法、未知 key-id、缺少分隔符或损坏密文一律报错，三种前缀都不带的值按明文。 |
+| 主密钥 | 64 位 hex 或 base64（解码后 32 字节），经 `-master-key` / `AIGATE_MASTER_KEY` 注入；`international` 与 `gm` 共用同一把主密钥。**未传 `-dev` 时必填**；缺失时拒绝启动（`master key is required unless -dev is set...`）。 |
 | 未配置 | 仅 `-dev` 下允许：明文存储并在启动时输出告警；读取照常可用。 |
-| 已配置 | 新增/更新值用当前密钥加密；存量明文行在迁移前保持原样。 |
-| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把六列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`）从 `enc:v1:` / 旧密钥 `enc:v2:` 改写为当前密钥 `enc:v2:`，输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
-| 迁移 | `-migrate-encrypt` 就地加密上述六列的存量明文行后退出，输出 `migrated`/`skipped`/`failed`；幂等且需主密钥。 |
-| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动。 |
+| 已配置 | 新增/更新值按当前 `crypto-provider` 与当前密钥加密；存量明文行在迁移前保持原样；仅切换 `crypto-provider` 不会自动改写旧密文。 |
+| 轮换 | 配置 `-previous-master-key` / `AIGATE_PREVIOUS_MASTER_KEY`（需同时有当前主密钥且必须不同）。后台轮换把七列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier`）从 `enc:v1:` / 旧密钥密文 / 旧算法密文改写为当前主密钥与当前算法目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），输出 `migrated` / `skipped` / `unrecoverable` / `failed`（`unrecoverable` 为终态；`failed` 每分钟重试）。移除旧密钥前先清理旧 tokenvault 条目（Redis `aigate:pii:` 前缀）。 |
+| 迁移 | `-migrate-encrypt` 就地转换/加密上述七列的存量明文与旧密钥/旧算法密文后退出，输出 `migrated`/`skipped`/`failed`；`failed > 0` 时失败退出；幂等且需主密钥。 |
+| 启动自检 | 启动时输出 `security self-check` 报告（运行模式、加密与 `provider`/key id、SSRF 生效值与来源、管理员引导结果、逐列 `plaintext`/`current_key`/`legacy_v1`/`unknown_key` 计数、`metrics_public`），以 `security self-check complete` 结束；明文行只告警、不阻断启动；`gm` 下残留 `enc:v1:`/`enc:v2:` AES 密文时提示 `action: run -migrate-encrypt`。 |
 
 完整操作手册（含「务必备份主密钥」的告诫——主密钥丢失将使所有密文不可读，以及升级/换钥
 步骤）见 [docs/deploy.zh-CN.md](deploy.zh-CN.md)。0.3.0 与 0.4.0 副本不得混跑（0.3.0 会把

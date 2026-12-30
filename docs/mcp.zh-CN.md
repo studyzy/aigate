@@ -19,7 +19,7 @@ MySQL 存量实例的建表/升级说明见「接入步骤」。
 | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，收敛 `source=manifest` 的 `openapi` 型服务器（审计 actor=`system/startup`）；为空不做启动同步。条目 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
 | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | （空） | 本地 `spec_path` 的受信绝对根目录（须存在、非符号链接、非 `/`、非 world-writable）；为空时本地规格一律拒绝，只接受 `http(s)://` 形式。 |
 
-优先级为 flag > 环境变量 > 默认值。完整配置表见 [deploy.zh-CN.md](deploy.zh-CN.md)。
+优先级为 flag > 环境变量 > YAML 配置文件 > 默认值。完整配置表见 [deploy.zh-CN.md](deploy.zh-CN.md)。
 清单与 spec root 视为受信配置：**能写清单 = 能决定出站目标与凭据绑定**（`base_url` 决定调用目标，
 `auth_mode` / `credential_id` 决定凭据注入），请按密钥文件同等权限管控。`http(s)` 形式的
 `spec_path` 与 `base_url` 都走 SSRF 策略；本机回环也属于私网，默认 fail-closed，只有显式

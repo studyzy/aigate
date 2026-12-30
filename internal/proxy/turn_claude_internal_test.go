@@ -32,7 +32,7 @@ func claudeSessionID(sessionID string) string {
 
 // TestComputeTurnInfo_ClaudeCodeGrouping：Claude Code 请求按 x-claude-code-session-id 或
 // metadata.user_id.session_id 识别会话；本地命令、工具结果与 Tool loaded 不拆轮，新真人提问
-// 开启新轮；超长会话头按单条。
+// 开启新轮；超长会话头按缺失处理并派生通用会话；非 Claude 请求不读 metadata 会话。
 func TestComputeTurnInfo_ClaudeCodeGrouping(t *testing.T) {
 	t.Parallel()
 
@@ -102,14 +102,16 @@ func TestComputeTurnInfo_ClaudeCodeGrouping(t *testing.T) {
 	over := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	over.Header.Set("User-Agent", claudeTestUA)
 	over.Header.Set("x-claude-code-session-id", strings.Repeat("a", maxSessionIDLen+1))
-	if got := computeTurnInfo(over, 7, KindChat, body); got.Source != "" {
-		t.Fatalf("oversized Claude session header must be single: %+v", got)
+	if got := computeTurnInfo(over, 7, KindChat, body); got.Source != "inferred" ||
+		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionKey == "" {
+		t.Fatalf("oversized Claude session header must derive a generic session: %+v", got)
 	}
 
 	plain := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	plain.Header.Set("User-Agent", "curl/8.5.0")
-	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "" {
-		t.Fatalf("non-Claude request must not read metadata session: %+v", got)
+	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
+		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionID == "claude-session-1" {
+		t.Fatalf("non-Claude request must not read metadata session (derives from human messages): %+v", got)
 	}
 }
 

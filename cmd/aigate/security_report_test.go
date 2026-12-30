@@ -47,7 +47,7 @@ func configureReportCrypto(t *testing.T, current, previous string) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 }
 
-// emptySecretCounts 返回 CountSecretRows 的固定六列（全零计数）。
+// emptySecretCounts 返回 CountSecretRows 的固定七列（全零计数）。
 func emptySecretCounts() []model.SecretColumnCounts {
 	return []model.SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
@@ -56,6 +56,7 @@ func emptySecretCounts() []model.SecretColumnCounts {
 		{Table: "assistant_config", Column: "internal_key_enc"},
 		{Table: "assistant_approvals", Column: "arguments_enc"},
 		{Table: "settings", Column: "oidc_client_secret"},
+		{Table: "oidc_login_states", Column: "code_verifier"},
 	}
 }
 
@@ -109,7 +110,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapExisting, emptySecretCounts(), nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
 			"risky_flags",
 		})
 
@@ -182,7 +183,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 			}
 		}
 
-		risky := findings[10]
+		risky := findings[11]
 		if risky.Warn {
 			t.Error("risky_flags must not warn with default flags")
 		}
@@ -205,7 +206,7 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		findings := buildSecurityFindings(cfg, bootstrapGenerated, counts, nil)
 		assertFindingChecks(t, findings, []string{
 			"mode", "encryption", "ssrf", "admin_bootstrap",
-			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
+			"secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows", "secret_rows",
 			"risky_flags",
 		})
 
@@ -242,10 +243,10 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 				t.Errorf("secret_rows[%d].action must be absent when no plaintext rows exist", i)
 			}
 		}
-		if !findings[10].Warn {
+		if !findings[11].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
 		}
-		if got := findingAttrMap(t, findings[10])["metrics_public"]; got != true {
+		if got := findingAttrMap(t, findings[11])["metrics_public"]; got != true {
 			t.Errorf("risky_flags.metrics_public = %v, want true", got)
 		}
 	})
@@ -370,8 +371,81 @@ func TestBuildSecurityFindingsWarnings(t *testing.T) {
 		if got := findingAttrMap(t, findings[3])["outcome"]; got != string(bootstrapConfigured) {
 			t.Errorf("admin_bootstrap.outcome = %v, want %q", got, bootstrapConfigured)
 		}
-		if !findings[10].Warn {
+		if !findings[11].Warn {
 			t.Error("risky_flags must warn when /metrics is public")
+		}
+	})
+}
+
+// TestBuildSecurityFindingsProviderAndLegacyAction 断言 encryption 段输出当前 provider，
+// 且 gm 模式下残留 v1/v2 旧密文时提示执行 -migrate-encrypt（国际模式保持既有告警与动作条件）。
+func TestBuildSecurityFindingsProviderAndLegacyAction(t *testing.T) {
+	t.Cleanup(func() { _ = crypto.Configure("", "") })
+
+	cfg := &config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault}
+
+	t.Run("international provider reported", func(t *testing.T) {
+		configureReportCrypto(t, reportTestKey, "")
+		findings := buildSecurityFindings(cfg, bootstrapExisting, emptySecretCounts(), nil)
+		if got := findingAttrMap(t, findings[1])["provider"]; got != crypto.ProviderInternational {
+			t.Errorf("encryption.provider = %v, want %q", got, crypto.ProviderInternational)
+		}
+	})
+
+	t.Run("gm provider reported", func(t *testing.T) {
+		if err := crypto.Configure(reportTestKey, "", crypto.ProviderGM); err != nil {
+			t.Fatalf("configure gm crypto: %v", err)
+		}
+		t.Cleanup(func() { _ = crypto.Configure("", "") })
+		findings := buildSecurityFindings(cfg, bootstrapExisting, emptySecretCounts(), nil)
+		if got := findingAttrMap(t, findings[1])["provider"]; got != crypto.ProviderGM {
+			t.Errorf("encryption.provider = %v, want %q", got, crypto.ProviderGM)
+		}
+	})
+
+	t.Run("gm legacy ciphertext guides migration", func(t *testing.T) {
+		if err := crypto.Configure(reportTestKey, "", crypto.ProviderGM); err != nil {
+			t.Fatalf("configure gm crypto: %v", err)
+		}
+		t.Cleanup(func() { _ = crypto.Configure("", "") })
+		counts := emptySecretCounts()
+		counts[0].LegacyV1 = 1
+		counts[1].UnknownKey = 1
+		findings := buildSecurityFindings(cfg, bootstrapExisting, counts, nil)
+		for _, i := range []int{0, 1} {
+			f := findings[4+i]
+			if !f.Warn {
+				t.Errorf("secret_rows[%d] must warn on legacy ciphertext in gm", i)
+			}
+			if got := findingAttrMap(t, f)["action"]; got != "run -migrate-encrypt" {
+				t.Errorf("secret_rows[%d].action = %v, want run -migrate-encrypt", i, got)
+			}
+		}
+	})
+
+	t.Run("international legacy ciphertext warns without action", func(t *testing.T) {
+		configureReportCrypto(t, reportTestKey, "")
+		counts := emptySecretCounts()
+		counts[0].LegacyV1 = 1
+		findings := buildSecurityFindings(cfg, bootstrapExisting, counts, nil)
+		if !findings[4].Warn {
+			t.Error("secret_rows must warn on legacy v1 ciphertext in international")
+		}
+		if got, ok := findingAttrMap(t, findings[4])["action"]; ok {
+			t.Errorf("secret_rows.action = %v, want absent for legacy ciphertext in international", got)
+		}
+	})
+
+	t.Run("international plaintext rows still guide migration", func(t *testing.T) {
+		configureReportCrypto(t, reportTestKey, "")
+		counts := emptySecretCounts()
+		counts[0].Plaintext = 1
+		findings := buildSecurityFindings(cfg, bootstrapExisting, counts, nil)
+		if !findings[4].Warn {
+			t.Error("secret_rows must warn on plaintext rows")
+		}
+		if got := findingAttrMap(t, findings[4])["action"]; got != "run -migrate-encrypt" {
+			t.Errorf("secret_rows.action = %v, want run -migrate-encrypt", got)
 		}
 	})
 }
@@ -564,7 +638,7 @@ func TestBootstrapAdminOutcome(t *testing.T) {
 	})
 }
 
-// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回六列计数，并驱动自检告警。
+// TestSecurityReportCountsFromStore 断言 CountSecretRows 正常返回七列计数，并驱动自检告警。
 func TestSecurityReportCountsFromStore(t *testing.T) {
 	configureReportCrypto(t, "", "")
 	store := newReportStore(t)
@@ -597,6 +671,14 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("create settings row: %v", err)
 	}
+	if err := store.UnscopedDB().Create(&model.OIDCLoginState{
+		StateHash:    "report-oidc-state",
+		CodeVerifier: "plain-pkce-code-verifier",
+		ExpiresAt:    time.Now().Add(time.Hour),
+		CreatedAt:    time.Now(),
+	}).Error; err != nil {
+		t.Fatalf("create oidc login state row: %v", err)
+	}
 	counts, err := model.CountSecretRows(ctx, store)
 	if err != nil {
 		t.Fatalf("CountSecretRows: %v", err)
@@ -608,6 +690,7 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 		{"assistant_config", "internal_key_enc"},
 		{"assistant_approvals", "arguments_enc"},
 		{"settings", "oidc_client_secret"},
+		{"oidc_login_states", "code_verifier"},
 	}
 	if len(counts) != len(want) {
 		t.Fatalf("counts len = %d, want %d", len(counts), len(want))
@@ -630,11 +713,14 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	if counts[5].Plaintext != 1 {
 		t.Errorf("settings.oidc_client_secret plaintext = %d, want 1", counts[5].Plaintext)
 	}
+	if counts[6].Plaintext != 1 {
+		t.Errorf("oidc_login_states.code_verifier plaintext = %d, want 1", counts[6].Plaintext)
+	}
 	findings := buildSecurityFindings(
 		&config.Config{AllowPrivateUpstreamsSource: config.AllowPrivateSourceDefault},
 		bootstrapExisting, counts, err)
-	if len(findings) < 11 {
-		t.Fatalf("findings len = %d, want 11", len(findings))
+	if len(findings) != 12 {
+		t.Fatalf("findings len = %d, want 12", len(findings))
 	}
 	if !findings[4].Warn {
 		t.Error("credentials secret_rows must warn on a plaintext row")
@@ -647,5 +733,8 @@ func TestSecurityReportCountsFromStore(t *testing.T) {
 	}
 	if !findings[9].Warn {
 		t.Error("settings.oidc_client_secret secret_rows must warn on a plaintext row")
+	}
+	if !findings[10].Warn {
+		t.Error("oidc_login_states.code_verifier secret_rows must warn on a plaintext row")
 	}
 }
