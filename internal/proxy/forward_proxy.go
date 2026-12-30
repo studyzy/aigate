@@ -132,9 +132,7 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	key, ok := p.authenticate(r)
 	if !ok {
-		// 任务简报要求 Proxy-Authorization 挑战头，设计文档 §4.4/§4.7.1 要求
-		// Proxy-Authenticate；两者同时设置，客户端与规范检查都能识别。
-		w.Header().Set("Proxy-Authorization", forwardProxyAuthChallenge)
+		// 按设计文档 §4.4/§4.7.1，407 只附带标准 Proxy-Authenticate 挑战头。
 		w.Header().Set("Proxy-Authenticate", forwardProxyAuthChallenge)
 		w.Header().Set("Connection", "close")
 		writeForwardGenericError(w, http.StatusProxyAuthRequired, msgForwardAuthRequired)

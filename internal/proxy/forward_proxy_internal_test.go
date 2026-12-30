@@ -50,8 +50,7 @@ import (
 // forwardTestHostsJSON 是夹具写入 Setting.ProxyHosts 的主机规则。
 const forwardTestHostsJSON = `[{"host":"api.anthropic.com","action":"inspect"},{"host":"api.openai.com","action":"inspect"},{"host":"tunnel.test","action":"tunnel"}]`
 
-// forwardProxyAuthChallengeValue 是 407 响应的挑战值（任务简报的 Proxy-Authorization 与
-// 设计文档 §4.4 的 Proxy-Authorization/Proxy-Authenticate 挑战逐字一致）。
+// forwardProxyAuthChallengeValue 是 407 响应 Proxy-Authenticate 挑战头值（设计文档 §4.4/§4.7.1）。
 const forwardProxyAuthChallengeValue = `Basic realm="AIGate"`
 
 // forwardUpstreamRecord 记录 mock 上游收到的一次请求。
@@ -330,14 +329,15 @@ func assertForwardGenericResponse(t *testing.T, resp *http.Response, wantStatus 
 	}
 }
 
-// assertForwardAuthChallenge 断言 407 的挑战头：任务简报要求 Proxy-Authorization，
-// 设计文档 §4.4/§4.7.1 要求 Proxy-Authenticate，实现同时设置两者。
+// assertForwardAuthChallenge 断言 407 只附带标准 Proxy-Authenticate 挑战头，
+// 且不在响应中设置请求头 Proxy-Authorization（设计文档 §4.4/§4.7.1）。
 func assertForwardAuthChallenge(t *testing.T, resp *http.Response) {
 	t.Helper()
-	for _, name := range []string{"Proxy-Authorization", "Proxy-Authenticate"} {
-		if got := resp.Header.Get(name); got != forwardProxyAuthChallengeValue {
-			t.Fatalf("%s = %q, want %q", name, got, forwardProxyAuthChallengeValue)
-		}
+	if got := resp.Header.Get("Proxy-Authenticate"); got != forwardProxyAuthChallengeValue {
+		t.Fatalf("Proxy-Authenticate = %q, want %q", got, forwardProxyAuthChallengeValue)
+	}
+	if got := resp.Header.Get("Proxy-Authorization"); got != "" {
+		t.Fatalf("Proxy-Authorization = %q, want empty on 407 response", got)
 	}
 }
 
