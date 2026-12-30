@@ -1377,6 +1377,24 @@ describe("ProvidersPage", () => {
     }
   });
 
+  it("labels built-in provider options with Chinese name when present", async () => {
+    installApi(baseModels, [], {
+      catalog: {
+        ...defaultCatalog,
+        providers: defaultCatalog.providers.map((p) => ({ ...p, name_zh: "深度求索" })),
+      },
+    });
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    const select = (await within(drawer).findByTestId("provider-catalog-select")) as HTMLSelectElement;
+    await waitFor(() => {
+      const labels = Array.from(select.options).map((o) => o.textContent);
+      expect(labels).toContain("深度求索 · DeepSeek");
+      expect(labels).toContain("Custom");
+    });
+  });
+
   it("selecting a built-in provider prefills the form and creating a model also posts its price", async () => {
     renderPage();
     await screen.findByTestId("provider-row-openai");
