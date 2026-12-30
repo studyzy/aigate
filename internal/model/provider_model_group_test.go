@@ -46,6 +46,8 @@ func mustCreatePM(t *testing.T, store *model.Store, provider, modelID string, cr
 }
 
 func TestProviderModelGroup_CreateUpdateDelete(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{
@@ -128,6 +130,8 @@ func TestProviderModelGroup_CreateUpdateDelete(t *testing.T) {
 }
 
 func TestProviderModelGroup_UpdateRejectsIdentityFields(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "p", "m", 1, -1, true)
@@ -152,6 +156,8 @@ func TestProviderModelGroup_UpdateRejectsIdentityFields(t *testing.T) {
 }
 
 func TestProviderModelGroup_AddVariantCopiesConfigAndPrice(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "p", "m", 1, 0, false)
@@ -224,6 +230,8 @@ func TestProviderModelGroup_AddVariantConcurrentDifferentRows(t *testing.T) {
 }
 
 func TestProviderModelGroup_DeleteRefusesReferenced(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "p", "m", 1, -1, true)
@@ -259,6 +267,8 @@ func TestProviderModelGroup_DeleteRefusesReferenced(t *testing.T) {
 }
 
 func TestProviderModelGroup_CurrentPrices(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	a := mustCreatePM(t, store, "p", "a", 1, -1, true)
@@ -287,6 +297,8 @@ func TestProviderModelGroup_CurrentPrices(t *testing.T) {
 // TestProviderModelGroup_CurrentPricesNonUTCAndHistory 覆盖非 UTC 的 now 不误选未来价目，
 // 且多条历史价目中取最新生效的一条。
 func TestProviderModelGroup_CurrentPricesNonUTCAndHistory(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	a := mustCreatePM(t, store, "p", "cst", 1, -1, true)
@@ -314,6 +326,8 @@ func TestProviderModelGroup_CurrentPricesNonUTCAndHistory(t *testing.T) {
 // TestProviderModelGroup_AddVariantCopiesAllPriceSnapshots 覆盖添加变体复制代表行的全部
 // 价目快照（含尚未生效的未来快照及各自费率行），避免组级纠错/删除在变体上漏掉快照。
 func TestProviderModelGroup_AddVariantCopiesAllPriceSnapshots(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC()
@@ -372,6 +386,8 @@ func TestProviderModelGroup_AddVariantCopiesAllPriceSnapshots(t *testing.T) {
 // TestProviderModelGroup_DeleteCascadesPricesWithReferencingUsage 覆盖删除模型组同样显式级联
 // 价目快照与费率行（即使历史用量引用 price_id），用量明细与纠错审计行保留。
 func TestProviderModelGroup_DeleteCascadesPricesWithReferencingUsage(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	rows := []model.AIModel{
@@ -486,6 +502,8 @@ func TestProviderModelGroup_CreateConcurrentDuplicate(t *testing.T) {
 // TestProviderModelGroup_PriceConflictSameInstant 覆盖同一生效时刻的不同时区写法按
 // time.Time.Equal 判定冲突，不依赖 SQLite 唯一索引的字符串比较。
 func TestProviderModelGroup_PriceConflictSameInstant(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "p", "price-conflict", 1, -1, true)
@@ -509,6 +527,8 @@ func TestProviderModelGroup_PriceConflictSameInstant(t *testing.T) {
 // TestProviderModelGroup_DeletePricesAcrossOffsets 覆盖组内历史价目以不同时区偏移存储时，
 // 删除仍按 time.Time.Equal 命中同一生效时刻的全部行。
 func TestProviderModelGroup_DeletePricesAcrossOffsets(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "p", "offsets", 1, -1, true)

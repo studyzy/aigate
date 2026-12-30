@@ -26,6 +26,8 @@ import (
 // TestSettingsWorkdirRulesRoundTrip 覆盖 agent_workdir_rules 的读取、部分更新、显式清空、
 // 非法输入拒绝、审计与受限视图排除。
 func TestSettingsWorkdirRulesRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, eng := newAgentUAServer(t)
 	ctx := context.Background()
 

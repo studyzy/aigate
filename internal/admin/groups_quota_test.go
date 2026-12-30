@@ -27,6 +27,8 @@ import (
 // TestGroupQuotaEndpoint 验证分组共享配额视图：用量按子树累计、空规则返回空数组、
 // 非法 ID 返回 400、不存在的分组返回 404。
 func TestGroupQuotaEndpoint(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	g := &model.Group{Name: "team-a", GlobalTokenQuotaRules: `[{"mode":"day","limit":100}]`}
 	if err := store.CreateGroup(context.Background(), g); err != nil {

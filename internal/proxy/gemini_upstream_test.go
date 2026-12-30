@@ -116,6 +116,8 @@ const geminiHello = `{"responseId":"r1","candidates":[{"content":{"role":"model"
 
 // 1. chat 入口纯文本往返。
 func TestGemini_ChatCompletions_TextRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t, geminiHello)
 	resp := g.post(t, "/v1/chat/completions",
 		`{"model":"gemini-2.5-flash","messages":[{"role":"user","content":"hi"}]}`)
@@ -137,6 +139,8 @@ func TestGemini_ChatCompletions_TextRoundTrip(t *testing.T) {
 
 // 2. chat 入口流式以 [DONE] 结束。
 func TestGemini_ChatCompletions_Stream(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t,
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}]}\n\n")
 	resp := g.post(t, "/v1/chat/completions",
@@ -155,6 +159,8 @@ func TestGemini_ChatCompletions_Stream(t *testing.T) {
 
 // 3. Anthropic 入口落到 Gemini 上游，system 进 systemInstruction。
 func TestGemini_AnthropicIngress_ConvertsToGemini(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t, geminiHello)
 	resp := g.post(t, "/v1/messages", `{"model":"gemini-2.5-flash","max_tokens":64,
 		"system":"be brief","messages":[{"role":"user","content":"hi"}]}`)
@@ -174,6 +180,8 @@ func TestGemini_AnthropicIngress_ConvertsToGemini(t *testing.T) {
 
 // 4. Responses 入口落到 Gemini 上游。
 func TestGemini_ResponsesIngress_ConvertsToGemini(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t, geminiHello)
 	resp := g.post(t, "/v1/responses",
 		`{"model":"gemini-2.5-flash","input":"hi"}`)
@@ -189,6 +197,8 @@ func TestGemini_ResponsesIngress_ConvertsToGemini(t *testing.T) {
 
 // 5. 工具调用往返：签名进 id 回到客户端，再发上游时必须剥成 base id。
 func TestGemini_ToolCallRoundTrip_StripsSignature(t *testing.T) {
+	t.Parallel()
+
 	const toolReply = `{"responseId":"r1","candidates":[{"content":{"role":"model","parts":[
 		{"functionCall":{"id":"call_1","name":"get_weather","args":{"city":"A"}},
 		 "thoughtSignature":"AQID"}]},"finishReason":"STOP"}],
@@ -261,6 +271,8 @@ func TestGemini_ToolCallRoundTrip_StripsSignature(t *testing.T) {
 
 // 6. Responses 入口的签名已知降级为哨兵（spec §5.2.4）。
 func TestGemini_ResponsesIngress_MissingSignatureUsesSentinel(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t, geminiHello)
 	resp := g.post(t, "/v1/responses", `{"model":"gemini-2.5-flash","input":[
 		{"type":"message","role":"user","content":"weather?"},
@@ -291,6 +303,8 @@ func TestGemini_ResponsesIngress_MissingSignatureUsesSentinel(t *testing.T) {
 
 // 7. https 图片走 fileData，且网关从不向图片地址发起连接。
 func TestGemini_HTTPSImage_NeverFetched(t *testing.T) {
+	t.Parallel()
+
 	// 真实 listener：若网关真去下载，这里会数到连接。
 	var conns int32
 	var mu sync.Mutex
@@ -335,6 +349,8 @@ func TestGemini_HTTPSImage_NeverFetched(t *testing.T) {
 
 // 8. n>1 直接 400。
 func TestGemini_NGreaterThanOneRejected(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t, geminiHello)
 	resp := g.post(t, "/v1/chat/completions",
 		`{"model":"gemini-2.5-flash","n":2,"messages":[{"role":"user","content":"hi"}]}`)
@@ -349,6 +365,8 @@ func TestGemini_NGreaterThanOneRejected(t *testing.T) {
 
 // 9. Anthropic 入口的签名保真：tool_use.id 带回签名，第二次请求必须剥成 base id。
 func TestGemini_AnthropicIngress_ToolCallStripsSignature(t *testing.T) {
+	t.Parallel()
+
 	const toolReply = `{"responseId":"r1","candidates":[{"content":{"role":"model","parts":[
 		{"functionCall":{"id":"call_1","name":"get_weather","args":{"city":"A"}},
 		 "thoughtSignature":"AQID"}]},"finishReason":"STOP"}],
@@ -419,6 +437,8 @@ func TestGemini_AnthropicIngress_ToolCallStripsSignature(t *testing.T) {
 
 // 10. Responses 入口流式：SSE 以完成事件收尾。
 func TestGemini_ResponsesIngress_Stream(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t,
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}]}\n\n")
 	resp := g.post(t, "/v1/responses",
@@ -434,6 +454,8 @@ func TestGemini_ResponsesIngress_Stream(t *testing.T) {
 
 // 11. Anthropic 入口流式：带 message_stop 收尾。
 func TestGemini_AnthropicIngress_Stream(t *testing.T) {
+	t.Parallel()
+
 	g := startGeminiEnv(t,
 		"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hi\"}]},\"finishReason\":\"STOP\"}]}\n\n")
 	resp := g.post(t, "/v1/messages",
@@ -454,6 +476,8 @@ func TestGemini_AnthropicIngress_Stream(t *testing.T) {
 // 13. 流式工具调用同样必须带签名：客户端回传后上游应收到原签名而非哨兵。
 // 非流式路径由用例 5 覆盖，流式是独立的一条代码路径（gemini_stream.go）。
 func TestGemini_StreamingToolCallCarriesSignature(t *testing.T) {
+	t.Parallel()
+
 	const streamToolReply = "data: {\"responseId\":\"r1\",\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[" +
 		"{\"functionCall\":{\"id\":\"call_1\",\"name\":\"get_weather\",\"args\":{\"city\":\"A\"}}," +
 		"\"thoughtSignature\":\"AQID\"}]},\"finishReason\":\"STOP\"}]," +

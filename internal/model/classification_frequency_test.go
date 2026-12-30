@@ -21,6 +21,8 @@ import (
 
 // TestAIModelClassificationFrequencyDefault 断言分类频率列省略写入时按 every_request 落库。
 func TestAIModelClassificationFrequencyDefault(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	m := &model.AIModel{Provider: "p", ModelID: "m", URL: "https://up/v1", Enabled: true}

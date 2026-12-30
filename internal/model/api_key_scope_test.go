@@ -25,6 +25,8 @@ import (
 // Key 绑定校验之后，还要满足 Key 所在分组与成员（Key 的 user_id）的有效允许模型集合；
 // 分组与成员都没有白名单时保持既有行为（仅受密钥绑定限制）。
 func TestLookupServiceModel_AllowedScope(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	up := mustCreateProviderModel(t, store, "scope-upstream")
 	a := mustCreateServiceModel(t, store, "scope-a")

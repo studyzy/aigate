@@ -21,6 +21,8 @@ import (
 
 // TestAgentProfilesCRUD 断言图标配置的全量替换语义：upsert + 删除差集 + 按 name 升序返回。
 func TestAgentProfilesCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -95,6 +97,8 @@ func TestAgentProfilesCRUD(t *testing.T) {
 
 // TestSeedAgentIdentifyRulesOnlyWhenEmpty 断言种子写入是空串 CAS：只在未初始化时写入一次。
 func TestSeedAgentIdentifyRulesOnlyWhenEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

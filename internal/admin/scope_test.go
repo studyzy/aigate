@@ -27,18 +27,17 @@ import (
 
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newScopeTestStore 建一个临时 SQLite 文件库并完成建表。
 func newScopeTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "scope.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "scope.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -76,6 +75,8 @@ func mustScopeGroup(t *testing.T, store *model.Store, name string, parentID uint
 // TestAdminScopeResolveRoles 覆盖角色维度：admin 全量、无绑定 group_admin 空作用域、
 // 普通用户与缺失 actor 没有作用域。
 func TestAdminScopeResolveRoles(t *testing.T) {
+	t.Parallel()
+
 	store := newScopeTestStore(t)
 	ctx := context.Background()
 	parent := mustScopeGroup(t, store, "parent", 0)
@@ -122,6 +123,8 @@ func TestAdminScopeResolveRoles(t *testing.T) {
 // TestAdminScopeGroupAdminSubtree 覆盖绑定分组后的子树展开：父→子→孙放行、兄弟拒绝，
 // 已删除分组与未知分组绑定被忽略。
 func TestAdminScopeGroupAdminSubtree(t *testing.T) {
+	t.Parallel()
+
 	store := newScopeTestStore(t)
 	ctx := context.Background()
 	parent := mustScopeGroup(t, store, "parent", 0)
@@ -226,6 +229,8 @@ func doScopeRequest(t *testing.T, srv *httptest.Server, token string) (int, []by
 // TestAdminScopeScopedHandler 覆盖 registerScoped 装配：group_admin 拿到子树作用域，
 // admin 拿到全量作用域，无绑定 group_admin 拿到空作用域，普通用户 403、禁用管理员 401。
 func TestAdminScopeScopedHandler(t *testing.T) {
+	t.Parallel()
+
 	store := newScopeTestStore(t)
 	parent := mustScopeGroup(t, store, "parent", 0)
 	child := mustScopeGroup(t, store, "child", parent.ID)
@@ -330,6 +335,8 @@ func TestAdminScopeScopedHandler(t *testing.T) {
 
 // TestAdminScopeValidRole 覆盖角色取值校验：group_admin 纳入合法集合。
 func TestAdminScopeValidRole(t *testing.T) {
+	t.Parallel()
+
 	for _, role := range []string{model.RoleAdmin, model.RoleGroupAdmin, model.RoleUser} {
 		if !validRole(role) {
 			t.Errorf("validRole(%q) = false, want true", role)

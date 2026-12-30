@@ -213,6 +213,8 @@ func createMCPServer(t *testing.T, f mcpFixture, body map[string]any) mcpServerR
 
 // TestMCPServerCRUD 覆盖创建、列表、详情、局部更新与删除。
 func TestMCPServerCRUD(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	created := createMCPServer(t, f, map[string]any{
 		"name":            "git",
@@ -271,6 +273,8 @@ func TestMCPServerCRUD(t *testing.T) {
 
 // TestMCPServerValidation 断言非法前缀/保留字/凭据缺 id 都得到 400 与英文错误文案。
 func TestMCPServerValidation(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	cases := []struct {
 		name string
@@ -332,6 +336,8 @@ func TestMCPServerValidation(t *testing.T) {
 
 // TestMCPServerUpdateRejectsInvalidEnum 断言更新路径同样拒绝非法 auth_mode / transport，且不落库。
 func TestMCPServerUpdateRejectsInvalidEnum(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	created := createMCPServer(t, f, map[string]any{
 		"name": "git", "transport": "http", "auth_mode": "none", "url": "http://127.0.0.1:1/mcp",
@@ -505,6 +511,8 @@ func TestMCPServerToolsCatalog(t *testing.T) {
 // TestDeleteReferencedCredential 断言被 MCP 服务器引用的凭据删除得 409 且文案逐字匹配，
 // 并且 MCP 服务器响应不回显凭据明文。
 func TestDeleteReferencedCredential(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	const secret = "sk-mcp-upstream-secret"
 	cred := createCredential(t, f.srv, f.token, "mcp-cred",
@@ -538,6 +546,8 @@ func TestDeleteReferencedCredential(t *testing.T) {
 
 // TestAdminWriteReloadsRegistry 断言每个管理面写操作都同步重载注册表（Version 递增）。
 func TestAdminWriteReloadsRegistry(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	before := f.gw.Registry().Version()
 	created := createMCPServer(t, f, map[string]any{
@@ -563,6 +573,8 @@ func TestAdminWriteReloadsRegistry(t *testing.T) {
 
 // TestMCPServerListFilters 断言 enabled 过滤与关键字检索。
 func TestMCPServerListFilters(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	createMCPServer(t, f, map[string]any{"name": "git", "description": "code search"})
 	createMCPServer(t, f, map[string]any{"name": "docs", "enabled": false})
@@ -647,6 +659,8 @@ func assertMCPLogsRedacted(t *testing.T, logs *bytes.Buffer) {
 // TestMCPServerSummary 覆盖 Summary 接口：health=null、调用汇总与失败口径、授权字段、
 // 空结果数组非 null、校验顺序、日期参数校验与健康探针字段映射。
 func TestMCPServerSummary(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	ctx := context.Background()
 	github := createMCPServer(t, f, map[string]any{
@@ -981,6 +995,8 @@ type mcpImportResp struct {
 
 // TestImportOpenAPIEndpoint 断言合法 sources 建行、注册表重载、spec 快照与字段级配置审计。
 func TestImportOpenAPIEndpoint(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	specPath := writeOpenAPISpec(t, root, "svc.yaml")
@@ -1056,6 +1072,8 @@ func TestImportOpenAPIEndpoint(t *testing.T) {
 
 // TestImportOpenAPIRejectsPathAndNonJSON 断言不接受 path、不收非 JSON 清单正文、1 MiB 上限。
 func TestImportOpenAPIRejectsPathAndNonJSON(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	const path = "/admin/mcp/servers/import-openapi"
 	for _, tc := range []struct {
@@ -1095,6 +1113,8 @@ func TestImportOpenAPIRejectsPathAndNonJSON(t *testing.T) {
 // TestImportOpenAPIRequiresSources 断言 sources 缺失/null 一律 400 且不触发停用，
 // 显式 {"sources":[]} 才是有意识的「清空清单」收敛操作。
 func TestImportOpenAPIRequiresSources(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	specPath := writeOpenAPISpec(t, root, "svc.yaml")
@@ -1150,6 +1170,8 @@ func TestImportOpenAPIRequiresSources(t *testing.T) {
 
 // TestImportOpenAPIAuditMasking 断言 spec_path / base_url 的 query 与 custom_headers 不进审计表。
 func TestImportOpenAPIAuditMasking(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	specPath := writeOpenAPISpec(t, root, "svc.yaml")
@@ -1202,6 +1224,8 @@ func TestImportOpenAPIAuditMasking(t *testing.T) {
 // TestImportOpenAPIAuditCredentialID 断言导入配置审计的 credential_id 只记数值 ID，
 // 不回显凭据名下的密钥值或 Authorization 头。
 func TestImportOpenAPIAuditCredentialID(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	specPath := writeOpenAPISpec(t, root, "svc.yaml")
@@ -1257,6 +1281,8 @@ func TestImportOpenAPIAuditCredentialID(t *testing.T) {
 
 // TestMCPServerInputNewFields 断言 spec_path / base_url 进 POST、PUT 与审计，source 只读，非法枚举 400。
 func TestMCPServerInputNewFields(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	first := writeOpenAPISpec(t, root, "one.yaml")
@@ -1325,6 +1351,8 @@ func TestMCPServerInputNewFields(t *testing.T) {
 // TestMCPServerUpdateRebindsGrantsOnSpecChange：PUT 改 spec 内容/位置或进程内无快照时，
 // 同一事务删除该行密钥级授权并写字段级配置审计；无关字段更新与 http|sse 行为不变。
 func TestMCPServerUpdateRebindsGrantsOnSpecChange(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	first := writeOpenAPISpec(t, root, "one.yaml")
@@ -1504,6 +1532,8 @@ type mcpToolsPreviewResp struct {
 
 // TestToolsPreviewGrouped 断言 openapi 型列出全量组/operation，并用同一授权集合逐项标 allowed。
 func TestToolsPreviewGrouped(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	specPath := writeOpenAPISpec(t, root, "svc.yaml")
@@ -1573,6 +1603,8 @@ func TestToolsPreviewGrouped(t *testing.T) {
 // TestToolsPreviewDerivedBaseAndSkipSummary 断言 spec 的 servers[0].url 只作脱敏参考、
 // example_url 由 base_url + 首个 path 拼出，跳过摘要按 reason 聚合且不回显凭据。
 func TestToolsPreviewDerivedBaseAndSkipSummary(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	root := t.TempDir()
 	doc := strings.Replace(openAPIPreviewSpecDoc, "version: \"1\"",
@@ -1609,6 +1641,8 @@ func TestToolsPreviewDerivedBaseAndSkipSummary(t *testing.T) {
 
 // TestToolsPreviewWithoutSnapshot 断言没有解析快照时不伪造组工具或跳过数。
 func TestToolsPreviewWithoutSnapshot(t *testing.T) {
+	t.Parallel()
+
 	f := newMCPFixture(t)
 	row := &model.MCPServer{
 		Name: "nosnap", Transport: "openapi", SpecPath: "/srv/spec.yaml",

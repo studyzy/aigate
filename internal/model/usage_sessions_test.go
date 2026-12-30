@@ -177,6 +177,7 @@ func assertSessionAgentsAndModels(t *testing.T, got model.UsageSessionRow, wantA
 
 // 按会话聚合：旧无会话键行排除；轮次/调用/成功失败/五类 token/费用/起止时间/归属/智能体/模型正确。
 func TestListUsageSessions_AggregatesSessions(t *testing.T) {
+
 	store := newTestStore(t)
 	fx := seedUsageSessions(t, store)
 	ctx := testCtx()
@@ -257,6 +258,7 @@ func TestListUsageSessions_AggregatesSessions(t *testing.T) {
 // 调用级筛选只保留匹配调用并重算汇总；归属筛选按会话归属命中后返回该会话全部匹配调用（含内部调用）；
 // 归属判定不受调用级筛选影响。
 func TestListUsageSessions_FiltersAndOwnership(t *testing.T) {
+
 	store := newTestStore(t)
 	fx := seedUsageSessions(t, store)
 	ctx := testCtx()
@@ -379,6 +381,8 @@ func TestListUsageSessions_FiltersAndOwnership(t *testing.T) {
 // 全会话 api_key_id 均为 0 时归属回退最早调用（同 created_at 按 id 升序），
 // 且归属筛选（窗口函数归属子查询）按该回退归属命中。
 func TestListUsageSessions_OwnershipFallbackBranches(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -470,6 +474,8 @@ func TestListUsageSessions_OwnershipFallbackBranches(t *testing.T) {
 // 排序、分页与默认参数：按匹配调用的 MAX(created_at) 倒序，同值按 session_key 倒序；
 // 时间筛选后只按匹配调用排序；默认 page=1/pageSize=50，越界页码返回非 nil 空切片且 total 不变。
 func TestListUsageSessions_SortPaginationAndDefault(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	seedUsageSessions(t, store)
 	ctx := testCtx()
@@ -589,6 +595,8 @@ func TestListUsageSessions_SortPaginationAndDefault(t *testing.T) {
 
 // 无会话行（无数据或仅有无会话键行）时返回非 nil 空切片且 total==0。
 func TestListUsageSessions_EmptyResult(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -629,6 +637,7 @@ func TestListUsageSessions_EmptyResult(t *testing.T) {
 // 长会话性能用例：单会话 2,000 次调用 + 其他会话时聚合正确；查询次数是常数、不随调用数或
 // 页内会话数增长（无逐调用/页内会话 N+1），且返回的会话摘要不内联轮次与调用明细。
 func TestListUsageSessions_LargeSessionBoundedQueries(t *testing.T) {
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -764,6 +773,8 @@ func TestListUsageSessions_LargeSessionBoundedQueries(t *testing.T) {
 // 分组变更的已知限制：会话级归属固定取最早一条 api_key_id <> 0 的调用（跳过内部调用），
 // 后续调用改分组不改变会话归属；轮次归属按轮内最早非零调用独立判定，故两者口径可能不同。
 func TestListUsageSessions_GroupChangeKnownLimitation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)

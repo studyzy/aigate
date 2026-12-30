@@ -84,6 +84,8 @@ func newLLMFixtures(t *testing.T, judgeRespond func(http.ResponseWriter, *http.R
 
 // TestLLMStrategyRoutesByChatChoice：chat 入口经 llm 策略按判定模型返回的候选键转发。
 func TestLLMStrategyRoutesByChatChoice(t *testing.T) {
+	t.Parallel()
+
 	f := newLLMFixtures(t, nil)
 
 	resp := f.env.postChat(t, f.token,
@@ -103,6 +105,8 @@ func TestLLMStrategyRoutesByChatChoice(t *testing.T) {
 
 // TestLLMStrategyRoutesResponsesInput：/v1/responses 入口（input 字符串与 item 数组）经 llm 策略转发。
 func TestLLMStrategyRoutesResponsesInput(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -130,6 +134,8 @@ func TestLLMStrategyRoutesResponsesInput(t *testing.T) {
 
 // TestPreviewLLMStrategyRoutesByChatChoice：管理面预览走 strategyDeps() 自动拿到 Chat 与 LatestAsk。
 func TestPreviewLLMStrategyRoutesByChatChoice(t *testing.T) {
+	t.Parallel()
+
 	f := newLLMFixtures(t, nil)
 	h := proxy.NewHandler(f.env.store, f.env.usage, 429)
 	h.SetAutoPriceSource(billing.NewStoreSource(f.env.store))
@@ -152,6 +158,8 @@ func TestPreviewLLMStrategyRoutesByChatChoice(t *testing.T) {
 
 // TestPreviewLLMStrategyFallsBackOnJudgeFailure：判定模型 500 时预览无 error 且回退首个候选。
 func TestPreviewLLMStrategyFallsBackOnJudgeFailure(t *testing.T) {
+	t.Parallel()
+
 	f := newLLMFixtures(t, respondConstantJSON(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 	h := proxy.NewHandler(f.env.store, f.env.usage, 429)
 	h.SetAutoPriceSource(billing.NewStoreSource(f.env.store))

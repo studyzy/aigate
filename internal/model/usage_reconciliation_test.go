@@ -116,6 +116,8 @@ func reconcileBoolPtr(v bool) *bool { return &v }
 // TestUsageReconciliation 覆盖报告账本、预占、outbox 与一致性异常的各计数，
 // 并确认时间区间只过滤账本（按 created_at 半开区间），预占与 outbox 不受时间范围影响。
 func TestUsageReconciliation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	t0 := now.Add(-2 * time.Hour)
@@ -265,6 +267,8 @@ func TestUsageReconciliation(t *testing.T) {
 
 // TestUsageReconciliationEmpty 空库返回全零与空（非 null）死信样本列表。
 func TestUsageReconciliationEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	report, err := store.UsageReconciliation(testCtx(), model.UsageReconciliationFilter{})
 	if err != nil {
@@ -286,6 +290,8 @@ func TestUsageReconciliationEmpty(t *testing.T) {
 
 // TestUsageReconciliationDeadSamplesBounded 死信样本按 updated_at 倒序且最多 20 条。
 func TestUsageReconciliationDeadSamplesBounded(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	base := time.Now().UTC().Truncate(time.Millisecond).Add(-48 * time.Hour)
 	const total = 25

@@ -24,6 +24,8 @@ import (
 
 // TestKeyExpiry_CreateUpdateAndClear 覆盖 expires_at 的管理面生命周期。
 func TestKeyExpiry_CreateUpdateAndClear(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	future := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
@@ -96,6 +98,8 @@ func TestKeyExpiry_CreateUpdateAndClear(t *testing.T) {
 
 // TestKeyExpiry_ListAndUserResponse 覆盖列表与用户面响应中的只读字段。
 func TestKeyExpiry_ListAndUserResponse(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	future := time.Now().Add(2 * time.Hour).UTC().Truncate(time.Second)

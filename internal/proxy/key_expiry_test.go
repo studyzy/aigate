@@ -44,6 +44,8 @@ func expireKey(t *testing.T, e *env, keyID uint) {
 // TestKeyExpired_RejectedOnBothIngresses 覆盖 OpenAI 与 Anthropic 两个入站口对过期密钥的 401，
 // 以及「未过期密钥不受影响、上游不被触达」。
 func TestKeyExpired_RejectedOnBothIngresses(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 

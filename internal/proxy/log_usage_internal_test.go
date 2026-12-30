@@ -63,6 +63,8 @@ func (s *eventSink) last(t *testing.T) callback.Event {
 }
 
 func TestLogUsageInjectsCallbackFacts(t *testing.T) {
+	t.Parallel()
+
 	sink := &eventSink{}
 	h := &Handler{usage: &internalUsageRecorder{}}
 	key := &model.APIKey{ID: 7, UserID: 3, GroupID: 1}
@@ -107,6 +109,8 @@ func TestLogUsageInjectsCallbackFacts(t *testing.T) {
 }
 
 func TestLogUsageLastObserveWins(t *testing.T) {
+	t.Parallel()
+
 	sink := &eventSink{}
 	h := &Handler{usage: &internalUsageRecorder{}}
 	key := &model.APIKey{ID: 1}

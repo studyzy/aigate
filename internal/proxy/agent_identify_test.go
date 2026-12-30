@@ -55,6 +55,8 @@ func marshalBody(t *testing.T, v map[string]any) string {
 }
 
 func TestIdentifyOpenClawAndHermesBySystemPrompt(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
@@ -88,6 +90,8 @@ func TestIdentifyOpenClawAndHermesBySystemPrompt(t *testing.T) {
 }
 
 func TestIdentifyAnthropicAndResponsesSystemPrompt(t *testing.T) {
+	t.Parallel()
+
 	t.Run("anthropic", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 		pm := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
@@ -138,6 +142,8 @@ func TestIdentifyAnthropicAndResponsesSystemPrompt(t *testing.T) {
 }
 
 func TestIdentifyBeforeAgentContextReplace(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
@@ -173,6 +179,8 @@ func TestIdentifyBeforeAgentContextReplace(t *testing.T) {
 }
 
 func TestIdentifyCustomHeaderOnNonChatRoute(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
 	m := newProviderModel("up-embed", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeEmbeddings}

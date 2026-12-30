@@ -87,6 +87,8 @@ func assertUpstreamLimit429(t *testing.T, resp *http.Response) {
 
 // 1. primary 的 rpm=1 耗尽后，fallback=on 的新请求跳过它落到 backup。
 func TestRateLimit_UpstreamSkipsToNextCandidate(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newUpstreamLimitEnv(t, ratelimit.NewMemory(),
 		failThenSucceed(0, 0), failThenSucceed(0, 0))
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", upA.URL(), 1, 0,
@@ -118,6 +120,8 @@ func TestRateLimit_UpstreamSkipsToNextCandidate(t *testing.T) {
 
 // 2. 两条上游都满了且没发起任何尝试：429 + Retry-After，两条上游都不再被调用。
 func TestRateLimit_UpstreamAllFullReturns429(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newUpstreamLimitEnv(t, ratelimit.NewMemory(),
 		failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", upA.URL(), 1, 0,
@@ -145,6 +149,8 @@ func TestRateLimit_UpstreamAllFullReturns429(t *testing.T) {
 
 // 3. 未开 fallback 时主上游满：直接 429，不换模型也不发请求。
 func TestRateLimit_UpstreamFullWithoutFallbackReturns429(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newUpstreamLimitEnv(t, ratelimit.NewMemory(),
 		failThenSucceed(0, 0), failThenSucceed(0, 0))
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", upA.URL(), 1, 0, "")
@@ -164,6 +170,8 @@ func TestRateLimit_UpstreamFullWithoutFallbackReturns429(t *testing.T) {
 
 // 4. 只有熔断跳过（没配上游限流）时保持既有 502 语义，不变成 429。
 func TestRateLimit_BreakerOnlyStill502(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newUpstreamLimitEnv(t, ratelimit.NewMemory(),
 		failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", upA.URL(), 0, 0,
@@ -190,6 +198,8 @@ func TestRateLimit_BreakerOnlyStill502(t *testing.T) {
 
 // 5. 已发起过尝试并失败、剩余候选被限流跳过：保持既有失败响应（非 429）。
 func TestRateLimit_AfterAttemptKeepsFailureSemantics(t *testing.T) {
+	t.Parallel()
+
 	lim := ratelimit.NewMemory()
 	e, upA, upB := newUpstreamLimitEnv(t, lim,
 		failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
@@ -216,6 +226,8 @@ func TestRateLimit_AfterAttemptKeepsFailureSemantics(t *testing.T) {
 
 // 6. 换候选前退回旧上游的 TPM 预留：随后的单独请求仍能使用 primary。
 func TestRateLimit_FallbackRefundsOldUpstream(t *testing.T) {
+	t.Parallel()
+
 	lim := ratelimit.NewMemory()
 	e, upA, upB := newUpstreamLimitEnv(t, lim,
 		failThenSucceed(1, http.StatusServiceUnavailable), failThenSucceed(0, 0))
@@ -255,6 +267,8 @@ func TestRateLimit_FallbackRefundsOldUpstream(t *testing.T) {
 
 // 7. background:true 且主上游满：429、不建 queued 行、不发上游请求。
 func TestRateLimit_BackgroundUpstreamFullNoRow(t *testing.T) {
+	t.Parallel()
+
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), ratelimit.NewMemory())
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", e.upstream.URL, 1, 0, "")
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(pm.ID, 0))
@@ -289,6 +303,8 @@ func TestRateLimit_BackgroundUpstreamFullNoRow(t *testing.T) {
 //  8. background:true 正常路径：准入占两份 TPM 租约，后台记账点按真实用量结算，
 //     同密钥随后再发同步请求仍放行。
 func TestRateLimit_BackgroundSettles(t *testing.T) {
+	t.Parallel()
+
 	lim := ratelimit.NewMemory()
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), lim)
 	pm := mustCreateUpstreamModel(t, e.store, "mock-a", e.upstream.URL, 0, 2000, "")

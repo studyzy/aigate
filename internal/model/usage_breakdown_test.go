@@ -130,6 +130,8 @@ func assertUsageLogIDSet(t *testing.T, logs []model.LLMUsageLog, want []uint) {
 }
 
 func TestQueryUserUsageBreakdown(t *testing.T) {
+	t.Parallel()
+
 	baseTotals := model.UserUsageBreakdownTotals{
 		RequestCount: 3, PromptTokens: 35, CompletionTokens: 15, TotalTokens: 50, CostPlatformNanos: 600,
 	}
@@ -398,6 +400,8 @@ func TestQueryUserUsageBreakdown(t *testing.T) {
 }
 
 func TestUsageFilterQuotaCounted(t *testing.T) {
+	t.Parallel()
+
 	t.Run("ListUsageLogs", func(t *testing.T) {
 		seed := newBreakdownSeed(t)
 		f := seed.filter()

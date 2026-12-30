@@ -29,6 +29,7 @@ import (
 	"aigate/internal/config"
 	"aigate/internal/crypto"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // 合法的 64 位 hex 主密钥（解码后 32 字节），用于加密类断言。
@@ -452,13 +453,11 @@ func TestLogSecurityFindingsNeverLogsKeyMaterial(t *testing.T) {
 // newReportStore 建临时 SQLite 库并完成 AutoMigrate。
 func newReportStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "report.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "report.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

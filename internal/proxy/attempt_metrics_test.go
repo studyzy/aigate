@@ -71,6 +71,8 @@ func newObserverHandler(observer metrics.Observer) *Handler {
 // TestAttemptMetricsObservesOutcome 覆盖三种结果与流式/非流式的延迟分类：
 // 成功且有首次写出记 ttft，其余一律记 total；重复 finish 只观测一次。
 func TestAttemptMetricsObservesOutcome(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name        string
 		outcome     routemetrics.Outcome
@@ -117,6 +119,8 @@ func TestAttemptMetricsObservesOutcome(t *testing.T) {
 
 // TestAttemptMetricsObservesModelIDFallback 覆盖展示名为空时回退上游 model_id。
 func TestAttemptMetricsObservesModelIDFallback(t *testing.T) {
+	t.Parallel()
+
 	obs := &attemptMetricsObserver{}
 	am := newObserverHandler(obs).beginAttemptMetrics(context.Background(),
 		&model.Resolved{ProviderModelID: 7, ModelID: "up-id"}, false)
@@ -130,6 +134,8 @@ func TestAttemptMetricsObservesModelIDFallback(t *testing.T) {
 // TestAttemptMetricsObservesWithoutRouterMetrics 覆盖与 routemetrics 并列：
 // 只注入 observer 时仍观测上游尝试，且不改动路由运行态语义。
 func TestAttemptMetricsObservesWithoutRouterMetrics(t *testing.T) {
+	t.Parallel()
+
 	obs := &attemptMetricsObserver{}
 	h := &Handler{metricsObserver: obs}
 	am := h.beginAttemptMetrics(context.Background(), &model.Resolved{ProviderModelID: 7, ModelName: "up-display"}, false)
@@ -145,6 +151,8 @@ func TestAttemptMetricsObservesWithoutRouterMetrics(t *testing.T) {
 
 // TestAttemptMetricsNilObserver 覆盖未注入 observer 时 finish 仍安全且 routemetrics 行为不变。
 func TestAttemptMetricsNilObserver(t *testing.T) {
+	t.Parallel()
+
 	rm := &recordingAttemptMetrics{}
 	h := &Handler{routerMetrics: rm}
 	am := h.beginAttemptMetrics(context.Background(), &model.Resolved{ProviderModelID: 7, ModelName: "up-display"}, false)
@@ -229,12 +237,14 @@ func (l *recordingAttemptLease) Finish(outcome routemetrics.Outcome) {
 func allowLoopbackUpstreams(t *testing.T) {
 	t.Helper()
 	provider.SetAllowPrivateUpstreams(true)
-	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(true) })
 }
 
 // TestAttemptMetrics_NonStreamSuccessIsIdempotent：非流式成功 Begin 一次、Finish(Success) 一次、
 // 只记一条 Total 延迟；重复 Finish（含换成其它结果）不产生第二次效果。
 func TestAttemptMetrics_NonStreamSuccessIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	rm := &recordingAttemptMetrics{}
 	h := &Handler{routerMetrics: rm}
 	target := &model.Resolved{ProviderModelID: 7}
@@ -265,6 +275,8 @@ func TestAttemptMetrics_NonStreamSuccessIsIdempotent(t *testing.T) {
 // TestAttemptMetrics_StreamSuccessRecordsTTFTAndReleasesInflight：流式成功在首次 Write 记录
 // TTFT（只记 TTFT 不记 Total），Finish 后 inflight 释放；重复 Finish 不再追加样本。
 func TestAttemptMetrics_StreamSuccessRecordsTTFTAndReleasesInflight(t *testing.T) {
+	t.Parallel()
+
 	rm := routemetrics.NewMemory()
 	h := &Handler{routerMetrics: rm}
 	target := &model.Resolved{ProviderModelID: 9}
@@ -326,6 +338,8 @@ func TestAttemptMetrics_StreamSuccessRecordsTTFTAndReleasesInflight(t *testing.T
 
 // TestAttemptMetrics_StreamInterruptedAfterWriteIsFailure：流式写出后上游中断必须记 Failure 且不记延迟。
 func TestAttemptMetrics_StreamInterruptedAfterWriteIsFailure(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -378,6 +392,8 @@ func TestAttemptMetrics_StreamInterruptedAfterWriteIsFailure(t *testing.T) {
 
 // TestAttemptMetrics_HealthOutcomeClassification：结果分类口径的完整矩阵。
 func TestAttemptMetrics_HealthOutcomeClassification(t *testing.T) {
+	t.Parallel()
+
 	upstreamBadRequest := &provider.UpstreamStatusError{StatusCode: http.StatusBadRequest}
 	upstreamRateLimited := &provider.UpstreamStatusError{StatusCode: http.StatusTooManyRequests}
 	upstreamServerError := &provider.UpstreamStatusError{StatusCode: http.StatusServiceUnavailable}
@@ -423,6 +439,8 @@ func TestAttemptMetrics_HealthOutcomeClassification(t *testing.T) {
 
 // TestAttemptMetrics_ChatAttemptOutcomes：真实 HTTP 下非流式 attempt 的分类与延迟记录。
 func TestAttemptMetrics_ChatAttemptOutcomes(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	cases := []struct {
 		name        string
@@ -483,6 +501,8 @@ func TestAttemptMetrics_ChatAttemptOutcomes(t *testing.T) {
 
 // TestAttemptMetrics_ChatConnectionFailure：连接失败记 Failure 且不记延迟。
 func TestAttemptMetrics_ChatConnectionFailure(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := up.URL
@@ -520,6 +540,8 @@ func TestAttemptMetrics_ChatConnectionFailure(t *testing.T) {
 
 // TestAttemptMetrics_NeutralAndFailureCooldown：4xx/429 记 Neutral 不打开冷却；连续 5xx 才会打开。
 func TestAttemptMetrics_NeutralAndFailureCooldown(t *testing.T) {
+	t.Parallel()
+
 	allowLoopbackUpstreams(t)
 	cases := []struct {
 		name         string
@@ -572,6 +594,8 @@ func TestAttemptMetrics_NeutralAndFailureCooldown(t *testing.T) {
 
 // TestAttemptMetrics_NilMetricsAndTargetAreNoops：未装配指标或没有目标时 Begin 返回 nil 且调用安全。
 func TestAttemptMetrics_NilMetricsAndTargetAreNoops(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	target := &model.Resolved{ProviderModelID: 1}
 

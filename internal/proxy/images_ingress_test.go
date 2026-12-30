@@ -71,6 +71,8 @@ func mustKeyByToken(t *testing.T, e *env, token string) *model.APIKey {
 // TestImagesIngress_ForwardsAndEchoesBytes 断言生图请求被转发到上游 /v1/images/generations，
 // 上游收到的 model 是绑定的原始 ID，且 2xx 响应体与 mock 逐字节一致（含 b64_json）。
 func TestImagesIngress_ForwardsAndEchoesBytes(t *testing.T) {
+	t.Parallel()
+
 	e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
 
 	resp := e.postImages(t, token, `{"model":"up-image","prompt":"a cat","n":2,"size":"1024x1024"}`)
@@ -97,6 +99,8 @@ func TestImagesIngress_ForwardsAndEchoesBytes(t *testing.T) {
 // TestImagesIngress_PreservesRawRequestBody：请求体不得经 map 重编码，
 // 否则大整数 seed 会被 float64 舍入或写成科学计数法，未知字段也会被改写。
 func TestImagesIngress_PreservesRawRequestBody(t *testing.T) {
+	t.Parallel()
+
 	e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
 	const body = `{"model":"up-image","prompt":"a cat","seed":9007199254740993,` +
 		`"vendor_ext":{"big":1234567890123456789,"flag":true}}`
@@ -112,6 +116,8 @@ func TestImagesIngress_PreservesRawRequestBody(t *testing.T) {
 // TestImagesIngress_FallbackPreservesRawRequestBody：fallback 路径也必须转发原始
 // 字节并让 provider 替换 model，不能再用 imageBodyForTarget 重编码出 nil body。
 func TestImagesIngress_FallbackPreservesRawRequestBody(t *testing.T) {
+	t.Parallel()
+
 	// 用夹具自带的带锁 recorder 捕获上游原始字节，避免 handler goroutine 与
 	// 测试 goroutine 之间对普通字符串的无同步读写。
 	backup, backupRec := startUpstream(t, func(w http.ResponseWriter, _ *http.Request) {
@@ -153,6 +159,8 @@ func TestImagesIngress_FallbackPreservesRawRequestBody(t *testing.T) {
 // TestImagesIngress_ResponseBodyUnchanged 断言响应体不被改写：2xx 无 model 字段的图片响应
 // 与 400 错误体都原样透传（不调用 rewriteJSONModelField、不重编码、不 sanitizeUsage）。
 func TestImagesIngress_ResponseBodyUnchanged(t *testing.T) {
+	t.Parallel()
+
 	t.Run("success body without model field", func(t *testing.T) {
 		reply := `{"created":1,"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUg=="}]}`
 		e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, reply))
@@ -178,6 +186,8 @@ func TestImagesIngress_ResponseBodyUnchanged(t *testing.T) {
 
 // TestImagesIngress_RejectsNonImageModel 断言生图入口收到 chat 模型时 400 且上游零请求。
 func TestImagesIngress_RejectsNonImageModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("chat-up", e.upstream.URL+"/v1"))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -198,6 +208,8 @@ func TestImagesIngress_RejectsNonImageModel(t *testing.T) {
 // 日聚合不会跳过生图消耗）：2xx 时 completion 恒 0、total 等于 prompt；
 // 上游没回 usage 时同样落库且 total > 0。
 func TestImagesIngress_RecordsUsage(t *testing.T) {
+	t.Parallel()
+
 	t.Run("upstream usage is recorded with completion zeroed", func(t *testing.T) {
 		e, token := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
 
@@ -240,6 +252,8 @@ func TestImagesIngress_RecordsUsage(t *testing.T) {
 // TestImagesIngress_FallbackAndBreaker 断言 primary 不可用时切到同族 fallback，
 // 记账落到实际承接请求的目标；熔断打开后 primary 不再被打。
 func TestImagesIngress_FallbackAndBreaker(t *testing.T) {
+	t.Parallel()
+
 	failCalls := 0
 	primary := newCountingUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 		failCalls++
@@ -310,6 +324,8 @@ func TestImagesIngress_FallbackAndBreaker(t *testing.T) {
 // TestImagesIngress_QuotaAndRateLimit 断言三种前置拒绝路径都不触达上游：
 // 密钥未绑定该模型（400）、配额超限（429）、限流准入拒绝（429）。
 func TestImagesIngress_QuotaAndRateLimit(t *testing.T) {
+	t.Parallel()
+
 	t.Run("key not bound to the model", func(t *testing.T) {
 		e, _ := newImageIngressEnv(t, respondConstantJSON(http.StatusOK, imageUpstreamReply))
 		// 另起一把未绑定任何下游名的密钥：解析链在密钥绑定校验处拒绝。

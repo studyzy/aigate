@@ -27,6 +27,8 @@ import (
 // TestCandidatesForKind_ImageOnly：生图协议候选只在生图入口出现；
 // down 候选对所有入口放行，由下一跳按自己的协议族过滤。
 func TestCandidatesForKind_ImageOnly(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
 		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
@@ -55,6 +57,8 @@ func TestCandidatesForKind_ImageOnly(t *testing.T) {
 
 // TestCandidatesKind_ImagePool：预览契约没有 kind 参数，全生图候选池要推断成生图入口。
 func TestCandidatesKind_ImagePool(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "image-a", Protocols: []string{model.ModelTypeImages}},
 		{ProviderModelID: 2, ModelID: "image-b", Protocols: []string{model.ModelTypeImages}},
@@ -69,6 +73,8 @@ func TestCandidatesKind_ImagePool(t *testing.T) {
 
 // TestCandidatesKind_MixedPool：混合池（含其它族或 down 行）本期不承诺，仍按 chat 入口。
 func TestCandidatesKind_MixedPool(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		pool []model.Candidate
@@ -94,6 +100,8 @@ func TestCandidatesKind_MixedPool(t *testing.T) {
 // TestImageStrategy_NoDecisionCall：生图请求没有 messages，复用策略里既有的
 // LastUser == "" && MessageCount == 0 短路，不调用决策模型。
 func TestImageStrategy_NoDecisionCall(t *testing.T) {
+	t.Parallel()
+
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "image-a", Protocols: []string{model.ModelTypeImages}},
@@ -119,6 +127,8 @@ func TestImageStrategy_NoDecisionCall(t *testing.T) {
 // TestBuildFallbackChainKeepsImageFamily：确认 resilience.go 的同族过滤对生图协议
 // 同样成立（生图候选保留、chat 候选记为协议族不匹配），无需改动其逻辑。
 func TestBuildFallbackChainKeepsImageFamily(t *testing.T) {
+	t.Parallel()
+
 	primary := &model.Resolved{ProviderModelID: 1, ModelType: model.ModelTypeImages}
 	sameFamily := &model.Resolved{ProviderModelID: 2, ModelType: model.ModelTypeImages}
 	otherFamily := &model.Resolved{ProviderModelID: 3, ModelType: model.ModelTypeOpenAI}

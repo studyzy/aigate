@@ -34,6 +34,8 @@ func assertCanAccess(t *testing.T, store *model.Store, actor *model.User, groupI
 // TestGroupAdminCanAccess 覆盖「向上祖先链」作用域判定：绑定组及所有后代组可见，
 // 绑定组的祖先、旁支、未知/已删除分组与无绑定/非法 actor 一律不可见。
 func TestGroupAdminCanAccess(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	root := mustCreateGroup(t, store, &model.Group{Name: "root"})

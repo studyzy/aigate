@@ -435,6 +435,8 @@ type oidcProvidersResp struct {
 // ---------------------------------------------------------------------------
 
 func TestOIDCProviders(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/api/auth/providers", "", nil)
@@ -546,6 +548,8 @@ func TestOIDCStartRedirectsWithBindingCookieAndState(t *testing.T) {
 }
 
 func TestOIDCStartDisabled404(t *testing.T) {
+	t.Parallel()
+
 	srv, _ := newTestServer(t)
 
 	resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")

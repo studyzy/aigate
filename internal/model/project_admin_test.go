@@ -23,6 +23,8 @@ import (
 // TestReplaceProjectAdmins 覆盖项目管理员绑定的全量替换、去重与反向查询：
 // 输入乱序且重复时按用户 ID 升序去重写入；再次替换后旧绑定全部消失。
 func TestReplaceProjectAdmins(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -73,6 +75,8 @@ func TestReplaceProjectAdmins(t *testing.T) {
 // TestDeleteUserCleansProjectAdmins 回归：删除用户时同步清理 user_project_admins 绑定行，
 // 无论被删的是管理员还是项目，都不留下悬空绑定。
 func TestDeleteUserCleansProjectAdmins(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

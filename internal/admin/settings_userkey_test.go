@@ -26,6 +26,8 @@ type settingsUserKeyResp struct {
 
 // TestSettings_UserKeyLimit 覆盖 user_key_limit 的默认值、更新生效、0=不限与负数拒绝。
 func TestSettings_UserKeyLimit(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("default 5", func(t *testing.T) {

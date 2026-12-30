@@ -35,6 +35,7 @@ import (
 	_ "aigate/internal/guardrail/httpguard" // 注册 http 类型
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 // TestMain 打开私网/回环放行：httptest 服务在 127.0.0.1 上，否则 SSRF 防护会拦掉测试请求。
@@ -1049,12 +1050,11 @@ func TestEvaluateDefensive(t *testing.T) {
 // engineWith 建一个只挂了 http 站点级绑定的引擎；FailureMode 必须显式写。
 func engineWith(t *testing.T, endpoint, failureMode string) (*guardrail.Engine, *model.Store, uint) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "guardrails.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "guardrails.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("建表: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()
@@ -1108,12 +1108,11 @@ func (s *flatSurface) ApplyMessages([]guardrail.Message) error { return nil }
 // storeWithCredential 建一个带单条 header 密钥凭据的测试库。
 func storeWithCredential(t *testing.T, enabled bool, key, value string) (*model.Store, uint) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "creds.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "creds.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("建表: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	cred := &model.Credential{Name: "guard-secret", Enabled: enabled}

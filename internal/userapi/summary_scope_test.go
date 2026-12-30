@@ -117,6 +117,8 @@ func assertResolveErrorBody(t *testing.T, body []byte, status int, message strin
 // TestGroupAdmin_QuotaScope 覆盖 /api/user/quota 的部门作用域：绑定组及后代组内的
 // 用户/项目可读，祖先/旁支/不存在目标 404，非法 user_id 400，缺省查自己。
 func TestGroupAdmin_QuotaScope(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name      string
 		boundName string
@@ -187,6 +189,8 @@ func assertSummaryUserScope(t *testing.T, srv *httptest.Server, path, token stri
 // TestGroupAdmin_UsageScope 覆盖 /api/user/usage/* 的部门作用域与 forcedUserID 行级隔离：
 // 作用域内用户/项目只返回自身数据，范围外/不存在目标 404，非法 user_id 400，缺省查自己。
 func TestGroupAdmin_UsageScope(t *testing.T) {
+	t.Parallel()
+
 	f := newSummaryScopeFixture(t, "root")
 
 	assertSummaryUserScope(t, f.srv,
@@ -280,6 +284,8 @@ func TestGroupAdmin_UsageScope(t *testing.T) {
 // TestSummaryScope_ExistingRolesUnchanged 回归：普通 user 仍强制自己、project_admin 的
 // project_id 口径不变、admin 可查任意用户，且 /api/user/keys 未获得任何跨用户能力。
 func TestSummaryScope_ExistingRolesUnchanged(t *testing.T) {
+	t.Parallel()
+
 	f := newSummaryScopeFixture(t, "root")
 
 	t.Run("ordinary user still forced to self", func(t *testing.T) {

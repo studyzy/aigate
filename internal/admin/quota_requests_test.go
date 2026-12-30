@@ -231,6 +231,8 @@ func assertQuotaRequestPending(t *testing.T, store *model.Store, id uint) {
 // 父组管理员看不到路由到子组的申请、解绑后原管理员失去审批权且管理员仍可审批，
 // 以及派生状态过滤与非法 status 400。
 func TestQuotaRequestAdminListVisibility(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	setQuotaRequestUnitCost(t, store)
 	parent := createGroup(t, srv, adminToken, "parent", `[{"mode":"month","limit":100,"unit":"cost"}]`)
@@ -340,6 +342,8 @@ func TestQuotaRequestAdminListVisibility(t *testing.T) {
 // 任意路由（含 routed_group_id=0）与 admin 审批、非绑定组与祖先组 404、
 // 审批自身 403、重复决定 409、备注校验、空 body、跨月 expired。
 func TestQuotaRequestApproveReject(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	setQuotaRequestUnitCost(t, store)
 	adminID := quotaRequestRootID(t, store)
@@ -524,6 +528,8 @@ func TestQuotaRequestApproveReject(t *testing.T) {
 // 单位变化/删除月度规则/不限/目标不存在均 409 monthly quota rule changed；
 // 已通过金额叠加后超上限 409 amount exceeds maximum allowed limit 且保持 pending。
 func TestQuotaRequestApproveRuleChangedAndLimit(t *testing.T) {
+	t.Parallel()
+
 	const ruleChangedMessage = "monthly quota rule changed"
 	newPending := func(t *testing.T, initialRules, unit string, amount int64) (*stepServer, *model.QuotaRequest) {
 		t.Helper()
@@ -596,6 +602,8 @@ func TestQuotaRequestApproveRuleChangedAndLimit(t *testing.T) {
 // TestQuotaRequestAudit 覆盖审批成功写入审计行（资源类型/动作/资源 ID 与字段变更），
 // 以及列表读接口不写审计。
 func TestQuotaRequestAudit(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	setQuotaRequestUnitCost(t, store)
 	g := createGroup(t, srv, adminToken, "group-audit", `[{"mode":"month","limit":100,"unit":"cost"}]`)

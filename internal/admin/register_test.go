@@ -23,6 +23,8 @@ import (
 // TestAdminRoutes_RequireAdminToken 断言管理面路由整体挂在 RequireAdmin 之后：
 // 普通用户 token 访问任一管理面端点均被拒（403）。
 func TestAdminRoutes_RequireAdminToken(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, userToken := seedUser(t, store, "alice", model.RoleUser, true)
 

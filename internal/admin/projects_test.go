@@ -73,6 +73,8 @@ func seedProject(t *testing.T, store *model.Store, name string) uint {
 
 // TestProjectsCreateListUpdateDelete 覆盖 Project API 的完整读写链路与对外字段集合。
 func TestProjectsCreateListUpdateDelete(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/projects", adminToken, nil)
@@ -174,6 +176,8 @@ func TestProjectsCreateListUpdateDelete(t *testing.T) {
 
 // TestProjectsValidation 覆盖 Project API 的字段校验与非法 ID 文案。
 func TestProjectsValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	for _, name := range []string{"", "   "} {
@@ -233,6 +237,8 @@ func TestProjectsValidation(t *testing.T) {
 
 // TestProjectsRejectNonProjectIDs 断言普通用户行在 Project API 上按 404 project not found 处理。
 func TestProjectsRejectNonProjectIDs(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -266,6 +272,8 @@ func TestProjectsRejectNonProjectIDs(t *testing.T) {
 
 // TestProjectDeleteCascadesKeys 断言删除项目级联清理其名下 Key。
 func TestProjectDeleteCascadesKeys(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	proj := createProjectAPI(t, srv, adminToken, "proj-cascade")
 	upstreamID := createModel(t, srv, adminToken, "gpt-cascade-project", model.ModelTypeOpenAI)
@@ -286,6 +294,8 @@ func TestProjectDeleteCascadesKeys(t *testing.T) {
 
 // TestProjectWriteAudit 断言项目写操作落审计资源 project。
 func TestProjectWriteAudit(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	proj := createProjectAPI(t, srv, adminToken, "proj-audit")
 

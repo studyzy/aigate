@@ -45,6 +45,8 @@ func newImageGuardEnv(t *testing.T) (*env, string) {
 
 // TestImageFamilyGuards 覆盖四个非生图入口：都返回 400，且上游零请求。
 func TestImageFamilyGuards(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		path      string

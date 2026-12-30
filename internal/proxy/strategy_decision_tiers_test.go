@@ -38,6 +38,8 @@ func decisionTiersJSON(n int) string {
 }
 
 func TestDecisionTierConfig(t *testing.T) {
+	t.Parallel()
+
 	s := decisionStrategy{}
 	ctx := context.Background()
 

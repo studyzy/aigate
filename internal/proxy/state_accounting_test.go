@@ -30,6 +30,8 @@ import (
 // TestSyncResponseStatesRequireAccounting 覆盖流式与非流式 sink 路径的 store:true：
 // 记账失败不写 response_states（GET 404 且 DB 无行）；成功才写 completed 行。
 func TestSyncResponseStatesRequireAccounting(t *testing.T) {
+	t.Parallel()
+
 	const reqBody = `{"model":"%s","stream":true,"input":"hi","store":true}`
 
 	t.Run("streaming", func(t *testing.T) {

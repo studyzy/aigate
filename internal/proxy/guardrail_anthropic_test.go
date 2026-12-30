@@ -59,6 +59,8 @@ func installAnthMaskGuardrail(t *testing.T, e *env, eng *guardrail.Engine) {
 // TestAnthropicPassthroughMask：Anthropic 上游直通路径拿到的 rawBody 已脱敏，
 // 且 cache_control 等字段语义与 metadata.user_id 保真，metadata.guardrails 被剥离。
 func TestAnthropicPassthroughMask(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	installAnthMaskGuardrail(t, e, eng)
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
@@ -116,6 +118,8 @@ func TestAnthropicPassthroughMask(t *testing.T) {
 // TestAnthropicConversionMask：OpenAI 兼容上游路径拿到的 rewrittenBody 由
 // 新 rawBody → openAIBody → rewriteBodyForTarget 重新生成，因此同样已脱敏。
 func TestAnthropicConversionMask(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	installAnthMaskGuardrail(t, e, eng)
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
@@ -158,6 +162,8 @@ func TestAnthropicConversionMask(t *testing.T) {
 // TestAnthropicPostCallBlock：响应侧经 sink 的 After 判定，block 回 Anthropic 风格
 // 400；上游仍被调用一次，用量按最终状态码 400 落库。
 func TestAnthropicPostCallBlock(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "anth-post-block", Hooks: `["post_call"]`,
@@ -192,6 +198,8 @@ func TestAnthropicPostCallBlock(t *testing.T) {
 // TestAnthropicNonGuardrailErrorUnchanged：适配器只改护栏错误体；
 // 上游错误与降级循环的 502 仍是 Anthropic 原形状，不误伤。
 func TestAnthropicNonGuardrailErrorUnchanged(t *testing.T) {
+	t.Parallel()
+
 	const upstreamError = `{"type":"error","error":{"type":"api_error","message":"upstream boom"}}`
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusInternalServerError, upstreamError))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
@@ -223,6 +231,8 @@ func TestAnthropicNonGuardrailErrorUnchanged(t *testing.T) {
 // TestAnthropicPostCallMaskRewritesResponse：响应侧 mask 回写的是 Anthropic
 // 响应 JSON（content[*].text），不是 OpenAI 形状。
 func TestAnthropicPostCallMaskRewritesResponse(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "anth-post-mask", Hooks: `["post_call"]`,
@@ -252,6 +262,8 @@ func TestAnthropicPostCallMaskRewritesResponse(t *testing.T) {
 
 // TestAnthropicPreCallBlock：pre_call 命中返回 Anthropic 风格 400，上游 0 次调用。
 func TestAnthropicPreCallBlock(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "anth-pre-block", Hooks: `["pre_call"]`,
@@ -276,6 +288,8 @@ func TestAnthropicPreCallBlock(t *testing.T) {
 // TestAnthropicPreCallFailClosed：护栏运行期失败且 fail_closed 时，pre_call 聚合出
 // ActionError 必须回 503，绝不落到 allow 放行。
 func TestAnthropicPreCallFailClosed(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	proxy.CreateFailingGuardrailForTest(t, e.store, "anth-failing", `["pre_call"]`)
 	proxy.ReloadGuardrailEngineForTest(t, eng)
@@ -292,6 +306,8 @@ func TestAnthropicPreCallFailClosed(t *testing.T) {
 // TestAnthropicNilEngineBehaviorUnchanged：引擎为 nil 时所有护栏步骤跳过，
 // metadata.guardrails 按原样转发，且不写任何护栏响应头。
 func TestAnthropicNilEngineBehaviorUnchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -322,6 +338,8 @@ func TestAnthropicNilEngineBehaviorUnchanged(t *testing.T) {
 // TestAnthropicStreamingWithEngine：sink 挂在流式直通路径之外时必须逐字透传 SSE，
 // 且流式 observe 不写 Outcome 头（§5.4，Task 20 的判据）。
 func TestAnthropicStreamingWithEngine(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondSSE(anthropicSSEChunks))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "anth-stream-log", Hooks: `["pre_call"]`,

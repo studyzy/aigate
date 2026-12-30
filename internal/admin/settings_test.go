@@ -60,6 +60,8 @@ func readSettingsCostAlert(t *testing.T, srv *httptest.Server, adminToken string
 
 // TestSettingsCostAlertFields 覆盖成本告警四字段的默认值、范围校验、局部更新与审计记录。
 func TestSettingsCostAlertFields(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	assertDefaults := func(t *testing.T) {
@@ -186,6 +188,8 @@ func newAgentUAServer(t *testing.T) (*httptest.Server, *model.Store, string, *ag
 
 // TestGetSettings_Defaults 覆盖首次读取返回默认值并落库单例。
 func TestGetSettings_Defaults(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/settings", adminToken, nil)
@@ -218,6 +222,8 @@ func TestGetSettings_Defaults(t *testing.T) {
 // TestSettingsAgentUARulesValidation 覆盖规则字段的严格校验：
 // 非数组、非法正则、捕获组与固定名约束、非规范名、未知字段全部 400，且失败不部分落库。
 func TestSettingsAgentUARulesValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentUAServer(t)
 
 	cases := []struct {
@@ -263,6 +269,8 @@ func TestSettingsAgentUARulesValidation(t *testing.T) {
 // TestSettingsAgentUARulesRoundTripAndReload 覆盖规则初始化、写入回显、写后同步重载，
 // 其他字段局部更新不影响规则，以及显式清空后规则不再命中。
 func TestSettingsAgentUARulesRoundTripAndReload(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, eng := newAgentUAServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/settings", token, nil)
@@ -323,6 +331,8 @@ func TestSettingsAgentUARulesRoundTripAndReload(t *testing.T) {
 
 // TestSettingsAgentUARulesAudit 覆盖更新规则时审计记录包含 agent_ua_rules 字段差异。
 func TestSettingsAgentUARulesAudit(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentUAServer(t)
 
 	status, body := doRawRequest(t, srv, http.MethodPut, "/admin/settings", token,
@@ -346,6 +356,8 @@ func TestSettingsAgentUARulesAudit(t *testing.T) {
 
 // TestSettingsQuotaUnit 覆盖 quota_unit 的读取、切换守卫、同请求校验与审计记录。
 func TestSettingsQuotaUnit(t *testing.T) {
+	t.Parallel()
+
 	const (
 		tokenRule = `[{"mode":"day","limit":10}]`
 		costRule  = `[{"mode":"day","limit":100,"unit":"cost"}]`
@@ -634,6 +646,8 @@ func TestSettingsQuotaUnit(t *testing.T) {
 
 // TestUpdateSettings_HierarchyLimits 覆盖全站 RPM/TPM/并发上限的更新回显、回读、清零与负值拒绝。
 func TestUpdateSettings_HierarchyLimits(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", adminToken, map[string]any{
@@ -692,6 +706,8 @@ func TestUpdateSettings_HierarchyLimits(t *testing.T) {
 
 // TestUpdateSettings_Partial 覆盖局部更新：只改传入字段，其余保持。
 func TestUpdateSettings_Partial(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	const rules = `[{"mode":"day","limit":2000000}]`
 
@@ -732,6 +748,8 @@ func TestUpdateSettings_Partial(t *testing.T) {
 
 // TestUpdateSettings_Validation 覆盖配额规则格式轻校验与作用域枚举校验。
 func TestUpdateSettings_Validation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	invalidRules := []string{"not-json", "{}", "null", `""`, ""}
@@ -760,6 +778,8 @@ func TestUpdateSettings_Validation(t *testing.T) {
 // TestUpdateSettings_RuleValidation 覆盖配额规则深度校验与规范化：
 // 重复 mode / limit<-1 / 非法 mode / 非法 refresh → 400；custom 缺 start 自动填充锚点后落库。
 func TestUpdateSettings_RuleValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	invalid := []string{

@@ -30,6 +30,8 @@ import (
 )
 
 func TestKeywordStrategyDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := keywordStrategy{}.Describe()
 	if d.Name != "keyword" || d.Title != "Keyword routing" || d.Category != StrategyCategoryAuto {
 		t.Fatalf("descriptor = %+v, want name=keyword title=Keyword routing category=auto", d)
@@ -47,6 +49,8 @@ func TestKeywordStrategyDescribe(t *testing.T) {
 }
 
 func TestKeywordValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := keywordStrategy{}
 
 	t.Run("normalizes keywords", func(t *testing.T) {
@@ -143,6 +147,8 @@ func uintString(v uint) string {
 }
 
 func TestKeywordSelectMatchSemantics(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		keyword string
@@ -196,6 +202,8 @@ func TestKeywordSelectMatchSemantics(t *testing.T) {
 }
 
 func TestKeywordSelectCandidatePriorityWins(t *testing.T) {
+	t.Parallel()
+
 	cfg := json.RawMessage(`{"rules":[` +
 		`{"keywords":["refund"],"provider_model_id":2},` +
 		`{"keywords":["refund"],"provider_model_id":1}]}`)
@@ -216,6 +224,8 @@ func TestKeywordSelectCandidatePriorityWins(t *testing.T) {
 }
 
 func TestKeywordSelectSkipsUnknownTarget(t *testing.T) {
+	t.Parallel()
+
 	t.Run("only unknown target", func(t *testing.T) {
 		in := RouteInput{
 			Candidates: keywordCandidates(),
@@ -249,6 +259,8 @@ func TestKeywordSelectSkipsUnknownTarget(t *testing.T) {
 }
 
 func TestKeywordSelectSingleCandidate(t *testing.T) {
+	t.Parallel()
+
 	in := RouteInput{
 		Candidates: []model.Candidate{{ProviderModelID: 1, ModelID: "first"}},
 		Request:    RequestShape{LatestAsk: "please refund my order"},
@@ -263,6 +275,8 @@ func TestKeywordSelectSingleCandidate(t *testing.T) {
 }
 
 func TestKeywordSelectIgnoresSystemPromptAndRequiresLatestAsk(t *testing.T) {
+	t.Parallel()
+
 	t.Run("only LatestAsk counts", func(t *testing.T) {
 		in := RouteInput{
 			Candidates: keywordCandidates(),
@@ -316,6 +330,8 @@ func TestKeywordSelectIgnoresSystemPromptAndRequiresLatestAsk(t *testing.T) {
 }
 
 func TestKeywordStrategyDescribeCandidateSource(t *testing.T) {
+	t.Parallel()
+
 	d := keywordStrategy{}.Describe()
 	if d.CandidateSource != "derived" {
 		t.Fatalf("candidate_source = %q, want derived", d.CandidateSource)
@@ -323,6 +339,8 @@ func TestKeywordStrategyDescribeCandidateSource(t *testing.T) {
 }
 
 func TestKeywordDeriveTargetsOrderAndDedupe(t *testing.T) {
+	t.Parallel()
+
 	cfg := json.RawMessage(`{"rules":[` +
 		`{"keywords":["a"],"provider_model_id":7},` +
 		`{"keywords":["b"],"provider_model_id":3},` +

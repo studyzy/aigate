@@ -23,6 +23,8 @@ import (
 // TestProviderModelTableName 钉住合并后单表的表名：GORM 默认按类型名复数化会得到另一个
 // 名字，但显式 TableName 才是契约（sql/init.sql 与裸 SQL 都按它写）。
 func TestProviderModelTableName(t *testing.T) {
+	t.Parallel()
+
 	if got := (model.AIModel{}).TableName(); got != "ai_model" {
 		t.Fatalf("AIModel.TableName() = %q, want ai_model", got)
 	}
@@ -35,6 +37,8 @@ func TestProviderModelTableName(t *testing.T) {
 // 技术债并让「模型行不保存密钥」这一不变量在 schema 上不成立（列名见
 // schema_parity_internal_test.go 的 TestInitSQLRenameIsComplete）。
 func TestProviderModelHasNoSecretColumns(t *testing.T) {
+	t.Parallel()
+
 	typ := reflect.TypeOf(model.AIModel{})
 	for _, gone := range []string{"APIKey", "UserKeyRequired"} {
 		if _, ok := typ.FieldByName(gone); ok {
@@ -46,6 +50,8 @@ func TestProviderModelHasNoSecretColumns(t *testing.T) {
 // TestSchemaHasNoLegacyBindingTable 断言旧绑定表实体已不存在：密钥与模型的绑定只剩
 // api_key_service_models（可见性）与 ai_model_targets（路由边）。
 func TestSchemaHasNoLegacyBindingTable(t *testing.T) {
+	t.Parallel()
+
 	_, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	for _, gone := range []string{"api_key_" + "models", "model_" + "routers"} {
@@ -62,6 +68,8 @@ func TestSchemaHasNoLegacyBindingTable(t *testing.T) {
 }
 
 func TestJoinEffortLevels(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		in   []string
@@ -84,6 +92,8 @@ func TestJoinEffortLevels(t *testing.T) {
 }
 
 func TestSplitEffortLevels(t *testing.T) {
+	t.Parallel()
+
 	if got := model.SplitEffortLevels(""); got == nil || len(got) != 0 {
 		t.Fatalf("empty stored value must yield an empty non-nil slice, got %#v", got)
 	}
@@ -94,6 +104,8 @@ func TestSplitEffortLevels(t *testing.T) {
 }
 
 func TestValidateEffortLevels(t *testing.T) {
+	t.Parallel()
+
 	if msg := model.ValidateEffortLevels([]string{"low", "medium", "high"}); msg != "" {
 		t.Fatalf("valid levels rejected: %q", msg)
 	}

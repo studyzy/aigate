@@ -21,6 +21,7 @@ import (
 
 	"aigate/internal/billing"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newTestStore 创建一个隔离的临时 SQLite Store（已建表，测试结束自动关闭）。
@@ -28,12 +29,10 @@ import (
 func newTestStore(t *testing.T) *model.Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "test.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

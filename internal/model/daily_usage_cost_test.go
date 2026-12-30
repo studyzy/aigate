@@ -22,6 +22,8 @@ import (
 
 // 四张派生日表按各自唯一键累加成本增量；不匹配的行跳过并计入 skipped，旧日汇总不受影响。
 func TestApplyUsageDailyCostDeltas_UpdatesMatchingDerivedRows(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -94,6 +96,8 @@ func TestApplyUsageDailyCostDeltas_UpdatesMatchingDerivedRows(t *testing.T) {
 
 // 未知表名或 SQL 执行失败返回 error，不静默忽略。
 func TestApplyUsageDailyCostDeltas_ReturnsError(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -117,6 +121,8 @@ func TestApplyUsageDailyCostDeltas_ReturnsError(t *testing.T) {
 
 // 零增量等价于无操作，不计入 skipped。
 func TestApplyUsageDailyCostDeltas_SkipsZeroDelta(t *testing.T) {
+	t.Parallel()
+
 	store, _ := newTestStoreAt(t)
 	skipped, err := store.ApplyUsageDailyCostDeltas(testCtx(), []model.UsageDailyCostDelta{
 		{Table: "models", Date: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)},

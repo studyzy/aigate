@@ -30,6 +30,8 @@ import (
 // TestIsResponsesIngressRoute 覆盖创建入口、三个生命周期端点（路径回退与 ServeMux 模式）
 // 以及非 Responses 路由与相似前缀。
 func TestIsResponsesIngressRoute(t *testing.T) {
+	t.Parallel()
+
 	patternReq := func(method, pattern string) *http.Request {
 		r := httptest.NewRequest(method, "/ignored", nil)
 		r.Pattern = pattern
@@ -99,6 +101,8 @@ func assertResponsesShaped(t *testing.T, errObj map[string]any) {
 
 // TestWriteResponsesErrorStatusType：未给类型时按状态码兜底，param/code 保持 null。
 func TestWriteResponsesErrorStatusType(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		status int
 		want   string
@@ -138,6 +142,8 @@ func TestWriteResponsesErrorStatusType(t *testing.T) {
 
 // TestWriteResponsesGuardrailErrorPreservesExtras：护栏适配保留自定义 type 与扩展字段。
 func TestWriteResponsesGuardrailErrorPreservesExtras(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	writeResponsesGuardrailError(rec, http.StatusBadRequest, guardrailErrorDetail{
 		Type:          guardrailViolationType,
@@ -170,6 +176,8 @@ func TestWriteResponsesGuardrailErrorPreservesExtras(t *testing.T) {
 // TestWriteIngressQuotaAndRateLimitBranchByRoute：共享写出口在 Responses 路由走官方信封，
 // 在 chat 路由保持旧信封（数字 code）。
 func TestWriteIngressQuotaAndRateLimitBranchByRoute(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{quotaExceededStatus: http.StatusTooManyRequests}
 	key := &model.APIKey{ID: 1}
 	resolved := &model.Resolved{}

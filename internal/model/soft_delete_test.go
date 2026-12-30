@@ -22,6 +22,8 @@ import (
 // 软删语义：Delete 后普通查询查不到，Unscoped 能查到且 deleted_at 非哨兵值；
 // 同名重建不撞唯一键。
 func TestSoftDelete_SemanticsAndUniqueRecreate(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 
@@ -60,6 +62,8 @@ func TestSoftDelete_SemanticsAndUniqueRecreate(t *testing.T) {
 // 与软删查询条件 deleted_at = '1970-01-01 00:00:00' 不相等，新变体立刻查不到。
 // 变体必须从库里能按活跃行读回、且物理行的 deleted_at 是纯哨兵文本。
 func TestSoftDelete_VariantCopyDoesNotCarrySentinelTime(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	rep := mustCreatePM(t, store, "soft-del-p", "variant-m", 1, -1, true)
@@ -93,6 +97,8 @@ func TestSoftDelete_VariantCopyDoesNotCarrySentinelTime(t *testing.T) {
 // TestSoftDelete_ReplaceRateLimitsWithLoadedRows 钉住整体替换限流时可传入「从库里读出的旧行」：
 // 这些行带着旧主键与哨兵时间戳，替换时不得撞主键、也不得把哨兵时间绑进新行。
 func TestSoftDelete_ReplaceRateLimitsWithLoadedRows(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "soft-del-rl")

@@ -32,6 +32,8 @@ func mustInsertAgentSummaryCall(t *testing.T, store *model.Store, call *model.Ag
 
 // TestSummarizeAgentCalls 覆盖区间汇总的计数、失败口径、排序、名称解析与空结果非 nil slice。
 func TestSummarizeAgentCalls(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	alpha := mustCreateAgent(t, store, "alpha")
@@ -138,6 +140,8 @@ func TestSummarizeAgentCalls(t *testing.T) {
 
 // TestSummarizeAgentCallsRangeLimitNames 覆盖最近失败上限、半开区间边界、软删除名称解析与物理缺失 ID。
 func TestSummarizeAgentCallsRangeLimitNames(t *testing.T) {
+	t.Parallel()
+
 	t.Run("recent limit and order", func(t *testing.T) {
 		store := newTestStore(t)
 		ctx := testCtx()
@@ -298,6 +302,8 @@ func TestSummarizeAgentCallsRangeLimitNames(t *testing.T) {
 
 // TestListAgentKeyAuthorizations 覆盖授权列表排序、禁用状态、软删除过滤与所有者名称解析。
 func TestListAgentKeyAuthorizations(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	alpha := mustCreateAgent(t, store, "alpha")

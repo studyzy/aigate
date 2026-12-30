@@ -56,6 +56,8 @@ func postRerank(t *testing.T, e *env, token, body string) *http.Response {
 }
 
 func TestRerankIngressForwardsAndEchoesDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 
 	reqBody := `{"model":"down-rerank","query":"q","documents":["a",{"text":"b"}],"top_n":1,"x_custom":12345678901234567890}`
@@ -93,6 +95,8 @@ func TestRerankIngressForwardsAndEchoesDownstreamName(t *testing.T) {
 }
 
 func TestRerankIngressResponseWithoutModelIsByteExact(t *testing.T) {
+	t.Parallel()
+
 	const reply = `{"results":[{"index":0,"relevance_score":0.9}],"usage":{"total_tokens":3}}`
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, reply))
 
@@ -104,6 +108,8 @@ func TestRerankIngressResponseWithoutModelIsByteExact(t *testing.T) {
 }
 
 func TestRerankIngressOnlyRewritesTopLevelModel(t *testing.T) {
+	t.Parallel()
+
 	const reply = `{"results":[],"message":{"model":"upstream-nested"}}`
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, reply))
 
@@ -115,6 +121,8 @@ func TestRerankIngressOnlyRewritesTopLevelModel(t *testing.T) {
 }
 
 func TestRerankIngressRejectsDuplicateModel(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 
 	resp := postRerank(t, e, token,
@@ -130,6 +138,8 @@ func TestRerankIngressRejectsDuplicateModel(t *testing.T) {
 }
 
 func TestRerankIngressDoesNotExposeAliases(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 
 	for _, path := range []string{"/v2/rerank", "/rerank"} {
@@ -153,6 +163,8 @@ func TestRerankIngressDoesNotExposeAliases(t *testing.T) {
 }
 
 func TestRerankIngressPassesThrough2xxWithoutValidResults(t *testing.T) {
+	t.Parallel()
+
 	const reply = `{"results":[]}`
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, reply))
 
@@ -164,6 +176,8 @@ func TestRerankIngressPassesThrough2xxWithoutValidResults(t *testing.T) {
 }
 
 func TestRerankIngressRejectsChatModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{"results":[]}`))
 	m := newProviderModel("chat-up", e.upstream.URL+"/v1")
 	mustCreateProviderModel(t, e.store, m)
@@ -181,6 +195,8 @@ func TestRerankIngressRejectsChatModel(t *testing.T) {
 }
 
 func TestRerankIngressRejectsOversizedBody(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 	e.handler.SetMaxRequestBodyBytes(8)
 
@@ -192,6 +208,8 @@ func TestRerankIngressRejectsOversizedBody(t *testing.T) {
 }
 
 func TestRerankIngressRejectsInvalidJSON(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 
 	resp := postRerank(t, e, token, `[1,2,3]`)
@@ -206,6 +224,8 @@ func TestRerankIngressRejectsInvalidJSON(t *testing.T) {
 }
 
 func TestRerankIngressUpstreamErrorPassthrough(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"error":{"message":"bad input","type":"invalid_request_error"},"model":"upstream-raw"}`
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
 
@@ -217,6 +237,8 @@ func TestRerankIngressUpstreamErrorPassthrough(t *testing.T) {
 }
 
 func TestRerankIngressFallbackOnlyToRerankCandidate(t *testing.T) {
+	t.Parallel()
+
 	var paths []string
 	var e *env
 	e = newEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -266,6 +288,8 @@ func TestRerankIngressFallbackOnlyToRerankCandidate(t *testing.T) {
 }
 
 func TestChatIngressRejectsRerankModel(t *testing.T) {
+	t.Parallel()
+
 	e, token := newRerankIngressEnv(t, respondConstantJSON(http.StatusOK, rerankUpstreamReply))
 	resp := e.postChat(t, token, reqWithModel("down-rerank"), nil)
 	assertStatus(t, resp, http.StatusBadRequest)

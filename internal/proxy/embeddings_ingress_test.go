@@ -53,6 +53,8 @@ func postEmbeddings(t *testing.T, e *env, token, body string) *http.Response {
 }
 
 func TestEmbeddingsIngressForwardsAndEchoesDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	e, token := newEmbeddingIngressEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
 
 	resp := postEmbeddings(t, e, token, `{"model":"up-embed","input":"hello"}`)
@@ -83,6 +85,8 @@ func TestEmbeddingsIngressForwardsAndEchoesDownstreamName(t *testing.T) {
 }
 
 func TestEmbeddingsIngressRejectsChatModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, `{"object":"list","data":[]}`))
 	m := newProviderModel("chat-up", e.upstream.URL+"/v1")
 	mustCreateProviderModel(t, e.store, m)
@@ -102,6 +106,8 @@ func TestEmbeddingsIngressRejectsChatModel(t *testing.T) {
 }
 
 func TestEmbeddingsIngressUpstreamErrorPassthrough(t *testing.T) {
+	t.Parallel()
+
 	upstreamErr := `{"error":{"message":"bad input","type":"invalid_request_error","code":"bad","model":"upstream-raw"}}`
 	e, token := newEmbeddingIngressEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErr))
 
@@ -114,6 +120,8 @@ func TestEmbeddingsIngressUpstreamErrorPassthrough(t *testing.T) {
 }
 
 func TestEmbeddingsIngressByteExactEcho(t *testing.T) {
+	t.Parallel()
+
 	// 2xx 响应除顶层 model 值外逐字节一致（大向量、其他字段、数字格式都不变）。
 	big := `[` + strings.Repeat(`0.123456,`, 50) + `0.5]`
 	reply := `{"object":"list","data":[{"object":"embedding","embedding":` + big + `,"index":0}],"model":"up-embed","usage":{"prompt_tokens":5,"total_tokens":5},"x_custom":{"big":12345678901234567890}}`
@@ -129,6 +137,8 @@ func TestEmbeddingsIngressByteExactEcho(t *testing.T) {
 }
 
 func TestEmbeddingsIngressFallbackToEmbeddingCandidate(t *testing.T) {
+	t.Parallel()
+
 	// 主上游 500 → fallback 到同一候选集里的嵌入候选；只有嵌入协议族候选进入链。
 	var paths []string
 	var e *env
@@ -164,6 +174,8 @@ func TestEmbeddingsIngressFallbackToEmbeddingCandidate(t *testing.T) {
 }
 
 func TestEmbeddingsIngressNoUsageStillLogs(t *testing.T) {
+	t.Parallel()
+
 	e, token := newEmbeddingIngressEnv(t, respondConstantJSON(http.StatusOK,
 		`{"object":"list","data":[{"embedding":[0.1],"index":0}],"model":"up-embed"}`))
 
@@ -184,6 +196,8 @@ func TestEmbeddingsIngressNoUsageStillLogs(t *testing.T) {
 // TestEmbeddingsIngressRecursesThroughServiceModels：embeddings 入口经两层服务模型
 // 递归到嵌入上游，验证 down 候选在所有入口都参与路由。
 func TestEmbeddingsIngressRecursesThroughServiceModels(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, embeddingUpstreamReply))
 	up := newProviderModel("leaf-embed", e.upstream.URL)
 	up.Protocols = []string{model.ModelTypeEmbeddings}

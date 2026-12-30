@@ -94,6 +94,8 @@ func assertAgentToolsOpenAIError(t *testing.T, resp *http.Response, wantStatus i
 // TestAgentContextToolsChatFiltersDisabledContext 断言 Chat 入口裁剪工具定义、
 // 历史调用/结果与 skill 标记，同时保留未禁用内容。
 func TestAgentContextToolsChatFiltersDisabledContext(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello), agentToolsPolicyConfig)
 	_, _, token := bindMockModel(t, e, "mock-a")
 
@@ -126,6 +128,8 @@ func TestAgentContextToolsChatFiltersDisabledContext(t *testing.T) {
 // TestAgentContextToolsAnthropicFiltersDisabledContext 断言 Anthropic 入口裁剪
 // tool_use/tool_result 配对与 system 中的 skill 内容。
 func TestAgentContextToolsAnthropicFiltersDisabledContext(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage), agentToolsPolicyConfig)
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -155,6 +159,8 @@ func TestAgentContextToolsAnthropicFiltersDisabledContext(t *testing.T) {
 // TestAgentContextToolsResponsesFiltersDisabledContext 断言 Responses 入口裁剪
 // namespace MCP 工具、function 工具及历史调用/输出。
 func TestAgentContextToolsResponsesFiltersDisabledContext(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody), agentToolsPolicyConfig)
 	token := bindResponsesPassthrough(t, e)
 
@@ -189,6 +195,8 @@ func TestAgentContextToolsResponsesFiltersDisabledContext(t *testing.T) {
 // TestAgentContextToolsResponsesFiltersMergedHistory 断言 Responses 的 filter 阶段发生在
 // prepareResponsesState 合并历史之后：上一轮已落库的禁用调用在续写时也会被清理。
 func TestAgentContextToolsResponsesFiltersMergedHistory(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody), agentToolsPolicyConfig)
 	token := bindResponsesPassthrough(t, e)
 
@@ -227,6 +235,8 @@ func TestAgentContextToolsResponsesFiltersMergedHistory(t *testing.T) {
 // TestAgentContextToolsFilteringPrecedesGuardrail 断言禁用裁剪早于护栏 pre_call：
 // 只匹配被裁剪 skill 正文的 keyword block 规则不再命中。
 func TestAgentContextToolsFilteringPrecedesGuardrail(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentToolsPolicyConfig)
@@ -255,6 +265,8 @@ func TestAgentContextToolsFilteringPrecedesGuardrail(t *testing.T) {
 // TestAgentContextToolsEmptyContainerRejected 断言裁剪后没有任何消息时返回 400，
 // 文案符合约定，且请求不会发起上游调用。
 func TestAgentContextToolsEmptyContainerRejected(t *testing.T) {
+	t.Parallel()
+
 	const wantMessage = "no messages remain after filtering disabled context"
 
 	t.Run("chat", func(t *testing.T) {
@@ -303,6 +315,8 @@ func TestAgentContextToolsEmptyContainerRejected(t *testing.T) {
 // TestAgentContextToolsPromptOnlyRewriteNotBlocked 断言仅有 prompt 改写（filter 未改动）
 // 时不会误触发空消息拦截。
 func TestAgentContextToolsPromptOnlyRewriteNotBlocked(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage),
 		`{"prompt":{"system":{"mode":"append","text":"PROMPT_ONLY"}}}`)
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
@@ -318,6 +332,8 @@ func TestAgentContextToolsPromptOnlyRewriteNotBlocked(t *testing.T) {
 // TestAgentContextToolsResponsesSnapshotKeepsFilterAndPrompt 断言 Responses 落库快照
 // 对应已裁剪且在转发前完成 prompt 注入的 reqBody：禁用调用被移除、suffix 保留。
 func TestAgentContextToolsResponsesSnapshotKeepsFilterAndPrompt(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody),
 		`{"prompt":{"user_message_suffix":"AGENT_USER_SUFFIX"},"tools":{"disabled":["exec_tool"]},`+
 			`"skills":{"disabled":["alpha-skill"]}}`)
@@ -357,6 +373,8 @@ func TestAgentContextToolsResponsesSnapshotKeepsFilterAndPrompt(t *testing.T) {
 // TestAgentContextToolsResponsesSnapshotKeepsGuardrailMask 断言护栏对 input 的 mask
 // 仍进入持久化快照（快照来源未被改成 pre-apply 副本）。
 func TestAgentContextToolsResponsesSnapshotKeepsGuardrailMask(t *testing.T) {
+	t.Parallel()
+
 	e := agentContextToolsEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody),
 		`{"prompt":{"user_message_suffix":"AGENT_USER_SUFFIX"}}`)
 	guard := proxy.StartGuardrailEngineForTest(t, e.store)
@@ -387,6 +405,8 @@ func TestAgentContextToolsResponsesSnapshotKeepsGuardrailMask(t *testing.T) {
 // TestAgentContextToolsResponsesSnapshotNoMatchingPolicy 断言引擎已装配但无匹配策略
 // （或名单为空）时既有行为不变：上游 body 与落库 input 都不被改写。
 func TestAgentContextToolsResponsesSnapshotNoMatchingPolicy(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name   string
 		agent  string
@@ -459,6 +479,8 @@ func TestAgentContextToolsResponsesSnapshotNoMatchingPolicy(t *testing.T) {
 // TestAgentContextToolsChatNoPolicyRegression 断言 Chat 入口在无策略/空名单时
 // 上游 body 与客户端请求 JSON 语义一致。
 func TestAgentContextToolsChatNoPolicyRegression(t *testing.T) {
+	t.Parallel()
+
 	const requestBody = `{"model":"mock-a","messages":[{"role":"user","content":"hello"},` +
 		`{"role":"assistant","content":"hi"}],"tools":[{"type":"function","function":{"name":"exec_tool"}}]}`
 	cases := []struct {
@@ -493,6 +515,8 @@ func TestAgentContextToolsChatNoPolicyRegression(t *testing.T) {
 // TestAgentContextToolsAnthropicNoPolicyRegression 断言 Anthropic 入口在无策略/空名单时
 // 上游 body 与客户端请求 JSON 语义一致。
 func TestAgentContextToolsAnthropicNoPolicyRegression(t *testing.T) {
+	t.Parallel()
+
 	const requestBody = `{"model":"mock-claude","max_tokens":64,"system":"base system",` +
 		`"messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"hi"}],` +
 		`"tools":[{"name":"exec_tool"}]}`

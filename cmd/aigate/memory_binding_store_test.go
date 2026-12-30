@@ -19,18 +19,17 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // TestMemoryBindingStoreListBindings 钉死生产适配器把未软删的 model.MemoryBinding 逐字段
 // 转换为 memory.Binding，软删行不进入快照引擎。
 func TestMemoryBindingStoreListBindings(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "memory-adapter.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "memory-adapter.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	ctx := context.Background()

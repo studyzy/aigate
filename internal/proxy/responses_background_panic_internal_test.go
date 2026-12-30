@@ -24,15 +24,15 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func TestStartResponseBackground_ContainsPanic(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "background-panic.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "background-panic.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	h := &Handler{store: store}

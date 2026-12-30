@@ -62,6 +62,8 @@ func TestOIDCSettingsEncryptAndDecryptSecret(t *testing.T) {
 }
 
 func TestOIDCLoginStateSingleUseAndExpiry(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := context.Background()
 	now := time.Unix(1000, 0)

@@ -115,6 +115,8 @@ func postFallbackJSON(t *testing.T, server *httptest.Server, path, token, body s
 // 每条入口的 primary 返回 503、backup 返回 okChatBody（usage 3/2/5），因此固定断言
 // 两次尝试、最终模型为 mock-b、用量来自兜底响应。
 func TestLogUsageFallbackAttempts(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		path string

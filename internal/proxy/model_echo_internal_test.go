@@ -24,6 +24,8 @@ import (
 // TestRewriteJSONModelFieldLeavesNonStringModel 覆盖 model 值为非字符串（null/数字/对象）时
 // 一律不改写：改写成字符串会破坏上游契约。代码与注释必须一致。
 func TestRewriteJSONModelFieldLeavesNonStringModel(t *testing.T) {
+	t.Parallel()
+
 	for _, body := range []string{
 		`{"id":"x","model":null,"choices":[]}`,
 		`{"id":"x","model":123,"choices":[]}`,
@@ -51,6 +53,8 @@ func TestRewriteJSONModelFieldLeavesNonStringModel(t *testing.T) {
 
 // TestSSEModelEchoWriterHoldsPartialLine 覆盖半行不下发：Flush 不得写出未成行的残留字节。
 func TestSSEModelEchoWriterHoldsPartialLine(t *testing.T) {
+	t.Parallel()
+
 	rec := &recordingWriter{}
 	echo := newSSEModelEchoWriter(rec, rec, "Downstream")
 	if echo == nil {

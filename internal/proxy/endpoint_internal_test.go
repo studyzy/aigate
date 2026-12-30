@@ -21,6 +21,8 @@ import (
 )
 
 func TestEndpointContext(t *testing.T) {
+	t.Parallel()
+
 	if got := endpointFromContext(context.Background()); got != "" {
 		t.Fatalf("endpointFromContext(background) = %q, want empty", got)
 	}

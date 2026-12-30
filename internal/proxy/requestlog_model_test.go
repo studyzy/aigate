@@ -29,6 +29,8 @@ func requestLogMiddleware(logs *logEntries) func(http.Handler) http.Handler {
 
 // TestRequestLog_RecordsProviderModelID 验证同步 chat 请求日志行记录最终上游模型 ID 与请求模型名。
 func TestRequestLog_RecordsProviderModelID(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody), requestLogMiddleware(logs))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -49,6 +51,8 @@ func TestRequestLog_RecordsProviderModelID(t *testing.T) {
 
 // TestRequestLog_RecordsZeroWhenNoRouteSelected 验证未选中任何上游模型时上游模型 ID 保持 0。
 func TestRequestLog_RecordsZeroWhenNoRouteSelected(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody), requestLogMiddleware(logs))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -66,6 +70,8 @@ func TestRequestLog_RecordsZeroWhenNoRouteSelected(t *testing.T) {
 // TestRequestLog_RecordsFallbackTarget 验证 chat/messages/responses 三条路径 fallback 后
 // 日志行记录的都是兜底模型 ID。
 func TestRequestLog_RecordsFallbackTarget(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		path string
@@ -94,6 +100,8 @@ func TestRequestLog_RecordsFallbackTarget(t *testing.T) {
 // TestRequestLog_RecordsZeroWhenRejectedBeforeForwarding 验证路由已选中模型、但请求在转发前
 // 被拒绝（此处为密钥限流准入拒绝）时，日志行的上游模型 ID 仍为 0。
 func TestRequestLog_RecordsZeroWhenRejectedBeforeForwarding(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, okChatBody),
 		ratelimit.NewMemory(), requestLogMiddleware(logs))
@@ -120,6 +128,8 @@ func TestRequestLog_RecordsZeroWhenRejectedBeforeForwarding(t *testing.T) {
 
 // TestRequestLog_RecordsBackgroundTarget 验证后台响应请求日志行记录选中的上游模型 ID。
 func TestRequestLog_RecordsBackgroundTarget(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), requestLogMiddleware(logs))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))

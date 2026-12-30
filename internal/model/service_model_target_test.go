@@ -109,6 +109,8 @@ func candidateIDs(got []model.Candidate) []uint {
 // TestMatchTargetsReturnsAllEnabledEdges 同一路由下返回全部启用边，按 priority 升序；
 // 上游名称不参与候选筛选。
 func TestMatchTargetsReturnsAllEnabledEdges(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	otherUp := mustCreateRouteUpstream(t, f.store, "other-up", nil)
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
@@ -135,6 +137,8 @@ func TestMatchTargetsReturnsAllEnabledEdges(t *testing.T) {
 // TestMatchTargetsFiltersDisabledTarget 停用的边不进候选，两条启用边按 priority 升序全部返回；
 // 只有停用边的路由返回 ErrNoUsableTarget。
 func TestMatchTargetsFiltersDisabledTarget(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	disabledUp := mustCreateRouteUpstream(t, f.store, "disabled-target-up", nil)
 	keyUp := mustCreateRouteUpstream(t, f.store, "key-up", nil)
@@ -173,6 +177,8 @@ func TestMatchTargetsFiltersDisabledTarget(t *testing.T) {
 
 // TestMatchTargetsStableOrder 按 (priority, provider_model_id) 稳定定序。
 func TestMatchTargetsStableOrder(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	first := mustCreateRouteUpstream(t, f.store, "up-1", nil)
 	second := mustCreateRouteUpstream(t, f.store, "up-2", nil)
@@ -201,6 +207,8 @@ func TestMatchTargetsStableOrder(t *testing.T) {
 // TestAIModelTargetRejectsSelfReference 校验候选边不能指向自身：
 // 创建与更新都必须返回参数错误且不落库。
 func TestAIModelTargetRejectsSelfReference(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	self := &model.AIModelTarget{
 		RouterID: f.svc.ID, UpstreamID: f.svc.ID,
@@ -237,6 +245,8 @@ func TestAIModelTargetRejectsSelfReference(t *testing.T) {
 
 // TestMatchTargetsJoinsUpstreamFields 候选必须带上游字段与边上的顺序元数据。
 func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	up := mustCreateRouteUpstream(t, f.store, "gpt-4o", func(m *model.AIModel) {
 		m.ModelName = "GPT-4o"
@@ -272,6 +282,8 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 // TestAIModelTargetRequiresDownRouter 校验 router_id 必须指向一条 down 行：
 // 用 up 行当 router 创建关联边必须在创建前被拒绝（invalid input），不落库。
 func TestAIModelTargetRequiresDownRouter(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	up := mustCreateRouteUpstream(t, f.store, "up-as-router", nil)
 	upstream := mustCreateRouteUpstream(t, f.store, "up-as-upstream", nil)
@@ -312,6 +324,8 @@ func TestAIModelTargetRequiresDownRouter(t *testing.T) {
 // TestAIModelTargetRejectsUnknownRouterAndUpstream 校验 router 与 upstream 都必须指向
 // 存在的 ai_model 行：不存在或种类不对都在同一事务内被拒绝为参数错误，不落库。
 func TestAIModelTargetRejectsUnknownRouterAndUpstream(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	up := mustCreateRouteUpstream(t, f.store, "existing-up", nil)
 
@@ -347,6 +361,8 @@ func TestAIModelTargetRejectsUnknownRouterAndUpstream(t *testing.T) {
 // up 行的 ModelType 是协议值、IsDownstream=false；down 行 ModelType 为空串、
 // IsDownstream=true 且 DownstreamID 为该行 ID（递归解析据此区分）。
 func TestMatchTargetsJoinsAIModel(t *testing.T) {
+	t.Parallel()
+
 	f := newMatchTargetsFixture(t)
 	up := mustCreateRouteUpstream(t, f.store, "gpt-4o", func(m *model.AIModel) {
 		m.Protocols = []string{model.ModelTypeAnthropic}
@@ -378,6 +394,8 @@ func TestMatchTargetsJoinsAIModel(t *testing.T) {
 }
 
 func TestSyncAIModelTargetsAlignsOrderAndDropsStale(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	svc := mustCreateRouteServiceModel(t, store, "sync-route")
 	a := mustCreateRouteUpstream(t, store, "sync-a", nil)
@@ -445,6 +463,8 @@ func TestSyncAIModelTargetsAlignsOrderAndDropsStale(t *testing.T) {
 }
 
 func TestSyncAIModelTargetsDoesNotCascadeDeleteAutoServiceModel(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -483,6 +503,8 @@ func TestSyncAIModelTargetsDoesNotCascadeDeleteAutoServiceModel(t *testing.T) {
 }
 
 func TestSyncAIModelTargetsRejectsInvalidTargets(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	svc := mustCreateRouteServiceModel(t, store, "sync-bad")
 	// 未知上游、路由自身都应报错

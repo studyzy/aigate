@@ -124,6 +124,7 @@ func seedUsageTurns(t *testing.T, store *model.Store) usageTurnFixture {
 
 // 按轮聚合、排序与分页：轮 A 汇总三条调用（含内部调用），旧空 turn_key 行回退为 r:<id>。
 func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
+
 	store := newTestStore(t)
 	fx := seedUsageTurns(t, store)
 	ctx := testCtx()
@@ -217,6 +218,8 @@ func TestListUsageTurns_GroupsAggregatesAndPaginates(t *testing.T) {
 
 // 轮次结束时间包含最后一次调用的耗时：ended_at=max(created_at+latency)。
 func TestListUsageTurns_EndIncludesCallLatency(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -251,6 +254,8 @@ func TestListUsageTurns_EndIncludesCallLatency(t *testing.T) {
 
 // 轮级筛选（key/user/group）保留轮内全部调用；调用级筛选（模型/时间）只保留匹配调用。
 func TestListUsageTurns_RoundLevelAndCallLevelFilters(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	fx := seedUsageTurns(t, store)
 	ctx := testCtx()
@@ -331,6 +336,8 @@ func TestListUsageTurns_RoundLevelAndCallLevelFilters(t *testing.T) {
 
 // 页码超范围返回空切片（非 nil）且 total 不变。
 func TestListUsageTurns_PageOutOfRangeReturnsEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	seedUsageTurns(t, store)
 
@@ -351,6 +358,8 @@ func TestListUsageTurns_PageOutOfRangeReturnsEmpty(t *testing.T) {
 
 // page<1 归一为 1，pageSize<=0 归一为默认页大小（50）。
 func TestListUsageTurns_DefaultPagination(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	seedUsageTurns(t, store)
 
@@ -370,6 +379,8 @@ func TestListUsageTurns_DefaultPagination(t *testing.T) {
 // 归属取轮内最早一条 api_key_id != 0 的调用（全为 0 时取最早调用），而不是任意调用；
 // 命中后返回该轮全部调用（含内部调用）。
 func TestListUsageTurns_OwnershipFilterUsesTurnOwner(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -474,6 +485,8 @@ func TestListUsageTurns_OwnershipFilterUsesTurnOwner(t *testing.T) {
 // TestListUsageTurns_CombinedOwnershipAndCallFilters：归属筛选与调用级筛选独立组合——
 // 归属决定轮次是否入选，调用级筛选决定返回的调用（至少一条匹配）；轮级汇总字段按返回调用汇总。
 func TestListUsageTurns_CombinedOwnershipAndCallFilters(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	fx := seedUsageTurns(t, store)
 	ctx := testCtx()
@@ -534,6 +547,8 @@ func TestListUsageTurns_CombinedOwnershipAndCallFilters(t *testing.T) {
 // TestListUsageTurns_SortUsesMatchingCallsMaxTime：轮次排序按调用级筛选后匹配调用的最大
 // created_at 倒序，而不是整轮（含未匹配调用）的最大时间。
 func TestListUsageTurns_SortUsesMatchingCallsMaxTime(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)
@@ -576,6 +591,8 @@ func TestListUsageTurns_SortUsesMatchingCallsMaxTime(t *testing.T) {
 // 合并后仍按自身归属字段筛选（OR 分支不能被后续的 AND 归属条件绕过），且归属条件
 // 之间仍是「同一条归属调用」的与关系。
 func TestListUsageTurns_LegacyRowOwnershipFilter(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	fx := seedUsageTurns(t, store)
 	ctx := testCtx()
@@ -612,6 +629,8 @@ func TestListUsageTurns_LegacyRowOwnershipFilter(t *testing.T) {
 // TestListUsageTurns_SessionKeyFilter 断言 session_key 是调用级筛选：只返回匹配会话的轮，
 // total 与轮内汇总只含匹配调用；与模型筛选叠加时汇总重算；不匹配的会话返回空结果。
 func TestListUsageTurns_SessionKeyFilter(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Second)

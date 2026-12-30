@@ -23,6 +23,8 @@ import (
 // 首次写入成功、重复写入保留首个目录；回填只更新该会话且 work_dir 为空的行；
 // 用量行的 work_dir 列可正常持久化。
 func TestSessionWorkdirCreateIfAbsentAndBackfill(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 
@@ -138,6 +140,8 @@ func TestSessionWorkdirCreateIfAbsentAndBackfill(t *testing.T) {
 // TestSeedAgentWorkdirRulesOnlyWhenEmpty 断言工作目录规则种子写入是空串 CAS：
 // 只在未初始化时写入一次，管理员显式写入 "[]" 后不再覆盖。
 func TestSeedAgentWorkdirRulesOnlyWhenEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

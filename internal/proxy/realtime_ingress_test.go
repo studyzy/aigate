@@ -221,6 +221,8 @@ func rtNextFrame(t *testing.T, h *rtHub) rtFrame {
 
 // TestRealtimeIngress_AuthCarriers 钉住三种密钥载体、优先级、失败状态码与 Upgrade 前信封。
 func TestRealtimeIngress_AuthCarriers(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	rt := newRTEnv(t, hub.serve)
 
@@ -312,6 +314,8 @@ func TestRealtimeIngress_AuthCarriers(t *testing.T) {
 // TestRealtimeIngress_KeySubprotocolNotEchoed（Review Focus 3）：密钥子协议绝不回显，
 // 同时提供其它子协议时只回显第一个非密钥项。
 func TestRealtimeIngress_KeySubprotocolNotEchoed(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	rt := newRTEnv(t, hub.serve)
 	cases := []struct {
@@ -354,6 +358,8 @@ func TestRealtimeIngress_KeySubprotocolNotEchoed(t *testing.T) {
 
 // TestRealtimeIngress_Origin：无 Origin / 同源放行，跨源在 Accept 前按信封 403。
 func TestRealtimeIngress_Origin(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	rt := newRTEnv(t, hub.serve)
 	host := strings.TrimPrefix(rt.server.URL, "http://")
@@ -393,6 +399,8 @@ func TestRealtimeIngress_Origin(t *testing.T) {
 
 // TestRealtimePassthrough_Frames 钉住双向原样往返、session.update 的 model 删除与鉴权头替换。
 func TestRealtimePassthrough_Frames(t *testing.T) {
+	t.Parallel()
+
 	hub := newRTHub()
 	rt := newRTEnv(t, hub.serve)
 	headers := map[string]string{
@@ -486,6 +494,7 @@ func TestRealtimePassthrough_Frames(t *testing.T) {
 
 // TestRealtimeSession_BinaryAndOversizeFrames（Review Focus 4）：1003/1009 关闭、正常文本帧不受影响。
 func TestRealtimeSession_BinaryAndOversizeFrames(t *testing.T) {
+
 	t.Run("binary frame closes 1003", func(t *testing.T) {
 		hub := newRTHub()
 		rt := newRTEnv(t, hub.serve)
@@ -563,6 +572,8 @@ func TestRealtimeSession_BinaryAndOversizeFrames(t *testing.T) {
 
 // TestRealtimeIngress_NoFallback：上游握手失败发 OpenAI error 事件后 1011 关闭，不换候选。
 func TestRealtimeIngress_NoFallback(t *testing.T) {
+	t.Parallel()
+
 	rt := newRTEnv(t, respondConstantJSON(http.StatusUnauthorized, `{"error":"upstream-secret-denied"}`))
 	// 同一下游名再挂一条同协议候选：若实现走了 fallback 链，上游 mock 会收到第二次握手。
 	second := newProviderModel("rt-openai-second", rt.upstream.URL+"/v1")

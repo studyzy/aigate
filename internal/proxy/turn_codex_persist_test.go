@@ -22,6 +22,8 @@ import (
 // TestUsageTurns_CodexResponsesGrouping：Codex /v1/responses（store=false、携带 client_metadata）
 // 同一 turn_id 的工具续跑与模型切换落库为同一 inferred 轮次，新 turn_id 开启新一轮。
 func TestUsageTurns_CodexResponsesGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

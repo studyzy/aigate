@@ -38,6 +38,8 @@ func sessionTestUserBody(text string) map[string]any {
 // TestComputeTurnInfo_AttachesSessionIndependently：会话字段与轮次分类相互独立；轮次仍是
 // 单条（Source 为空）的请求同样记录会话，header 轮次则同时带会话标识。
 func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
+	t.Parallel()
+
 	dshReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	dshReq.Header.Set("User-Agent", sessionTestDSHUA)
 	dshBody := map[string]any{
@@ -136,6 +138,8 @@ func TestComputeTurnInfo_AttachesSessionIndependently(t *testing.T) {
 // TestComputeTurnInfo_SessionKeyScopedByAPIKey：同一会话在不同 API Key 下得到不同会话键，
 // 同一 API Key 重复调用稳定。
 func TestComputeTurnInfo_SessionKeyScopedByAPIKey(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("X-Conversation-ID", "sess-scope")
 	body := sessionTestUserBody("hello")
@@ -156,6 +160,8 @@ func TestComputeTurnInfo_SessionKeyScopedByAPIKey(t *testing.T) {
 // TestResolveSessionID_SanitizationAndSources：不合法（非 UTF-8、控制字符、超长）标识按缺失
 // 处理；各客户端在通用会话头缺失时按其既有来源回退；非 chat 入口只认通用路由会话头。
 func TestResolveSessionID_SanitizationAndSources(t *testing.T) {
+	t.Parallel()
+
 	body := sessionTestUserBody("hi")
 
 	invalid := []struct {

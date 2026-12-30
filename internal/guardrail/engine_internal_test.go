@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 	"aigate/internal/tokenvault"
 )
 
@@ -43,13 +44,11 @@ import (
 // newEngineTestStore 建一个临时 SQLite 库并完成建表。
 func newEngineTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "engine.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "engine.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("automigrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

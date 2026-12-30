@@ -50,6 +50,8 @@ func mustCreateGuardrail(t *testing.T, store *model.Store, name string) *model.G
 
 // TestGuardrailCRUD 覆盖建记录、字段往返、按名字查询与重名冲突。
 func TestGuardrailCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := &model.Guardrail{Name: "pii", Kind: "keyword", Enabled: true,
@@ -99,6 +101,8 @@ func TestGuardrailCRUD(t *testing.T) {
 // 模板实例化要求「恒停用」（设计 §安全要求 14），初值必须是我们传的 false，
 // 不能被任何默认值（SQL 列的 DEFAULT 1 或 GORM 的 default 标签）顶回 true。
 func TestCreateGuardrailPersistsDisabled(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := newTestGuardrail("from-template")
@@ -120,6 +124,8 @@ func TestCreateGuardrailPersistsDisabled(t *testing.T) {
 
 // TestUpdateGuardrail 覆盖局部更新与未传字段保持原值；enabled=false 必须真实落库。
 func TestUpdateGuardrail(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := mustCreateGuardrail(t, store, "pii")
@@ -158,6 +164,8 @@ func TestUpdateGuardrail(t *testing.T) {
 
 // TestDeleteGuardrailCleansBindings 覆盖删除护栏时连带清空其绑定（设计 §6.3）。
 func TestDeleteGuardrailCleansBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := mustCreateGuardrail(t, store, "pii")
@@ -195,6 +203,8 @@ func TestDeleteGuardrailCleansBindings(t *testing.T) {
 // TestReplaceGuardrailBindings 覆盖整体替换与全部校验分支：
 // scope 合法、site 的 target_id 必须为 0、model/key 目标必须存在、同护栏内 (scope,target_id) 不重复。
 func TestReplaceGuardrailBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := mustCreateGuardrail(t, store, "pii")
@@ -290,6 +300,8 @@ func TestReplaceGuardrailBindings(t *testing.T) {
 // TestReplaceGuardrailBindingsPersistsDisabled 覆盖显式 enabled=false 的绑定落库。
 // 「停用绑定」是请求方无法绕过的关停路径之一（设计 §安全要求 10），不能被默认值顶回 true。
 func TestReplaceGuardrailBindingsPersistsDisabled(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := mustCreateGuardrail(t, store, "pii")
@@ -313,6 +325,8 @@ func TestReplaceGuardrailBindingsPersistsDisabled(t *testing.T) {
 
 // TestListAllGuardrailBindings 覆盖全量绑定查询（引擎快照加载用）。
 func TestListAllGuardrailBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	first := mustCreateGuardrail(t, store, "first")
@@ -352,6 +366,8 @@ func TestListAllGuardrailBindings(t *testing.T) {
 
 // TestCreateGuardrailRun 覆盖单条运行记录往返（含可空 score 与 detail）。
 func TestCreateGuardrailRun(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	score := 0.87
@@ -414,6 +430,8 @@ func TestCreateGuardrailRun(t *testing.T) {
 
 // TestGetGuardrailRun 覆盖详情接口按自增 ID 取单条运行记录，以及不存在的 ID。
 func TestGetGuardrailRun(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	run := &model.GuardrailRun{RequestID: "req-detail", GuardrailID: 7, GuardrailName: "pii",
@@ -435,6 +453,8 @@ func TestGetGuardrailRun(t *testing.T) {
 
 // TestCreateGuardrailRuns 覆盖批量写入（异步 writer 的落库路径）与空批次。
 func TestCreateGuardrailRuns(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	if err := store.CreateGuardrailRuns(ctx, nil); err != nil {
@@ -472,6 +492,8 @@ func TestCreateGuardrailRuns(t *testing.T) {
 // 中被渲染成 SQL 关键字 DEFAULT，整批以 `near "DEFAULT": syntax error` 失败——
 // 记录静默丢失，且单条/全 nil 批次的用例都发现不了。同时覆盖 batch 边界（100 行）。
 func TestCreateGuardrailRunsMixedScore(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	score := 0.87
@@ -533,6 +555,8 @@ func TestCreateGuardrailRunsMixedScore(t *testing.T) {
 
 // TestListGuardrailRunsFilters 覆盖 request_id / guardrail_id / action / 半开时间窗与分页。
 func TestListGuardrailRunsFilters(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -599,6 +623,8 @@ func TestListGuardrailRunsFilters(t *testing.T) {
 
 // TestDeleteGuardrailRunsBefore 覆盖运行记录按时间清理（保留默认不清理，由配置驱动）。
 func TestDeleteGuardrailRunsBefore(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)

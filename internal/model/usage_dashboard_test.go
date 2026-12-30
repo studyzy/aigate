@@ -118,6 +118,8 @@ func seedDashboard(t *testing.T) *model.Store {
 }
 
 func TestQueryUsageDashboardDateAndTotals(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "date"})
 	if err != nil {
@@ -158,6 +160,8 @@ func TestQueryUsageDashboardDateAndTotals(t *testing.T) {
 }
 
 func TestQueryUsageDashboardUserIncludingZero(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "user"})
 	if err != nil {
@@ -204,6 +208,8 @@ func TestQueryUsageDashboardUserIncludingZero(t *testing.T) {
 }
 
 func TestQueryUsageDashboardModelPair(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "model"})
 	if err != nil {
@@ -255,6 +261,8 @@ func TestQueryUsageDashboardModelPair(t *testing.T) {
 }
 
 func TestQueryUsageDashboardEndpoint(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "endpoint"})
 	if err != nil {
@@ -298,6 +306,8 @@ func TestQueryUsageDashboardEndpoint(t *testing.T) {
 }
 
 func TestQueryUsageDashboardStatusCode(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
 		GroupBy: "status_code", Sort: "cost", Order: "asc",
@@ -356,6 +366,8 @@ func TestQueryUsageDashboardStatusCode(t *testing.T) {
 }
 
 func TestQueryUsageDashboardPaginationAndSorting(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
 		GroupBy: "date", Limit: 1, Offset: 1,
@@ -412,6 +424,8 @@ func TestQueryUsageDashboardPaginationAndSorting(t *testing.T) {
 }
 
 func TestQueryUsageDashboardDateRangeAndEmpty(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	d2 := mustDate(t, "2026-09-02")
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
@@ -462,6 +476,8 @@ func TestQueryUsageDashboardDateRangeAndEmpty(t *testing.T) {
 }
 
 func TestQueryUsageDashboardDateFilterUsesInclusiveEnd(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	d1 := mustDate(t, "2026-09-01")
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{
@@ -476,6 +492,8 @@ func TestQueryUsageDashboardDateFilterUsesInclusiveEnd(t *testing.T) {
 }
 
 func TestQueryUsageDashboardDateEntityTableSelection(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 
 	t.Run("model filter", func(t *testing.T) {
@@ -596,6 +614,8 @@ func TestQueryUsageDashboardDateEntityTableSelection(t *testing.T) {
 }
 
 func TestQueryUsageDashboardGroupGrouping(t *testing.T) {
+	t.Parallel()
+
 	store := seedDashboard(t)
 	res, err := store.QueryUsageDashboard(testCtx(), model.UsageDashboardFilter{GroupBy: "group"})
 	if err != nil {
@@ -642,6 +662,8 @@ func TestQueryUsageDashboardGroupGrouping(t *testing.T) {
 }
 
 func TestQueryUsageDashboardStatusCodeOrdering(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	d1 := mustDate(t, "2026-09-01")
@@ -689,6 +711,8 @@ func TestQueryUsageDashboardStatusCodeOrdering(t *testing.T) {
 }
 
 func TestQueryUsageDashboardSuccessRateUsesAggregates(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	d1 := mustDate(t, "2026-09-01")
@@ -737,6 +761,8 @@ func TestQueryUsageDashboardSuccessRateUsesAggregates(t *testing.T) {
 }
 
 func TestQueryUsageDashboard_AgentDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	d1 := mustDate(t, "2026-09-01")

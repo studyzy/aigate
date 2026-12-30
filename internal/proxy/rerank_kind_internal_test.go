@@ -24,6 +24,8 @@ import (
 )
 
 func TestCandidatesForKind_RerankOnly(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "chat-up", Protocols: []string{model.ModelTypeOpenAI}},
 		{ProviderModelID: 2, ModelID: "decider", Protocols: []string{model.ModelTypeDecisions}},
@@ -53,6 +55,8 @@ func TestCandidatesForKind_RerankOnly(t *testing.T) {
 }
 
 func TestCandidatesKind_RerankPool(t *testing.T) {
+	t.Parallel()
+
 	pool := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "rerank-a", Protocols: []string{model.ModelTypeRerank}},
 		{ProviderModelID: 2, ModelID: "rerank-b", Protocols: []string{model.ModelTypeRerank}},
@@ -70,6 +74,8 @@ func TestCandidatesKind_RerankPool(t *testing.T) {
 }
 
 func TestRerankStrategy_NoDecisionCall(t *testing.T) {
+	t.Parallel()
+
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "rerank-a", Protocols: []string{model.ModelTypeRerank}},
@@ -93,6 +99,8 @@ func TestRerankStrategy_NoDecisionCall(t *testing.T) {
 }
 
 func TestBuildFallbackChainKeepsRerankFamily(t *testing.T) {
+	t.Parallel()
+
 	primary := &model.Resolved{ProviderModelID: 1, ModelType: model.ModelTypeRerank}
 	sameFamily := &model.Resolved{ProviderModelID: 2, ModelType: model.ModelTypeRerank}
 	otherFamily := &model.Resolved{ProviderModelID: 3, ModelType: model.ModelTypeOpenAI}

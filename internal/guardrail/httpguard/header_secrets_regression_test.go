@@ -21,18 +21,18 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // TestHTTPGuardrailHeaderSecrets 是删模型侧密钥后的合入功能回归：
 // header_secrets 仍按「头名 → SecretItem.Key」映射从多密钥项凭据里逐项注入，
 // 非 header 位置的密钥项不可用。
 func TestHTTPGuardrailHeaderSecrets(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "creds.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "creds.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("打开测试库: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("建表: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	cred := &model.Credential{Name: "multi-secret", Enabled: true}

@@ -50,6 +50,8 @@ const (
 // 与 TestInitSQLMatchesModels 的区别：后者是「模型 ↔ init.sql」的双向精确比对，
 // 会在 GORM 与 SQL 同时漏改时依旧通过；这里直接把旧名字钉死为不存在。
 func TestInitSQLRenameIsComplete(t *testing.T) {
+	t.Parallel()
+
 	tables := initSQLTables(t)
 
 	if _, ok := tables["ai_model"]; !ok {
@@ -183,7 +185,9 @@ func initSQLTables(t *testing.T) map[string]map[string]bool {
 // TestInitSQLMatchesModels 断言 MySQL 建表脚本与 GORM 模型在表、列两个层面完全一致。
 // 任何一侧多出或缺少表/列都会失败，并指出具体名称。
 func TestInitSQLMatchesModels(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -453,7 +457,9 @@ func sameCols(a, b map[string]bool) bool {
 
 // TestInitSQLUniqueKeys 断言下游实体表、计费快照表与限流表的唯一键在 MySQL 建表脚本与 GORM 模型两侧同名同列。
 func TestInitSQLUniqueKeys(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -491,7 +497,9 @@ func TestInitSQLUniqueKeys(t *testing.T) {
 // SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_user_groups_parent_group_id(parent_group_id)。
 // TestInitSQLMatchesModels 只比对表/列、TestInitSQLUniqueKeys 只比对唯一键，普通索引在此钉住。
 func TestInitSQLParentGroupIndex(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -531,7 +539,9 @@ func TestInitSQLParentGroupIndex(t *testing.T) {
 // SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_users_api_token_hash(api_token_hash)，
 // 且历史唯一索引 uk_users_api_token_hash 与 api_token_prefix 列已在升级脚本中移除。
 func TestInitSQLUserTokenIndex(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -576,7 +586,9 @@ func TestInitSQLUserTokenIndex(t *testing.T) {
 // SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_llm_usage_logs_turn_key(turn_key)、
 // idx_llm_usage_logs_request_id(request_id)。
 func TestInitSQLUsageTurnIndexes(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -622,7 +634,9 @@ func TestInitSQLUsageTurnIndexes(t *testing.T) {
 // SQLite AutoMigrate 与增量升级脚本三侧同名同列：idx_llm_usage_logs_session_key(session_key)；
 // 增量脚本用两条 ALTER TABLE 分别加列与加索引。
 func TestInitSQLUsageSessionIndexes(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -662,7 +676,9 @@ func TestInitSQLUsageSessionIndexes(t *testing.T) {
 // SQLite AutoMigrate 与增量升级脚本三侧同名同列；同时钉住增量脚本对 llm_usage_logs 的
 // usage_id 列与唯一键变更。
 func TestInitSQLQuotaLedgerIndexes(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

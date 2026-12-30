@@ -30,16 +30,16 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/quota"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 func newHierarchyStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "hierarchy-quota.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "hierarchy-quota.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -59,6 +59,8 @@ func mustCreateHierarchyUser(t *testing.T, store *model.Store, user *model.User)
 }
 
 func TestHierarchyScopesAndMessages(t *testing.T) {
+	t.Parallel()
+
 	key := &model.APIKey{ID: 3, GroupID: 40, UserID: 20, MaxParallelRequests: 2}
 	hierarchy := rateLimitHierarchy{
 		orgRPM: 100, orgTPM: 1000, orgParallel: 8,
@@ -157,6 +159,8 @@ func TestHierarchyScopesAndMessages(t *testing.T) {
 }
 
 func TestLoadRateLimitHierarchyGroupInheritance(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	store := newHierarchyStore(t)
 	root := &model.Group{Name: "root", RPMLimit: 100, TPMLimit: 1000, MaxParallelRequests: 10}
@@ -229,6 +233,8 @@ func TestLoadRateLimitHierarchyGroupInheritance(t *testing.T) {
 }
 
 func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
+	t.Parallel()
+
 	resolved := &model.Resolved{ProviderModelID: 9, ServiceModelID: 7}
 	body := map[string]any{}
 	newRequest := func() *http.Request {
@@ -383,6 +389,8 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 }
 
 func TestAdmitKeyRateLimit_GroupFallbackAndInheritance(t *testing.T) {
+	t.Parallel()
+
 	resolved := &model.Resolved{ProviderModelID: 9, ServiceModelID: 7}
 	body := map[string]any{}
 	newRequest := func() *http.Request {
@@ -482,6 +490,8 @@ func (l *acquireFailLimiter) AcquireParallel(context.Context, []ratelimit.Parall
 }
 
 func TestAdmitKeyRateLimit_ParallelFailOpen(t *testing.T) {
+	t.Parallel()
+
 	resolved := &model.Resolved{ProviderModelID: 9, ServiceModelID: 7}
 	body := map[string]any{}
 	newRequest := func() *http.Request {
@@ -524,6 +534,8 @@ func TestAdmitKeyRateLimit_ParallelFailOpen(t *testing.T) {
 }
 
 func TestRoutingTPMReserveIncludesHierarchy(t *testing.T) {
+	t.Parallel()
+
 	store := newHierarchyStore(t)
 	ctx := context.Background()
 	group := &model.Group{Name: "g"}
@@ -577,6 +589,8 @@ func TestRoutingTPMReserveIncludesHierarchy(t *testing.T) {
 }
 
 func TestSoftAlertEventData(t *testing.T) {
+	t.Parallel()
+
 	end := int64(1700003600)
 	alert := quota.SoftAlert{
 		Scope: "group", ScopeID: 7, RuleIndex: 2, Mode: "day", Unit: "token",

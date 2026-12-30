@@ -47,6 +47,8 @@ func createGroupUnder(t *testing.T, srv *httptest.Server, token, name string, pa
 // TestGroupAdminGroups 覆盖分组读写的部门作用域：group_admin 仅能列出并修改范围内分组，
 // 不能创建分组、不能修改父分组与上限字段；系统管理员可绑定/解绑分组管理员。
 func TestGroupAdminGroups(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	child := createGroupUnder(t, srv, adminToken, "child", root.ID)
@@ -240,6 +242,8 @@ func seedUserInGroup(t *testing.T, store *model.Store, name string, groupID uint
 // TestGroupAdminMembers 覆盖分组成员的加入与移除：仅范围可操作、仅普通用户可加入、
 // 跨子树移动被拒且原分组保持不变。
 func TestGroupAdminMembers(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	child := createGroupUnder(t, srv, adminToken, "child", root.ID)

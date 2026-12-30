@@ -29,6 +29,7 @@ import (
 
 	"aigate/internal/agentua"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // silenceWorkdirSlog 静音工作目录解析的告警日志，保持测试输出干净。
@@ -42,12 +43,11 @@ func silenceWorkdirSlog(t *testing.T) {
 // newWorkdirTestHandler 组装带已启动识别引擎与工作目录缓存的处理器，返回处理器与存储。
 func newWorkdirTestHandler(t *testing.T) (*Handler, *model.Store) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "workdir-test.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "workdir-test.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -64,6 +64,8 @@ func newWorkdirTestHandler(t *testing.T) (*Handler, *model.Store) {
 
 // TestWorkdirContext：context 存取一致，未挂载返回空串。
 func TestWorkdirContext(t *testing.T) {
+	t.Parallel()
+
 	if got := workdirFromContext(context.Background()); got != "" {
 		t.Fatalf("workdirFromContext(background) = %q, want empty", got)
 	}
@@ -79,12 +81,11 @@ func TestResolveWorkdirStoreFailureFallsBackToCandidate(t *testing.T) {
 	// 本用例故意触发 Store 失败路径的告警日志；静音 slog 以保持测试输出干净。
 	silenceWorkdirSlog(t)
 
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "workdir-internal.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "workdir-internal.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
@@ -120,6 +121,8 @@ func TestResolveWorkdirStoreFailureFallsBackToCandidate(t *testing.T) {
 // 无工作目录规则的 Agent 且无候选仍从会话表回源取得旧目录；带新候选 /other 的请求也仍返回
 // 会话表旧值，不覆盖会话表。
 func TestResolveWorkdirSessionFallbackAfterCacheClear(t *testing.T) {
+	t.Parallel()
+
 	const route = "chat.completions"
 	h, store := newWorkdirTestHandler(t)
 	sessionKey := "wd-fallback"
@@ -276,6 +279,8 @@ func TestResolveWorkdirConcurrentFirstValue(t *testing.T) {
 
 // TestSessionWorkdirCacheTTLAndEviction：正缓存与负缓存按各自 TTL 过期；容量满时淘汰旧项。
 func TestSessionWorkdirCacheTTLAndEviction(t *testing.T) {
+	t.Parallel()
+
 	c := newSessionWorkdirCache()
 	now := time.Unix(1700000000, 0)
 
@@ -322,6 +327,8 @@ func TestSessionWorkdirCacheTTLAndEviction(t *testing.T) {
 // TestSessionWorkdirCacheNoPositiveDowngrade：未过期正缓存不被空串负缓存覆盖；
 // 正→正、负→正允许覆盖；已过期正缓存可写为负缓存。
 func TestSessionWorkdirCacheNoPositiveDowngrade(t *testing.T) {
+	t.Parallel()
+
 	c := newSessionWorkdirCache()
 	now := time.Unix(1700000000, 0)
 

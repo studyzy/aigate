@@ -37,6 +37,8 @@ func createGroup(t *testing.T, srv *httptest.Server, adminToken, name string, ru
 // TestCreateGroup_QuotaRulesSemantics 覆盖组策略写入语义：
 // 省略/空串 = 未配置（回退全局默认）；"[]" = 显式不限；合法规则经校验规范化后落库；非法 → 400。
 func TestCreateGroup_QuotaRulesSemantics(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	cases := []struct {
@@ -103,6 +105,8 @@ func createGroupExpect(
 
 // TestGroups_HierarchyLimits 覆盖分组 RPM/TPM/并发上限的创建、局部更新、列表/详情回显与负值拒绝。
 func TestGroups_HierarchyLimits(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/user-groups", adminToken, map[string]any{
@@ -188,6 +192,8 @@ func TestGroups_HierarchyLimits(t *testing.T) {
 
 // TestGroups_CRUD 覆盖分组的读取/局部更新/删除与不存在时的 404。
 func TestGroups_CRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	const initialRules = `[{"mode":"day","limit":1000}]`
 	g := createGroup(t, srv, adminToken, "team-a", initialRules)
@@ -284,6 +290,8 @@ func TestGroups_CRUD(t *testing.T) {
 // TestGroups_ParentHierarchy 覆盖父字段的创建回显、局部更新语义、成环/父组存在性校验、
 // 删除保护与改父组的审计 diff。
 func TestGroups_ParentHierarchy(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	if root.ParentGroupID != 0 {
@@ -430,6 +438,8 @@ func TestGroups_ParentHierarchy(t *testing.T) {
 // TestDeleteGroup_DoesNotCascadeUsers 断言删除分组只删分组本身：
 // 引用它的用户 group_id 保留为悬空值，用户不被级联删除。
 func TestDeleteGroup_DoesNotCascadeUsers(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	g := createGroup(t, srv, adminToken, "team-a", `[{"mode":"day","limit":1000}]`)
 

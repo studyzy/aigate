@@ -35,6 +35,8 @@ func quotaItem(key model.QuotaBucketKey, reserved int64) model.QuotaReservationI
 
 // TestQuotaBucketsAndActiveReserved 验证桶幂等创建、活跃预占求和在过期后失效，以及过期扫描。
 func TestQuotaBucketsAndActiveReserved(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -116,6 +118,8 @@ func TestQuotaBucketsAndActiveReserved(t *testing.T) {
 
 // TestQuotaReservationTransitions 验证预占生命周期迁移：结算、退回与续期的条件更新语义。
 func TestQuotaReservationTransitions(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -260,6 +264,8 @@ func TestQuotaReservationTransitions(t *testing.T) {
 
 // TestPruneQuotaLedger 验证清理：过期窗口桶被删、开区间桶保留；终态预占据其 items 被删、active 保留。
 func TestPruneQuotaLedger(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -338,6 +344,8 @@ func TestPruneQuotaLedger(t *testing.T) {
 
 // TestSumProviderModelTokensInWindow 验证模型日配额用量求和只计入目标模型、[from,to) 窗口内且计入配额的行。
 func TestSumProviderModelTokensInWindow(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Truncate(time.Millisecond)

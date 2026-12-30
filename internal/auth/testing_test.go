@@ -28,6 +28,7 @@ import (
 	"aigate/internal/auth"
 	"aigate/internal/httpx"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------
@@ -38,13 +39,10 @@ import (
 func newTestStore(t *testing.T) *model.Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("auto migrate test store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

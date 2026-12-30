@@ -67,6 +67,8 @@ func assertStats(t *testing.T, table string, got, want statMetrics) {
 // 同日期/用户/密钥/模型/端点两次成功请求 → 四张实体表各 1 行并累加全部指标；
 // 失败表无行，旧日汇总表不写入。
 func TestUpsertUsageDailyStats_AccumulatesSameDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -187,6 +189,8 @@ func TestUpsertUsageDailyStats_AccumulatesSameDimension(t *testing.T) {
 // StatusCode=500 且 token 全 0 的请求 → 四张实体表计入 request_count=1/failure_count=1，
 // daily_usage_errors 落一行 status_code=500、request_count=1。
 func TestUpsertUsageDailyStats_RecordsFailureOnlyInErrors(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -245,6 +249,8 @@ func TestUpsertUsageDailyStats_RecordsFailureOnlyInErrors(t *testing.T) {
 
 // 不同 endpoint 分成不同行；空串 endpoint 能正常写入并按空串查询。
 func TestUpsertUsageDailyStats_SplitsEndpointsAndAcceptsEmpty(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -293,6 +299,8 @@ func TestUpsertUsageDailyStats_SplitsEndpointsAndAcceptsEmpty(t *testing.T) {
 
 // 旧日汇总表 daily_usage_summaries 不由 UpsertUsageDailyStats 写入，仍只能由 UpsertDailyUsage 写入。
 func TestUpsertUsageDailyStats_DoesNotWriteDailySummary(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -364,6 +372,8 @@ func TestUpsertUsageDailyStats_DateUsesBusinessTimezone(t *testing.T) {
 
 // 两次失败请求按（日期, endpoint, status_code）累加 request_count，不新增行。
 func TestUpsertUsageDailyStats_AccumulatesErrorsByStatus(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -414,6 +424,8 @@ func TestUpsertUsageDailyStats_AccumulatesErrorsByStatus(t *testing.T) {
 
 // CountsTowardQuota()==false 的内部记账不进入任何派生日表。
 func TestUpsertUsageDailyStats_SkipsNonQuotaEntries(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 
@@ -442,6 +454,8 @@ func TestUpsertUsageDailyStats_SkipsNonQuotaEntries(t *testing.T) {
 
 // Agent 维度独立聚合：按（日期, agent, endpoint）累加，不计配额的记录不参与累加。
 func TestUpsertUsageDailyStats_RecordsAgentDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()

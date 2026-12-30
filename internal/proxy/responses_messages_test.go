@@ -64,6 +64,8 @@ func newMessagesRouteModel(modelID, upstreamURL string) *model.AIModel {
 // TestResponsesMessagesRoute_Stream 覆盖：上游收到 Messages 形状（system / thinking / effort /
 // 默认 max_tokens / 固定 beta 头 / custom 工具投影），客户端收到 Responses SSE（思考封装 + 文本）。
 func TestResponsesMessagesRoute_Stream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE(claudeTextStream))
 	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -110,6 +112,8 @@ func TestResponsesMessagesRoute_Stream(t *testing.T) {
 
 // TestResponsesMessagesRoute_NonStream 覆盖非流式客户端：返回终态 JSON。
 func TestResponsesMessagesRoute_NonStream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE(claudeTextStream))
 	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -128,6 +132,8 @@ func TestResponsesMessagesRoute_NonStream(t *testing.T) {
 
 // TestResponsesMessagesRoute_RetryBeforeFirstByte 覆盖首字节前 529 重试后成功，客户端无感知。
 func TestResponsesMessagesRoute_RetryBeforeFirstByte(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	ok := respondSSE(claudeTextStream)
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -151,6 +157,8 @@ func TestResponsesMessagesRoute_RetryBeforeFirstByte(t *testing.T) {
 
 // TestResponsesMessagesRoute_SignatureRetry 覆盖签名失效 400：丢弃历史思考后重试一次。
 func TestResponsesMessagesRoute_SignatureRetry(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	var secondBody atomic.Value
 	ok := respondSSE(claudeTextStream)
@@ -194,6 +202,8 @@ func TestResponsesMessagesRoute_SignatureRetry(t *testing.T) {
 // TestResponsesMessagesRoute_ContextLengthBecomesStreamFailure 覆盖上下文超限：流式下转成
 // response.failed（code=context_length_exceeded），让 Codex 自动压缩后重试。
 func TestResponsesMessagesRoute_ContextLengthBecomesStreamFailure(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusBadRequest,
 		`{"error":{"message":"{\"error\":{\"message\":\"prompt is too long: 1242056 tokens > 1000000 maximum\"}}"}}`))
 	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
@@ -217,6 +227,8 @@ func TestResponsesMessagesRoute_ContextLengthBecomesStreamFailure(t *testing.T) 
 // TestResponsesMessagesRoute_FailureErrorShape 校验 messages 路线上游错误事件经归一化后，
 // response.failed 里的 error 同时具备 message/type 字符串与 param/code 字段。
 func TestResponsesMessagesRoute_FailureErrorShape(t *testing.T) {
+	t.Parallel()
+
 	stream := anthropicSSE(`{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)
 	e := newEnv(t, respondSSE(stream))
 	m := mustCreateProviderModel(t, e.store, newMessagesRouteModel("claude-x", e.upstream.URL))
@@ -239,6 +251,8 @@ func TestResponsesMessagesRoute_FailureErrorShape(t *testing.T) {
 // TestResponsesMessagesRoute_DefaultRouteUnchanged 覆盖未配置 compat_options 的 Anthropic 模型
 // 仍走 chat 转换路线（行为不变）。
 func TestResponsesMessagesRoute_DefaultRouteUnchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"id":"msg_1","type":"message","role":"assistant","model":"c","content":[{"type":"text","text":"ok"}],`+
 			`"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`))
@@ -255,6 +269,8 @@ func TestResponsesMessagesRoute_DefaultRouteUnchanged(t *testing.T) {
 
 // TestResponsesPassthrough_ReasoningHistoryOpenAIOnly 覆盖直通路线按 reasoning_history 过滤外来推理项。
 func TestResponsesPassthrough_ReasoningHistoryOpenAIOnly(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	rm := newResponsesProviderModel("gpt-x", e.upstream.URL)
 	rm.CompatOptions = `{"reasoning_history":"openai_only"}`
@@ -275,6 +291,8 @@ func TestResponsesPassthrough_ReasoningHistoryOpenAIOnly(t *testing.T) {
 
 // TestDataPlane_MaxRequestBody 覆盖数据面请求体上限：默认 1 MiB 超限 413，调大后放行。
 func TestDataPlane_MaxRequestBody(t *testing.T) {
+	t.Parallel()
+
 	big := `{"model":"mock-a","input":"` + strings.Repeat("x", 2<<20) + `"}`
 
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
@@ -296,6 +314,8 @@ func TestDataPlane_MaxRequestBody(t *testing.T) {
 
 // TestResponsesPassthrough_RetryBeforeFirstByte 覆盖直通路线的 max_retries：首个 429 被重试，客户端拿到 200。
 func TestResponsesPassthrough_RetryBeforeFirstByte(t *testing.T) {
+	t.Parallel()
+
 	var calls atomic.Int32
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
@@ -378,6 +398,8 @@ func assertResponseFailedErrorShape(t *testing.T, events []map[string]any) map[s
 // TestResponsesMessagesRoute_EchoUsageAndSequence 校验 messages 路线回显请求标准字段、
 // 事件 sequence_number 连续，且 usage 归一化后包含 cache_write_tokens。
 func TestResponsesMessagesRoute_EchoUsageAndSequence(t *testing.T) {
+	t.Parallel()
+
 	stream := anthropicSSE(
 		`{"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_input_tokens":4,"cache_creation_input_tokens":2,"output_tokens":0}}}`,
 		`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -435,6 +457,7 @@ func TestResponsesMessagesRoute_EchoUsageAndSequence(t *testing.T) {
 // TestResponsesMessagesRoute_BackgroundEchoMeta 校验后台 messages 路径同样用 reqBody 构建 meta，
 // 落库终态带请求回显字段与归一化 usage。
 func TestResponsesMessagesRoute_BackgroundEchoMeta(t *testing.T) {
+
 	release := make(chan struct{})
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		<-release
