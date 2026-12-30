@@ -1125,6 +1125,29 @@ CREATE TABLE IF NOT EXISTS `sessions` (
     KEY `idx_sessions_last_seen_at` (`last_seen_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- Turns: one row per turn (64-hex turn_key). Created in the same transaction as the first
+-- usage ledger row; non-empty metadata is fixed on first write and last_seen_at advances with
+-- new activity. Write-only in this release; historical usage rows are not backfilled.
+-- Model: internal/model/turn.go.
+CREATE TABLE IF NOT EXISTS `turns` (
+    `turn_key`     VARCHAR(64)     NOT NULL,
+    `turn_source`  VARCHAR(16)     NOT NULL DEFAULT '',
+    `turn_id`      VARCHAR(191)    NOT NULL DEFAULT '',
+    `session_key`  VARCHAR(64)     NOT NULL DEFAULT '',
+    `api_key_id`   BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `user_id`      BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `group_id`     BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    `agent`        VARCHAR(64)     NOT NULL DEFAULT '',
+    `created_at`   DATETIME(3)     NOT NULL,
+    `last_seen_at` DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`turn_key`),
+    KEY `idx_turns_session_key` (`session_key`),
+    KEY `idx_turns_api_key_id` (`api_key_id`),
+    KEY `idx_turns_user_id` (`user_id`),
+    KEY `idx_turns_group_id` (`group_id`),
+    KEY `idx_turns_last_seen_at` (`last_seen_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- Per-scope cost spike alert threshold overrides (group / project); NULL component = inherit the global setting.
 -- One row per (scope_type, scope_id); a row with both components NULL is deleted (full inheritance).
 -- Model: internal/model/finops.go.
