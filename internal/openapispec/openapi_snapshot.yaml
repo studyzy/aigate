@@ -10608,6 +10608,9 @@ components:
         name:
           type: string
           description: 供应商展示名
+        name_zh:
+          type: string
+          description: 中文展示名，仅供展示，请勿作为匹配依据（匹配用 `key`）；无中文名时省略
         default_url:
           type: string
           description: 默认上游 BaseUrl
