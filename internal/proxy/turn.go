@@ -16,7 +16,8 @@ package proxy
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组；其余 chat 请求按声明表驱动
 // 的规则（turn_profiles.go）抽取计入的真人用户消息，由通用引擎（turn_infer.go）按用户消息
 // 序列推断分组；显式会话缺失时由首条真人提问派生 aigate-auto: 会话。辅助请求、有状态 Responses
-// 续接、非 chat 入口或没有计入消息时生成随机的单条请求轮次键。只被用量记账消费，不影响路由行为。
+// 续接、非 chat 入口或没有计入消息时生成随机的单条请求轮次键。轮次判定结果由用量记账消费，
+// 并供路由决策频率（per_message）复用。
 
 import (
 	"context"
@@ -47,11 +48,13 @@ const (
 // 原始会话标识（仅展示），SessionKey 为按 API Key 作用域的 64 位小写十六进制会话分组键
 // （无会话标识时两者均为空）；ParentSessionID 为清洗后的父会话标识（仅 subagent 场景，否则为空）。
 type turnInfo struct {
-	Key             string
-	Source          string
-	TurnID          string
-	SessionKey      string
-	SessionID       string
+	Key        string
+	Source     string
+	TurnID     string
+	SessionKey string
+	SessionID  string
+	// SessionDerived 表示 SessionID 由首条计入消息派生（而非显式会话标识）。
+	SessionDerived  bool
 	ParentSessionID string
 }
 
@@ -144,6 +147,7 @@ func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[
 	if derived {
 		info.SessionID = session
 		info.SessionKey = sessionGroupKey(apiKeyID, session)
+		info.SessionDerived = true
 	}
 	return info
 }

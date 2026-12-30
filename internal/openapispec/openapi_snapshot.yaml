@@ -14689,12 +14689,12 @@ components:
           default: every_request
           description: |
             同一会话内路由策略的判定频率：`every_request` 每次请求都跑策略；`per_message`
-            同一轮次内复用缓存（`X-Conversation-Request-ID`，或最新活动消息为新的真人提问时的
-            新轮次）；`per_session` 每个会话只判定一次。空值/未知值按 `every_request`。
-            会话由 `X-Conversation-ID`（其次 `x-deepseek-harness-session-id`）识别。
-            已知限制：`per_message` 在无 `X-Conversation-Request-ID` 时，轮次判定只识别 `messages`
-             形状（最新一条非 system 消息是否新的真人提问）；Responses 原生请求（`instructions` +
-             `input`，无 `messages`）请携带该请求头，否则轮次判定不生效。
+            同一轮次内复用缓存（轮次键取 `X-Conversation-Request-ID`、客户端轮次 ID 或计入用户
+            消息序列推断，与用量记账同源；工具续跑保持同一轮，新增真人提问开启新轮）；
+            `per_session` 每个显式会话只判定一次。空值/未知值按 `every_request`。
+            会话标识按 `settings.session_identify_rules` 及请求体兜底解析（含
+            `X-Conversation-ID`、`x-deepseek-harness-session-id` 与各客户端会话来源）；
+            只有派生会话的 `per_session` 请求与无轮次归属的单条请求按 `every_request` 处理。
         context_window:
           type: integer
         max_output_tokens:

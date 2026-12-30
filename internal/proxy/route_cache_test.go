@@ -282,7 +282,7 @@ func TestRouteCachePerMessageToolResultHits(t *testing.T) {
 	t.Parallel()
 
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
-	first := multiTurnFor("svc")
+	first := `{"model":"svc","messages":[{"role":"user","content":"analyze this system"}]}`
 	toolTurn := `{"model":"svc","messages":[` +
 		`{"role":"user","content":"analyze this system"},` +
 		`{"role":"assistant","content":"sure"},` +
@@ -314,6 +314,60 @@ func TestRouteCachePerMessageNewHumanTurnReJudges(t *testing.T) {
 
 	if got := rc.decRec.Calls(); got != 2 {
 		t.Fatalf("decision model calls = %d, want 2 (new human turn must re-judge)", got)
+	}
+}
+
+// per_message：pi 仅带 x-session-id（无全局会话/轮次头）时，同一轮的续跑复用缓存，新真人提问重判。
+func TestRouteCachePerMessagePiInfersSessionAndTurn(t *testing.T) {
+	t.Parallel()
+
+	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
+	headers := map[string]string{"User-Agent": "pi/1.2.3", "x-session-id": "pi-session-1"}
+	first := `{"model":"svc","messages":[{"role":"user","content":"analyze this system"}]}`
+	loop := `{"model":"svc","messages":[` +
+		`{"role":"user","content":"analyze this system"},` +
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash"}}]},` +
+		`{"role":"tool","tool_call_id":"c1","content":"ok"}]}`
+	next := `{"model":"svc","messages":[` +
+		`{"role":"user","content":"analyze this system"},` +
+		`{"role":"assistant","content":"done"},` +
+		`{"role":"user","content":"now please do a different thing"}]}`
+
+	rc.chat(t, first, headers)
+	if got := rc.decRec.Calls(); got != 1 {
+		t.Fatalf("decision model calls = %d, want 1 after first pi request", got)
+	}
+	rc.chat(t, loop, headers)
+	if got := rc.decRec.Calls(); got != 1 {
+		t.Fatalf("decision model calls = %d, want 1 (same inferred turn must hit cache)", got)
+	}
+	rc.chat(t, next, headers)
+	if got := rc.decRec.Calls(); got != 2 {
+		t.Fatalf("decision model calls = %d, want 2 (new pi human turn must re-judge)", got)
+	}
+}
+
+// per_message：omp 无全局会话头、会话来自 prompt_cache_key；渲染为 user 角色的工具反馈
+// 不计入用户消息，同一轮续跑命中缓存。
+func TestRouteCachePerMessageOmpInjectedToolMessageHits(t *testing.T) {
+	t.Parallel()
+
+	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
+	headers := map[string]string{"User-Agent": "omp/0.5.0"}
+	first := `{"model":"svc","prompt_cache_key":"omp-session-1","messages":[` +
+		`{"role":"user","content":"fix the bug"}]}`
+	loop := `{"model":"svc","prompt_cache_key":"omp-session-1","messages":[` +
+		`{"role":"user","content":"fix the bug"},` +
+		`{"role":"assistant","content":"","tool_calls":[{"id":"c1","type":"function","function":{"name":"bash"}}]},` +
+		`{"role":"user","content":"Tool call failed: exit 1"}]}`
+
+	rc.chat(t, first, headers)
+	if got := rc.decRec.Calls(); got != 1 {
+		t.Fatalf("decision model calls = %d, want 1 after first omp request", got)
+	}
+	rc.chat(t, loop, headers)
+	if got := rc.decRec.Calls(); got != 1 {
+		t.Fatalf("decision model calls = %d, want 1 (omp injected tool message must keep same turn)", got)
 	}
 }
 

@@ -19,8 +19,10 @@ package proxy
 // 频率语义（见 model.AIModel.ClassificationFrequency）：
 //   - every_request（默认 / 空值）：每次请求都跑策略，不读写缓存；
 //   - per_session：同一会话只判定一次，后续请求复用缓存的上次候选；
-//   - per_message：同一轮（同一 X-Conversation-Request-ID，或无请求 ID 时最新活动消息
-//     不是新的真人提问）复用缓存，出现新一轮时重判并覆盖。
+//   - per_message：同一轮次内复用缓存，出现新一轮时重判并覆盖。会话与轮次统一复用
+//     每请求已判定的 turnInfo：缓存按会话分组键隔离，per_message 以轮次键判断是否同轮
+//     （请求头轮次 ID、客户端 turn_id 或计入用户消息序列推断，与用量记账同一口径）。
+//     无显式会话标识的 per_session 请求仍按每次请求处理。
 //
 // 不变量：缓存命中不跑策略 Select、不调用决策模型；命中候选必须仍在当前候选集内，
 // 且（仅 RuntimeAware 策略）不在冷却中、未超上游 RPM/TPM 限额，否则视为失效并从策略重判。
@@ -67,44 +69,46 @@ func (h *Handler) decideRoute(
 		chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
 		return chosen, result, true, err
 	}
-	// 无会话头：无法定位会话条目，按每次请求判定（不读写缓存）。
-	session := routeSessionKey(r)
-	if session == "" {
+	// 无入站请求（fallback 递归）：按每次请求判定（不读写缓存）。
+	if r == nil {
+		chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
+		return chosen, result, true, err
+	}
+	// 复用请求级已判定的轮次与会话结果（用量记账同源）；未挂载时按当前请求即时判定。
+	info := turnInfoFromContext(ctx)
+	if info.Key == "" {
+		apiKeyID := uint(0)
+		if key != nil {
+			apiKeyID = key.ID
+		}
+		info = computeTurnInfo(r, apiKeyID, kind, reqBody)
+	}
+	// 无可定位会话（或 per_session 只有派生会话）：按每次请求判定（不读写缓存）。
+	session := info.SessionKey
+	if session == "" || (freq == model.ClassificationFrequencyPerSession && info.SessionDerived) {
 		chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
 		return chosen, result, true, err
 	}
 
-	// per_message 的轮次判断：续跑才读决策缓存，新一轮直接重判并记录本轮。
-	//
-	// 无 X-Conversation-Request-ID 头时 turnID 为空，轮到形状判定（newestTurnIsHumanAsk）：
-	// 形状判定为新一轮 → 重判并覆盖决策缓存，但不写轮次标记（与 per_session 对称：
-	// 形状路径没有轮次 ID 可记，缓存只保留「会话最近一条判定」）；
-	// 形状判定为续跑 → 直接读决策缓存，缓存缺失时照常重判并覆盖。
-	turnID := ""
 	if freq == model.ClassificationFrequencyPerMessage {
-		turnID = routeTurnRequestID(r)
-		if turnID != "" {
-			if prev, ok := h.routeCache.GetTurn(ctx, router.ID, session); !ok || prev != turnID {
-				// 新一轮：不读决策缓存；判定后写回决策与本轮 ID。
-				chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
-				if err != nil {
-					return chosen, result, true, err
-				}
-				h.routeCache.Set(ctx, router.ID, session, candidateKey(chosen))
-				h.routeCache.SetTurn(ctx, router.ID, session, turnID)
-				return chosen, result, true, nil
-			}
-			// 同轮次：续跑，刷新轮次 TTL 后读决策缓存。
-			h.routeCache.SetTurn(ctx, router.ID, session, turnID)
-		} else if newestTurnIsHumanAsk(reqBody) {
-			// 无请求 ID 时按最新活动消息判断：新真人提问视为新一轮。
+		if info.Source == "" {
+			// 单条轮次（辅助请求、有状态 Responses 续接、非 chat 或没有计入消息）不归属可复用的
+			// 会话轮次：直接判定，不读写轮次/决策缓存。
+			chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
+			return chosen, result, true, err
+		}
+		if prev, ok := h.routeCache.GetTurn(ctx, router.ID, session); !ok || prev != info.Key {
+			// 新一轮：不读决策缓存；判定后写回决策与本轮 ID。
 			chosen, result, err = h.judgeRoute(ctx, strategy, router, candidates, shape, nil)
 			if err != nil {
 				return chosen, result, true, err
 			}
 			h.routeCache.Set(ctx, router.ID, session, candidateKey(chosen))
+			h.routeCache.SetTurn(ctx, router.ID, session, info.Key)
 			return chosen, result, true, nil
 		}
+		// 同轮次：续跑，刷新轮次 TTL 后读决策缓存。
+		h.routeCache.SetTurn(ctx, router.ID, session, info.Key)
 	}
 
 	// 命中校验需要运行态快照（仅 RuntimeAware 策略）：先取一次并在命中/重判两条路径复用，
