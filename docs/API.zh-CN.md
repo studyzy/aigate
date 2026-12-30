@@ -1429,7 +1429,8 @@ curl http://127.0.0.1:8080/v1/images/generations \
 
 - **入站校验**：只接受 `multipart/form-data`（否则 `415`）；缺 boundary 或 multipart 解析失败 → `400`；
   `model` 必须是恰好一个、无 filename 的非空表单字段（否则 `400`）；`stream=true`（含 `TRUE` / `1` / `t`）→ `400`。
-  `prompt` 可缺失，`n` 可解析为数值时按数值进入估算、否则原样透传；`image` / `image[]` / `mask` / `markup`
+  `prompt` 可缺失；`n` 原样透传给上游，网关不按张数做配额/限流估算（配额预占只按 `prompt` 文本
+  估算），非数值或 `NaN` 等值网关不拦截，由上游校验；`image` / `image[]` / `mask` / `markup`
   等字段的必填、互斥与内容校验完全交给上游。重复字段、filename 与 part `Content-Type` 逐字节保留，
   不强制把 `image` 改成 `image[]`；自定义头不能覆盖重新生成的 boundary。
 - **响应**：`Content-Type: application/json`，状态码透传，**响应体逐字节原样写回**；非 2xx 错误体原样透传。
