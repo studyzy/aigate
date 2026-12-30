@@ -81,13 +81,57 @@ func TestProxyMiddleware_Capture(t *testing.T) {
 	}
 }
 
-// TestProxyMiddleware_NonEligiblePath：非推理入口不采集，next 仍被调用且不投递 Entry。
+// TestProxyMiddleware_CaptureRoutes：设计 §4.7 的四类 POST 推理路由都应采集，query 不影响路由判定。
+func TestProxyMiddleware_CaptureRoutes(t *testing.T) {
+	cases := []struct {
+		name, path, wantPath string
+	}{
+		{"messages", "/v1/messages", "https://api.anthropic.com/v1/messages"},
+		{"messages with query", "/v1/messages?beta=true", "https://api.anthropic.com/v1/messages"},
+		{"chat", "/v1/chat/completions", "https://api.anthropic.com/v1/chat/completions"},
+		{"responses", "/v1/responses", "https://api.anthropic.com/v1/responses"},
+		{"gemini generate", "/v1beta/models/gemini-2.0-flash:generateContent", "https://api.anthropic.com/v1beta/models/gemini-2.0-flash:generateContent"},
+		{"gemini stream with query", "/v1beta/models/gemini-2.0-flash:streamGenerateContent?alt=sse", "https://api.anthropic.com/v1beta/models/gemini-2.0-flash:streamGenerateContent"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sink recordingSink
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"ok":true}`))
+			})
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"model":"m"}`))
+			meta := ProxyMeta{APIKeyHash: "aig-key-hash", Host: "api.anthropic.com"}
+			ProxyMiddleware(next, &sink, testMaxRequestBodyBytes, meta).ServeHTTP(httptest.NewRecorder(), req)
+
+			e := singleEntry(t, &sink)
+			if e.Path != tc.wantPath {
+				t.Errorf("Path = %q, want %q", e.Path, tc.wantPath)
+			}
+			if e.APIKeyHash != "aig-key-hash" {
+				t.Errorf("APIKeyHash = %q, want %q", e.APIKeyHash, "aig-key-hash")
+			}
+		})
+	}
+}
+
+// TestProxyMiddleware_NonEligiblePath：代理只采集设计 §4.7 的四类推理路由；数据面决策/系统路由、
+// 空模型 Gemini 路径、模型列表与非 POST 一律不采集，next 仍被调用且不投递 Entry。
 func TestProxyMiddleware_NonEligiblePath(t *testing.T) {
 	cases := []struct {
 		method, path string
 	}{
 		{http.MethodGet, "/v1/models"},
 		{http.MethodPost, "/v1/models"},
+		{http.MethodPost, "/v1/decisions"},
+		{http.MethodPost, "/decisions"},
+		{http.MethodPost, "/v1/systemone"},
+		{http.MethodPost, "/systemone"},
+		{http.MethodPost, "/v1beta/models/:generateContent"},
+		{http.MethodPost, "/v1beta/models/:streamGenerateContent"},
+		{http.MethodPost, "/v1beta/models/gemini-2.0-flash:embedContent"},
+		{http.MethodPost, "/v1beta/models/gemini-2.0-flash:generateContent/extra"},
+		{http.MethodGet, "/v1/messages"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

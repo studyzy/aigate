@@ -201,20 +201,30 @@ func Middleware(next http.Handler, sink Sink, maxRequestBodyBytes int64) http.Ha
 }
 
 // captureOverride 是代理采集入口的可选覆盖项：非 nil 时用代理会话传入的 AIGate 密钥哈希
-// 替代从请求头提取的身份哈希，并给日志行 Path 加上 https://<host> 前缀。
+// 替代从请求头提取的身份哈希、给日志行 Path 加上 https://<host> 前缀，并改用代理专用的
+// 四类推理路由采集匹配；为 nil 时与数据面原有行为完全一致。
 type captureOverride struct {
 	apiKeyHash string
 	host       string
 }
 
+// captureEligible 判断当前采集模式下的请求是否应被采集：数据面沿用 shouldCapture（含决策路由），
+// 代理模式使用代理专用的四类推理路由匹配（设计 §4.7）。
+func captureEligible(r *http.Request, override *captureOverride) bool {
+	if override != nil {
+		return shouldCaptureProxy(r)
+	}
+	return shouldCapture(r)
+}
+
 // captureMiddleware 是 Middleware 与 ProxyMiddleware 共享的采集实现；override 为 nil 时
-// 与数据面原有行为完全一致：身份哈希从请求头提取、Path 原样记录。
+// 与数据面原有行为完全一致：身份哈希从请求头提取、Path 原样记录、采集条件沿用 shouldCapture。
 func captureMiddleware(next http.Handler, sink Sink, maxRequestBodyBytes int64, override *captureOverride) http.Handler {
 	if maxRequestBodyBytes <= 0 {
 		maxRequestBodyBytes = MaxCapturedResponseBytes
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !shouldCapture(r) {
+		if !captureEligible(r, override) {
 			next.ServeHTTP(w, r)
 			return
 		}
