@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -228,12 +229,17 @@ func IsNotFound(err error) bool {
 // IsDuplicated 判定是否为唯一键冲突（调用方据此映射 409）。
 //
 // 依赖 Open 开启 gorm.Config.TranslateError（把驱动错误翻译成 gorm.ErrDuplicatedKey）；
-// 同时保留驱动原文兜底，使关闭该开关时也不会把冲突误报成 500。
+// 同时保留驱动原文兜底与 PostgreSQL 错误码分类，使关闭该开关时也不会把冲突误报成 500。
 func IsDuplicated(err error) bool {
 	if err == nil {
 		return false
 	}
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	// PostgreSQL 族（含兼容协议）的唯一约束冲突使用 SQLSTATE 23505。
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return true
 	}
 	msg := err.Error()

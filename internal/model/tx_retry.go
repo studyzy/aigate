@@ -15,7 +15,10 @@ package model
 
 import (
 	"context"
+	"errors"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // WithTxRetry 在事务内执行 fn，并对死锁/锁等待/序列化冲突类瞬时错误重试。
@@ -45,7 +48,8 @@ func (s *Store) WithTxRetry(ctx context.Context, attempts int, fn func(tx *Store
 
 // IsRetryableTxError 判断事务错误是否属于可重试的瞬时锁/序列化冲突：
 // 覆盖 MySQL 1213（死锁）/1205（锁等待超时）、SQLite busy/locked 与常见
-// deadlock / lock wait timeout / serialization failure 文本（沿错误链检查）。
+// deadlock / lock wait timeout / serialization failure 文本（沿错误链检查），
+// 以及 PostgreSQL 族错误码 40P01（死锁）与 40001（序列化失败）。
 // nil、参数校验错误与其他业务错误返回 false，不做重试。
 func IsRetryableTxError(err error) bool {
 	if err == nil {
@@ -53,6 +57,11 @@ func IsRetryableTxError(err error) bool {
 	}
 	if IsValidationError(err) {
 		return false
+	}
+	// PostgreSQL 族（含兼容协议）：40P01 死锁、40001 序列化失败，沿错误链判定。
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "40P01" || pgErr.Code == "40001") {
+		return true
 	}
 	msg := strings.ToLower(err.Error())
 	for _, pattern := range []string{
