@@ -115,8 +115,9 @@ func (s *Store) UsageReconciliation(ctx context.Context, filter UsageReconciliat
 	}
 	if err := ledgerQuery.Select(
 		"COUNT(*) AS total_rows, " +
-			"COALESCE(SUM(CASE WHEN count_toward_quota = 1 THEN 1 ELSE 0 END), 0) AS count_toward_quota_rows, " +
-			"COALESCE(SUM(CASE WHEN count_toward_quota = 1 THEN 0 ELSE 1 END), 0) AS non_quota_rows, " +
+			// count_toward_quota 在 PostgreSQL 族是 boolean，TRUE 写法在 MySQL/SQLite 同样成立。
+			"COALESCE(SUM(CASE WHEN count_toward_quota = TRUE THEN 1 ELSE 0 END), 0) AS count_toward_quota_rows, " +
+			"COALESCE(SUM(CASE WHEN count_toward_quota = TRUE THEN 0 ELSE 1 END), 0) AS non_quota_rows, " +
 			"COALESCE(SUM(total_tokens), 0) AS total_tokens, " +
 			"COALESCE(SUM(cost_platform_nanos), 0) AS total_cost_platform_nanos, " +
 			"COALESCE(SUM(CASE WHEN price_id = 0 THEN 1 ELSE 0 END), 0) AS unpriced_rows",
