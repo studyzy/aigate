@@ -104,6 +104,8 @@ func llmTestPrices() staticPrices {
 }
 
 func TestLLMStrategyDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := llmStrategy{}.Describe()
 	if d.Name != "llm" || d.Title != "LLM routing" || d.Category != StrategyCategoryAuto {
 		t.Fatalf("descriptor = %+v, want name=llm title=LLM routing category=auto", d)
@@ -146,6 +148,8 @@ func TestLLMStrategyDescribe(t *testing.T) {
 }
 
 func TestLLMValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := llmStrategy{}
 
 	t.Run("normalizes defaults", func(t *testing.T) {
@@ -220,6 +224,8 @@ func TestLLMValidateConfig(t *testing.T) {
 }
 
 func TestLLMSelectSingleCandidate(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"a"}`}
 	br := &stubBreaker{allow: true}
 	in := RouteInput{
@@ -243,6 +249,8 @@ func TestLLMSelectSingleCandidate(t *testing.T) {
 }
 
 func TestLLMSelectNonChatReturnsFirstPriced(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"b"}`}
 	br := &stubBreaker{allow: true}
 	in := RouteInput{
@@ -271,6 +279,8 @@ func TestLLMSelectNonChatReturnsFirstPriced(t *testing.T) {
 }
 
 func TestLLMSelectUsesChatChoice(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"b"}`}
 	br := &stubBreaker{allow: true}
 	in := llmTestInput()
@@ -310,6 +320,7 @@ func TestLLMSelectUsesChatChoice(t *testing.T) {
 }
 
 func TestLLMSelectFillsDefaultTimeout(t *testing.T) {
+
 	chat := &stubChat{content: `{"choice":"a"}`}
 	in := llmTestInput()
 	res, err := llmStrategy{}.Select(context.Background(), json.RawMessage(`{"llm_model_id":7}`), in,
@@ -326,6 +337,8 @@ func TestLLMSelectFillsDefaultTimeout(t *testing.T) {
 }
 
 func TestLLMSelectTruncatesPromptByMaxChars(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"b"}`}
 	in := llmTestInput()
 	in.Request = RequestShape{LatestAsk: "prefix-UNIQUE_TAIL_TOKEN"}
@@ -347,6 +360,8 @@ func TestLLMSelectTruncatesPromptByMaxChars(t *testing.T) {
 }
 
 func TestLLMSelectParsesFencedChoice(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: "```json\n{\"choice\":\"b\"}\n```"}
 	in := llmTestInput()
 	res, err := llmStrategy{}.Select(context.Background(), json.RawMessage(`{"llm_model_id":7}`), in,
@@ -360,6 +375,8 @@ func TestLLMSelectParsesFencedChoice(t *testing.T) {
 }
 
 func TestLLMSelectUnknownChoiceAndInvalidJSON(t *testing.T) {
+	t.Parallel()
+
 	for _, content := range []string{`{"choice":"nope"}`, `not json`, `{}`} {
 		t.Run(content, func(t *testing.T) {
 			chat := &stubChat{content: content}
@@ -384,6 +401,8 @@ func TestLLMSelectUnknownChoiceAndInvalidJSON(t *testing.T) {
 }
 
 func TestLLMSelectBreakerOpenSkipsChat(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"b"}`}
 	br := &stubBreaker{allow: false}
 	in := llmTestInput()
@@ -401,6 +420,8 @@ func TestLLMSelectBreakerOpenSkipsChat(t *testing.T) {
 }
 
 func TestLLMSelectFailureOpensBreaker(t *testing.T) {
+	t.Parallel()
+
 	t.Run("default cooldown", func(t *testing.T) {
 		chat := &stubChat{err: errors.New("judge down")}
 		br := &stubBreaker{allow: true}
@@ -438,6 +459,8 @@ func TestLLMSelectFailureOpensBreaker(t *testing.T) {
 }
 
 func TestLLMSelectNilBreakerAllowed(t *testing.T) {
+	t.Parallel()
+
 	chat := &stubChat{content: `{"choice":"b"}`}
 	in := llmTestInput()
 	res, err := llmStrategy{}.Select(context.Background(), json.RawMessage(`{"llm_model_id":7}`), in,
@@ -454,6 +477,8 @@ func TestLLMSelectNilBreakerAllowed(t *testing.T) {
 }
 
 func TestLLMSelectNilChatReturnsError(t *testing.T) {
+	t.Parallel()
+
 	in := llmTestInput()
 	_, err := llmStrategy{}.Select(context.Background(), json.RawMessage(`{"llm_model_id":7}`), in,
 		StrategyDeps{Prices: llmTestPrices()})

@@ -18,10 +18,13 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // 创建用户：角色缺省为 user、Enabled 缺省为 true；按 id / token 哈希可查，列表与计数正确。
 func TestUser_CreateDefaultsAndQueries(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -97,6 +100,8 @@ func TestUser_CreateDefaultsAndQueries(t *testing.T) {
 
 // 更新用户返回更新后的实体，且只改传入字段。
 func TestUser_UpdateReturnsUpdatedEntity(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -128,6 +133,8 @@ func TestUser_UpdateReturnsUpdatedEntity(t *testing.T) {
 
 // 删除用户级联删除其名下密钥与绑定。
 func TestUser_DeleteCascadesKeysAndBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -176,6 +183,8 @@ func TestUser_DeleteCascadesKeysAndBindings(t *testing.T) {
 
 // 删除用户清理其名下密钥的 MCP/Agent 授权行，其他用户的授权不受影响。
 func TestUser_DeleteCascadesMCPAndAgentGrants(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -218,6 +227,8 @@ func TestUser_DeleteCascadesMCPAndAgentGrants(t *testing.T) {
 
 // 换发用户 token 后旧哈希失效、新哈希可查，且只更新哈希。
 func TestUser_RotateTokenInvalidatesOldHash(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -255,6 +266,8 @@ func TestUser_RotateTokenInvalidatesOldHash(t *testing.T) {
 
 // 未生成 token 的用户哈希同为空串，唯一索引会互相冲突；普通索引下应可同时创建。
 func TestUser_MultipleTokenlessUsersAllowed(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -271,6 +284,8 @@ func TestUser_MultipleTokenlessUsersAllowed(t *testing.T) {
 
 // 历史 SQLite 库上的 api_token_hash 唯一索引应在 AutoMigrate 时改为普通索引。
 func TestUser_LegacyTokenUniqueIndexMigrated(t *testing.T) {
+	t.Parallel()
+
 	_, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	if err := db.Exec("DROP INDEX IF EXISTS idx_users_api_token_hash").Error; err != nil {
@@ -280,7 +295,7 @@ func TestUser_LegacyTokenUniqueIndexMigrated(t *testing.T) {
 		t.Fatalf("create legacy unique index: %v", err)
 	}
 
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open migrated store: %v", err)
 	}
@@ -299,6 +314,8 @@ func TestUser_LegacyTokenUniqueIndexMigrated(t *testing.T) {
 
 // 禁用用户仍可通过 token 哈希查到（启用与否由鉴权层判断）。
 func TestUser_DisabledUserStillQueryable(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

@@ -89,6 +89,8 @@ func task8AuditCount(t *testing.T, store *model.Store, resourceType, action stri
 
 // [8.2] 凭据创建：enabled=false 的补写失败时整条回滚，且不落创建审计。
 func TestTask8_CredentialCreateIsAtomic(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	task8ExecSQL(t, store, `CREATE TRIGGER t8_block_cred_update BEFORE UPDATE ON credentials
 BEGIN SELECT RAISE(ABORT, 'forced credential update failure'); END`)
@@ -126,6 +128,8 @@ BEGIN SELECT RAISE(ABORT, 'forced credential update failure'); END`)
 
 // [8.6] 导入凭据：创建 + enabled 补写同事务。
 func TestTask8_ImportCredentialCreateIsAtomic(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	task8ExecSQL(t, store, `CREATE TRIGGER t8_block_imp_cred BEFORE UPDATE ON credentials
 BEGIN SELECT RAISE(ABORT, 'forced credential update failure'); END`)
@@ -150,6 +154,8 @@ BEGIN SELECT RAISE(ABORT, 'forced credential update failure'); END`)
 
 // [8.6] 导入上游模型：零值补写失败时整条回滚。
 func TestTask8_ImportProviderModelCreateIsAtomic(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	task8ExecSQL(t, store, `CREATE TRIGGER t8_block_model_update BEFORE UPDATE ON ai_model
 BEGIN SELECT RAISE(ABORT, 'forced ai_model update failure'); END`)
@@ -257,6 +263,8 @@ func TestTask8_ImportDryRunAutoServiceModelAliasConflict(t *testing.T) {
 
 // [8.8] 密钥更新：绑定替换先成功、标量更新失败时整体回滚且不留审计。
 func TestTask8_KeyUpdateIsAtomic(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	owner := seedOwner(t, store)
 	upA := createModel(t, srv, token, "up-a", model.ModelTypeOpenAI)
@@ -365,6 +373,8 @@ BEGIN SELECT RAISE(ABORT, 'forced target insert failure'); END`)
 
 // [8.12] 配额单位切换：写入后复查作用域，出现并发规则写时回滚整笔更新。
 func TestTask8_SettingsQuotaUnitGuardRevalidatesInTransaction(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	task8ExecSQL(t, store, `CREATE TRIGGER t8_rule_write_during_switch AFTER UPDATE OF quota_unit ON settings
 BEGIN

@@ -247,6 +247,8 @@ func chatRequestWithSystem(modelName, system string) string {
 }
 
 func TestChatInjectionSuccess(t *testing.T) {
+	t.Parallel()
+
 	core := newReadCore(t, defaultMemoryCoreData())
 	e, _, token := newProxyMemoryChatEnv(t, core, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	resp := e.postChat(t, token, chatRequestWithSystem("mock-a", "base system"), nil)
@@ -275,6 +277,8 @@ func TestChatInjectionSuccess(t *testing.T) {
 }
 
 func TestInjectionFailOpenOnCoreError(t *testing.T) {
+	t.Parallel()
+
 	const request = `{"model":"mock-a","messages":[{"role":"system","content":"base system"},{"role":"user","content":"hello"}]}`
 
 	run := func(t *testing.T, endpoint string, mutate func(*memory.Config)) {
@@ -327,6 +331,8 @@ func TestInjectionFailOpenOnCoreError(t *testing.T) {
 }
 
 func TestInjectionPartialBlock(t *testing.T) {
+	t.Parallel()
+
 	data := defaultMemoryCoreData()
 	core := newProxyCoreServer(t, func(path string, _ map[string]any) (int, string) {
 		if path == "/v3/core/read" {
@@ -352,6 +358,8 @@ func TestInjectionPartialBlock(t *testing.T) {
 }
 
 func TestInjectionSkipsUnboundKey(t *testing.T) {
+	t.Parallel()
+
 	const request = `{"model":"mock-a","messages":[{"role":"system","content":"base system"},{"role":"user","content":"hello"}]}`
 
 	t.Run("unbound", func(t *testing.T) {
@@ -391,6 +399,8 @@ func TestInjectionSkipsUnboundKey(t *testing.T) {
 }
 
 func TestAnthropicAndResponsesInjection(t *testing.T) {
+	t.Parallel()
+
 	t.Run("anthropic", func(t *testing.T) {
 		core := newReadCore(t, defaultMemoryCoreData())
 		e, store, eng, _ := newMemoryEnv(t, core.URL(), respondConstantJSON(http.StatusOK, okAnthropicMessage), nil)
@@ -446,6 +456,8 @@ func TestAnthropicAndResponsesInjection(t *testing.T) {
 }
 
 func TestAnthropicInjectionReserializesRawBody(t *testing.T) {
+	t.Parallel()
+
 	const body = `{"model":"%s","max_tokens":64,"system":"base system",` +
 		`"messages":[{"role":"user","content":"hello"}]}`
 
@@ -489,6 +501,8 @@ func TestAnthropicInjectionReserializesRawBody(t *testing.T) {
 }
 
 func TestAnthropicCacheControlPreserved(t *testing.T) {
+	t.Parallel()
+
 	core := newReadCore(t, defaultMemoryCoreData())
 	e, store, eng, _ := newMemoryEnv(t, core.URL(), respondConstantJSON(http.StatusOK, okAnthropicMessage), nil)
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
@@ -520,6 +534,8 @@ func TestAnthropicCacheControlPreserved(t *testing.T) {
 }
 
 func TestResponsesInstructionsNotEchoed(t *testing.T) {
+	t.Parallel()
+
 	const clientInstructions = "client instructions"
 
 	storedInstructions := func(t *testing.T, e *env, id string) any {
@@ -650,6 +666,8 @@ func (s *deliverToPluginSink) count() int {
 }
 
 func TestResponsesBackgroundNoWriteBack(t *testing.T) {
+	t.Parallel()
+
 	core := newReadCore(t, defaultMemoryCoreData())
 	sink := &deliverToPluginSink{}
 	middleware := func(next http.Handler) http.Handler {
@@ -693,6 +711,8 @@ func TestResponsesBackgroundNoWriteBack(t *testing.T) {
 }
 
 func TestInjectionUsesDSHSession(t *testing.T) {
+	t.Parallel()
+
 	core := newReadCore(t, defaultMemoryCoreData())
 	e, _, token := newProxyMemoryChatEnv(t, core, respondConstantJSON(http.StatusOK, okChatBodyHello))
 
@@ -747,6 +767,8 @@ func TestInjectionUsesDSHSession(t *testing.T) {
 }
 
 func TestInjectionSessionlessCache(t *testing.T) {
+	t.Parallel()
+
 	core := newReadCore(t, defaultMemoryCoreData())
 	e, _, token := newProxyMemoryChatEnv(t, core, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	const body = `{"model":"mock-a","messages":[{"role":"system","content":"base system"},{"role":"user","content":"hello"}]}`

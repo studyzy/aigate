@@ -102,6 +102,8 @@ func seedDeliveries(t *testing.T, store *model.Store, webhookID uint, count int)
 
 // TestWebhookCRUD 覆盖订阅 CRUD、secret 掩码与落库原值。
 func TestWebhookCRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	const plainSecret = "s3cret-value"
 
@@ -195,6 +197,8 @@ func TestWebhookCRUD(t *testing.T) {
 
 // TestWebhookUpdateSecretSemantics 覆盖 PUT 的 secret 语义：空串保持不变、非空串覆盖。
 func TestWebhookUpdateSecretSemantics(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	created := createWebhook(t, srv, adminToken, map[string]any{
@@ -233,6 +237,8 @@ func TestWebhookUpdateSecretSemantics(t *testing.T) {
 
 // TestWebhookURLValidation 覆盖 url 仅接受 http/https（创建与更新）。
 func TestWebhookURLValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	for _, bad := range []string{"", "   ", "ftp://hooks.example/events", "hooks.example/events", "http://"} {
@@ -273,6 +279,8 @@ func TestWebhookURLValidation(t *testing.T) {
 
 // TestWebhookEventTypesValidation 覆盖 event_types 的数组与元素类型校验。
 func TestWebhookEventTypesValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	cases := []struct {
@@ -321,6 +329,8 @@ func TestWebhookEventTypesValidation(t *testing.T) {
 
 // TestWebhookDeliveryPagination 覆盖投递记录分页（默认值、上限、倒序）。
 func TestWebhookDeliveryPagination(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	created := createWebhook(t, srv, adminToken, map[string]any{
@@ -413,6 +423,8 @@ func TestWebhookDeliveryPagination(t *testing.T) {
 
 // TestWebhookErrors 覆盖 404（不存在）与 400（非法 id）以及未鉴权访问。
 func TestWebhookErrors(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	for _, tc := range []struct {

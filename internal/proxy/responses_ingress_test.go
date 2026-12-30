@@ -208,6 +208,8 @@ func waitUpstreamBody(t *testing.T, e *env, want int) map[string]any {
 // ---------------------------------------------------------------------------
 
 func TestResponsesIngress_BasicCompletion(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -255,6 +257,8 @@ func TestResponsesIngress_BasicCompletion(t *testing.T) {
 // TestResponsesIngress_ContractEchoAndRequestFields 断言聊天转换路径的输出满足协议必填结构，
 // 回显请求中的 instructions/tools/temperature/metadata，并接受 reasoning/include 字段。
 func TestResponsesIngress_ContractEchoAndRequestFields(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -342,6 +346,8 @@ func TestResponsesIngress_ContractEchoAndRequestFields(t *testing.T) {
 // TestResponsesIngress_JSONSchemaResponseFormat 断言 text.format 的 json_schema 被转成
 // Chat Completions 的嵌套 response_format，非 json_schema 原样透传。
 func TestResponsesIngress_JSONSchemaResponseFormat(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -384,6 +390,8 @@ func TestResponsesIngress_JSONSchemaResponseFormat(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesIngress_MissingAPIKey(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -417,6 +425,8 @@ func TestResponsesIngress_MissingAPIKey(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesIngress_QuotaExceeded(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("quota-m", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -457,6 +467,7 @@ func TestResponsesIngress_QuotaExceeded(t *testing.T) {
 // （message/type 为 string，param/code 为 string|null，不再出现数字 code）；同时确认
 // /v1/chat/completions 的旧信封不变（回归）。
 func TestResponsesErrors_LocalEnvelopes(t *testing.T) {
+
 	newFixture := func(t *testing.T) (*env, string) {
 		t.Helper()
 		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
@@ -534,6 +545,8 @@ func TestResponsesErrors_LocalEnvelopes(t *testing.T) {
 // 真正钉住第 4 步的是 TestResponsesIngress_PassthroughCapsMaxOutputTokens
 // （直通路径不经 chat 转换，第 6 步不参与）。
 func TestResponsesIngress_KeyMaxTokensCap(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	const keyLimit = 16
@@ -592,6 +605,8 @@ const upstreamErrorBody = `{"error":{"message":"max_tokens: 999999 exceeds the m
 // 丢弃上游错误体会让调用方看不到真正原因（如 context_length_exceeded），
 // 也造成「同一请求流式与非流式行为不一致」。
 func TestResponsesIngress_UpstreamErrorBodyPassedThrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusBadRequest, upstreamErrorBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -612,6 +627,8 @@ func TestResponsesIngress_UpstreamErrorBodyPassedThrough(t *testing.T) {
 // 原因：这条响应恒定带 Content-Type: application/json；若回纯文本，客户端按 JSON 解析会失败，
 // 拿到的错误信息随之丢失。回错误体也保持了「错误响应恒为 {"error":{...}}」的入口契约。
 func TestResponsesIngress_UpstreamErrorWithoutBody(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable) // 无 body
 	})
@@ -657,6 +674,8 @@ func TestResponsesIngress_UpstreamErrorWithoutBody(t *testing.T) {
 //	  实测仅在转换器漏映射时上游仍得到上限；转换器漏映射且兜底被删时上游 max_tokens
 //	  直接缺失，本用例变红——那时兜底压制才是唯一在起作用的一道。
 func TestResponsesIngress_ChatUpstreamCapOnlyOnce(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	const keyLimit = 16
@@ -689,6 +708,8 @@ func TestResponsesIngress_ChatUpstreamCapOnlyOnce(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesIngress_PassthroughToResponsesUpstream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -731,6 +752,8 @@ func TestResponsesIngress_PassthroughToResponsesUpstream(t *testing.T) {
 // max_tokens 再压一次，掩盖第 4 步是否执行；直通路径不经过 chat 转换，字段自始至终是 max_output_tokens，
 // 因此只有「§5.4.1 第 4 步对 Responses 形态 body 压制」能把它收敛到上限。
 func TestResponsesIngress_PassthroughCapsMaxOutputTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	unlimited := &model.Group{Name: "responses-passthrough-unlimited", TokenQuotaRules: `[]`}
@@ -774,6 +797,8 @@ func TestResponsesIngress_PassthroughCapsMaxOutputTokens(t *testing.T) {
 // 那两条 400 断言描述的是「尚未实现」的临时状态，本任务有意推翻（Ruling 14 的同一条理由），
 // 因此改写而不是保留；background:true 的完整验收见 responses_background_test.go。
 func TestResponsesIngress_BackgroundAbsentIsSynchronous(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -822,6 +847,8 @@ func respondChatSSE() func(http.ResponseWriter, *http.Request) {
 }
 
 func TestResponsesIngress_Streaming(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondChatSSE())
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -899,6 +926,8 @@ func sseResponseID(t *testing.T, stream, eventType string) string {
 // 钉住 T5 契约：502 的依据是「上游状态码异常」，不是 Wrote() 为假——Finish() 在零增量时
 // 依然会写出 created/in_progress/completed，若据此回退就会得到「既有 SSE 事件体、又带 502」的矛盾响应。
 func TestResponsesIngress_StreamingWithoutDeltas_stillCompletes(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -932,6 +961,8 @@ func TestResponsesIngress_StreamingWithoutDeltas_stillCompletes(t *testing.T) {
 // 错误对象必须归一化为协议 Error 形状（message/type 字符串，param/code 存在且为 string|null），
 // 覆盖上游原始 error 分片与网关合成兜底两种来源。
 func TestResponsesIngress_StreamingFailureNormalizesError(t *testing.T) {
+	t.Parallel()
+
 	t.Run("upstream error chunk", func(t *testing.T) {
 		e := newEnv(t, respondSSE([]string{
 			"data: {\"error\":{\"message\":\"upstream exploded\",\"code\":503}}\n\n",
@@ -993,6 +1024,8 @@ const responsesSSEStream = "event: response.created\n" +
 // 注意这与转换路径不同：转换路径（chat 上游）的 [DONE] 由 chat→responses 翻译器吞掉，
 // 因为 Responses 客户端不认这个终止符；直通路径没有翻译器，故不做此处理。
 func TestResponsesIngress_StreamingPassthroughKeepsUpstreamDone(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1020,6 +1053,8 @@ func TestResponsesIngress_StreamingPassthroughKeepsUpstreamDone(t *testing.T) {
 }
 
 func TestResponsesIngress_StreamingPassthrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1082,6 +1117,8 @@ func TestResponsesIngress_StreamingPassthrough(t *testing.T) {
 // 若它写的是客户端拼写，同一份响应在 POST 与后续 GET 上会给出两个不同的 model 值，
 // 「请求什么就回什么」这条回显不变量在大小写/分隔符差异下就断了。
 func TestResponsesState_RequestModelIsDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "Public-Responses")
@@ -1117,6 +1154,8 @@ func TestResponsesState_RequestModelIsDownstreamName(t *testing.T) {
 // TestResponsesPassthrough_RetryBudgetNotDoubled 回归「/v1/responses 直通路线与
 // provider 重试预算叠加成嵌套重试」：持续 503 时上游调用次数必须恰好为 max_retries+1。
 func TestResponsesPassthrough_RetryBudgetNotDoubled(t *testing.T) {
+	t.Parallel()
+
 	for _, maxRetries := range []int{1, 2} {
 		t.Run("max_retries_"+strconv.Itoa(maxRetries), func(t *testing.T) {
 			var calls atomic.Int32
@@ -1180,6 +1219,8 @@ func waitPassthroughRow(t *testing.T, e *env, id string) model.ResponseState {
 // 归一化：id/model/store 取网关口径、sequence_number 从 0 连续编号、delta/done 补 logprobs，
 // 且落库终态使用归一化后的 response。
 func TestResponsesPassthroughStream_NormalizesEvents(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE([]string{passthroughNormalizeSSEStream}))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -1264,6 +1305,8 @@ func TestResponsesPassthroughStream_NormalizesEvents(t *testing.T) {
 // TestResponsesPassthroughStream_ForwardsUnrecognizedFrames 校验上游扩展事件帧、注释帧与
 // 非 JSON 帧按原字节转发，且不占用网关的 sequence_number。
 func TestResponsesPassthroughStream_ForwardsUnrecognizedFrames(t *testing.T) {
+	t.Parallel()
+
 	const pingFrame = "event: custom.ping\ndata: {\"type\":\"custom.ping\",\"ping\":\"pong\"}\n\n"
 	const commentFrame = ": keep-alive\n\n"
 	const nonJSONFrame = "data: not-json-at-all\n\n"
@@ -1305,6 +1348,8 @@ func TestResponsesPassthroughStream_ForwardsUnrecognizedFrames(t *testing.T) {
 // TestResponsesIngress_PassthroughNormalizesJSON 校验直通同步响应补齐 required 字段、
 // 网关字段覆盖上游、请求回显字段取原始请求，并保留未知扩展字段。
 func TestResponsesIngress_PassthroughNormalizesJSON(t *testing.T) {
+	t.Parallel()
+
 	const body = `{"id":"resp_upstream_1","object":"response","status":"completed","model":"upstream-model",` +
 		`"instructions":"upstream-instructions","output":[{"type":"message","role":"assistant",` +
 		`"content":[{"type":"output_text","text":"native answer"}]}],` +
@@ -1426,6 +1471,8 @@ func strictResponsesUpstream(t *testing.T, envRef **env, stream bool) func(http.
 // 也没有 max_tokens，模型声明 max_output_tokens=65535 时，网关绝不能向 /v1/responses
 // 顶层写入 chat 专用的 max_tokens，也不允许凭空补一个客户端没要过的 max_output_tokens。
 func TestResponsesIngress_ResponsesPassthroughNeverInjectsChatMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		raw  string
@@ -1482,6 +1529,8 @@ func TestResponsesIngress_ResponsesPassthroughNeverInjectsChatMaxTokens(t *testi
 // max_tokens=65535，上游回 400 unknown field；修复后必须 200，且上游看不到任何
 // 客户端没有发送过的预算字段。
 func TestResponsesIngress_StrictUpstreamAcceptsCodexShape(t *testing.T) {
+	t.Parallel()
+
 	for _, stream := range []bool{false, true} {
 		name := "non_streaming"
 		if stream {
@@ -1515,6 +1564,8 @@ func TestResponsesIngress_StrictUpstreamAcceptsCodexShape(t *testing.T) {
 }
 
 func TestResponsesIngress_ResponsesPassthroughNormalizesAliases(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		raw  string
@@ -1556,6 +1607,8 @@ func TestResponsesIngress_ResponsesPassthroughNormalizesAliases(t *testing.T) {
 }
 
 func TestResponsesIngress_PassthroughRespectsKeyMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("deepseek-flash", e.upstream.URL))
 	token, _ := setupKeyLimit(t, e, m, 77)
@@ -1586,6 +1639,8 @@ func setupKeyLimit(t *testing.T, e *env, m *model.AIModel, limit int) (string, *
 // TestResponsesIngress_StreamingPassthroughNeverInjectsChatMaxTokens 覆盖流式直通：
 // Codex 风格的合法 Responses 请求同样不能收到顶层 max_tokens。
 func TestResponsesIngress_StreamingPassthroughNeverInjectsChatMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1615,6 +1670,8 @@ func TestResponsesIngress_StreamingPassthroughNeverInjectsChatMaxTokens(t *testi
 // 400 unknown field。模型配置 drop_tool_fields 后，网关在直通前删除该字段，工具本身保留；
 // 未配置时请求体原样转发（向后兼容）。
 func TestResponsesIngress_DropToolFieldsForStrictUpstream(t *testing.T) {
+	t.Parallel()
+
 	const raw = `{"model":"deepseek-flash","input":"hi","tools":[` +
 		`{"type":"function","name":"shell","parameters":{"type":"object","properties":{}}},` +
 		`{"type":"web_search","external_web_access":true,"search_content_types":["text","image"]},` +
@@ -1673,6 +1730,8 @@ func TestResponsesIngress_DropToolFieldsForStrictUpstream(t *testing.T) {
 // `content: null` / `encrypted_content: null`，严格上游拒收 null；网关必须在直通前删掉，
 // 且不依赖模型是否配置了 compat_options。
 func TestResponsesIngress_NullHistoryFieldsForStrictUpstream(t *testing.T) {
+	t.Parallel()
+
 	const raw = `{"model":"deepseek-flash","input":[` +
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]},` +
 		`{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s"}],"content":null,"encrypted_content":null},` +
@@ -1726,6 +1785,8 @@ func hasNullItemField(input any) bool {
 // TestResponsesIngress_ClientMessagesCannotBypassKeyCap：客户端夹带的 messages 不能
 // 让 prepareResponsesTokens 误判成已转换的 chat 形态、跳过密钥 max_output_tokens 上限。
 func TestResponsesIngress_ClientMessagesCannotBypassKeyCap(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 16, primary(m.ID, 0))
@@ -1746,6 +1807,8 @@ func TestResponsesIngress_ClientMessagesCannotBypassKeyCap(t *testing.T) {
 // TestResponsesIngress_PassthroughStripsConsumedControls：网关已消费的
 // previous_response_id / conversation / background 不转发给直通上游。
 func TestResponsesIngress_PassthroughStripsConsumedControls(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := mustCreateProviderModel(t, e.store, newResponsesProviderModel("mock-responses", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -1773,6 +1836,8 @@ const truncatedResponsesSSE = "event: response.output_text.delta\n" +
 // TestResponsesIngress_PassthroughTruncatedStreamIsFailed：直通上游 EOF 早于终态时，
 // 客户端必须收到 response.failed、不能收到半截帧，且用量行按 502 记账。
 func TestResponsesIngress_PassthroughTruncatedStreamIsFailed(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)

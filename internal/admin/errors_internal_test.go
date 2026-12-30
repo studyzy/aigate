@@ -26,9 +26,12 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func TestWriteInternalError(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	writeInternalError(rec, errors.New("dial tcp 10.0.0.1:3306: connection refused"))
 	if rec.Code != http.StatusInternalServerError {
@@ -44,15 +47,16 @@ func TestWriteInternalError(t *testing.T) {
 }
 
 func TestWriteMutationError(t *testing.T) {
+	t.Parallel()
+
 	// 参数校验类（model.ValidationError）→ 400 原文：从 model 层取真实构造的校验错误。
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "admin-errors.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "admin-errors.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
 	// 重复的 service_model_id 在写库前就被校验拒绝，是 model 层真实的参数校验错误。
 	// 刻意选一个文案不含 HTML 转义字符（如 ">"）的错误：HTTP 层按 JSON 输出会转义它，
 	// 那样这里断言的「400 原文回显」就变成在断 JSON 编码细节。

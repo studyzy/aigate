@@ -427,6 +427,8 @@ func TestStreamModeOffHasZeroSinkCoverage(t *testing.T) {
 // 不是 SupportsMask()；keyword+buffer 降级 observe，llm_judge+buffer 才是 buffer，
 // Responses 入口只支持 observe（硬约束 F）。
 func TestNewSinkPicksBufferFromKindWhitelist(t *testing.T) {
+	t.Parallel()
+
 	store := newGuardrailTestStore(t)
 	create := func(name, kind string) {
 		t.Helper()

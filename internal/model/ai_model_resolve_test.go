@@ -26,6 +26,8 @@ import (
 // 上下文：合并 ai_model 后 ID 开始互相污染（down 行与 up 行共用一个自增序列），
 // 调用方拿空闲 ID 去解析时必须明确报错而不能静默取错行。
 func TestResolveUpstreamByIDRejectsDownstream(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

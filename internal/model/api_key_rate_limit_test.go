@@ -33,6 +33,8 @@ func readRateLimitRows(t *testing.T, db *gorm.DB) []model.APIKeyModelRateLimit {
 
 // TestAPIKeyModelRateLimit_TableName 钉住显式表名，避免 GORM 默认复数化与 init.sql 漂移。
 func TestAPIKeyModelRateLimit_TableName(t *testing.T) {
+	t.Parallel()
+
 	if got := (model.APIKeyModelRateLimit{}).TableName(); got != "api_key_model_rate_limits" {
 		t.Errorf("TableName() = %q, want api_key_model_rate_limits", got)
 	}
@@ -40,6 +42,8 @@ func TestAPIKeyModelRateLimit_TableName(t *testing.T) {
 
 // TestAPIKeyModelRateLimit_ReplaceAndLookup 覆盖整体替换、单行/列表/批量查询与清空。
 func TestAPIKeyModelRateLimit_ReplaceAndLookup(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	first := mustCreateServiceModel(t, store, "rate-first")
@@ -138,6 +142,8 @@ func TestAPIKeyModelRateLimit_ReplaceAndLookup(t *testing.T) {
 
 // TestAPIKeyModelRateLimit_DeleteKeyCascade 覆盖删除密钥时同一事务清理限流行。
 func TestAPIKeyModelRateLimit_DeleteKeyCascade(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "cascade-svc")
@@ -166,6 +172,8 @@ func TestAPIKeyModelRateLimit_DeleteKeyCascade(t *testing.T) {
 
 // TestAPIKeyModelRateLimit_DeleteServiceModelCascade 覆盖删除下游模型时清理引用它的限流行。
 func TestAPIKeyModelRateLimit_DeleteServiceModelCascade(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	deleted := mustCreateServiceModel(t, store, "cascade-deleted")
@@ -194,6 +202,8 @@ func TestAPIKeyModelRateLimit_DeleteServiceModelCascade(t *testing.T) {
 
 // TestAPIKeyModelRateLimit_DeleteUserCascade 覆盖删用户时裸 SQL 批量删密钥后的限流行清理。
 func TestAPIKeyModelRateLimit_DeleteUserCascade(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "user-cascade-svc")
@@ -224,6 +234,8 @@ func TestAPIKeyModelRateLimit_DeleteUserCascade(t *testing.T) {
 
 // TestCreateAPIKeyWithServiceModelsAndRateLimits 覆盖限流行与密钥同事务创建及失败回滚。
 func TestCreateAPIKeyWithServiceModelsAndRateLimits(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "with-rate-limits")
@@ -268,6 +280,8 @@ func TestCreateAPIKeyWithServiceModelsAndRateLimits(t *testing.T) {
 
 // TestResolvedCarriesRateLimits 覆盖限流列从 ai_model 传到 Resolved 与 Candidate。
 func TestResolvedCarriesRateLimits(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

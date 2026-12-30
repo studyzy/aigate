@@ -159,6 +159,8 @@ func migrationAlterBlocks(raw, table string) []string {
 // TestCostBillingMigrationMatchesInitSQL 钉住价目/费率/纠错表与日历、汇率表的 DDL 与 init.sql 一致
 // （旧版脚本曾把 ai_model_prices 建成 peak/offpeak_*_micros 形态且缺两张伴生表）。
 func TestCostBillingMigrationMatchesInitSQL(t *testing.T) {
+	t.Parallel()
+
 	assertMigrationTablesMatchInit(t, costBillingSQLPath, []string{
 		"ai_model_prices", "ai_model_price_rates", "ai_model_price_corrections",
 		"billing_calendar", "currency_rates",
@@ -168,6 +170,8 @@ func TestCostBillingMigrationMatchesInitSQL(t *testing.T) {
 // TestCostBillingMigrationUsesNanoCostColumns 钉住金额列单位与计价上下文列：
 // 应用写的是 *_nanos，micros 形态会让升级库在记账/汇总时直接报 Unknown column。
 func TestCostBillingMigrationUsesNanoCostColumns(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, costBillingSQLPath)
 
 	for _, gone := range []string{
@@ -232,6 +236,8 @@ func TestCostBillingMigrationUsesNanoCostColumns(t *testing.T) {
 // TestAutoRoutingMigrationGuardAvoidsError1093 钉住第 5 段数据迁移的去重写法：
 // 部分 MySQL 版本禁止 INSERT 目标表出现在 SELECT 子查询里，守卫物化成不可合并派生表。
 func TestAutoRoutingMigrationGuardAvoidsError1093(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, autoRoutingSQLPath)
 
 	derivedGuard := "AND NOT EXISTS (SELECT 1 FROM (SELECT 1 FROM `" + historicalRouterTable + "` WHERE `name` = 'auto' LIMIT 1) AS r);"
@@ -248,6 +254,8 @@ func TestAutoRoutingMigrationGuardAvoidsError1093(t *testing.T) {
 // 20261130-model-compat-options.sql 也仍用同一历史表名；改成当前表名会让按序升级第 3 步
 // 以 "Table 'ai_model' doesn't exist" 中断。
 func TestCapabilitiesMigrationUsesHistoricalAIModelsTable(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, capabilitiesSQLPath)
 
 	if !strings.Contains(raw, "ALTER TABLE `"+historicalAIModelsTable+"`") {
@@ -272,6 +280,8 @@ func TestCapabilitiesMigrationUsesHistoricalAIModelsTable(t *testing.T) {
 // 软删除列提前写进 0.2.x 脚本，升级链会在 20261218-soft-delete.sql 首条 ALTER 处
 // 以 "Duplicate column name 'deleted_at'" 中断（MySQL DDL 非事务性）。
 func TestGuardrailsHistoricalMigrationDefersSoftDelete(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, guardrailsSQLPath)
 	tables := migrationCreateTables(t, raw)
 	for _, table := range []string{"guardrails", "guardrail_bindings", "guardrail_runs"} {
@@ -313,6 +323,8 @@ func TestGuardrailsHistoricalMigrationDefersSoftDelete(t *testing.T) {
 // DROP + ADD 必须在同一条 ALTER TABLE 内、列集合与 init.sql 完全一致，
 // 并沿用其它增量脚本「升级专用、不可重复执行」的幂等口径。
 func TestDailyUsageGroupKeyMigration(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, dailyUsageGroupKeySQLPath)
 	blocks := migrationAlterBlocks(raw, "daily_usage_summaries")
 	if len(blocks) != 1 {
@@ -351,6 +363,8 @@ func TestDailyUsageGroupKeyMigration(t *testing.T) {
 // TestAgentIdentificationMigrationMatchesInitSQL 钉住 Agent 识别重构的增量脚本：
 // agent_profiles 建表列集合、唯一键与主键与 init.sql 一致，且为 settings 加上 agent_identify_rules 列。
 func TestAgentIdentificationMigrationMatchesInitSQL(t *testing.T) {
+	t.Parallel()
+
 	assertMigrationTablesMatchInit(t, agentIdentificationSQLPath, []string{"agent_profiles"})
 
 	primaryKeyLine := func(rawSQL, table string) string {
@@ -479,6 +493,8 @@ func TestSessionIdentifyMigration(t *testing.T) {
 // TestUsageSessionsMigration 钉住用量页会话字段增量脚本的加列块：session_key / session_id
 // 两列，且高流量明细表加列不带 AFTER 位置子句（可用 INSTANT 在线加列）。
 func TestUsageSessionsMigration(t *testing.T) {
+	t.Parallel()
+
 	raw := readMigrationSQL(t, usageSessionsSQLPath)
 	blocks := migrationAlterBlocks(raw, "llm_usage_logs")
 	if len(blocks) != 2 {

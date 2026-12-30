@@ -22,6 +22,8 @@ import (
 )
 
 func TestAnthropicErrorKindForStatus(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		status int
 		want   string
@@ -43,6 +45,8 @@ func TestAnthropicErrorKindForStatus(t *testing.T) {
 }
 
 func TestUpstreamStatusMessage(t *testing.T) {
+	t.Parallel()
+
 	if got := upstreamStatusMessage(http.StatusTooManyRequests); got != "upstream returned status 429" {
 		t.Fatalf("upstreamStatusMessage(429) = %q, want %q", got, "upstream returned status 429")
 	}

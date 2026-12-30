@@ -24,6 +24,8 @@ import (
 
 // TestPruneWebhookDeliveries 覆盖 PruneWebhookDeliveries 的删除与保留边界。
 func TestPruneWebhookDeliveries(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	hook := &model.Webhook{Name: "h", URL: "https://example.com/hook", Secret: "s", EventTypes: "[]", Enabled: true}

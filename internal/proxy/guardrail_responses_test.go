@@ -19,7 +19,7 @@ package proxy_test
 //
 // 夹具复用 guardrail_test.go 的 newGuardrailEnv 与 guardrail_sink_internal_test.go 导出的
 // 测试辅助（CreateKeywordGuardrailForTest 显式写 FailureMode: "fail_closed"）。
-// provider.SetAllowPrivateUpstreams 是包级全局开关，用例一律串行，禁止 t.Parallel。
+// 私网上游放行由 TestMain 进程级统一开启；涉及其他全局状态的用例保持串行。
 
 import (
 	"net/http"
@@ -43,6 +43,8 @@ func bindResponsesPassthrough(t *testing.T, e *env) string {
 // ---------------------------------------------------------------------------
 
 func TestResponsesPreCallBlock(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-pre-block", Hooks: `["pre_call"]`,
@@ -82,6 +84,8 @@ func TestResponsesPreCallBlock(t *testing.T) {
 // 「不额外调转换器（会双重转换）」：直通路径上游必须仍是 Responses 形状（无 messages），
 // chat 转换路径上游必须是 chat 形状（无 input）且只被转换一次。
 func TestResponsesMaskUpstreamSeesMasked(t *testing.T) {
+	t.Parallel()
+
 	const requestBody = `{"model":"%s","input":"key is topsecretvalue ok",` +
 		`"metadata":{"guardrails":["resp-pre-mask"],"trace":"keep-me"}}`
 
@@ -155,6 +159,8 @@ func TestResponsesMaskUpstreamSeesMasked(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesBackgroundRunsPreCallOnly(t *testing.T) {
+	t.Parallel()
+
 	// (a) pre_call 接在 background 分支之前：block 必须让 background:true 直接 400，
 	//     且不落 queued 行、不发起上游调用。若接在 forwardResponsesWithFallback 里，
 	//     background 会先返回 200 并建行，护栏完全不跑。
@@ -221,6 +227,8 @@ func TestResponsesBackgroundRunsPreCallOnly(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesGetReplayNotMasked(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-post-mask", Hooks: `["post_call"]`,
@@ -262,6 +270,8 @@ func TestResponsesGetReplayNotMasked(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesStatefulRescansHistory(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	// 不绑站点：只有 metadata.guardrails 点名的那一轮才启用，首轮不受影响。
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
@@ -301,6 +311,8 @@ func TestResponsesStatefulRescansHistory(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestResponsesPreCallFailClosedRejects(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateFailingGuardrailForTest(t, e.store, "resp-pre-failing", `["pre_call"]`)
 	proxy.ReloadGuardrailEngineForTest(t, eng)
@@ -322,6 +334,8 @@ func TestResponsesPreCallFailClosedRejects(t *testing.T) {
 // TestResponsesPostCallBlockUsesErrorEnvelope：post_call 拒绝经 guardrail sink 写出时，
 // 也必须走 Responses 错误信封（param/code 为 null），不能退回 chat 的 httpx 信封。
 func TestResponsesPostCallBlockUsesErrorEnvelope(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-post-block", Hooks: `["post_call"]`,
@@ -344,6 +358,8 @@ func TestResponsesPostCallBlockUsesErrorEnvelope(t *testing.T) {
 }
 
 func TestResponsesNilEngineBehaviorUnchanged(t *testing.T) {
+	t.Parallel()
+
 	// newEnv 不装配引擎，等价于未启用护栏的部署：连 metadata.guardrails 都不读不剥离。
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	token := bindResponsesPassthrough(t, e)

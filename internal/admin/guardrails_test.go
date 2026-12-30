@@ -165,6 +165,8 @@ func createGuardrail(t *testing.T, srv *httptest.Server, token string, body map[
 // ---------------------------------------------------------------------------
 
 func TestCreateGuardrailValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newGuardrailServer(t)
 
 	cases := []struct {
@@ -237,6 +239,8 @@ func TestCreateGuardrailValidation(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestCreateGuardrailPersistsEnabledAndReloads(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, eng := newGuardrailServer(t)
 
 	// enabled 未传：列已无 GORM 默认值，必须由管理面显式解析并落库。
@@ -305,6 +309,8 @@ func TestCreateGuardrailPersistsEnabledAndReloads(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGuardrailCRUDRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, eng := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("round-trip"))
 
@@ -375,6 +381,8 @@ func TestGuardrailCRUDRoundTrip(t *testing.T) {
 }
 
 func TestGuardrailBindingsReplaceAndCleanup(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("bind-me"))
 	// scope=model 的 target_id 是 ai_model 的 down 行 id（裁决 37），
@@ -459,6 +467,8 @@ func TestGuardrailBindingsReplaceAndCleanup(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGuardrailTestEndpoint(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, eng := newGuardrailServer(t)
 	body := keywordBody("test-panel")
 	body["event_hooks"] = []string{"post_call"} // 故意不含 pre_call
@@ -529,6 +539,8 @@ func TestGuardrailTestEndpoint(t *testing.T) {
 
 // TestGuardrailErrorStatusMapping 钉死三个哨兵的 HTTP 映射（含包装错误）。
 func TestGuardrailErrorStatusMapping(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		err  error
 		want int
@@ -554,6 +566,8 @@ func TestGuardrailErrorStatusMapping(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGuardrailKindsAndPresets(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newGuardrailServer(t)
 
 	status, raw := doRequest(t, srv, http.MethodGet, "/admin/guardrails/kinds", token, nil)
@@ -690,6 +704,8 @@ func TestGuardrailKindsAndPresets(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestGuardrailRunsQuery(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("run-source"))
 	base := time.Now().UTC().Add(-time.Hour)
@@ -767,6 +783,7 @@ func TestGuardrailRunsQuery(t *testing.T) {
 
 // 未装配引擎时，管理面仍可读写护栏，测试面板按 503 明确拒绝。
 func TestGuardrailEndpointsWithoutEngine(t *testing.T) {
+
 	store := newTestStore(t)
 	mux := http.NewServeMux()
 	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
@@ -786,6 +803,8 @@ func TestGuardrailEndpointsWithoutEngine(t *testing.T) {
 // PUT /{id} 带非法 bindings 时护栏行已落库，必须显式说明部分成功，且本实例快照
 // 必须立刻跟上 DB（否则最长 30 秒 TTL 内 DB 与运行态不一致）。
 func TestGuardrailUpdateWithInvalidBindingsReloadsSnapshot(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("partial-success"))
 
@@ -832,6 +851,7 @@ func TestGuardrailUpdateWithInvalidBindingsReloadsSnapshot(t *testing.T) {
 // TestUncataloguedKindFailureModeIsExplicit 覆盖审查 Minor #3：能力表未收录的已注册类型
 // 也要按回退能力显式落 failure_mode，并拒绝非法取值。
 func TestUncataloguedKindFailureModeIsExplicit(t *testing.T) {
+
 	guardrail.Register((uncataloguedKind{}).Name(), func(*guardrail.Deps) guardrail.Kind { return uncataloguedKind{} })
 	srv, store, token, _ := newGuardrailServer(t)
 
@@ -917,6 +937,8 @@ func containsHan(s string) bool {
 
 // TestGuardrailTemplateListLang 证明 lang=zh-CN 返回中文卡片字段，其他值回退英文。
 func TestGuardrailTemplateListLang(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newGuardrailServer(t)
 
 	status, raw := doRequest(t, srv, http.MethodGet, "/admin/guardrails/templates?lang=zh-CN", token, nil)
@@ -969,6 +991,8 @@ func TestGuardrailTemplateListLang(t *testing.T) {
 // TestGuardrailTemplateRoutesRegistered 证明两个模板路由真的注册了且不被
 // /admin/guardrails/{id} 通配吃掉，实例化后引擎快照同步刷新。
 func TestGuardrailTemplateRoutesRegistered(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 
 	status, raw := doRequest(t, srv, http.MethodGet, "/admin/guardrails/templates", token, nil)
@@ -1062,6 +1086,7 @@ func judgeBody(name, timeout string) map[string]any {
 // TestGuardrailTimeoutDerivedFromKindConfig 覆盖设计 §6.3:1196：kind 配置里的
 // timeout 优先于顶层 timeout_ms，落库的 timeout_ms 必须供引擎作父 deadline。
 func TestGuardrailTimeoutDerivedFromKindConfig(t *testing.T) {
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, judgeBody("judge-timeout", "30s"))
 	if created.TimeoutMS != 30000 {
@@ -1112,6 +1137,8 @@ func TestGuardrailTimeoutDerivedFromKindConfig(t *testing.T) {
 // TestGuardrailTestRateLimitByAdmin 覆盖设计 §6.3:1223：测试面板按管理员维度限流，
 // 拦住管理员 token 无限次触发真实上游调用；配额按用户独立。
 func TestGuardrailTestRateLimitByAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("rate-limited"))
 	path := "/admin/guardrails/" + itoa(created.ID) + "/test"
@@ -1140,6 +1167,8 @@ func TestGuardrailTestRateLimitByAdmin(t *testing.T) {
 // 把掩码值当成真实凭据键名落库：header_secrets.Authorization 会脱敏成 ap***ey，
 // 静默落库后运行期会报 has no usable header secret，默认 fail_closed 下全站 503。
 func TestGuardrailMaskedConfigCannotBeWrittenBack(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	cred := createCredential(t, srv, token, "http-guard-cred",
 		[]map[string]any{headerSecret("api_key", "sk-real-value")}, nil)

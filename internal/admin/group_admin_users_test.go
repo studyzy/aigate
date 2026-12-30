@@ -23,6 +23,8 @@ import (
 // TestGroupAdminUsers 覆盖用户 API 的部门作用域：列表过滤、未分组用户发现、
 // 成员预算与模型范围编辑、越权目标与角色修改拒绝、已移除的 rotate 路由。
 func TestGroupAdminUsers(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	child := createGroupUnder(t, srv, adminToken, "child", root.ID)

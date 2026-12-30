@@ -51,6 +51,8 @@ func internalTestRouteTarget(
 
 // TestDeleteEntityKeepsRouteTargets 覆盖删除 key / user / group 后候选边保持不变。
 func TestDeleteEntityKeepsRouteTargets(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	svcID := internalTestServiceModel(t, store, "entity-keeps-targets")
@@ -104,6 +106,8 @@ func TestDeleteEntityKeepsRouteTargets(t *testing.T) {
 // TestDeleteUserKeepsRouteTargetsWithOwnedKeys 覆盖 DeleteUser 命中「用户仍有密钥」分支：
 // 删用户连同裸 SQL 删密钥时，既有候选边都保持不变。
 func TestDeleteUserKeepsRouteTargetsWithOwnedKeys(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	svcID := internalTestServiceModel(t, store, "owned-key-keeps-targets")

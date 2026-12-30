@@ -32,6 +32,8 @@ func softDeleteByID(t *testing.T, store *Store, dest any, id uint) {
 
 // 候选查询不得返回已软删的上游；边仍存活（未走级联），只有 JOIN 过滤能拦住。
 func TestSoftDeleteJoin_MatchTargetsExcludesDeletedUpstream(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -60,6 +62,8 @@ func TestSoftDeleteJoin_MatchTargetsExcludesDeletedUpstream(t *testing.T) {
 
 // 协议族统计不得计入已软删上游（边仍存活）。
 func TestSoftDeleteJoin_ServiceModelProtocolsExcludesDeletedUpstream(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 
@@ -89,6 +93,8 @@ func TestSoftDeleteJoin_ServiceModelProtocolsExcludesDeletedUpstream(t *testing.
 
 // 密钥绑定查询不得返回已软删的下游模型或其绑定行；绑定行仍存活、下游行被软删。
 func TestSoftDeleteJoin_KeyBindingsExcludeDeletedRows(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 

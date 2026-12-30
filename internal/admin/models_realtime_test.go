@@ -25,6 +25,8 @@ import (
 )
 
 func TestCreateModel_RealtimeSingleProtocol(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	for _, protocolType := range []string{"openai-realtime", "gemini-live"} {
 		t.Run(protocolType, func(t *testing.T) {
@@ -45,6 +47,8 @@ func TestCreateModel_RealtimeSingleProtocol(t *testing.T) {
 }
 
 func TestCreateModel_RealtimeMixedProtocolsRejected(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
 		"provider":       "mock",

@@ -35,6 +35,7 @@ import (
 // TestCreateAgent_DisabledFixupFailureRollsBack 注入 enabled 补写失败：
 // 事务版实现必须把 INSERT 一起回滚，不能留下 enabled=true 的半成品登记项。
 func TestCreateAgent_DisabledFixupFailureRollsBack(t *testing.T) {
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	injected := errors.New("injected disabled update failure")
@@ -82,6 +83,7 @@ func TestCreateAgent_DisabledFixupFailureRollsBack(t *testing.T) {
 // TestPruneQuotaLedger_LateSettlementLeavesNoOrphanItems 在「删明细」与「删主表」
 // 之间注入一次迟来结算（把 updated_at 刷成近期），断言不会留下明细已删而主表仍存活的预占。
 func TestPruneQuotaLedger_LateSettlementLeavesNoOrphanItems(t *testing.T) {
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -197,6 +199,8 @@ func TestReencryptColumn_ConcurrentWriteNotOverwritten(t *testing.T) {
 // TestUsageTurnOwnerKeys_UsesTurnKeyIndexShape 断言轮次归属子查询用 o2.turn_key = o.turn_key
 // （可命中 turn_key 索引）而不是两侧都套派生轮次键 CASE 表达式；历史空键行自身即归属调用。
 func TestUsageTurnOwnerKeys_UsesTurnKeyIndexShape(t *testing.T) {
+	t.Parallel()
+
 	store, rec := newLockCapturingStore(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)

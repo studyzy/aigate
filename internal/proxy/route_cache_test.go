@@ -130,6 +130,8 @@ func (rc *routingCacheEnv) chat(t *testing.T, body string, headers map[string]st
 
 // every_request（默认）：连续两次同会话请求都重新判定。
 func TestRouteCacheEveryRequestJudgesEveryTime(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, "", false)
 	body := multiTurnFor("svc")
 
@@ -143,6 +145,8 @@ func TestRouteCacheEveryRequestJudgesEveryTime(t *testing.T) {
 
 // per_session：同会话第二次请求命中缓存（决策调用不增、路由结果与第一次相同）。
 func TestRouteCachePerSessionReusesDecision(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, false)
 	body := multiTurnFor("svc")
 
@@ -161,6 +165,8 @@ func TestRouteCachePerSessionReusesDecision(t *testing.T) {
 
 // per_session：x-deepseek-harness-session-id 头同样是会话键，命中缓存。
 func TestRouteCacheHarnessSessionHeaderHits(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, false)
 	body := multiTurnFor("svc")
 	headers := map[string]string{"x-deepseek-harness-session-id": "harness-sess-1"}
@@ -175,6 +181,8 @@ func TestRouteCacheHarnessSessionHeaderHits(t *testing.T) {
 
 // per_session：命中缓存路径不拉运行态快照。
 func TestRouteCacheHitSkipsRuntimeSnapshot(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, true)
 	body := multiTurnFor("svc")
 
@@ -188,6 +196,8 @@ func TestRouteCacheHitSkipsRuntimeSnapshot(t *testing.T) {
 
 // per_session：缓存候选不在候选集（策略改判）→ 重判并覆盖缓存。
 func TestRouteCacheStaleCandidateReJudges(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, false)
 	body := multiTurnFor("svc")
 
@@ -228,6 +238,8 @@ func TestRouteCacheStaleCandidateReJudges(t *testing.T) {
 
 // per_message + X-Conversation-Request-ID 同值 → 命中缓存。
 func TestRouteCachePerMessageSameTurnRequestIDHits(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
 	body := multiTurnFor("svc")
 	headers := map[string]string{
@@ -247,6 +259,8 @@ func TestRouteCachePerMessageSameTurnRequestIDHits(t *testing.T) {
 
 // per_message + X-Conversation-Request-ID 换值 → 新一轮重判。
 func TestRouteCachePerMessageNewTurnRequestIDReJudges(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
 	body := multiTurnFor("svc")
 	headers := map[string]string{
@@ -265,6 +279,8 @@ func TestRouteCachePerMessageNewTurnRequestIDReJudges(t *testing.T) {
 
 // per_message 无头：第二次请求最新活动消息是工具结果 → 命中缓存。
 func TestRouteCachePerMessageToolResultHits(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
 	first := multiTurnFor("svc")
 	toolTurn := `{"model":"svc","messages":[` +
@@ -284,6 +300,8 @@ func TestRouteCachePerMessageToolResultHits(t *testing.T) {
 
 // per_message 无头：新真人 user 文本 → 新一轮重判。
 func TestRouteCachePerMessageNewHumanTurnReJudges(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerMessage, false)
 	first := multiTurnFor("svc")
 	second := `{"model":"svc","messages":[` +
@@ -301,6 +319,8 @@ func TestRouteCachePerMessageNewHumanTurnReJudges(t *testing.T) {
 
 // 无会话头 + per_session → 每次判断（不查缓存）。
 func TestRouteCachePerSessionWithoutSessionHeaderJudgesEachTime(t *testing.T) {
+	t.Parallel()
+
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, false)
 	body := multiTurnFor("svc")
 
@@ -314,6 +334,7 @@ func TestRouteCachePerSessionWithoutSessionHeaderJudgesEachTime(t *testing.T) {
 
 // 缓存里 down:<id> 命中 → 走 down 下钻，内层按自身频率，两层都校验。
 func TestRouteCacheDownCandidateHit(t *testing.T) {
+
 	// 第一层是我们的 per_session 判定命中；内层 down 是单候选（不调决策模型），
 	// 见 TestRouteCacheDownInnerDecisionHit 覆盖内层多候选按自身频率复用。
 	a := newAutoEnv(t, nil)
@@ -359,6 +380,7 @@ func TestRouteCacheDownCandidateHit(t *testing.T) {
 
 // 内层 down 也有决策模型（多候选）：内层按自身频率复用缓存。
 func TestRouteCacheDownInnerDecisionHit(t *testing.T) {
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -449,6 +471,7 @@ func (c *fakeCache) Close() error { return c.inner.Close() }
 
 // per_session 命中时重写一次缓存（刷新空闲过期）；per_message 同轮命中也会重写。
 func TestRouteCacheHitRefreshesEntry(t *testing.T) {
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -619,6 +642,8 @@ func newCostCacheEnv(t *testing.T, frequency string, metrics routemetrics.Metric
 
 // per_session + RuntimeAware：缓存候选冷却中 → 命中校验失败，重判选另一候选并覆盖缓存。
 func TestRouteCacheRuntimeAwareCooldownCandidateReJudges(t *testing.T) {
+	t.Parallel()
+
 	rm := &snapshotStatesMetrics{}
 	rc := newCostCacheEnv(t, model.ClassificationFrequencyPerSession, rm)
 	body := multiTurnFor("svc")
@@ -650,6 +675,7 @@ func TestRouteCacheRuntimeAwareCooldownCandidateReJudges(t *testing.T) {
 
 // per_session + RuntimeAware：缓存候选已超上游 RPM 限额 → 命中校验失败，重判选另一候选并覆盖缓存。
 func TestRouteCacheRuntimeAwareUpstreamLimitCandidateReJudges(t *testing.T) {
+
 	a := newAutoEnv(t, nil)
 	low := a.mustCreateChatModel(t, "low-model")
 	high := a.mustCreateChatModel(t, "high-model")

@@ -24,6 +24,8 @@ import (
 // TestUsageSessions_RecordedOnChat：带 X-Conversation-ID 的 chat 请求落库后写入原始会话
 // 标识与 64 位会话分组键；无会话头请求两列均为空。
 func TestUsageSessions_RecordedOnChat(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -59,6 +61,8 @@ func TestUsageSessions_RecordedOnChat(t *testing.T) {
 
 // TestUsageSessions_InferredRequestRecorded：带 DSH 会话头的推断轮请求落库后会话字段非空。
 func TestUsageSessions_InferredRequestRecorded(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

@@ -59,6 +59,8 @@ func setLLMJudge(t *testing.T, store *model.Store, serviceModelID, judgeID uint)
 
 // TestRouteChatThroughDownServiceModel：llm 判定模型为简单策略服务模型时，解析到 chat 上游。
 func TestRouteChatThroughDownServiceModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, routeChatJudgeBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("judge-chat", e.upstream.URL+"/v1"))
 	down := createServiceModel(t, e.store, "judge-down", "simple-shuffle", "{}")
@@ -78,6 +80,8 @@ func TestRouteChatThroughDownServiceModel(t *testing.T) {
 
 // TestDecideThroughDownServiceModel：decision 判定模型为简单策略服务模型时，解析到 decision 上游。
 func TestDecideThroughDownServiceModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"x"}]}`))
 	up := newProviderModel("up-decider", e.upstream.URL+"/v1")
@@ -103,6 +107,8 @@ func TestDecideThroughDownServiceModel(t *testing.T) {
 // TestRouteChatRejectsDownServiceModelWithWrongProtocol：
 // llm 判定服务模型只有 decision 上游时无可匹配候选，报错且不发上游请求。
 func TestRouteChatRejectsDownServiceModelWithWrongProtocol(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := newProviderModel("judge-decisions", e.upstream.URL+"/v1")
 	up.Protocols = []string{model.ModelTypeDecisions}
@@ -121,6 +127,8 @@ func TestRouteChatRejectsDownServiceModelWithWrongProtocol(t *testing.T) {
 
 // TestRouteChatRejectsDisabledDownServiceModel：停用的 down 判定模型报既有 disabled 文案。
 func TestRouteChatRejectsDisabledDownServiceModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("judge-chat-disabled", e.upstream.URL+"/v1"))
 	down := createServiceModel(t, e.store, "judge-down-disabled", "simple-shuffle", "{}")
@@ -140,6 +148,8 @@ func TestRouteChatRejectsDisabledDownServiceModel(t *testing.T) {
 
 // TestDecideRejectsDisabledDownServiceModel：停用的 down 判定模型报既有 disabled 文案。
 func TestDecideRejectsDisabledDownServiceModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := newProviderModel("decider-disabled", e.upstream.URL+"/v1")
 	up.Protocols = []string{model.ModelTypeDecisions}
@@ -164,6 +174,8 @@ func TestDecideRejectsDisabledDownServiceModel(t *testing.T) {
 // TestRouteChatRejectsSelfJudge：服务模型用自身作判定模型时，resolveJudgeModel 的
 // requestingModelID 入路径与 guard.path 分支返回环错误，而不是走到深度守卫。
 func TestRouteChatRejectsSelfJudge(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, routeChatJudgeBody))
 	upA := mustCreateProviderModel(t, e.store, newProviderModel("self-judge-a", e.upstream.URL+"/v1"))
 	upB := mustCreateProviderModel(t, e.store, newProviderModel("self-judge-b", e.upstream.URL+"/v1"))
@@ -183,6 +195,8 @@ func TestRouteChatRejectsSelfJudge(t *testing.T) {
 
 // TestDecideRejectsSelfJudge：决策判定路径同样在 requestingModelID 入路径后拒绝自指。
 func TestDecideRejectsSelfJudge(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	svc := createServiceModel(t, e.store, "self-judge-decision", "simple-shuffle", "{}")
 
@@ -257,6 +271,8 @@ func TestRouteChatJudgeDepthLimit(t *testing.T) {
 // TestRouteChatRejectsCandidateCycle：判定服务模型沿候选边回指自身时返回环错误
 // （沿用既有 resolveCandidateOrder 守卫）。
 func TestRouteChatRejectsCandidateCycle(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	downA := createServiceModel(t, e.store, "judge-cycle-a", "simple-shuffle", "{}")
 	downB := createServiceModel(t, e.store, "judge-cycle-b", "simple-shuffle", "{}")
@@ -275,6 +291,8 @@ func TestRouteChatRejectsCandidateCycle(t *testing.T) {
 // TestRouteChatThroughNestedDownCandidate：判定模型是 down 服务模型，且它自己的策略
 // 选中的候选仍是 down 服务模型，最终递归解析到 chat 叶子 up 行。
 func TestRouteChatThroughNestedDownCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, routeChatJudgeBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("judge-nested-chat", e.upstream.URL+"/v1"))
 	inner := createServiceModel(t, e.store, "judge-inner-down", "simple-shuffle", "{}")
@@ -297,6 +315,8 @@ func TestRouteChatThroughNestedDownCandidate(t *testing.T) {
 // TestNestedJudgeUnknownStrategyFallsBack：判定模型指向的 down 服务模型配置了未知内部策略时，
 // 判定解析返回错误，外层 llm 策略按既有不变量回退首个候选。
 func TestNestedJudgeUnknownStrategyFallsBack(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	cheap := mustCreateProviderModel(t, e.store, newProviderModel("unknown-judge-cheap", e.upstream.URL+"/v1"))
 	chosen := mustCreateProviderModel(t, e.store, newProviderModel("unknown-judge-chosen", e.upstream.URL+"/v1"))
@@ -327,6 +347,7 @@ func TestNestedJudgeUnknownStrategyFallsBack(t *testing.T) {
 // TestNestedSlowJudgeBoundedByTimeout：外层 llm 策略的 timeout_ms 覆盖 down 判定模型的
 // 嵌套解析与其内部判定调用；内部判定很慢时，外层在期限内失败并回退首个候选。
 func TestNestedSlowJudgeBoundedByTimeout(t *testing.T) {
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, llmJudgeReply))
 	slowSrv, slowRec := startUpstream(t, func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -381,6 +402,8 @@ func TestNestedSlowJudgeBoundedByTimeout(t *testing.T) {
 // TestDisabledUpJudgeKeepsProtocolErrorPrecedence：停用的 up 判定模型仍先报协议族错误，
 // 保持改造前的错误优先级；停用的 down 模型则报 disabled（覆盖见各 RejectsDisabledDown 用例）。
 func TestDisabledUpJudgeKeepsProtocolErrorPrecedence(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	decisionUp := newProviderModel("disabled-decision-up", e.upstream.URL+"/v1")

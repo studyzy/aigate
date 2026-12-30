@@ -173,6 +173,7 @@ func usageSessionsFixture(t *testing.T, store *model.Store) (key1, key2 string, 
 
 // TestUsageSessions_ResponseShapeAndAggregation 覆盖响应字段齐全、字段形状与会话聚合。
 func TestUsageSessions_ResponseShapeAndAggregation(t *testing.T) {
+
 	srv, store, adminToken := newAdminServer(t)
 	key1, key2, base := usageSessionsFixture(t, store)
 
@@ -302,6 +303,8 @@ func TestUsageSessions_ResponseShapeAndAggregation(t *testing.T) {
 
 // TestUsageSessions_FiltersAndPagination 覆盖归属/模型/日期筛选、分页、空结果与非法参数。
 func TestUsageSessions_FiltersAndPagination(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	key1, key2, base := usageSessionsFixture(t, store)
 
@@ -438,6 +441,8 @@ func TestUsageSessions_FiltersAndPagination(t *testing.T) {
 
 // TestUsageSessions_GroupAdminForbidden 断言 group_admin 无权访问全局会话查询。
 func TestUsageSessions_GroupAdminForbidden(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, groupAdminToken := seedUser(t, store, "dept-admin", model.RoleGroupAdmin, true)
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/sessions", groupAdminToken, nil)

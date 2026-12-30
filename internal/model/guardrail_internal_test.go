@@ -29,7 +29,7 @@ import (
 // newInternalTestStore 为同包测试创建隔离的 SQLite Store（已建表，测试结束自动关闭）。
 func newInternalTestStore(t *testing.T) *Store {
 	t.Helper()
-	store, err := Open(DBTypeSQLite, filepath.Join(t.TempDir(), "guardrail.db"))
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN(filepath.Join(t.TempDir(), "guardrail.db")))
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
 	}
@@ -117,6 +117,8 @@ func countGuardrailBindings(t *testing.T, store *Store, where string, args ...an
 // 这里反证的是真实的不变量：模型 ID 1（up 行）被删后，另一个 down 行的 scope=model 绑定仍然
 // 完整存在，删除路径也不会因为删除 up 行而误删模型级/站点级绑定。
 func TestDeleteProviderModelKeepsDownstreamGuardrailBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "model-scope")
@@ -170,6 +172,8 @@ func TestDeleteProviderModelKeepsDownstreamGuardrailBindings(t *testing.T) {
 // 合并前粒度校验不存在（两张表各自成立即可），合并后 ensureServiceModelExists 必须按
 // model_type='down' 过滤，否则把上游行绑成模型级护栏会静默生效。
 func TestGuardrailModelBindingRequiresDownRow(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "model-scope-requires-down")
@@ -200,6 +204,8 @@ func TestGuardrailModelBindingRequiresDownRow(t *testing.T) {
 
 // TestDeleteAPIKeyCleansGuardrailBindings 覆盖删除密钥时清掉 scope=key 的绑定。
 func TestDeleteAPIKeyCleansGuardrailBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "key-scope")
@@ -230,6 +236,8 @@ func TestDeleteAPIKeyCleansGuardrailBindings(t *testing.T) {
 // DeleteUser 用裸 SQL 批量删密钥、不经过 DeleteAPIKey，必须在本方法里清掉
 // 该用户名下全部密钥的 scope=key 绑定；其他用户的 key 绑定不受影响。
 func TestDeleteUserCleansGuardrailBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "user-scope")
@@ -274,6 +282,8 @@ func TestDeleteUserCleansGuardrailBindings(t *testing.T) {
 // TestDeleteUserWithoutKeysKeepsSiteBindings 覆盖无密钥用户的删除路径：
 // 不能因为 keyIDs 为空而误删站点级（或模型级）绑定。
 func TestDeleteUserWithoutKeysKeepsSiteBindings(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	guardrailID := internalTestGuardrail(t, store, "site-scope")

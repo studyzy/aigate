@@ -28,6 +28,8 @@ import (
 
 // TestCreateUser_Roles 覆盖创建不返回 token、角色默认与显式取值、非法角色 400。
 func TestCreateUser_Roles(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("default role is user and no token is returned", func(t *testing.T) {
@@ -90,6 +92,8 @@ func TestCreateUser_Roles(t *testing.T) {
 
 // TestListUsers_NoTokenHash 覆盖列表包装体且响应不含 token 哈希。
 func TestListUsers_NoTokenHash(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedUser(t, store, "alice", model.RoleUser, true)
 	projID := seedProject(t, store, "hidden-project")
@@ -115,6 +119,8 @@ func TestListUsers_NoTokenHash(t *testing.T) {
 
 // TestUpdateUser_PartialAndRoleValidation 覆盖局部更新与角色校验。
 func TestUpdateUser_PartialAndRoleValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -170,6 +176,8 @@ func TestUpdateUser_PartialAndRoleValidation(t *testing.T) {
 
 // TestUserRotateRouteRemoved 断言管理端不再提供用户 token 轮换接口，原 token 保持不变。
 func TestUserRotateRouteRemoved(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	targetID, oldToken := seedUser(t, store, "alice", model.RoleUser, true)
 
@@ -184,6 +192,8 @@ func TestUserRotateRouteRemoved(t *testing.T) {
 
 // TestDeleteUser_CascadesKeys 覆盖删除用户级联清理其名下密钥，并返回 404 于重复删除。
 func TestDeleteUser_CascadesKeys(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID, _ := seedUser(t, store, "victim", model.RoleUser, true)
 	upstreamID := createModel(t, srv, adminToken, "gpt-cascade-user", model.ModelTypeOpenAI)
@@ -211,6 +221,8 @@ func TestDeleteUser_CascadesKeys(t *testing.T) {
 // TestUser_LastEnabledAdminGuard 覆盖「最后一个启用中的管理员」保护：
 // 删除 / 降级 / 禁用都会被 409 拒绝；存在第二个启用管理员时放行。
 func TestUser_LastEnabledAdminGuard(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	adminID, adminToken := seedAdmin(t, store)
 
@@ -252,6 +264,8 @@ func TestUser_LastEnabledAdminGuard(t *testing.T) {
 // TestCreateUser_TypeAndHierarchyBudgets 覆盖 type 默认/显式值、project 不发放明文 token、
 // token_quota_rules 的规范化校验与三个限流/并发字段。
 func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("default type is user", func(t *testing.T) {
@@ -359,6 +373,8 @@ func TestCreateUser_TypeAndHierarchyBudgets(t *testing.T) {
 
 // TestUpdateUser_HierarchyBudgetsAndTypeImmutable 覆盖更新写入配额/限流字段，且 type 不可通过更新改变。
 func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -466,6 +482,8 @@ func TestUpdateUser_HierarchyBudgetsAndTypeImmutable(t *testing.T) {
 
 // TestUser_ProjectCannotBeAdmin 断言用户接口不能创建 project 行，普通用户仍可提升为 admin。
 func TestUser_ProjectCannotBeAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	t.Run("user API cannot create project", func(t *testing.T) {
@@ -535,6 +553,8 @@ func userSessionExists(t *testing.T, store *model.Store, tokenHash string) bool 
 
 // TestCreateUser_DuplicateUsername 校验活跃普通用户用户名（大小写不敏感）不可重复。
 func TestCreateUser_DuplicateUsername(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username": "alice",
@@ -562,6 +582,8 @@ func TestCreateUser_DuplicateUsername(t *testing.T) {
 
 // TestUpdateUser_DuplicateUsername 校验改名时同样拒绝与其它活跃普通用户重名。
 func TestUpdateUser_DuplicateUsername(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	aliceID, _ := seedUser(t, store, "alice", model.RoleUser, true)
 	bobID, _ := seedUser(t, store, "bob", model.RoleUser, true)
@@ -583,6 +605,8 @@ func TestUpdateUser_DuplicateUsername(t *testing.T) {
 
 // TestUserDisplayName 校验显示名在创建、列表、更新与清空中的往返。
 func TestUserDisplayName(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
 		"username":     "alice",
@@ -630,6 +654,8 @@ func TestUserDisplayName(t *testing.T) {
 
 // TestCreateUser_Credentials 覆盖创建用户时的邮箱/密码组合校验、规范化、哈希入库与响应脱敏。
 func TestCreateUser_Credentials(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -729,6 +755,8 @@ func TestCreateUser_Credentials(t *testing.T) {
 
 // TestUpdateUser_Credentials 覆盖设置/修改邮箱密码、会话失效与局部更新组合规则。
 func TestUpdateUser_Credentials(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -849,6 +877,8 @@ func TestUpdateUser_Credentials(t *testing.T) {
 
 // TestUserCredentialAuditRedaction 断言审计记录只出现密码变更标记，不含明文密码或哈希。
 func TestUserCredentialAuditRedaction(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
@@ -922,6 +952,8 @@ func TestUserCredentialAuditRedaction(t *testing.T) {
 // TestUpdateUser_EmailOnlyAccountCanSetPassword 断言仅有邮箱（如 SSO 自动建号）的账号
 // 可单独设置密码，且 legacy 无邮箱无密码账号仍需同时提供邮箱与密码。
 func TestUpdateUser_EmailOnlyAccountCanSetPassword(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 

@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // mustCreateGroup 入库一个分组并返回实体。
@@ -41,6 +42,8 @@ func newGroup(name string, parentID uint) *model.Group {
 // TestGroupTree_ChainSubtreeAndLimits 覆盖三层链（root→child→grandchild）的
 // ChainFromRoot 顺序、SubtreeIDs 排序与集合、EffectiveLimits 取非零最小值。
 func TestGroupTree_ChainSubtreeAndLimits(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -128,6 +131,8 @@ func TestGroupTree_ChainSubtreeAndLimits(t *testing.T) {
 // TestGroupTree_SoftDeletedGroups 覆盖软删除组：仍参与祖先的子树集合，
 // 但 ChainFromRoot 对已删组返回 nil、且祖先链遇到已删父节点截断。
 func TestGroupTree_SoftDeletedGroups(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -172,6 +177,8 @@ func TestGroupTree_SoftDeletedGroups(t *testing.T) {
 // TestGroupTree_MemoryDeletedAndCycles 直接用内存构造覆盖：
 // DeletedAt.Valid 的已删组截断祖先链；自环与互环不死循环。
 func TestGroupTree_MemoryDeletedAndCycles(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now()
 	groups := []model.Group{
 		{ID: 1, Name: "a", ParentGroupID: 2},
@@ -217,6 +224,8 @@ func TestGroupTree_MemoryDeletedAndCycles(t *testing.T) {
 // TestGroupTree_Cache 验证 WithGroupTreeCache 的懒加载缓存命中不重复查库，
 // 无缓存上下文直接查库。
 func TestGroupTree_Cache(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	root := mustCreateGroup(t, store, newGroup("root", 0))
 
@@ -230,7 +239,7 @@ func TestGroupTree_Cache(t *testing.T) {
 	}
 
 	// 另一条连接写入新组，模拟期间库被更新。
-	other, err := model.Open(model.DBTypeSQLite, dsn)
+	other, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open second store: %v", err)
 	}
@@ -261,6 +270,8 @@ func TestGroupTree_Cache(t *testing.T) {
 
 // TestGroup_CRUDHierarchyValidation 覆盖父子关系写校验。
 func TestGroup_CRUDHierarchyValidation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -357,6 +368,8 @@ func TestGroup_CRUDHierarchyValidation(t *testing.T) {
 
 // TestGroup_CRUDUnknownParentStillAllowedForRoot 确保根分组创建与旧扁平行为不受影响。
 func TestGroup_CRUDUnknownParentStillAllowedForRoot(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	g := mustCreateGroup(t, store, newGroup("plain", 0))
@@ -384,6 +397,8 @@ func TestGroup_CRUDUnknownParentStillAllowedForRoot(t *testing.T) {
 // TestEffectiveLimitsWithCaps 覆盖有效限额同时纳入分配值与系统上限：
 // 沿活跃祖先链各维度取所有非零值（含 cap）的最小值，cap 为 0 时不生效。
 func TestEffectiveLimitsWithCaps(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	root := mustCreateGroup(t, store, &model.Group{
 		Name:                   "root",

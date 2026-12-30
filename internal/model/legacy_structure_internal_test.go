@@ -59,6 +59,8 @@ var scanSelfFiles = map[string]bool{
 // 豁免采用行级标记（absenceMarker，见 legacy_identifiers_internal_test.go）：整文件豁免会
 // 把同一文件里真正漏改的裸 SQL 一起放过，行级标记把豁免面压到最小且 review 时一眼可见。
 func TestNoLegacyIdentifiers(t *testing.T) {
+	t.Parallel()
+
 	root := repoRootDir(t)
 
 	roots := []string{
@@ -125,7 +127,9 @@ func TestNoLegacyIdentifiers(t *testing.T) {
 // 与 TestInitSQLMatchesModels 的分工：后者是双向精确比对，两侧同时漏改时依旧通过；
 // 这里直接把旧名字钉死为不存在——删表/删列不会有编译错误，只能靠这条断言兜底。
 func TestInitSQLDropsLegacyStructures(t *testing.T) {
-	store, err := Open(DBTypeSQLite, "file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)")
+	t.Parallel()
+
+	store, err := Open(DBTypeSQLite, fastSQLiteDSN("file:"+filepath.Join(t.TempDir(), "schema.db")+"?_pragma=foreign_keys(0)"))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}

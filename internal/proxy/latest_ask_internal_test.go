@@ -29,6 +29,8 @@ import (
 
 // TestLatestHumanAskMessages：messages 形态从后往前找最新一条非空的 user 文本。
 func TestLatestHumanAskMessages(t *testing.T) {
+	t.Parallel()
+
 	// 最新 user 文本含 reminder 块：剥离后 trim。
 	body := map[string]any{"messages": []any{
 		map[string]any{"role": "system", "content": "sys"},
@@ -78,6 +80,8 @@ func TestLatestHumanAskMessages(t *testing.T) {
 // TestLatestHumanAskResponses：Responses 原生 input（字符串 / item 数组）与
 // 非 chat 入口不得当人类输入。
 func TestLatestHumanAskResponses(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body map[string]any
@@ -114,6 +118,8 @@ func TestLatestHumanAskResponses(t *testing.T) {
 // TestRequestShapeForKindSetsLatestAsk：requestShapeForKind 保留 requestShape 既有字段，
 // 只补 LatestAsk；Responses 形状的 body 上 LastUser 与 MessageCount 保持原样（空/0）。
 func TestRequestShapeForKindSetsLatestAsk(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"instructions": "be brief", "input": []any{
 		map[string]any{"type": "message", "role": "user", "content": []any{
 			map[string]any{"type": "input_text", "text": "do it"},
@@ -153,6 +159,8 @@ func (d *recordingDecider) Decide(
 // TestDecisionStrategyRoutesResponsesHumanInput：Responses 原生请求（无 messages、
 // 有 human input）在 decision 策略里按 chat 处理，题面 state 含 SystemPrompt 与 LatestAsk。
 func TestDecisionStrategyRoutesResponsesHumanInput(t *testing.T) {
+	t.Parallel()
+
 	d := &recordingDecider{choice: "complex"}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "a", Tier: "simple"},
@@ -187,6 +195,8 @@ func TestDecisionStrategyRoutesResponsesHumanInput(t *testing.T) {
 // TestDecisionStrategySkipsEmbeddingRequestWithInput：嵌入入口的 input 不是人类输入，
 // decision 策略维持「非 chat」分支，不调用决策模型。
 func TestDecisionStrategySkipsEmbeddingRequestWithInput(t *testing.T) {
+	t.Parallel()
+
 	decider := &panickingDecider{}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, ModelID: "embed-a", Protocols: []string{model.ModelTypeEmbeddings}},

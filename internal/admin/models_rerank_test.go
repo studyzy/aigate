@@ -23,6 +23,8 @@ import (
 
 // 重排模型未显式给出 billing_mode 时默认 input_only，并由协议推导 mode=rerank。
 func TestCreateModel_CohereRerankDefaultsInputOnlyAndMode(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -44,6 +46,8 @@ func TestCreateModel_CohereRerankDefaultsInputOnlyAndMode(t *testing.T) {
 
 // 管理面 model_type 白名单与错误文案纳入重排协议，更新路径也接受它。
 func TestValidModelType_CohereRerank(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{

@@ -32,6 +32,7 @@ import (
 	"aigate/internal/cli"
 	"aigate/internal/client"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 	"aigate/internal/userapi"
 )
 
@@ -229,13 +230,10 @@ func recvRecorded(t *testing.T, ch <-chan recorded) recorded {
 func newSmokeServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "smoke.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 

@@ -25,6 +25,8 @@ import (
 // TestAPIKey_ExpiryFieldsAndMarkIfFirst 覆盖：
 // 有效期可设置与清除；MarkKeyExpiredIfFirst 只在首次返回 true 且保留首次观测时间。
 func TestAPIKey_ExpiryFieldsAndMarkIfFirst(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "owner")
@@ -76,6 +78,8 @@ func TestAPIKey_ExpiryFieldsAndMarkIfFirst(t *testing.T) {
 // 价目快照与费率行随模型在同一事务内删除，其他模型的价目不受影响
 // （手工候选边的引用保护见 TestDeleteProviderModelCleansAutoTargetsAndKeepsManualRefusal）。
 func TestDeleteProviderModel_RemovesPriceSnapshots(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	m := mustCreateProviderModel(t, store, "model-with-price")

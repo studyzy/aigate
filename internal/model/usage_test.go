@@ -22,6 +22,8 @@ import (
 
 // InsertUsageLog 全字段落库。
 func TestInsertUsageLog_PersistsAllFields(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -93,6 +95,8 @@ func TestInsertUsageLog_PersistsAllFields(t *testing.T) {
 
 // CreatedAt 为空时按当前时间补齐（不落零值时间）。
 func TestInsertUsageLog_DefaultsCreatedAt(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -118,6 +122,8 @@ func TestInsertUsageLog_DefaultsCreatedAt(t *testing.T) {
 // UpsertDailyUsage：同（日期,用户,密钥,模型）两次 → 单行、token 累加、request_count=2；
 // total_tokens<=0 跳过；不同模型分属不同聚合行。
 func TestUpsertDailyUsage_AccumulatesGroupsAndSkips(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -296,6 +302,8 @@ func TestFillMissingUsageSummaryDates_NegativeOffsetTimezones(t *testing.T) {
 
 // 补齐仅作用于显式合法且跨度不超过 366 天的区间，其余情况保持原行。
 func TestFillMissingUsageSummaryDates_RangeBounds(t *testing.T) {
+	t.Parallel()
+
 	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	day3 := time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC)
 	rows := []model.UsageSummaryRow{
@@ -353,6 +361,8 @@ func TestFillMissingUsageSummaryDates_RangeBounds(t *testing.T) {
 // 同一上游（provider_model_id）经两个下游名（service_model_id）产生的用量必须落两行，
 // 不得合并——否则按下游名做配额与报表时会把两个下游的用量混在一起。
 func TestDailyUsageKeepsServiceModelDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -408,6 +418,8 @@ func TestDailyUsageKeepsServiceModelDimension(t *testing.T) {
 // 在换组后必须落到新的 group_id 行，而不是并进第一个分组的日汇总行；否则分组报表与
 // 配额账本归属会记错分组。三侧（init.sql / GORM uniqueIndex / ON CONFLICT 列）必须一致。
 func TestDailyUsageKeepsGroupDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -461,6 +473,8 @@ func TestDailyUsageKeepsGroupDimension(t *testing.T) {
 // TestApplyDailyUsageCostDeltas_KeepsGroupDimension 钉住价目纠错的成本增量也按完整聚合键
 // （含 group_id）定位日汇总行：换组产生的两行不能被同一条增量各加一遍。
 func TestApplyDailyUsageCostDeltas_KeepsGroupDimension(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -514,6 +528,8 @@ func TestApplyDailyUsageCostDeltas_KeepsGroupDimension(t *testing.T) {
 // TestUsageLogStoresBothDimensions 钉住明细行同时落 provider_model_id 与 service_model_id，
 // 且两者各自可作为过滤条件命中同一行。
 func TestUsageLogStoresBothDimensions(t *testing.T) {
+	t.Parallel()
+
 	store, _ := newTestStoreAt(t)
 	ctx := testCtx()
 
@@ -558,6 +574,8 @@ func TestUsageLogStoresBothDimensions(t *testing.T) {
 // TestSumModelDailyTokensStillProviderScoped 钉住模型日配额口径：
 // 配额挂在**上游模型**上，日聚合键虽含 service_model_id，求和必须跨下游名合并。
 func TestSumModelDailyTokensStillProviderScoped(t *testing.T) {
+	t.Parallel()
+
 	store, _ := newTestStoreAt(t)
 	ctx := testCtx()
 
@@ -589,6 +607,8 @@ func TestSumModelDailyTokensStillProviderScoped(t *testing.T) {
 //   - 其余维度可能跨币种，cost_vendor_nanos 一律置 0 并由 MixedCurrency 提示；
 //   - cost_platform_nanos 已统一到结算币种，任何维度都可相加。
 func TestQueryUsageSummary_CostColumnsAndMixedCurrency(t *testing.T) {
+	t.Parallel()
+
 	store, _ := newTestStoreAt(t)
 	ctx := testCtx()
 

@@ -52,6 +52,8 @@ type usageBudgetsResp struct {
 
 // TestUsageBudgetsEndpoint 验证四层用量聚合、子树累计、显式规则口径与空数组。
 func TestUsageBudgetsEndpoint(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 	// UpdateSettings 只更新已存在的单行设置，先触发默认行创建。
@@ -165,6 +167,8 @@ func TestUsageBudgetsEndpoint(t *testing.T) {
 
 // TestUsageBudgetsEndpointEmptyAndAuth 覆盖无规则时的空数组与未登录 401。
 func TestUsageBudgetsEndpointEmptyAndAuth(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/budgets", "", nil)

@@ -156,6 +156,8 @@ func overrideAuditHas(
 
 // TestGroupAndProjectCostSpikeOverrides 覆盖组/项目成本突增覆盖字段的写入、清除、继承与审计。
 func TestGroupAndProjectCostSpikeOverrides(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	// 新建分组：覆盖字段显式返回 null。
@@ -294,6 +296,8 @@ func TestGroupAndProjectCostSpikeOverrides(t *testing.T) {
 
 // TestGroupAdminCannotUpdateCostSpikeOverrides 覆盖非系统管理员写覆盖字段被拒且不改动数据。
 func TestGroupAdminCannotUpdateCostSpikeOverrides(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	gaID, gaToken := seedUser(t, store, "dept-admin", model.RoleGroupAdmin, true)

@@ -36,6 +36,8 @@ func builtinMCPServer() *MCPServer {
 
 // TestIsBuiltinMCPSpecPath 断言内置 spec 只认 builtin: 前缀。
 func TestIsBuiltinMCPSpecPath(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		specPath string
 		want     bool
@@ -56,6 +58,8 @@ func TestIsBuiltinMCPSpecPath(t *testing.T) {
 // 只接受 openapi + 内置 spec + 空 base_url + auth_mode=none + credential_id=0；
 // 非内置来源不得占用 builtin: 前缀；普通 manual openapi 行仍要求 base_url。
 func TestValidateMCPServerBuiltinShape(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		mutate  func(*MCPServer)
@@ -123,6 +127,8 @@ func TestValidateMCPServerBuiltinShape(t *testing.T) {
 
 // TestDeleteMCPServerBuiltinRejected 断言内置服务器不可删除且行保留。
 func TestDeleteMCPServerBuiltinRejected(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	srv := builtinMCPServer()
@@ -143,6 +149,8 @@ func TestDeleteMCPServerBuiltinRejected(t *testing.T) {
 
 // TestUpdateMCPServerBuiltinFieldGuard 断言内置服务器只允许改工具白黑名单与启停字段。
 func TestUpdateMCPServerBuiltinFieldGuard(t *testing.T) {
+	t.Parallel()
+
 	store := newInternalTestStore(t)
 	ctx := context.Background()
 	srv := builtinMCPServer()

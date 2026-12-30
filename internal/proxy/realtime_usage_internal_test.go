@@ -33,6 +33,7 @@ import (
 	"aigate/internal/provider"
 	"aigate/internal/quota"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 // rtUsageFixture 是记账用例的最小夹具：隔离库 + 真实上游行/密钥 + 注入的记账入口。
@@ -46,12 +47,11 @@ type rtUsageFixture struct {
 
 func newRTUsageFixture(t *testing.T, rec UsageRecorder) *rtUsageFixture {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "rt-usage.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "rt-usage.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	owner := &model.User{Username: "rt-tester"}
@@ -213,6 +213,8 @@ func assertRTStopClosed(t *testing.T, stop <-chan struct{}) {
 
 // TestRecordRealtimeUsage_Shape 钉住用量行的全部硬口径，并断言固定 UsageID 的幂等性。
 func TestRecordRealtimeUsage_Shape(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name     string
 		endpoint string
@@ -291,6 +293,8 @@ func TestRecordRealtimeUsage_Shape(t *testing.T) {
 // TestRecordRealtimeUsage_UsesWithoutCancelCtx 模拟 hijack/handler 返回后已取消的请求 ctx：
 // Record 必须拿到脱离取消且有独立超时的 ctx，并结算预占与并发租约。
 func TestRecordRealtimeUsage_UsesWithoutCancelCtx(t *testing.T) {
+	t.Parallel()
+
 	rec := &rtUsageRecorder{}
 	f := newRTUsageFixture(t, rec)
 	qs, st, lease, lim := f.rtUsageStates(t)
@@ -343,6 +347,8 @@ func TestRecordRealtimeUsage_UsesWithoutCancelCtx(t *testing.T) {
 // 返回包装错误并发独立告警，预占/租约与限流结算状态与 logUsage 失败路径一致，
 // 由入口 defer 退回未结算预占，不静默丢弃已消耗 token。
 func TestRecordRealtimeUsage_FailureCompensation(t *testing.T) {
+	t.Parallel()
+
 	dbErr := errors.New("usage store is down")
 	rec := &rtUsageRecorder{err: dbErr}
 	f := newRTUsageFixture(t, rec)
@@ -387,6 +393,8 @@ func TestRecordRealtimeUsage_FailureCompensation(t *testing.T) {
 // TestClassifyRealtimeUpstreamClose 钉住上游 101 后关闭帧对应的用量行状态码：
 // 正常关闭 200，异常关闭按 4xx/5xx（对外关闭码仍由 realtimeClassifyRead 归为 1011）。
 func TestClassifyRealtimeUpstreamClose(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		code websocket.StatusCode
 		want int
@@ -416,6 +424,8 @@ func TestClassifyRealtimeUpstreamClose(t *testing.T) {
 // 客户端异常关闭按 §6.5「客户端中途断开」记 200/2xx，关闭码与错误事件统一为
 // 1000 + 无 failure，原始 CloseError（可能含客户端关闭原因）不进入日志或信封。
 func TestClassifyRealtimeRead_ClientAbnormalClose(t *testing.T) {
+	t.Parallel()
+
 	got := realtimeClassifyRead(websocket.CloseError{
 		Code: websocket.StatusProtocolError, Reason: "client-secret-reason",
 	}, false)

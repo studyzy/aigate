@@ -26,6 +26,8 @@ import (
 // quota.CheckRequest 返回 kind="group" 时，OpenAI 风格与 Anthropic 风格入口
 // 都必须返回 "Group token quota exceeded"，不能回退为 User 文案。
 func TestProxy_GroupQuotaExceededMessage(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	chatModel := mustCreateProviderModel(t, e.store, newProviderModel("group-quota-chat", e.upstream.URL))
 	anthropicModel := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("group-quota-claude", e.upstream.URL))

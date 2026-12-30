@@ -32,6 +32,8 @@ import (
 // TestQuotaFailClosedAndFailOpenSwitch 构造 handler 并关闭 store 后调用 admitQuota：
 // fail-closed 时按各入口协议写 503 + msgQuotaUnavailable；fail-open 时放行且不保留预占。
 func TestQuotaFailClosedAndFailOpenSwitch(t *testing.T) {
+	t.Parallel()
+
 	key := &model.APIKey{ID: 1, UserID: 1}
 	resolved := &model.Resolved{ProviderModelID: 10, QuotaDay: -1, ModelID: "m"}
 	body := map[string]any{
@@ -106,6 +108,8 @@ func TestQuotaFailClosedAndFailOpenSwitch(t *testing.T) {
 // TestAdmitQuotaKeepsQuotaExceededStatus 断言准入超限响应沿用 handler 配置的
 // quotaExceededStatus（403），且无论 quotaFailOpen 开关如何都拒绝超限请求。
 func TestAdmitQuotaKeepsQuotaExceededStatus(t *testing.T) {
+	t.Parallel()
+
 	store := newQuotaStateStore(t)
 	key := &model.APIKey{ID: 7, TokenQuotaRules: `[{"mode":"day","limit":1}]`}
 	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
@@ -135,6 +139,8 @@ func TestAdmitQuotaKeepsQuotaExceededStatus(t *testing.T) {
 // 缺失时用默认输出预留，Responses 取 max_output_tokens；嵌入/生图/重排只有输入；
 // reserveTokensFor 求和其后仍保留上限封顶与至少 1 的行为。
 func TestEstimateTokensForKindsAndOutputCap(t *testing.T) {
+	t.Parallel()
+
 	chatBody := map[string]any{
 		"messages":   []any{map[string]any{"role": "user", "content": "hello world"}},
 		"max_tokens": float64(100),
@@ -204,6 +210,8 @@ func TestEstimateTokensForKindsAndOutputCap(t *testing.T) {
 // TestReserveTokenEstimateFor_Realtime 钉住实时入口的估算口径：配额预占为 0，
 // 限流侧 TPM 预留下限仍为 1，且运行态策略的 Request.TPMReserveTokens 清零后再过下限。
 func TestReserveTokenEstimateFor_Realtime(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{
 		"model":      "voice",
 		"messages":   []any{map[string]any{"role": "user", "content": strings.Repeat("x", 4000)}},
@@ -242,6 +250,8 @@ func TestReserveTokenEstimateFor_Realtime(t *testing.T) {
 // 首次追加预占时启动心跳；切换时只替换模型日预占（通用预占不动、旧预占 released 且不再参与结算）；
 // 新目标模型日配额不足返回 Exceeded 并释放旧预占；不限模型日时只保留通用预占且重复调用幂等。
 func TestReserveTargetModelReplacementAndHeartbeat(t *testing.T) {
+	t.Parallel()
+
 	t.Run("starts heartbeat on first reservation", func(t *testing.T) {
 		store := newQuotaStateStore(t)
 		st := &quotaState{store: store}

@@ -25,6 +25,8 @@ import (
 // max_output_tokens，上游直接 400；网关只在密钥级上限处收敛，模型级声明被当成展示字段。
 
 func TestCapOutputBudgetByModelResponses(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"input": "hi", "max_output_tokens": float64(1024000)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 128000})
 	if got := body["max_output_tokens"]; got != float64(128000) {
@@ -33,6 +35,8 @@ func TestCapOutputBudgetByModelResponses(t *testing.T) {
 }
 
 func TestCapResponsesOutputBudgetByModelNeverInjects(t *testing.T) {
+	t.Parallel()
+
 	// 客户端没给 max_output_tokens 时绝不注入：模型声明来自管理端配置，常被配得远超上游
 	// 真实能力，主动注入会把本来合法的请求变成新的 400。
 	body := map[string]any{"input": "hi", "model": "deepseek-flash"}
@@ -46,6 +50,8 @@ func TestCapResponsesOutputBudgetByModelNeverInjects(t *testing.T) {
 }
 
 func TestCapResponsesOutputBudgetByModelOnlyTightens(t *testing.T) {
+	t.Parallel()
+
 	resolved := &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 65535}
 
 	body := map[string]any{"input": "hi", "max_output_tokens": float64(1024000)}
@@ -62,6 +68,8 @@ func TestCapResponsesOutputBudgetByModelOnlyTightens(t *testing.T) {
 }
 
 func TestEnforceResponsesMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		body map[string]any
@@ -88,6 +96,8 @@ func TestEnforceResponsesMaxTokens(t *testing.T) {
 }
 
 func TestCapOutputBudgetByModelShrinksToContextRoom(t *testing.T) {
+	t.Parallel()
+
 	// 300k 字符按 2 字符/token 估算 150k 输入，窗口 200k 只剩 200k-150k-4096=45904。
 	body := map[string]any{"input": strings.Repeat("a", 300000), "max_output_tokens": float64(65536)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 200000, MaxOutputTokens: 65536})
@@ -97,6 +107,8 @@ func TestCapOutputBudgetByModelShrinksToContextRoom(t *testing.T) {
 }
 
 func TestCapOutputBudgetByModelCapsChatShape(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"messages": []any{map[string]any{"content": "hi"}}, "max_tokens": float64(1024000)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 64000})
 	if got := body["max_tokens"]; got != float64(64000) {
@@ -105,6 +117,8 @@ func TestCapOutputBudgetByModelCapsChatShape(t *testing.T) {
 }
 
 func TestCapOutputBudgetByModelNeverRaises(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"input": "hi", "max_output_tokens": float64(512)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 128000})
 	if got := body["max_output_tokens"]; got != float64(512) {
@@ -113,6 +127,8 @@ func TestCapOutputBudgetByModelNeverRaises(t *testing.T) {
 }
 
 func TestCapOutputBudgetByModelKeepsFloor(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"input": strings.Repeat("a", 500000), "max_output_tokens": float64(65536)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 200000, MaxOutputTokens: 65536})
 	if got := body["max_output_tokens"]; got != float64(outputBudgetMinFloor) {
@@ -121,6 +137,8 @@ func TestCapOutputBudgetByModelKeepsFloor(t *testing.T) {
 }
 
 func TestCapOutputBudgetByModelWithoutDeclarations(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"input": "hi", "max_output_tokens": float64(1024000)}
 	capOutputBudgetByModel(body, &model.Resolved{})
 	if got := body["max_output_tokens"]; got != float64(1024000) {
@@ -131,6 +149,8 @@ func TestCapOutputBudgetByModelWithoutDeclarations(t *testing.T) {
 // TestCapOutputBudgetByModel_ResponsesWithoutBudget：缺 max_output_tokens 的
 // Responses 形态请求必须先补 Responses 字段再压制，不能被当作 chat 注入 max_tokens。
 func TestCapOutputBudgetByModel_ResponsesWithoutBudget(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"input": "hi"}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 1000000, MaxOutputTokens: 128000})
 	if got := body["max_output_tokens"]; got != float64(128000) {

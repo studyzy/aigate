@@ -178,6 +178,8 @@ func waitForAttemptFinishes(t *testing.T, rm *httpAttemptMetrics, want int) {
 // TestAttemptMetrics_HTTPObserverWiring 用真实 HTTP 验证两个 setter 的端到端口径：
 // 用量观测拿到下游对外名，上游尝试观测拿到上游展示名与结果分类，且各只记一次。
 func TestAttemptMetrics_HTTPObserverWiring(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	obs := &recordingMetricsObserver{}
 	e.usage.SetObserver(obs)
@@ -214,6 +216,8 @@ func TestAttemptMetrics_HTTPObserverWiring(t *testing.T) {
 // TestAttemptMetrics_HTTPFallback：真实 HTTP fallback 中 primary 500 + backup 200 ⇒
 // 两次独立 Begin/Finish（Failure、Success），只记一次延迟（成功那次）。
 func TestAttemptMetrics_HTTPFallback(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		failAll(http.StatusInternalServerError, "primary down"),
 		failThenSucceed(0, 0))
@@ -249,6 +253,8 @@ func TestAttemptMetrics_HTTPFallback(t *testing.T) {
 
 // TestAttemptMetrics_HTTPStreamTTFT：真实流式 chat 成功只记录 TTFT（不记 Total）。
 func TestAttemptMetrics_HTTPStreamTTFT(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondSSE(openAIStreamChunks))
 	rm := &httpAttemptMetrics{}
 	e.handler.SetRouterMetrics(rm)
@@ -279,6 +285,8 @@ func TestAttemptMetrics_HTTPStreamTTFT(t *testing.T) {
 // TestAttemptMetrics_BackgroundBeginsBeforeUpstream：background 请求在真正发起上游请求前 Begin，
 // POST 立即返回 queued 时不 Finish；上游放行并完成后才 Finish(Success)/记一条 Total。
 func TestAttemptMetrics_BackgroundBeginsBeforeUpstream(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -311,6 +319,8 @@ func TestAttemptMetrics_BackgroundBeginsBeforeUpstream(t *testing.T) {
 
 // TestAttemptMetrics_BackgroundFailureFinishesAfterUpstream：background 上游失败后记 Failure、不记延迟。
 func TestAttemptMetrics_BackgroundFailureFinishesAfterUpstream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 	rm := &httpAttemptMetrics{}
 	e.handler.SetRouterMetrics(rm)
@@ -335,6 +345,8 @@ func TestAttemptMetrics_BackgroundFailureFinishesAfterUpstream(t *testing.T) {
 // TestAttemptMetrics_BackgroundStream：background+stream 走 runResponseBackgroundStream；
 // 完整流记 TTFT，上游未给终态（中断）记 Failure。
 func TestAttemptMetrics_BackgroundStream(t *testing.T) {
+	t.Parallel()
+
 	t.Run("complete", func(t *testing.T) {
 		e := newEnv(t, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -399,6 +411,8 @@ func TestAttemptMetrics_BackgroundStream(t *testing.T) {
 // TestAttemptMetrics_BackgroundPassthrough：background 直通路径（手动 DoSSRFProtectedRequest）
 // 同样在前后埋点，成功记一条 Total。
 func TestAttemptMetrics_BackgroundPassthrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	rm := &httpAttemptMetrics{}
 	e.handler.SetRouterMetrics(rm)
@@ -430,6 +444,8 @@ func TestAttemptMetrics_BackgroundPassthrough(t *testing.T) {
 // TestAttemptMetrics_AnthropicIngress：/v1/messages 的直通与转换路径都独立埋点；
 // 流式成功只记 TTFT，非流式成功记 Total。
 func TestAttemptMetrics_AnthropicIngress(t *testing.T) {
+	t.Parallel()
+
 	t.Run("passthrough non-stream", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 		rm := &httpAttemptMetrics{}
@@ -504,6 +520,8 @@ func TestAttemptMetrics_AnthropicIngress(t *testing.T) {
 
 // TestAttemptMetrics_ResponsesIngress：/v1/responses 的转换（流式/非流式）与直通路径都独立埋点。
 func TestAttemptMetrics_ResponsesIngress(t *testing.T) {
+	t.Parallel()
+
 	t.Run("conversion non-stream", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 		rm := &httpAttemptMetrics{}
@@ -577,6 +595,8 @@ func TestAttemptMetrics_ResponsesIngress(t *testing.T) {
 // TestAttemptMetrics_ResponsesMessagesRoute：Responses × anthropic-messages 的 messages 路线
 // 同样按每次上游尝试埋点（非流式记 Total、流式记 TTFT）。
 func TestAttemptMetrics_ResponsesMessagesRoute(t *testing.T) {
+	t.Parallel()
+
 	t.Run("non-stream", func(t *testing.T) {
 		e := newEnv(t, respondSSE(claudeTextStream))
 		rm := &httpAttemptMetrics{}
@@ -627,6 +647,8 @@ func TestAttemptMetrics_ResponsesMessagesRoute(t *testing.T) {
 // TestAttemptMetrics_ResponsesStreamTerminalThenError：上游已给出终态之后才读出错/客户端断开，
 // 业务上按完整成功收尾（200 落库记账），健康口径也必须记 Success 并记录 TTFT，不能把健康模型打进冷却。
 func TestAttemptMetrics_ResponsesStreamTerminalThenError(t *testing.T) {
+	t.Parallel()
+
 	setup := func(t *testing.T, respond func(http.ResponseWriter, *http.Request)) (*env, *httpAttemptMetrics, uint, string) {
 		t.Helper()
 		e := newEnv(t, respond)
@@ -728,6 +750,8 @@ func TestAttemptMetrics_ResponsesStreamTerminalThenError(t *testing.T) {
 
 // TestAttemptMetrics_DecisionIngress：/v1/systemone 的上游调用独立埋点；4xx 记 Neutral 不记延迟。
 func TestAttemptMetrics_DecisionIngress(t *testing.T) {
+	t.Parallel()
+
 	t.Run("success", func(t *testing.T) {
 		e, token := newDecisionEnv(t, model.ModelTypeSystemOne, respondConstantJSON(http.StatusOK, decisionSystemOneReply))
 		rm := &httpAttemptMetrics{}
@@ -774,6 +798,8 @@ func TestAttemptMetrics_DecisionIngress(t *testing.T) {
 
 // TestAttemptMetrics_RouterDecisionCall：路由内部的决策模型调用（Handler.Decide）同样埋点。
 func TestAttemptMetrics_RouterDecisionCall(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"x"}]}`))
 	rm := &httpAttemptMetrics{}

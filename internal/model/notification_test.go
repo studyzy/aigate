@@ -25,6 +25,8 @@ import (
 // TestNotificationStoreCRUD 覆盖通知行的批量创建、分页/未读过滤、已读标记幂等、
 // 全部已读、邮件状态更新（错误按 rune 截断）与按保留期物理删除。
 func TestNotificationStoreCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().Add(-time.Hour)
@@ -182,6 +184,8 @@ func TestNotificationStoreCRUD(t *testing.T) {
 
 // TestNotificationRecipientHelpers 覆盖按角色/按 ID 查询启用用户（禁用、软删与非目标角色被过滤）。
 func TestNotificationRecipientHelpers(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

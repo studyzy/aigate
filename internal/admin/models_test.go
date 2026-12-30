@@ -25,6 +25,8 @@ import (
 
 // TestCreateModel_DefaultsAndNoKeyEcho 覆盖创建默认值（quota_day=-1、enabled=true）与不回显任何密钥。
 func TestCreateModel_DefaultsAndNoKeyEcho(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -59,6 +61,8 @@ func TestCreateModel_DefaultsAndNoKeyEcho(t *testing.T) {
 
 // TestCreateModel_OpenAIResponsesType 覆盖管理面接受第三种上游协议 openai-responses。
 func TestCreateModel_OpenAIResponsesType(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -77,6 +81,8 @@ func TestCreateModel_OpenAIResponsesType(t *testing.T) {
 
 // TestCreateModel_GeminiType 覆盖管理面接受 gemini-generate-content 上游协议。
 func TestCreateModel_GeminiType(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -95,6 +101,8 @@ func TestCreateModel_GeminiType(t *testing.T) {
 
 // TestCreateModel_CustomHeaders 覆盖 custom_http_headers 对象透传。
 func TestCreateModel_CustomHeaders(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -113,6 +121,8 @@ func TestCreateModel_CustomHeaders(t *testing.T) {
 
 // TestCreateModel_ExplicitZeroValues 覆盖显式 enabled=false / quota_day=0 落库（不被库默认值覆盖）。
 func TestCreateModel_ExplicitZeroValues(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -143,6 +153,8 @@ func TestCreateModel_ExplicitZeroValues(t *testing.T) {
 
 // TestCreateModel_RequiredFields 覆盖必填与枚举校验（均 400 且不落库）。
 func TestCreateModel_RequiredFields(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body map[string]any
@@ -185,6 +197,8 @@ func TestCreateModel_RequiredFields(t *testing.T) {
 
 // TestListAndGetModel 覆盖列表包装体与详情查询。
 func TestListAndGetModel(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	firstID := createModel(t, srv, adminToken, "gpt-a", model.ModelTypeOpenAI)
 	secondID := createModel(t, srv, adminToken, "claude-b", model.ModelTypeAnthropic)
@@ -209,6 +223,8 @@ func TestListAndGetModel(t *testing.T) {
 
 // TestUpdateModel_PartialUpdate 覆盖局部更新：未出现的字段不变、零值可写。
 func TestUpdateModel_PartialUpdate(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -272,6 +288,8 @@ func TestUpdateModel_PartialUpdate(t *testing.T) {
 // TestDeleteModel_CascadesBindings 覆盖删除上游模型返回 ok，且下游名与密钥绑定不受影响
 // （上游与下游是两个独立实体：删上游不得动下游的可见性）。
 func TestDeleteModel_CascadesBindings(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamID := createModel(t, srv, adminToken, "gpt-cascade", model.ModelTypeOpenAI)
@@ -325,6 +343,8 @@ func TestDeleteModel_CascadesBindings(t *testing.T) {
 // TestProviderModelResponseHasKindUp 断言 /admin/provider-models 的模型响应带 kind:"up"，
 // 协议集合输出在 protocol_types 字段。
 func TestProviderModelResponseHasKindUp(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	id := createModel(t, srv, adminToken, "gpt-kind", "openai-completions")
 
@@ -348,6 +368,8 @@ func TestProviderModelResponseHasKindUp(t *testing.T) {
 
 // TestProviderModelResponseMode 钉住上游模型响应的只读 mode 由 protocol_type 派生。
 func TestProviderModelResponseMode(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	cases := map[string]string{
 		model.ModelTypeOpenAI:     "chat",
@@ -397,6 +419,8 @@ func TestProviderModelResponseMode(t *testing.T) {
 
 // TestCreateModel_ProtocolTypesList 覆盖多协议集合的创建回显（按优先级排序）与持久化。
 func TestCreateModel_ProtocolTypesList(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -423,6 +447,8 @@ func TestCreateModel_ProtocolTypesList(t *testing.T) {
 
 // TestCreateModel_RejectsMixedProtocolFamilies 覆盖混族协议集合被拒绝。
 func TestCreateModel_RejectsMixedProtocolFamilies(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -438,6 +464,8 @@ func TestCreateModel_RejectsMixedProtocolFamilies(t *testing.T) {
 
 // TestUpdateModel_ProtocolTypesUpdate 覆盖 PUT 更新协议集合。
 func TestUpdateModel_ProtocolTypesUpdate(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	id := createModel(t, srv, adminToken, "gpt-update-protocols", model.ModelTypeOpenAI)
 
@@ -454,6 +482,8 @@ func TestUpdateModel_ProtocolTypesUpdate(t *testing.T) {
 
 // TestModelWrite_MixedCaseModelTypeIgnored 覆盖旧单值 model_type 不再作为协议字段写入。
 func TestModelWrite_MixedCaseModelTypeIgnored(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{

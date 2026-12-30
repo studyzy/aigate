@@ -107,6 +107,8 @@ func postResponsesWithUserAgent(t *testing.T, e *env, token, body, userAgent str
 }
 
 func TestAgentContextChatAppendAndSuffix(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -131,6 +133,8 @@ func TestAgentContextChatAppendAndSuffix(t *testing.T) {
 }
 
 func TestAgentContextChatNonMatchingUserAgentUnchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -155,6 +159,8 @@ func TestAgentContextChatNonMatchingUserAgentUnchanged(t *testing.T) {
 }
 
 func TestAgentContextAnthropicSystemString(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -180,6 +186,8 @@ func TestAgentContextAnthropicSystemString(t *testing.T) {
 }
 
 func TestAgentContextAnthropicSystemBlocks(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -217,6 +225,8 @@ func TestAgentContextAnthropicSystemBlocks(t *testing.T) {
 }
 
 func TestAgentContextResponsesInstructionsAndStringInput(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -240,6 +250,8 @@ func TestAgentContextResponsesInstructionsAndStringInput(t *testing.T) {
 }
 
 func TestAgentContextResponsesArrayInputSuffix(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -263,6 +275,8 @@ func TestAgentContextResponsesArrayInputSuffix(t *testing.T) {
 }
 
 func TestAgentContextGuardrailSeesInjectedText(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)
@@ -290,6 +304,8 @@ func TestAgentContextGuardrailSeesInjectedText(t *testing.T) {
 }
 
 func TestAgentContextNoPolicyBodyUnchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	_ = attachAgentContextEngine(t, e)
 	_, _, token := bindMockModel(t, e, "mock-a")
@@ -316,6 +332,8 @@ func TestAgentContextNoPolicyBodyUnchanged(t *testing.T) {
 // 后缀注入必须发生在历史合并之前；续写请求只带 function_call_output 时，
 // 历史里的用户消息不能被再次追加后缀，上游与落库快照都只能出现一次。
 func TestAgentContextResponsesContinuationDoesNotDuplicateSuffix(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesAnswerBody("first answer")))
 	eng := attachAgentContextEngine(t, e)
 	createAgentContextPolicy(t, e, eng, "codex", agentPolicyConfig)

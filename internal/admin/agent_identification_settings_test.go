@@ -28,6 +28,8 @@ import (
 )
 
 func TestSettingsIdentifyRulesRoundTripAndUASubsetShape(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, eng := newAgentUAServer(t)
 
 	getMap := func() map[string]any {
@@ -109,6 +111,8 @@ func TestSettingsIdentifyRulesRoundTripAndUASubsetShape(t *testing.T) {
 }
 
 func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
+	t.Parallel()
+
 	t.Run("round trip preserves full order and indices", func(t *testing.T) {
 		srv, _, token, _ := newAgentUAServer(t)
 		status, body := doRequest(t, srv, http.MethodGet, "/admin/settings", token, nil)
@@ -297,6 +301,8 @@ func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
 }
 
 func TestSettingsLargeRulesAuditBounded(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 	ctx := context.Background()
 
@@ -407,6 +413,8 @@ func TestSettingsLargeRulesAuditBounded(t *testing.T) {
 }
 
 func TestSettingsIdentifyRulesAuditAndGroupAdminScope(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 
 	// 1. 旧字段改一条 UA 规则 → 审计产生 agent_ua_rules 字段差异。
@@ -498,6 +506,8 @@ func TestSettingsIdentifyRulesAuditAndGroupAdminScope(t *testing.T) {
 }
 
 func TestAgentUASamplesMatchSource(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newAgentUAServer(t)
 	at := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
 	seedAgentUASample(t, store, "OpenAI/JS 7.68.0", 3, at)

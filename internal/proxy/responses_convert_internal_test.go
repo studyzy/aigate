@@ -90,6 +90,8 @@ func respConvFloatEqual(t *testing.T, got any, want float64) {
 
 // TestResponsesRequestToChat_InputString 断言 input 字符串 → 单条 user 文本消息。
 func TestResponsesRequestToChat_InputString(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{"model":"m","input":"hi"}`)
 
 	if out["model"] != "m" {
@@ -115,6 +117,8 @@ func TestResponsesRequestToChat_InputString(t *testing.T) {
 // TestResponsesRequestToChat_ItemsAndInstructions 断言 instructions 变首条 system，
 // function_call / function_call_output item 转成 tool_calls / tool 消息。
 func TestResponsesRequestToChat_ItemsAndInstructions(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"instructions":"be nice",
@@ -188,6 +192,8 @@ func TestResponsesRequestToChat_ItemsAndInstructions(t *testing.T) {
 // TestResponsesRequestToChat_FunctionCallOutput 单独断言 function_call_output 一定是
 // 独立 role=tool 消息（tool_call_id 对应 call_id），且不会与 assistant 消息合并。
 func TestResponsesRequestToChat_FunctionCallOutput(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"input":[
@@ -219,6 +225,8 @@ func TestResponsesRequestToChat_FunctionCallOutput(t *testing.T) {
 // chat 协议（含 openai-completions 上游）要求 assistant.tool_calls 后紧跟对应 tool 消息，
 // 中间插一条 assistant 消息会被判 400。
 func TestResponsesRequestToChat_TextBetweenCallAndOutput(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"input":[
@@ -255,6 +263,8 @@ func TestResponsesRequestToChat_TextBetweenCallAndOutput(t *testing.T) {
 // function_call → reasoning → assistant 文本 → function_call_output。
 // reasoning 被丢弃后，文本仍必须并入 tool_calls 消息，而不能夹在 assistant 与 tool 之间。
 func TestResponsesRequestToChat_ReasoningBetweenCallAndOutput(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"input":[
@@ -286,6 +296,8 @@ func TestResponsesRequestToChat_ReasoningBetweenCallAndOutput(t *testing.T) {
 
 // TestResponsesRequestToChat_ContentParts 断言 input_image / input_file 的 part 类型映射。
 func TestResponsesRequestToChat_ContentParts(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"input":[{"role":"user","content":[
@@ -315,6 +327,8 @@ func TestResponsesRequestToChat_ContentParts(t *testing.T) {
 // TestResponsesRequestToChat_TextFormat 断言 text.format → response_format，max_output_tokens →
 // max_tokens，扁平 tool → 嵌套 tool，流式追加 stream_options.include_usage。
 func TestResponsesRequestToChat_TextFormat(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{
 		"model":"m",
 		"input":"hi",
@@ -401,6 +415,8 @@ func TestResponsesRequestToChat_TextFormat(t *testing.T) {
 
 // TestResponsesRequestToChat_NoStreamOptions 断言非流式请求不追加 stream_options。
 func TestResponsesRequestToChat_NoStreamOptions(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{"model":"m","input":"hi"}`)
 	if _, exists := out["stream_options"]; exists {
 		t.Fatalf("stream_options = %#v, want it absent for a non-stream request", out["stream_options"])
@@ -410,6 +426,8 @@ func TestResponsesRequestToChat_NoStreamOptions(t *testing.T) {
 // TestResponsesRequestToChat_TextFormatNonJSONSchemaUnchanged 断言非 json_schema 的
 // text.format 原样透传，不额外包一层 json_schema。
 func TestResponsesRequestToChat_TextFormatNonJSONSchemaUnchanged(t *testing.T) {
+	t.Parallel()
+
 	for _, format := range []string{
 		`{"type":"json_object"}`,
 		`{"type":"text"}`,
@@ -435,6 +453,8 @@ func TestResponsesRequestToChat_TextFormatNonJSONSchemaUnchanged(t *testing.T) {
 
 // TestResponsesRequestToChat_Invalid 断言缺 model 与非法 JSON 都返回英文错误。
 func TestResponsesRequestToChat_Invalid(t *testing.T) {
+	t.Parallel()
+
 	if _, err := responsesRequestToChat([]byte(`{"input":"hi"}`)); err == nil {
 		t.Fatalf("missing model: expected an error")
 	}
@@ -450,6 +470,8 @@ func TestResponsesRequestToChat_Invalid(t *testing.T) {
 // TestChatResponseToResponses_RoundTrip 断言 chat 响应转 responses 后
 // output[0].content[0].text 正确、usage.input_tokens 来自 prompt_tokens。
 func TestChatResponseToResponses_RoundTrip(t *testing.T) {
+	t.Parallel()
+
 	chat := `{
 		"id":"chatcmpl-1",
 		"object":"chat.completion",
@@ -528,6 +550,8 @@ func TestChatResponseToResponses_RoundTrip(t *testing.T) {
 // TestChatResponseToResponses_ToolCallsAndLength 断言 tool_calls → function_call item，
 // finish_reason="length" → status=incomplete + incomplete_details.reason=max_output_tokens。
 func TestChatResponseToResponses_ToolCallsAndLength(t *testing.T) {
+	t.Parallel()
+
 	chat := `{
 		"id":"chatcmpl-2",
 		"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[
@@ -569,6 +593,8 @@ func TestChatResponseToResponses_ToolCallsAndLength(t *testing.T) {
 
 // TestChatResponseToResponses_Invalid 断言非 chat 响应返回错误。
 func TestChatResponseToResponses_Invalid(t *testing.T) {
+	t.Parallel()
+
 	meta := newResponsesMeta(nil, "resp_x", "m", false)
 	if _, err := chatResponseToResponses([]byte(`not json`), meta); err == nil {
 		t.Fatalf("invalid JSON: expected an error")
@@ -816,6 +842,8 @@ var respStreamWantOrder = []string{
 //   - 输出不含 [DONE]；
 //   - response.completed 携带累积文本与最终 usage。
 func TestResponsesStreamTranslator_EventOrder(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "client-model")
 	respStreamFeed(t, tr, respStreamChatChunks(), 0)
 	tr.Finish()
@@ -910,6 +938,8 @@ func TestResponsesStreamTranslator_EventOrder(t *testing.T) {
 // TestResponsesStreamTranslator_ArbitraryChunking 断言上游任意字节切分（含事件中间切断、
 // 带 [DONE] 且末块缺 usage）下事件序列不变。
 func TestResponsesStreamTranslator_ArbitraryChunking(t *testing.T) {
+	t.Parallel()
+
 	payload := respStreamChatChunks() + "data: [DONE]\n\n"
 	for _, size := range []int{1, 3, 7, 64} {
 		tr, rec := respStreamNew(t, "m")
@@ -934,6 +964,8 @@ func TestResponsesStreamTranslator_ArbitraryChunking(t *testing.T) {
 // TestResponsesStreamTranslator_EmptyStream 断言上游 200 但无任何增量时仍产出合法事件序列，
 // 且不出现 content_part / output_text 事件（没有内容就没有 part）。
 func TestResponsesStreamTranslator_EmptyStream(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	tr.Finish()
 
@@ -950,6 +982,8 @@ func TestResponsesStreamTranslator_EmptyStream(t *testing.T) {
 
 // TestResponsesStreamTranslator_FinishIdempotent 断言重复 Finish 与收尾后的 Write 不会追加事件。
 func TestResponsesStreamTranslator_FinishIdempotent(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatChunks(), 0)
 	tr.Finish()
@@ -1182,6 +1216,8 @@ func respStreamItemAt(t *testing.T, output []any, i int) map[string]any {
 // TestResponsesStreamTranslator_FunctionCallSingle 单工具流式：两个参数增量分片
 // → 事件序列含 function_call_arguments.delta ×2 与 .done，且终态 item 的 arguments 是完整合法 JSON。
 func TestResponsesStreamTranslator_FunctionCallSingle(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatToolChunk(0, "call_1", "get_weather", ""), 0)
 	respStreamFeed(t, tr, respStreamChatToolChunk(0, "", "", `{"city":`), 0)
@@ -1257,6 +1293,8 @@ func TestResponsesStreamTranslator_FunctionCallSingle(t *testing.T) {
 // TestResponsesStreamTranslator_FunctionCallParallel 多工具并行：两个工具交错增量
 // → 各自 output_index 不同、参数不互相污染、output[] 有 2 个 function_call item。
 func TestResponsesStreamTranslator_FunctionCallParallel(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	// 交错：A 首片 → B 首片 → A 参数 → B 参数 → A 参数
 	for _, chunk := range []string{
@@ -1337,6 +1375,8 @@ func TestResponsesStreamTranslator_FunctionCallParallel(t *testing.T) {
 // TestResponsesStreamTranslator_TextThenTool 文本 + 工具混合：
 // output[] 同时含 message 与 function_call，顺序与出现顺序一致，output_index 不共享。
 func TestResponsesStreamTranslator_TextThenTool(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	for _, chunk := range []string{
 		respStreamChatTextChunk("let me check"),
@@ -1399,6 +1439,8 @@ func TestResponsesStreamTranslator_TextThenTool(t *testing.T) {
 // TestResponsesStreamTranslator_FunctionCallInterleavedWithText 工具与文本第二次交错：
 // 一条工具调用后再来文本增量，必须复用同一个 message item（不新开），output 仍为 2 项。
 func TestResponsesStreamTranslator_FunctionCallInterleavedWithText(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	for _, chunk := range []string{
 		respStreamChatTextChunk("first "),
@@ -1435,6 +1477,8 @@ func TestResponsesStreamTranslator_FunctionCallInterleavedWithText(t *testing.T)
 // TestResponsesStreamTranslator_TextOnlyNoRegression 断言纯文本流的事件序列
 // 仍严格等于 §5.5 原序列（工具调用支持不得改变 message 路径）。
 func TestResponsesStreamTranslator_TextOnlyNoRegression(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatChunks(), 0)
 	tr.Finish()
@@ -1448,6 +1492,8 @@ func TestResponsesStreamTranslator_TextOnlyNoRegression(t *testing.T) {
 // TestResponsesStreamTranslator_FunctionCallClosure 断言收尾时每个未收齐的工具
 // 都会补齐 arguments.done → output_item.done（即便上游未发 [DONE] / 末块）。
 func TestResponsesStreamTranslator_FunctionCallClosure(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	for _, chunk := range []string{
 		respStreamChatTextChunk("hi"),
@@ -1511,6 +1557,8 @@ func TestResponsesStreamTranslator_FunctionCallClosure(t *testing.T) {
 // TestResponsesRequestToChat_RequiresMessages（I-1）断言无法产出 messages 的 input 一律报错，
 // 不允许发出「只有 model、没有 messages」的上游请求（§2 反目标：转换丢字段却不报错）。
 func TestResponsesRequestToChat_RequiresMessages(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -1537,6 +1585,8 @@ func TestResponsesRequestToChat_RequiresMessages(t *testing.T) {
 
 // TestResponsesRequestToChat_EmptyStringInput 空字符串 input 产生一条空 user 消息，按合法处理。
 func TestResponsesRequestToChat_EmptyStringInput(t *testing.T) {
+	t.Parallel()
+
 	out, err := responsesRequestToChat([]byte(`{"model":"m","input":""}`))
 	if err != nil {
 		t.Fatalf("empty string input: unexpected error: %v", err)
@@ -1554,6 +1604,8 @@ func TestResponsesRequestToChat_EmptyStringInput(t *testing.T) {
 // TestResponsesRequestToChat_ToolCallOnlyAssistant（I-1 伴生）断言 content:null 的
 // assistant item 只要带 tool_calls 就仍算有效输入（不能因为「没有文本」被误判成 invalid input）。
 func TestResponsesRequestToChat_ToolCallOnlyAssistant(t *testing.T) {
+	t.Parallel()
+
 	out, err := responsesRequestToChat([]byte(`{"model":"m","input":[
 		{"type":"message","role":"assistant","content":null,
 		 "tool_calls":[{"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]}
@@ -1589,6 +1641,8 @@ func TestResponsesRequestToChat_ToolCallOnlyAssistant(t *testing.T) {
 // TestResponsesRequestToChat_EmptyToolsPreserved（I-2）断言显式 tools:[] 原样保留，
 // 避免「tool_choice 存在但 tools 缺失」被部分上游判为 400。
 func TestResponsesRequestToChat_EmptyToolsPreserved(t *testing.T) {
+	t.Parallel()
+
 	out := respConvRequest(t, `{"model":"m","input":"hi","tools":[],"tool_choice":"auto"}`)
 	tools, ok := out["tools"].([]any)
 	if !ok {
@@ -1605,6 +1659,8 @@ func TestResponsesRequestToChat_EmptyToolsPreserved(t *testing.T) {
 // TestResponsesStreamTranslator_ErrorBeforeFirstDelta（I-3）断言首个增量之前出错时
 // 仍先发 response.created / in_progress，再发 error（SDK 依赖 created 建立 response 对象）。
 func TestResponsesStreamTranslator_ErrorBeforeFirstDelta(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	tr.Write([]byte(`data: {"error":{"message":"boom","type":"server_error"}}` + "\n\n"))
 	tr.Finish()
@@ -1629,6 +1685,8 @@ func TestResponsesStreamTranslator_ErrorBeforeFirstDelta(t *testing.T) {
 // TestResponsesStreamTranslator_EmptyStreamWroteFalse（I-5）断言上游 200 但零增量时，
 // Finish() 后 Wrote() 必须仍为 false，Task 6 才能据此回退成 502。
 func TestResponsesStreamTranslator_EmptyStreamWroteFalse(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := respStreamNew(t, "m")
 	if tr.Wrote() {
 		t.Fatalf("Wrote() = true before any input")
@@ -1641,6 +1699,8 @@ func TestResponsesStreamTranslator_EmptyStreamWroteFalse(t *testing.T) {
 
 // TestResponsesStreamTranslator_WroteAfterFirstEvent 断言 Wrote() 只由真实写出驱动。
 func TestResponsesStreamTranslator_WroteAfterFirstEvent(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := respStreamNew(t, "m")
 	payload := respStreamChatChunks()
 	// 只喂入第一个事件但**不含结束空行**的前缀：缓冲未构成完整事件，尚未写出任何字节。
@@ -1701,6 +1761,8 @@ func TestResponsesStreamTranslator_ToolCallsWithItemNoWarn(t *testing.T) {
 // TestResponsesStreamTranslator_FinishKeepsWroteFromDelta（I-5）断言 Wrote() 只反映增量驱动的
 // 真实输出：即便上游没有 [DONE]、收尾事件全由 Finish() 补发，Wrote() 仍为 true。
 func TestResponsesStreamTranslator_FinishKeepsWroteFromDelta(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	// 不给 [DONE]，但上游给了 finish_reason（已结束）：收尾事件由 Finish() 补发。
 	respStreamFeed(t, tr, respStreamChatTextChunk("hello"), 0)
@@ -1721,6 +1783,8 @@ func TestResponsesStreamTranslator_FinishKeepsWroteFromDelta(t *testing.T) {
 // TestResponsesRequestToChat_InvalidTools（复审 Important 1）断言 tools 存在且非 null、
 // 但不是数组时报错，而不是静默丢弃后让 tool_choice 单独透传（部分上游会 400）。
 func TestResponsesRequestToChat_InvalidTools(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		body string
@@ -1744,6 +1808,8 @@ func TestResponsesRequestToChat_InvalidTools(t *testing.T) {
 
 // TestResponsesRequestToChat_ToolsNullOrAbsent 断言 tools 缺失或为 null 时不报错也不写入。
 func TestResponsesRequestToChat_ToolsNullOrAbsent(t *testing.T) {
+	t.Parallel()
+
 	for _, body := range []string{`{"model":"m","input":"hi"}`, `{"model":"m","input":"hi","tools":null}`} {
 		out, err := responsesRequestToChat([]byte(body))
 		if err != nil {
@@ -1764,6 +1830,8 @@ func TestResponsesRequestToChat_ToolsNullOrAbsent(t *testing.T) {
 //
 // 这条正是有状态路径「上游中断不落库」的依据：黑盒用例只能看到结果，这里钉住成因。
 func TestResponsesStreamTranslator_TerminalIsUpstreamDrivenOnly(t *testing.T) {
+	t.Parallel()
+
 	t.Run("upstream [DONE] produces a terminal snapshot", func(t *testing.T) {
 		tr, _ := respStreamNew(t, "m")
 		respStreamFeed(t, tr, respStreamSSE(`{"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}`), 7)
@@ -1788,6 +1856,8 @@ func TestResponsesStreamTranslator_TerminalIsUpstreamDrivenOnly(t *testing.T) {
 
 // TestResponsesStreamTranslator_TakeTerminalConsumesOnce：取走即清空，重复取为空。
 func TestResponsesStreamTranslator_TakeTerminalConsumesOnce(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamSSE("[DONE]"), 5)
 	if len(tr.TakeTerminal()) == 0 {
@@ -1806,6 +1876,8 @@ func TestResponsesStreamTranslator_TakeTerminalConsumesOnce(t *testing.T) {
 // 或 terminal 改为延后写入，被误标的正常轮就会静默不落库。本用例把「只有真正补发才置位」
 // 钉成不变量：去掉 Finish 的 closed/failed 前置，这里立刻变红。
 func TestResponsesStreamTranslator_FinishAfterUpstreamDoneIsNotSynthesized(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamSSE(`{"choices":[{"index":0,"delta":{"content":"x"},"finish_reason":"stop"}]}`), 7)
 	respStreamFeed(t, tr, respStreamSSE("[DONE]"), 7)
@@ -1845,6 +1917,8 @@ func respStreamLastTerminal(t *testing.T, events [][2]string) string {
 // TestResponsesStreamTranslator_FailedStreamEmitsTerminalWithoutDone（C-2）：
 // emitError 之后上游没有 [DONE]，Finish() 必须补出 response.failed，否则客户端永远等不到终态。
 func TestResponsesStreamTranslator_FailedStreamEmitsTerminalWithoutDone(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
 	tr.Write([]byte(`data: {"error":{"message":"upstream exploded","type":"server_error"}}` + "\n\n"))
@@ -1870,6 +1944,8 @@ func TestResponsesStreamTranslator_FailedStreamEmitsTerminalWithoutDone(t *testi
 // TestResponsesStreamTranslator_FailedStreamTerminalEmittedOnce（C-2）：
 // error 之后上游又发了 [DONE]，终态仍只能出现一次（不重复）。
 func TestResponsesStreamTranslator_FailedStreamTerminalEmittedOnce(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
 	tr.Write([]byte(`data: {"error":{"message":"boom"}}` + "\n\n"))
@@ -1891,6 +1967,8 @@ func TestResponsesStreamTranslator_FailedStreamTerminalEmittedOnce(t *testing.T)
 
 // TestResponsesStreamTranslator_FailedStreamNoCompleted：失败流绝不能发 response.completed。
 func TestResponsesStreamTranslator_FailedStreamNoCompleted(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	tr.Write([]byte(`data: {"error":{"message":"boom"}}` + "\n\n"))
 	tr.Finish()
@@ -1905,6 +1983,8 @@ func TestResponsesStreamTranslator_FailedStreamNoCompleted(t *testing.T) {
 // 上游把内容发完就直接关连接（既不发 [DONE] 也不发 finish_reason）属于**干净 EOF**，
 // 是合理的流结束 —— 必须判完成，不能误伤正常用户（很多 chat 兼容上游就是这样收尾的）。
 func TestResponsesStreamTranslator_CleanEOFAfterContentIsCompleted(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("hello"), 0)
 	// 上游复述到此为止：没有 [DONE]，没有 finish_reason，也没有读错误。
@@ -1926,6 +2006,8 @@ func TestResponsesStreamTranslator_CleanEOFAfterContentIsCompleted(t *testing.T)
 // TestResponsesStreamTranslator_ReadErrorAfterContentIsFailed（I-2）：读取出错（连接重置、
 // 单行超限、超时）说明内容可能不完整 —— 必须以 response.failed 收尾，不能谎报 completed。
 func TestResponsesStreamTranslator_ReadErrorAfterContentIsFailed(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
 	// 调用方（ingress）在 ChatCompletionStream 返回 err != nil 时走 Abort。
@@ -1952,6 +2034,8 @@ func TestResponsesStreamTranslator_ReadErrorAfterContentIsFailed(t *testing.T) {
 // TestResponsesStreamTranslator_AbortIdempotent：Abort 之后 Finish() 不得再补终态，
 // 重复 Abort 也不得重复发（终态至多一次）。
 func TestResponsesStreamTranslator_AbortIdempotent(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
 	tr.Abort("boom")
@@ -1970,6 +2054,8 @@ func TestResponsesStreamTranslator_AbortIdempotent(t *testing.T) {
 // TestResponsesStreamTranslator_AbortAfterNormalFinishIsNoop：上游已正常收尾后再报读错误
 // （例如收尾后才关连接）不得改写终态。
 func TestResponsesStreamTranslator_AbortAfterNormalFinishIsNoop(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("hello"), 0)
 	tr.Finish()
@@ -1984,6 +2070,8 @@ func TestResponsesStreamTranslator_AbortAfterNormalFinishIsNoop(t *testing.T) {
 // TestResponsesStreamTranslator_InterruptedBeforeContentStaysMinimal（I-2 边界）：
 // 零增量 + Finish() 仍走最小合法序列（completed），不因为「中断」就把空流报成 failed。
 func TestResponsesStreamTranslator_InterruptedBeforeContentStaysMinimal(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	tr.Finish()
 
@@ -2111,6 +2199,8 @@ func respStreamIndexlessToolChunk(id, name, args string) string {
 // 两个不同 id 的调用必须各自成为一个 item，参数续片仍按 id 归并回原 item，
 // 不能把第二个调用的名字丢掉、参数接到第一个调用上。
 func TestResponsesStreamTranslator_IndexlessToolCallsStaySeparate(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	for _, chunk := range []string{
 		respStreamIndexlessToolChunk("call_a", "alpha", `{"a":`),
@@ -2160,6 +2250,8 @@ func TestResponsesStreamTranslator_IndexlessToolCallsStaySeparate(t *testing.T) 
 // TestResponsesStreamTranslator_FailedTerminalItemsAreFailed：response.failed 的终态 payload
 // 与之前发出的 output_item.done 事件里，每个 item 都必须是 failed，不能是 completed。
 func TestResponsesStreamTranslator_FailedTerminalItemsAreFailed(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := respStreamNew(t, "m")
 	respStreamFeed(t, tr, respStreamChatTextChunk("half"), 0)
 	respStreamFeed(t, tr, respStreamChatToolChunk(0, "call_1", "alpha", `{"a":`), 0)

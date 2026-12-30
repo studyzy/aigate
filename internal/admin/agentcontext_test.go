@@ -84,6 +84,8 @@ func doRawRequest(t *testing.T, srv *httptest.Server, method, path, bearer, body
 // TestAgentContextPoliciesCRUDAndList 覆盖创建全局与 Agent 策略、列表包裹结构、
 // 单项查询字段一致以及 config 的规范化落库。
 func TestAgentContextPoliciesCRUDAndList(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
@@ -164,6 +166,8 @@ func TestAgentContextPoliciesCRUDAndList(t *testing.T) {
 // TestAgentContextPoliciesPartialUpdate 覆盖 PUT 局部更新：省略字段保持不变，
 // 修改 enabled 与 config 均能持久化。
 func TestAgentContextPoliciesPartialUpdate(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
@@ -222,6 +226,8 @@ func TestAgentContextPoliciesPartialUpdate(t *testing.T) {
 
 // TestAgentContextPoliciesValidation 覆盖非法 JSON、未知字段、非法 mode、非法 agent 与重复 agent。
 func TestAgentContextPoliciesValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	cases := []struct {
@@ -266,6 +272,8 @@ func TestAgentContextPoliciesValidation(t *testing.T) {
 
 // TestAgentContextPoliciesDelete 覆盖删除后查询 404。
 func TestAgentContextPoliciesDelete(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
@@ -288,6 +296,8 @@ func TestAgentContextPoliciesDelete(t *testing.T) {
 // TestAgentContextPoliciesEngineReload 覆盖真实引擎：创建后 Apply 立即生效，
 // 更新为 disabled 后立即失效，删除后不再生效。
 func TestAgentContextPoliciesEngineReload(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, eng := newAgentContextServer(t)
 
 	newBody := func() map[string]any {
@@ -371,6 +381,8 @@ type agentContextConfigView struct {
 // TestAgentContextPoliciesToolFilters 覆盖二期三个禁用名单在创建、详情与局部更新
 // 请求中的校验与规范化返回：重复项去重并保持首次出现顺序，未知段/字段返回 400。
 func TestAgentContextPoliciesToolFilters(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/agent-context/policies", token, map[string]any{
@@ -435,6 +447,8 @@ func TestAgentContextPoliciesToolFilters(t *testing.T) {
 // TestAgentContextPoliciesToolFiltersValidation 覆盖三个禁用名单的 400 校验：
 // 未知段（如 foo）、段内未知字段、名单空字符串与纯空白项，且失败写入不改变已有策略。
 func TestAgentContextPoliciesToolFiltersValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newAgentContextServer(t)
 
 	invalid := []struct {

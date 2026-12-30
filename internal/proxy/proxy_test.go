@@ -58,6 +58,8 @@ func assertErrorResponse(t *testing.T, resp *http.Response, wantStatus int, want
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_Authentication(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, validToken := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -93,6 +95,8 @@ func TestChatCompletions_Authentication(t *testing.T) {
 
 // TestDataPlaneRejectsDisabledUserKey 覆盖属主用户被禁用后 /v1/* 各入口返回 401，重新启用后恢复。
 func TestDataPlaneRejectsDisabledUserKey(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	owner := mustCreateUser(t, e.store, "disabled-owner")
@@ -134,6 +138,8 @@ func TestDataPlaneRejectsDisabledUserKey(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_RequestErrors(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	bound := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, boundToken := mustCreateKey(t, e.store, e.user.ID, 0, primary(bound.ID, 0))
@@ -165,6 +171,8 @@ func TestChatCompletions_RequestErrors(t *testing.T) {
 
 // 通配绑定密钥可调用所有已启用的下游名，即使没有逐条绑定。
 func TestAllModelsKey_AllowsUnboundEnabledModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	a := mustCreateProviderModel(t, e.store, newProviderModel("svcA", e.upstream.URL))
 	b := mustCreateProviderModel(t, e.store, newProviderModel("svcB", e.upstream.URL))
@@ -185,6 +193,8 @@ func TestAllModelsKey_AllowsUnboundEnabledModel(t *testing.T) {
 
 // 通配绑定不放行停用的下游名，仍按 unknown model 拒绝。
 func TestAllModelsKey_StillRejectsDisabledModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	a := mustCreateProviderModel(t, e.store, newProviderModel("svcA", e.upstream.URL))
 	b := mustCreateProviderModel(t, e.store, newProviderModel("svcB", e.upstream.URL))
@@ -209,6 +219,8 @@ func TestAllModelsKey_StillRejectsDisabledModel(t *testing.T) {
 
 // 空绑定集合仍表示「不可调用任何模型」，不得静默提权。
 func TestEmptyBindingsKey_StillRejectsAllModels(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	a := mustCreateProviderModel(t, e.store, newProviderModel("svcA", e.upstream.URL))
 	b := mustCreateProviderModel(t, e.store, newProviderModel("svcB", e.upstream.URL))
@@ -228,6 +240,8 @@ func TestEmptyBindingsKey_StillRejectsAllModels(t *testing.T) {
 
 // 只显式绑定单个下游名的密钥，权限范围不变。
 func TestExplicitBindingsKey_Unchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	a := mustCreateProviderModel(t, e.store, newProviderModel("svcA", e.upstream.URL))
 	b := mustCreateProviderModel(t, e.store, newProviderModel("svcB", e.upstream.URL))
@@ -252,6 +266,8 @@ func TestExplicitBindingsKey_Unchanged(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_EnforceMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, cappedToken := mustCreateKey(t, e.store, e.user.ID, 100, primary(m.ID, 0))
@@ -333,6 +349,8 @@ func TestChatCompletions_EnforceMaxTokens(t *testing.T) {
 // TestResponsesIngress_KeyMaxTokensCap。
 // chat 形态由 TestEnforceMaxTokens_ChatShapedMaxOutputTokens 覆盖。
 func TestEnforceMaxTokens_MaxOutputTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, cappedToken := mustCreateKey(t, e.store, e.user.ID, 100, primary(m.ID, 0))
@@ -434,6 +452,8 @@ func TestEnforceMaxTokens_MaxOutputTokens(t *testing.T) {
 // 只在客户端确实给了 max_output_tokens 时原样透传；上限一律按 chat 既有语义经 max_tokens 施加。
 // 否则严格校验的 openai-completions 上游可能因被塞入的 max_output_tokens 而 400。
 func TestEnforceMaxTokens_ChatShapedMaxOutputTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, cappedToken := mustCreateKey(t, e.store, e.user.ID, 100, primary(m.ID, 0))
@@ -504,6 +524,8 @@ func TestEnforceMaxTokens_ChatShapedMaxOutputTokens(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_ModelNameReplacement(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	primaryModel := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	aliasModel := mustCreateProviderModel(t, e.store, newProviderModel("vendor/model:free", e.upstream.URL))
@@ -544,6 +566,8 @@ func TestChatCompletions_ModelNameReplacement(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_CustomHeaderPassthrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := newProviderModel("mock-a", e.upstream.URL)
 	m.CustomHTTPHeaders = `{"X-Feature":"beta"}`
@@ -576,6 +600,8 @@ func TestChatCompletions_CustomHeaderPassthrough(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_NonStreamingPassthrough(t *testing.T) {
+	t.Parallel()
+
 	// 逐字透传的唯一例外是 model 字段：它必须回显客户端请求的下游名（设计 §7 回显口径），
 	// 其余每个字节（含字段顺序与空白）都必须与上游完全一致。
 	t.Run("200 body is echoed verbatim except the model field", func(t *testing.T) {
@@ -624,6 +650,8 @@ func TestChatCompletions_NonStreamingPassthrough(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_Streaming(t *testing.T) {
+	t.Parallel()
+
 	const streamUsage = `{"prompt_tokens":4,"completion_tokens":6,"total_tokens":10}`
 
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -690,6 +718,8 @@ func TestChatCompletions_Streaming(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_UpstreamUnreachable(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	// 先起再关，得到一个保证无人监听的端口。
@@ -719,6 +749,8 @@ func TestChatCompletions_UpstreamUnreachable(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestListModels(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	mixedCase := mustCreateProviderModel(t, e.store, newProviderModel("Mock-GPT", e.upstream.URL))
@@ -854,6 +886,8 @@ func aliasModel(t *testing.T, id, modelName string, window, maxOutput int, image
 
 // TestListModels_Aliases_Configured 覆盖真值齐备时全部别名与 A1 派生口径。
 func TestListModels_Aliases_Configured(t *testing.T) {
+	t.Parallel()
+
 	got := aliasModel(t, "alias-rich", "Rich Model", 200000, 64000, true, "none,low,high")
 	if got["name"] != "Rich Model" || got["display_name"] != "Rich Model" {
 		t.Fatalf("name/display_name = %v / %v", got["name"], got["display_name"])
@@ -906,6 +940,8 @@ func TestListModels_Aliases_Configured(t *testing.T) {
 
 // TestListModels_Aliases_Unconfigured 覆盖能力派生别名省略、常量别名仍在。
 func TestListModels_Aliases_Unconfigured(t *testing.T) {
+	t.Parallel()
+
 	got := aliasModel(t, "alias-bare", "", 0, 0, false, "")
 	for _, key := range []string{"name", "display_name"} {
 		if got[key] != "alias-bare" {
@@ -937,6 +973,8 @@ func TestListModels_Aliases_Unconfigured(t *testing.T) {
 
 // TestListModels_Aliases_NonPositiveInputBudget 覆盖减法非正时省略 max_input_tokens。
 func TestListModels_Aliases_NonPositiveInputBudget(t *testing.T) {
+	t.Parallel()
+
 	got := aliasModel(t, "alias-inverted", "", 1000, 2000, false, "")
 	if _, present := got["max_input_tokens"]; present {
 		t.Fatalf("max_input_tokens should be omitted, got %v", got["max_input_tokens"])
@@ -945,6 +983,8 @@ func TestListModels_Aliases_NonPositiveInputBudget(t *testing.T) {
 
 // 通配密钥的 /v1/models 列出所有已启用的下游名，停用的名字不出现，且每项仍带能力别名字段。
 func TestModels_AllModelsKeyListsEveryEnabledName(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	mustCreateServiceModel(t, e.store, "svcA")
 	mustCreateServiceModel(t, e.store, "svcB")
@@ -980,6 +1020,8 @@ func TestModels_AllModelsKeyListsEveryEnabledName(t *testing.T) {
 
 // 通配绑定生效后新增的下游名也应出现在 /v1/models（含未来新增的）。
 func TestModels_AllModelsKeyIncludesLaterCreatedName(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	mustCreateServiceModel(t, e.store, "svcA")
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
@@ -1010,6 +1052,8 @@ func TestModels_AllModelsKeyIncludesLaterCreatedName(t *testing.T) {
 
 // 只显式绑定 svcA 的密钥不因通配分支扩大可见范围。
 func TestModels_ExplicitBindingsKeyUnchanged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	svcA := mustCreateServiceModel(t, e.store, "svcA")
 	mustCreateServiceModel(t, e.store, "svcB")
@@ -1024,6 +1068,8 @@ func TestModels_ExplicitBindingsKeyUnchanged(t *testing.T) {
 
 // 空绑定集合仍表示「不可调用任何模型」，不得静默提权；data 必须是空数组而非 null。
 func TestModels_EmptyBindingsKeyReturnsEmpty(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	mustCreateServiceModel(t, e.store, "svcA")
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
@@ -1054,6 +1100,8 @@ func TestModels_EmptyBindingsKeyReturnsEmpty(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatCompletions_UsageLogged(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

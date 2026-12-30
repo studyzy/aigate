@@ -21,6 +21,8 @@ import (
 )
 
 func TestCountActiveAssistantRuns(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	admin1 := mustCreateUser(t, store, "active-run-admin-1")
@@ -71,6 +73,8 @@ func TestCountActiveAssistantRuns(t *testing.T) {
 }
 
 func TestCountAssistantSessionsExcludesSoftDeleted(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	admin1 := mustCreateUser(t, store, "session-count-admin-1")

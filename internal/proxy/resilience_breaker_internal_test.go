@@ -29,6 +29,8 @@ import (
 // TestModelBreakers_CounterExpiresAfterWindow 断言失败计数有时间窗口：
 // 相隔超过窗口的两次失败不构成「连续频繁失败」，不应熔断。
 func TestModelBreakers_CounterExpiresAfterWindow(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 
 	// 第一次失败（阈值 2，冷却 1 秒）。
@@ -44,6 +46,8 @@ func TestModelBreakers_CounterExpiresAfterWindow(t *testing.T) {
 
 // TestModelBreakers_FailuresWithinWindowOpenBreaker 断言窗口内的连续失败会熔断。
 func TestModelBreakers_FailuresWithinWindowOpenBreaker(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 
 	if b.RecordFailure(1, 2, time.Minute) {
@@ -60,6 +64,8 @@ func TestModelBreakers_FailuresWithinWindowOpenBreaker(t *testing.T) {
 // TestModelBreakers_CounterResetsAfterCooldown 断言冷却结束后计数归零：
 // 冷却期后的第一次探测若失败，不应立刻重新熔断。
 func TestModelBreakers_CounterResetsAfterCooldown(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 
 	b.RecordFailure(1, 2, time.Second)
@@ -81,6 +87,8 @@ func TestModelBreakers_CounterResetsAfterCooldown(t *testing.T) {
 
 // TestModelBreakers_SuccessResetsCounter 断言一次成功清空计数（已有行为，防止回归）。
 func TestModelBreakers_SuccessResetsCounter(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 
 	b.RecordFailure(1, 2, time.Minute)
@@ -92,6 +100,8 @@ func TestModelBreakers_SuccessResetsCounter(t *testing.T) {
 
 // TestModelBreakers_UnknownModelAllowed 断言没有记录的模型恒放行。
 func TestModelBreakers_UnknownModelAllowed(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 	if !b.Allow(42) {
 		t.Fatalf("unknown model was rejected, want allowed")
@@ -101,6 +111,8 @@ func TestModelBreakers_UnknownModelAllowed(t *testing.T) {
 // TestModelBreakers_SuccessDoesNotCancelActiveCooldown：熔断打开后，冷却期内
 // 完成的在途请求不得提前关闭熔断（否则旧请求会把故障上游「复活」）。
 func TestModelBreakers_SuccessDoesNotCancelActiveCooldown(t *testing.T) {
+	t.Parallel()
+
 	var b modelBreakers
 	if !b.RecordFailure(1, 1, time.Minute) {
 		t.Fatal("breaker did not open on the configured threshold")
@@ -123,6 +135,8 @@ func TestModelBreakers_SuccessDoesNotCancelActiveCooldown(t *testing.T) {
 // TestObserveAttempt_NonRetryableFailureIsNeutral：取消/超时等不可重试失败
 // 既不能计一次熔断失败，也不能当作成功把已有计数清掉。
 func TestObserveAttempt_NonRetryableFailureIsNeutral(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	resolved := &model.Resolved{
 		ProviderModelID: 7,

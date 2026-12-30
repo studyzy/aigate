@@ -50,6 +50,8 @@ func usageRowsByID(t *testing.T, e *env) []model.LLMUsageLog {
 // TestUsageTurns_HeaderFieldsAndRequestID：轮次头与请求日志采集同时存在时，用量行写入
 // header 来源、原始轮次 ID、64 位轮次键，以及与请求日志行一致的请求 ID。
 func TestUsageTurns_HeaderFieldsAndRequestID(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody), requestLogMiddleware(logs))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -88,6 +90,8 @@ func TestUsageTurns_HeaderFieldsAndRequestID(t *testing.T) {
 // TestUsageTurns_InferredGroupingAcrossToolRounds：同一会话内追加工具调用与 tool_result
 // 不改变轮次键；新增一条真人提问后轮次键变化。未采集请求日志时 RequestID 为空。
 func TestUsageTurns_InferredGroupingAcrossToolRounds(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -145,6 +149,8 @@ func TestUsageTurns_InferredGroupingAcrossToolRounds(t *testing.T) {
 // TestUsageTurns_SingleWhenNoSessionOrHeader：无会话头、无轮次头时，两条相同请求各成单条：
 // 来源与 TurnID 为空、轮次键非空且互不相同。
 func TestUsageTurns_SingleWhenNoSessionOrHeader(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

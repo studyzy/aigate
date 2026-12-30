@@ -23,6 +23,7 @@ import (
 	"gorm.io/gorm"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // aliasServiceModel 构造带别名的下游模型（未入库）。
@@ -36,8 +37,10 @@ func aliasServiceModel(name string, aliases ...string) *model.AIModel {
 // TestAutoMigrateAddsAliasesToLegacySQLite 存量 SQLite 库（无 aliases 列且已有 down 行）
 // 升级时 AutoMigrate 必须能加列：旧行可读、aliases 为空串、解析结果为非 nil 空切片。
 func TestAutoMigrateAddsAliasesToLegacySQLite(t *testing.T) {
+	t.Parallel()
+
 	dsn := filepath.Join(t.TempDir(), "legacy.db")
-	store, err := model.Open(model.DBTypeSQLite, dsn)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
 	if err != nil {
 		t.Fatalf("open legacy store: %v", err)
 	}
@@ -83,6 +86,8 @@ func TestAutoMigrateAddsAliasesToLegacySQLite(t *testing.T) {
 // TestGetServiceModelByAliasLoadsFullRow 两段查询后返回的仍是完整 down 行，
 // 且未命中口径不变。
 func TestGetServiceModelByAliasLoadsFullRow(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -112,6 +117,8 @@ func TestGetServiceModelByAliasLoadsFullRow(t *testing.T) {
 
 // TestNormalizeServiceModelAliases 固定别名规范化口径：trim、保序、非法项明确报错。
 func TestNormalizeServiceModelAliases(t *testing.T) {
+	t.Parallel()
+
 	got, err := model.NormalizeServiceModelAliases([]string{" Legacy ", "x/y", "V2"})
 	if err != nil {
 		t.Fatalf("normalize aliases: %v", err)
@@ -137,6 +144,8 @@ func TestNormalizeServiceModelAliases(t *testing.T) {
 
 // TestParseAndEncodeServiceModelAliases 固定别名存储值的编码与容错解析口径。
 func TestParseAndEncodeServiceModelAliases(t *testing.T) {
+	t.Parallel()
+
 	for _, raw := range []string{"", "  ", "[]", "not-json", `{"a":1}`, `["a", 3]`} {
 		got := model.ParseServiceModelAliases(raw)
 		if got == nil || len(got) != 0 {
@@ -155,6 +164,8 @@ func TestParseAndEncodeServiceModelAliases(t *testing.T) {
 
 // TestServiceModelAliasCRUDAndLookup 别名随模型落库、归一化匹配、未命中返回 gorm.ErrRecordNotFound。
 func TestServiceModelAliasCRUDAndLookup(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -189,6 +200,8 @@ func TestServiceModelAliasCRUDAndLookup(t *testing.T) {
 
 // TestLookupServiceModelByAlias 数据面解析在 name_key 未命中时按别名兜底，停用仍按未知模型处理。
 func TestLookupServiceModelByAlias(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -226,6 +239,8 @@ func TestLookupServiceModelByAlias(t *testing.T) {
 
 // TestServiceModelAliasNamespaceConflicts 别名与规范名/别名构成同一命名空间，软删行不参与。
 func TestServiceModelAliasNamespaceConflicts(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -271,6 +286,8 @@ func TestServiceModelAliasNamespaceConflicts(t *testing.T) {
 
 // TestUpdateServiceModelAliasConflicts 改名撞别名被拒绝，单独更新别名成功并持久化。
 func TestUpdateServiceModelAliasConflicts(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -354,6 +371,8 @@ func TestUpdateServiceModelAliasConflicts(t *testing.T) {
 
 // TestAutoServiceModelSkipsWhenAliasTaken 自动生成实例撞既有别名时沿用 Skipped 语义。
 func TestAutoServiceModelSkipsWhenAliasTaken(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

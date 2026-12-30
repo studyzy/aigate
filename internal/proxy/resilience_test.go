@@ -128,6 +128,8 @@ func withCompat(m *model.AIModel, compat string) *model.AIModel {
 // TestResilience_L1_RetriesRetryableStatusThenSucceeds 断言 429 / 5xx 在首字节前重试，
 // 且最终把成功的响应回给客户端（调用方看不到中间失败）。
 func TestResilience_L1_RetriesRetryableStatusThenSucceeds(t *testing.T) {
+	t.Parallel()
+
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusInternalServerError, 529} {
 		t.Run(fmt.Sprintf("status_%d", status), func(t *testing.T) {
 			e, upA, _ := newResilienceEnv(t, failThenSucceed(1, status), failThenSucceed(0, 0))
@@ -150,6 +152,8 @@ func TestResilience_L1_RetriesRetryableStatusThenSucceeds(t *testing.T) {
 // TestResilience_L1_DoesNotRetryClientErrors 断言 4xx 不重试：
 // 请求本身有问题，重发只会把同一个错误再撞一次。
 func TestResilience_L1_DoesNotRetryClientErrors(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -171,6 +175,8 @@ func TestResilience_L1_DoesNotRetryClientErrors(t *testing.T) {
 
 // TestResilience_L1_RetryBudgetExhausted 断言重试次数用尽后把上游错误原样回写。
 func TestResilience_L1_RetryBudgetExhausted(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -193,6 +199,8 @@ func TestResilience_L1_RetryBudgetExhausted(t *testing.T) {
 
 // TestResilience_L1_DisabledByDefault 断言未配置 max_retries 时行为与旧版本一致（只发一次）。
 func TestResilience_L1_DisabledByDefault(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newResilienceEnv(t, failThenSucceed(1, http.StatusInternalServerError), failThenSucceed(0, 0))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", upA.URL()))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -212,6 +220,8 @@ func TestResilience_L1_DisabledByDefault(t *testing.T) {
 // TestResilience_L3_FallsBackToBackupModel 断言 primary 不可用时切到绑定的 fallback 模型，
 // 且响应头告知实际使用的模型。
 func TestResilience_L3_FallsBackToBackupModel(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -243,6 +253,8 @@ func TestResilience_L3_FallsBackToBackupModel(t *testing.T) {
 // fallback 到 openai-responses 目标的重写路径：切模型后仍只能发送合法
 // max_output_tokens，不能注入 chat 字段 max_tokens。
 func TestResilience_L3_ResponsesFallbackNeverInjectsChatMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	tests := []struct {
 		name string
 		raw  string
@@ -317,6 +329,8 @@ func TestResilience_L3_ResponsesFallbackNeverInjectsChatMaxTokens(t *testing.T) 
 // TestResilience_L3_NeverFallsBackOnClientError 断言 4xx 永不换模型：
 // 请求本身有问题时换模型只会掩盖缺陷。
 func TestResilience_L3_NeverFallsBackOnClientError(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -341,6 +355,8 @@ func TestResilience_L3_NeverFallsBackOnClientError(t *testing.T) {
 // TestResilience_L3_RespectsContextWindow 断言 fallback 目标放不下同一份历史时被跳过：
 // 切到小窗口模型只会立刻再失败一次。
 func TestResilience_L3_RespectsContextWindow(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -370,6 +386,8 @@ func TestResilience_L3_RespectsContextWindow(t *testing.T) {
 
 // TestResilience_L3_DisabledByDefault 断言未开启 fallback 时不换模型。
 func TestResilience_L3_DisabledByDefault(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -393,6 +411,8 @@ func TestResilience_L3_DisabledByDefault(t *testing.T) {
 // TestResilience_L3_StreamFallsBackBeforeFirstByte 断言流式请求在首字节之前失败时可以换模型，
 // 且换模型后客户端只收到**一个**起始事件序列（协议不被破坏）。
 func TestResilience_L3_StreamFallsBackBeforeFirstByte(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -429,6 +449,8 @@ func TestResilience_L3_StreamFallsBackBeforeFirstByte(t *testing.T) {
 // TestResilience_L3_StreamNeverFallsBackAfterFirstByte 断言流式写出内容后断流绝不换模型：
 // 换模型会产生第二个起始事件，客户端的 SSE 状态机会坏掉。
 func TestResilience_L3_StreamNeverFallsBackAfterFirstByte(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "text/event-stream")
@@ -465,6 +487,8 @@ func TestResilience_L3_StreamNeverFallsBackAfterFirstByte(t *testing.T) {
 
 // TestResilience_L3_ChainExhausted 断言所有候选都失败时回写最后一次错误，而不是静默成功。
 func TestResilience_L3_ChainExhausted(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -494,6 +518,8 @@ func TestResilience_L3_ChainExhausted(t *testing.T) {
 
 // TestResilience_L3_FallbackSkipsDecisionModels 断言决策协议模型不会被选作 fallback 目标。
 func TestResilience_L3_FallbackSkipsDecisionModels(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -524,6 +550,8 @@ func TestResilience_L3_FallbackSkipsDecisionModels(t *testing.T) {
 // TestResilience_L2_BreakerSkipsOpenModel 断言连续失败打开熔断后，该模型不再被尝试，
 // 请求直接落到下一个候选（避免把请求打进一个已经挂掉的上游）。
 func TestResilience_L2_BreakerSkipsOpenModel(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -572,6 +600,8 @@ func TestResilience_L2_BreakerSkipsOpenModel(t *testing.T) {
 // 三条入口都如实回写 X-AIGate-Fallback-Model：chat / responses / messages 各发一次，
 // 主模型一次都不被打，兜底模型接手。
 func TestResilience_L2_BreakerSkippedModelReportsFallbackOnEveryIngress(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -612,6 +642,8 @@ func TestResilience_L2_BreakerSkippedModelReportsFallbackOnEveryIngress(t *testi
 // TestResilience_L2_SuccessResetsBreaker 断言一次成功会清空失败计数
 // （偶发抖动不会累积成熔断）。
 func TestResilience_L2_SuccessResetsBreaker(t *testing.T) {
+	t.Parallel()
+
 	e, upA, _ := newResilienceEnv(t, failThenSucceed(0, 0), failThenSucceed(0, 0))
 	m := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
 		compatJSON(t, model.CompatOptions{BreakerThreshold: 2})))
@@ -633,6 +665,8 @@ func TestResilience_L2_SuccessResetsBreaker(t *testing.T) {
 
 // TestResilience_CompatOptionsValidation 断言新字段的取值范围在管理面就被拒绝。
 func TestResilience_CompatOptionsValidation(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		raw  string
@@ -672,6 +706,8 @@ func TestResilience_CompatOptionsValidation(t *testing.T) {
 // 响应头只能在首字节写出之前设置，因此实现必须在**尝试之前**就写，而不是等成功收尾时补——
 // 流式路线一旦开始写 SSE 就没有机会再改 header 了。
 func TestResilience_FallbackHeaderOnStreamingChat(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -701,6 +737,8 @@ func TestResilience_FallbackHeaderOnStreamingChat(t *testing.T) {
 
 // TestResilience_FallbackHeaderOnResponsesIngress 断言 /v1/responses 入口换模型后也回写响应头。
 func TestResilience_FallbackHeaderOnResponsesIngress(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -727,6 +765,8 @@ func TestResilience_FallbackHeaderOnResponsesIngress(t *testing.T) {
 
 // TestResilience_FallbackHeaderOnAnthropicIngress 断言 /v1/messages 入口换模型后也回写响应头。
 func TestResilience_FallbackHeaderOnAnthropicIngress(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		func(w http.ResponseWriter, _ *http.Request, _ int) {
 			w.Header().Set("Content-Type", "application/json")
@@ -792,6 +832,8 @@ func failAll(status int, message string) func(w http.ResponseWriter, r *http.Req
 // TestFallbackUsesCandidateSet 断言同一次请求内换模型只沿本次解析出的候选集走，
 // 不会漂到该密钥绑定的其它下游名。
 func TestFallbackUsesCandidateSet(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
 		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
@@ -829,6 +871,8 @@ func TestFallbackUsesCandidateSet(t *testing.T) {
 // 自己，因此它总共只被打一次。若排除逻辑按绑定顺序而不是 provider_model_id 判定，
 // 它会在同一次请求里被重试第二次。
 func TestFallbackExcludesSelectedPrimary(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failThenSucceed(0, 0),
 		failAll(http.StatusServiceUnavailable, "selected down"))
 	broken := mustCreateProviderModel(t, e.store, newProviderModel("mock-broken", upA.URL()))
@@ -855,6 +899,8 @@ func TestFallbackExcludesSelectedPrimary(t *testing.T) {
 // TestFallbackSkipsUnresolvableCandidate 断言候选的凭据不可用（解析失败）时跳过该候选、
 // 继续沿链尝试，而不是中断整条链。
 func TestFallbackSkipsUnresolvableCandidate(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upC := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
 		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
@@ -884,6 +930,8 @@ func TestFallbackSkipsUnresolvableCandidate(t *testing.T) {
 // TestFallbackStableOrder 断言链的顺序由 (priority, provider_model_id) 决定：
 // 与关联边写入顺序、边 ID 都无关。四个候选全部失败，靠上游收到的 model 顺序钉住尝试序列。
 func TestFallbackStableOrder(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	// 共用同一个上游，靠 body.model 记录实际尝试顺序。
 	srv, order := newOrderRecorder(t, http.StatusServiceUnavailable)
@@ -920,6 +968,8 @@ func TestFallbackStableOrder(t *testing.T) {
 // TestFallbackFiltersByContextWindow 断言兜底目标放不下同一份历史时被跳过：
 // 过滤用的是候选集自带的 ContextWindow（转换 Resolved 之前就要判定）。
 func TestFallbackFiltersByContextWindow(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"),
 		failThenSucceed(0, 0))
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
@@ -947,6 +997,8 @@ func TestFallbackFiltersByContextWindow(t *testing.T) {
 // TestFallbackSwitchBelongsToSelectedProviderModel 断言「换不换模型」的开关取自**本次选中的
 // provider model** 的 compat_options：首选上游凭据不可用被顺延后，开关必须是顺延后那个上游的。
 func TestFallbackSwitchBelongsToSelectedProviderModel(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failThenSucceed(0, 0),
 		failAll(http.StatusServiceUnavailable, "selected down"))
 	upC := newCountingUpstream(t, failThenSucceed(0, 0))
@@ -979,6 +1031,8 @@ func TestFallbackSwitchBelongsToSelectedProviderModel(t *testing.T) {
 // TestTwoBreakersStaySeparate 断言两套熔断器互不干扰：
 // modelBreakers 按 provider model 隔离转发尝试，routerBreakers 按下游模型隔离决策模型调用。
 func TestTwoBreakersStaySeparate(t *testing.T) {
+	t.Parallel()
+
 	t.Run("provider breaker open keeps decision calls", func(t *testing.T) {
 		// 决策模型固定选 bad-model：先失败一次打开它的 modelBreakers，再靠 fallback 落到 good-model。
 		a := newAutoEnv(t, respondConstantJSON(http.StatusOK,
@@ -1032,6 +1086,8 @@ func TestTwoBreakersStaySeparate(t *testing.T) {
 // TestFallbackTriesInnerRouteSibling：外层候选只有一条服务模型 B，B 选中 P1 且 P1 失败时，
 // 兜底应按内层 B 的其余候选顺延到 P2，而不是停在 B 的单一结果上。
 func TestFallbackTriesInnerRouteSibling(t *testing.T) {
+	t.Parallel()
+
 	e, upP1, upP2 := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "inner primary down"), failThenSucceed(0, 0))
 	p1 := mustCreateProviderModel(t, e.store, withCompat(
 		newProviderModel("inner-p1", upP1.URL()),

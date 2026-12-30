@@ -76,6 +76,8 @@ func sumTotals(rows []usageSummaryRowResp) int64 {
 
 // TestUsageSummary_GroupByAndFilters 覆盖聚合查询各维度与过滤条件。
 func TestUsageSummary_GroupByAndFilters(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedUsageFixture(t, store)
 
@@ -154,6 +156,8 @@ func TestUsageSummary_GroupByAndFilters(t *testing.T) {
 
 // TestUsageSummary_IncludesCacheTokens 断言聚合结果含 cache read/write token 列与请求数。
 func TestUsageSummary_IncludesCacheTokens(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	entry := &model.LLMUsageLog{
 		UserID: 7, APIKeyID: 8, GroupID: 9, ProviderModelID: 10,
@@ -310,6 +314,8 @@ func TestUsageSummary_DateFillMissingDays(t *testing.T) {
 
 // TestUsageLogs_PaginationAndOrder 覆盖明细查询的分页、倒序与过滤。
 func TestUsageLogs_PaginationAndOrder(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	now := time.Now().UTC()
 	seedUsage(t, store, 1, 11, 21, 31, 100, now)
@@ -405,6 +411,8 @@ func seedCostUsage(t *testing.T, store *model.Store, modelID uint, currency stri
 
 // 聚合响应顶层带结算金额合计与结算币种。
 func TestUsageSummary_IncludesCostTotals(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedCostUsage(t, store, 1, "CNY", 500_000, 500_000)
 	seedCostUsage(t, store, 2, "USD", 100_000, 710_000)
@@ -433,6 +441,8 @@ func TestUsageSummary_IncludesCostTotals(t *testing.T) {
 // 非 model 维度跨币种时 cost_vendor_nanos 置 0 且 mixed_currency=true；
 // group_by=model 时行币种唯一，模型币种金额保留。
 func TestUsageSummary_MixedCurrencyFlag(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedCostUsage(t, store, 1, "CNY", 500_000, 500_000)
 	seedCostUsage(t, store, 2, "USD", 100_000, 710_000)
@@ -463,6 +473,8 @@ func TestUsageSummary_MixedCurrencyFlag(t *testing.T) {
 
 // 明细行带两列金额，币种取平台结算币种（明细表不冗余币种）。
 func TestUsageLogs_IncludesCostColumns(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedCostUsage(t, store, 1, "USD", 100_000, 710_000)
 
@@ -485,6 +497,8 @@ func TestUsageLogs_IncludesCostColumns(t *testing.T) {
 
 // CSV 表头与管理面明细 JSON 字段一一对应，金额列在 created_at 之前。
 func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedCostUsage(t, store, 1, "USD", 100_000, 710_000)
 
@@ -520,6 +534,8 @@ func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
 // TestUsageExportColumns 钉住导出的模型维度列：CSV 表头与 JSON 明细都带
 // provider_model_id 与 service_model_id 两列，且旧列名 ai_model_id 不再出现。 // renamed:asserts-absence
 func TestUsageExportColumns(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	entry := &model.LLMUsageLog{
 		UserID: 1, APIKeyID: 2, GroupID: 3,
@@ -581,6 +597,8 @@ func TestUsageExportColumns(t *testing.T) {
 // TestUsageLogsAndExportIncludeAgent 钉住用量明细与导出都透出 Agent 维度：
 // 明细列表取到 agent，CSV 的 agent 列紧跟 provider，JSON 导出一致。
 func TestUsageLogsAndExportIncludeAgent(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	entry := &model.LLMUsageLog{
 		UserID: 1, APIKeyID: 2, GroupID: 3,
@@ -642,6 +660,8 @@ func TestUsageLogsAndExportIncludeAgent(t *testing.T) {
 }
 
 func TestUsageSummary_IncludeDescendants(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := &model.Group{Name: "root"}
 	if err := store.CreateGroup(context.Background(), root); err != nil {

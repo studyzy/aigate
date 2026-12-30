@@ -96,6 +96,8 @@ func groupNodeMap(t *testing.T, groups []usageGroupNodeResp) map[uint]usageGroup
 
 // TestUsageGroupTree_EmptyZeroFill 覆盖无用量时返回全部活跃分组、零值指标与默认币种。
 func TestUsageGroupTree_EmptyZeroFill(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := mustSeedGroup(t, store, "root", 0)
 	child := mustSeedGroup(t, store, "child", root)
@@ -134,6 +136,8 @@ func isZeroUsageMetrics(m usageMetricsResp) bool {
 
 // TestUsageGroupTree_RollupAndDateFilter 覆盖三层子树汇总、未分组排除、区间过滤与覆盖起始日。
 func TestUsageGroupTree_RollupAndDateFilter(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := mustSeedGroup(t, store, "root", 0)
 	child := mustSeedGroup(t, store, "child", root)
@@ -210,6 +214,8 @@ func TestUsageGroupTree_RollupAndDateFilter(t *testing.T) {
 
 // TestUsageGroupTree_SoftDeletedDescendant 覆盖响应只列活跃分组，但祖先子树仍含已软删除后代用量。
 func TestUsageGroupTree_SoftDeletedDescendant(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	parent := mustSeedGroup(t, store, "parent", 0)
 	child := mustSeedGroup(t, store, "child", parent)
@@ -234,6 +240,8 @@ func TestUsageGroupTree_SoftDeletedDescendant(t *testing.T) {
 
 // TestUsageGroupTree_NotTruncatedOver50 覆盖分组超过 50 个时完整返回且按 id 升序。
 func TestUsageGroupTree_NotTruncatedOver50(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ids := make([]uint, 0, 60)
 	for i := 0; i < 60; i++ {
@@ -264,6 +272,8 @@ func TestUsageGroupTree_NotTruncatedOver50(t *testing.T) {
 
 // TestUsageGroupTree_InvalidDates 覆盖非法日期与 start>end 返回 400。
 func TestUsageGroupTree_InvalidDates(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	for _, query := range []string{
 		"start=not-a-date",
@@ -283,6 +293,8 @@ func TestUsageGroupTree_InvalidDates(t *testing.T) {
 
 // TestUsageGroupTree_DirectMatchesDashboard 覆盖 group-tree 的 direct 与看板 group_by=group 同口径对齐。
 func TestUsageGroupTree_DirectMatchesDashboard(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	g1 := mustSeedGroup(t, store, "one", 0)
 	g2 := mustSeedGroup(t, store, "two", 0)

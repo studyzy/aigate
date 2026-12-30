@@ -22,6 +22,8 @@ import (
 )
 
 func TestOtherIngressesRejectRerankModel(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name      string
 		path      string

@@ -25,6 +25,8 @@ import (
 
 // TestCreateKey_OneTimePlaintextAndListMasked 覆盖创建返回一次性明文、列表/详情不回显明文。
 func TestCreateKey_OneTimePlaintextAndListMasked(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamID := createModel(t, srv, adminToken, "gpt-key", model.ModelTypeOpenAI)
@@ -97,6 +99,8 @@ func TestCreateKey_OneTimePlaintextAndListMasked(t *testing.T) {
 
 // TestCreateKey_Validation 覆盖 owner 存在性与绑定校验（错误交 model 层、以 400 返回）。
 func TestCreateKey_Validation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamA := createModel(t, srv, adminToken, "gpt-a", model.ModelTypeOpenAI)
@@ -165,6 +169,8 @@ func TestCreateKey_Validation(t *testing.T) {
 
 // TestUpdateKey_PartialAndBindings 覆盖局部更新与绑定整体替换；非法绑定不产生半更新。
 func TestUpdateKey_PartialAndBindings(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamA := createModel(t, srv, adminToken, "gpt-a", model.ModelTypeOpenAI)
@@ -243,6 +249,8 @@ func TestUpdateKey_PartialAndBindings(t *testing.T) {
 
 // 空绑定集合仍表示「不可调用任何模型」，不得静默提权。
 func TestKeyBindingsEmptyStillNoModels(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamID := createModel(t, srv, adminToken, "gpt-empty", model.ModelTypeOpenAI)
@@ -275,6 +283,8 @@ func TestKeyBindingsEmptyStillNoModels(t *testing.T) {
 
 // TestRotateKey_InvalidatesOldToken 覆盖 rotate 返回新明文、前缀更新、旧 token 立即失效。
 func TestRotateKey_InvalidatesOldToken(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamID := createModel(t, srv, adminToken, "gpt-rotate", model.ModelTypeOpenAI)
@@ -315,6 +325,8 @@ func TestRotateKey_InvalidatesOldToken(t *testing.T) {
 
 // TestDeleteKey 覆盖删除返回 ok、随后查询 404、重复删除 404。
 func TestDeleteKey(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	upstreamID := createModel(t, srv, adminToken, "gpt-del", model.ModelTypeOpenAI)
@@ -338,6 +350,8 @@ func TestDeleteKey(t *testing.T) {
 
 // TestKey_MaxParallelRequests 覆盖密钥并发上限的创建/更新/读取回显与负值拒绝。
 func TestKey_MaxParallelRequests(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 

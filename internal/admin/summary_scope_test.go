@@ -75,6 +75,8 @@ func assertForbiddenMessage(t *testing.T, status int, body []byte, want string) 
 // 受限角色必须按作用域内分组查询、不得按用户/密钥过滤，子树展开只含作用域内后代；
 // 系统管理员的既有行为（全局聚合、400 校验、软删除后代纳入子树）不变。
 func TestScopedUsageSummary(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken, fx := newSummaryScopeFixture(t)
 
 	t.Run("group_admin in-scope group", func(t *testing.T) {
@@ -207,6 +209,8 @@ func TestScopedUsageSummary(t *testing.T) {
 // group_admin 只拿到 3 个展示字段；其它角色 403；admin 仍拿完整设置；
 // PUT /admin/settings 仍为 admin-only。
 func TestScopedSettings(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken, fx := newSummaryScopeFixture(t)
 
 	// 造含敏感全局配置的设置行：空 quota_unit 模拟存量数据，规则/币种取非默认值。

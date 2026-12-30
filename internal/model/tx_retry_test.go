@@ -25,6 +25,8 @@ import (
 // TestIsRetryableTxError 验证只有死锁/锁等待/序列化冲突类事务错误可重试，
 // 业务错误、唯一冲突与 nil 均不重试。
 func TestIsRetryableTxError(t *testing.T) {
+	t.Parallel()
+
 	retryable := errors.New("Error 1213 (40001): Deadlock found when trying to get lock")
 	cases := []struct {
 		name string
@@ -58,6 +60,8 @@ func TestIsRetryableTxError(t *testing.T) {
 // TestWithTxRetryRetriesTransientErrorThenSucceeds 验证可重试错误后第二次尝试成功即返回，
 // 且每次尝试都重新进入事务回调。
 func TestWithTxRetryRetriesTransientErrorThenSucceeds(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	attempts := 0
 	deadlock := errors.New("Error 1213 (40001): Deadlock found when trying to get lock")
@@ -81,6 +85,8 @@ func TestWithTxRetryRetriesTransientErrorThenSucceeds(t *testing.T) {
 
 // TestWithTxRetryDoesNotRetryBusinessError 验证业务错误只尝试 1 次并原样返回。
 func TestWithTxRetryDoesNotRetryBusinessError(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	attempts := 0
 	business := errors.New("quota reservation exceeded")
@@ -99,6 +105,8 @@ func TestWithTxRetryDoesNotRetryBusinessError(t *testing.T) {
 // TestWithTxRetryStopsAfterAttempts 验证连续可重试错误在达到总尝试次数上限后停止，
 // 并返回最后一次尝试的错误。
 func TestWithTxRetryStopsAfterAttempts(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	attempts := 0
 	locked := errors.New("database table is locked")
@@ -119,6 +127,8 @@ func TestWithTxRetryStopsAfterAttempts(t *testing.T) {
 
 // TestWithTxRetrySingleAttempt 验证 attempts 为 0/1 时至少执行一次且不重试。
 func TestWithTxRetrySingleAttempt(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	attempts := 0
 	locked := errors.New("SQLITE_BUSY: database is locked")

@@ -87,6 +87,8 @@ func doExportRequest(t *testing.T, srv *httptest.Server, path, bearer string) (*
 
 // TestListAuditLogs 覆盖列表接口的排序、字段、筛选、分页、鉴权与非法参数。
 func TestListAuditLogs(t *testing.T) {
+	t.Parallel()
+
 	t.Run("empty result is an array with default pagination", func(t *testing.T) {
 		srv, _, token := newAdminServer(t)
 		status, body := doRequest(t, srv, http.MethodGet, "/admin/audit-logs", token, nil)
@@ -237,6 +239,8 @@ func TestListAuditLogs(t *testing.T) {
 
 // TestExportAuditLogs 覆盖导出接口的鉴权、非法参数先回 JSON、忽略分页、CSV 转义与筛选。
 func TestExportAuditLogs(t *testing.T) {
+	t.Parallel()
+
 	t.Run("requires token", func(t *testing.T) {
 		srv, _, _ := newAdminServer(t)
 		resp, body := doExportRequest(t, srv, "/admin/audit-logs/export", "")

@@ -58,6 +58,8 @@ func auditChangeByField(t *testing.T, changes []map[string]any, field string) ma
 
 // TestAuditUserRoleChange 断言改角色写入审计行：操作者、资源标识与 role 的 before/after。
 func TestAuditUserRoleChange(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	uid, _ := seedUser(t, store, "alice", model.RoleUser, true)
 
@@ -103,6 +105,8 @@ func TestAuditUserRoleChange(t *testing.T) {
 
 // TestAuditCredentialSecretMasked 断言创建凭据的审计行不含明文密钥且以 *** 掩码。
 func TestAuditCredentialSecretMasked(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/credentials", adminToken, map[string]any{
@@ -142,6 +146,8 @@ func TestAuditCredentialSecretMasked(t *testing.T) {
 
 // TestAuditKeyRotateNoToken 断言创建与轮换密钥的审计行均不出现明文 token，且轮换 changes 为空。
 func TestAuditKeyRotateNoToken(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 
@@ -201,6 +207,8 @@ func TestAuditKeyRotateNoToken(t *testing.T) {
 
 // TestAuditKeyCreateRecordsModelRateLimits 断言创建密钥时按模型限流写进审计字段。
 func TestAuditKeyCreateRecordsModelRateLimits(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	createServiceModel(t, srv, adminToken, "svc-audit")
@@ -242,6 +250,8 @@ func TestAuditKeyCreateRecordsModelRateLimits(t *testing.T) {
 // TestAuditProviderModelLifecycle 断言上游模型创建、更新、删除分别落审计行，
 // 且 custom_http_headers 的敏感值被脱敏。
 func TestAuditProviderModelLifecycle(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -318,6 +328,8 @@ func TestAuditProviderModelLifecycle(t *testing.T) {
 
 // TestAuditProviderGroupPriceAndVariant 断言模型组价目的建/纠错/删与组变体新建的审计资源身份与变化摘要。
 func TestAuditProviderGroupPriceAndVariant(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "grp-audit-1", []map[string]any{
 		headerSecret("api_key", "sk-grp-audit-1"),
@@ -434,6 +446,8 @@ func TestAuditProviderGroupPriceAndVariant(t *testing.T) {
 // TestAuditProviderGroupUpdateVariantID 断言以变体行 ID 更新模型组时，
 // 审计只记录实际改动的组级字段，不产生虚假的 url/credential_id/enabled 差异。
 func TestAuditProviderGroupUpdateVariantID(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	c1 := createCredential(t, srv, adminToken, "grp-update-1", []map[string]any{
 		headerSecret("api_key", "[REDACTED]"),
@@ -525,6 +539,8 @@ func TestAuditServiceTargetUpdate(t *testing.T) {
 
 // TestAuditImportDryRunAndReal 断言 dry_run 导入不落审计行，真实导入落一条 import 审计行。
 func TestAuditImportDryRunAndReal(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	body := map[string]any{
 		"dry_run":     true,
@@ -567,6 +583,8 @@ func TestAuditImportDryRunAndReal(t *testing.T) {
 
 // TestAuditGuardrailBindingUpdate 断言护栏创建与绑定替换的审计资源身份及变更摘要。
 func TestAuditGuardrailBindingUpdate(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("audit-bind"))
 
@@ -622,6 +640,8 @@ func TestAuditGuardrailBindingUpdate(t *testing.T) {
 
 // TestAuditGuardrailTemplateInstantiate 断言模板实例化的审计动作、模板 id 与数量摘要。
 func TestAuditGuardrailTemplateInstantiate(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	path := "/admin/guardrails/templates/baseline-pii-protection/instantiate"
 	status, raw := doRequest(t, srv, http.MethodPost, path, token,
@@ -656,6 +676,8 @@ func TestAuditGuardrailTemplateInstantiate(t *testing.T) {
 // 引擎 Reload 失败同样只能由存储不可用触发，且 setAudit 位于 UpdateGuardrail 之后、
 // Reload 与绑定替换之前；这里用夹具可稳定构造的绑定替换失败路径覆盖该“部分成功仍记账”语义。
 func TestAuditPartialFailureRecorded(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token, _ := newGuardrailServer(t)
 	created := createGuardrail(t, srv, token, keywordBody("audit-partial"))
 

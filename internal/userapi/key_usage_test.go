@@ -52,6 +52,8 @@ type keyUsageResp struct {
 
 // TestUserKeyUsage_Trend：按日聚合、单 key 隔离、默认 30 天区间与显式区间。
 func TestUserKeyUsage_Trend(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	uid, token := seedUser(t, store, "carol", model.RoleUser, 0, true)
 	keyID := mustSeedKey(t, store, uid)

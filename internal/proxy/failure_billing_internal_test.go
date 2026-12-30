@@ -26,6 +26,7 @@ import (
 	"aigate/internal/accounting"
 	"aigate/internal/model"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 // 本文件是「记账完整性」漏记路径 2 的白盒用例：
@@ -46,7 +47,7 @@ import (
 func TestProxy_UpstreamErrorWithUsageIsBilled(t *testing.T) {
 	// 上游落在 127.0.0.1，须先放行私网/回环（与黑盒夹具同口径），用例结束还原严格模式。
 	provider.SetAllowPrivateUpstreams(true)
-	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(true) })
 
 	const upstreamBody = `{"error":{"message":"upstream exploded","type":"server_error"},` +
 		`"usage":{"prompt_tokens":1000,"completion_tokens":2000,"total_tokens":3000}}`
@@ -66,12 +67,11 @@ func TestProxy_UpstreamErrorWithUsageIsBilled(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "billing-internal.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "billing-internal.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 

@@ -65,6 +65,8 @@ func cancelOnFirstStreamWrite() func(http.Handler) http.Handler {
 // 上游先送出带 usage 的 chunk，取消发生在客户端已收到首个事件之后；已产生的 token
 // 必须落账本行与 outbox，并把准入预占结算为 settled（带 usage_id），不得按 released 退回。
 func TestResponsesStreamClientCancelStillAccountsAndSettles(t *testing.T) {
+	t.Parallel()
+
 	stopUpstream := make(chan struct{})
 	t.Cleanup(func() { close(stopUpstream) })
 	const (
@@ -136,6 +138,8 @@ func TestResponsesStreamClientCancelStillAccountsAndSettles(t *testing.T) {
 // TestResponseBackgroundCancelStillAccountsAndSettles 覆盖后台任务被 cancel 端点取消：
 // 后台流式上游经取消中断后，记账仍须落库并把转移后的预占结算为 settled（带 usage_id）。
 func TestResponseBackgroundCancelStillAccountsAndSettles(t *testing.T) {
+	t.Parallel()
+
 	entered := make(chan struct{})
 	var enteredOnce sync.Once
 	stopUpstream := make(chan struct{})

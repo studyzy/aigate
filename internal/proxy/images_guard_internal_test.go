@@ -32,6 +32,8 @@ import (
 //   - 决策入口：ProtocolFamily != FamilyDecision 拒绝，文案是 msgNotDecisionModel；
 //   - 生图入口：!IsImageModelType（与 IsEmbeddingModelType 平行）拒绝，文案是 msgNotImageModel。
 func TestImageGuard_ProtocolFamilyRejection(t *testing.T) {
+	t.Parallel()
+
 	// 生图协议必须落在 image 族，且不等于 chat/decision 族 —— 三处守卫据此拒绝。
 	imageModelType := model.ModelTypeImages
 	family := provider.ProtocolFamily(imageModelType)

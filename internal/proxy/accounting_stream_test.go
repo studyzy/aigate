@@ -83,6 +83,8 @@ func bindModelWithQuota(t *testing.T, e *env, m *model.AIModel) string {
 // TestChatStreamAccountingFailureHidesTerminal 覆盖 chat 普通流：
 // 记账失败时客户端收不到 [DONE]（但上游内容已送达）；成功时完整收到 [DONE] 且账本/outbox 落库。
 func TestChatStreamAccountingFailureHidesTerminal(t *testing.T) {
+	t.Parallel()
+
 	const streamChatReq = `{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 
 	t.Run("failure", func(t *testing.T) {
@@ -141,6 +143,8 @@ type streamRoute struct {
 // TestMessagesAndResponsesStreamAccountingFailure 覆盖 /v1/messages（直通/转换）与
 // /v1/responses（chat 转换/直通/messages）五条流式成功路线的终态隐藏与释放。
 func TestMessagesAndResponsesStreamAccountingFailure(t *testing.T) {
+	t.Parallel()
+
 	routes := []streamRoute{
 		{
 			name:        "messages_passthrough",
@@ -243,6 +247,8 @@ func TestMessagesAndResponsesStreamAccountingFailure(t *testing.T) {
 // TestGuardrailNonStreamingAccountingBeforeWrite 覆盖 chat 非流式护栏：
 // 记账在 post_call 得出结论后、写客户端之前执行；记账失败回 503 且不写护栏/上游响应。
 func TestGuardrailNonStreamingAccountingBeforeWrite(t *testing.T) {
+	t.Parallel()
+
 	t.Run("failure returns quota error not guardrail response", func(t *testing.T) {
 		rec := &fakeUsageRecorder{err: errors.New("ledger unavailable")}
 		e, eng := newGuardrailUsageEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello), rec)
@@ -325,6 +331,8 @@ func TestGuardrailNonStreamingAccountingBeforeWrite(t *testing.T) {
 // TestMessagesRouteNonStreamingAccountingBeforeWrite 覆盖 Responses 入口的 messages 路线
 // 非流式 + guardrail sink：post_call 最终状态码进入记账，记账失败回 503 且不写成功/阻断正文。
 func TestMessagesRouteNonStreamingAccountingBeforeWrite(t *testing.T) {
+	t.Parallel()
+
 	newEnv := func(t *testing.T, rec proxy.UsageRecorder) (*env, string) {
 		t.Helper()
 		e, eng := newGuardrailUsageEnv(t, respondSSE(claudeTextStream), rec)
@@ -383,6 +391,8 @@ func TestMessagesRouteNonStreamingAccountingBeforeWrite(t *testing.T) {
 // TestGuardrailStreamingAccountingFailureHidesTerminal 覆盖 guardrail sink 流式成功路径：
 // 经 Commit 的 flushPendingUsage 在成功时释放 [DONE]，失败时 abort 隐藏 [DONE]。
 func TestGuardrailStreamingAccountingFailureHidesTerminal(t *testing.T) {
+	t.Parallel()
+
 	const body = `{"model":"mock-a","stream":true,"messages":[{"role":"user","content":"hi"}]}`
 	run := func(t *testing.T, recErr error) (string, *fakeUsageRecorder) {
 		t.Helper()
@@ -421,6 +431,8 @@ func TestGuardrailStreamingAccountingFailureHidesTerminal(t *testing.T) {
 // 记账失败时最终状态为 failed（不是 completed）且预占不遗留 active；
 // 记账成功时最终状态为 completed 且 usage ledger 行存在。
 func TestBackgroundResponseCompletedRequiresAccounting(t *testing.T) {
+	t.Parallel()
+
 	routes := []struct {
 		name    string
 		respond func(http.ResponseWriter, *http.Request)

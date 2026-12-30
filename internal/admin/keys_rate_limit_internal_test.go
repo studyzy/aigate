@@ -22,21 +22,22 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // TestResolveModelRateLimitMaps_LookupFailure 覆盖下游名查询的「真故障」：
 // 已取消的 context 不是 record-not-found，必须传播成 500 而不是误导性的 400。
 // httptest+SQLite 夹具无法在服务端的 handler 里注入 DB 故障，故用同包白盒直接驱动 handler。
 func TestResolveModelRateLimitMaps_LookupFailure(t *testing.T) {
+	t.Parallel()
+
 	path := filepath.Join(t.TempDir(), "t.db")
-	store, err := model.Open(model.DBTypeSQLite, path)
+	testdb.Seed(t, path)
+	store, err := model.Open(model.DBTypeSQLite, testdb.DSN(path))
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("migrate test db: %v", err)
-	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

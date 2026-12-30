@@ -61,6 +61,8 @@ func adminIDUint(s string) uint {
 }
 
 func TestResolveAssistantApprovalApprovedKeepsCipherAndSetsFields(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	resolveApproval(t, store, "apr-1", "7", "sess-r", "run-r")
 	now := assistantStoreT0.Add(time.Minute)
@@ -85,6 +87,8 @@ func TestResolveAssistantApprovalApprovedKeepsCipherAndSetsFields(t *testing.T) 
 }
 
 func TestResolveAssistantApprovalDeniedClearsCipherAndTruncates(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	resolveApproval(t, store, "apr-2", "7", "sess-r", "run-r")
 	longReason := strings.Repeat("理", 600)
@@ -109,6 +113,8 @@ func TestResolveAssistantApprovalDeniedClearsCipherAndTruncates(t *testing.T) {
 }
 
 func TestResolveAssistantApprovalExpiredCancelledFullAutoAllowed(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	for i, tc := range []struct {
 		status    string
@@ -131,6 +137,8 @@ func TestResolveAssistantApprovalExpiredCancelledFullAutoAllowed(t *testing.T) {
 }
 
 func TestResolveAssistantApprovalValidation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	resolveApproval(t, store, "apr-v", "7", "sess-r", "run-r")
 	bad := []struct {
@@ -165,6 +173,8 @@ func TestResolveAssistantApprovalValidation(t *testing.T) {
 }
 
 func TestResolveAssistantApprovalNotFoundConflictAndWrongRun(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	if _, err := store.ResolveAssistantApproval(testCtx(), "missing", "run-r", model.AssistantApprovalStatusDenied, model.AssistantDecidedByAutoReview, 1, "low", "", assistantStoreT0); !errors.Is(err, model.ErrAssistantNotFound) {
 		t.Fatalf("missing row err = %v, want ErrAssistantNotFound", err)

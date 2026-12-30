@@ -22,6 +22,8 @@ import (
 )
 
 func TestGetProviderCatalog(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 	status, raw := doRequest(t, srv, http.MethodGet, "/admin/provider-catalog", token, nil)
 	if status != http.StatusOK {
@@ -62,6 +64,8 @@ func TestGetProviderCatalog(t *testing.T) {
 }
 
 func TestGetProviderCatalogRequiresAdmin(t *testing.T) {
+	t.Parallel()
+
 	srv, _ := newTestServer(t)
 	status, _ := doRequest(t, srv, http.MethodGet, "/admin/provider-catalog", "", nil)
 	if status != http.StatusUnauthorized {

@@ -56,6 +56,8 @@ func startDecisionProbeUpstream(t *testing.T) (*httptest.Server, *decisionProbeU
 }
 
 func TestCreateModel_DecisionTypeDefaultsInputOnly(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -78,6 +80,8 @@ func TestCreateModel_DecisionTypeDefaultsInputOnly(t *testing.T) {
 }
 
 func TestCreateModel_ChatTypeDefaultsPerToken(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -97,6 +101,8 @@ func TestCreateModel_ChatTypeDefaultsPerToken(t *testing.T) {
 }
 
 func TestCreateModel_InvalidBillingMode(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -112,6 +118,8 @@ func TestCreateModel_InvalidBillingMode(t *testing.T) {
 }
 
 func TestCreateModel_AliasTypeRejected(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -128,6 +136,8 @@ func TestCreateModel_AliasTypeRejected(t *testing.T) {
 
 // 生图模型未显式给出 billing_mode 时默认 input_only（与决策、嵌入同口径）。
 func TestCreateModel_ImagesBillingMode(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -147,6 +157,8 @@ func TestCreateModel_ImagesBillingMode(t *testing.T) {
 // 管理面 model_type 白名单与错误文案纳入生图协议：
 // 非法值的提示列出 openai-images，且更新路径接受它。
 func TestValidModelType_OpenAIImages(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{

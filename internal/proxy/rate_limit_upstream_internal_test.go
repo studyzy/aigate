@@ -26,15 +26,17 @@ import (
 
 	"aigate/internal/model"
 	"aigate/internal/ratelimit"
+	"aigate/internal/testdb"
 )
 
 func TestRateLimitState_BackgroundEarlyReturnForceRefunds(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "rl-background.db"))
+	t.Parallel()
+
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "rl-background.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	h := &Handler{store: store}
@@ -85,6 +87,8 @@ func snapshotForTest(t *testing.T, lim ratelimit.Limiter, scopes []ratelimit.Sco
 }
 
 func TestUpstreamUsageScopesAndKeys(t *testing.T) {
+	t.Parallel()
+
 	got := upstreamUsageScopes([]uint{9, 12})
 	want := []ratelimit.Scope{
 		{Kind: ratelimit.RPM, Key: "up:9:rpm", Class: "upstream"},
@@ -113,6 +117,8 @@ func TestUpstreamUsageScopesAndKeys(t *testing.T) {
 }
 
 func TestUnlimitedUpstream_NextAttemptTargetCountsWithoutBlocking(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	lim := ratelimit.NewMemory()
 	primary := &model.Resolved{ProviderModelID: 5}
@@ -140,6 +146,8 @@ func TestUnlimitedUpstream_NextAttemptTargetCountsWithoutBlocking(t *testing.T) 
 }
 
 func TestUnlimitedUpstream_BackgroundCountsWithoutBlocking(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	lim := ratelimit.NewMemory()
 	resolved := &model.Resolved{ProviderModelID: 7}

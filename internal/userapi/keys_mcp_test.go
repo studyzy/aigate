@@ -113,6 +113,8 @@ func wantAlphaGrant(f keyMCPScopeFixture) []userKeyMCPGrantResp {
 
 // TestUserKeyScopeCeiling 覆盖用户面自建密钥不能自授上限外的服务器或工具（403）。
 func TestUserKeyScopeCeiling(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	cases := []struct {
 		name   string
@@ -155,6 +157,8 @@ func TestUserKeyScopeCeiling(t *testing.T) {
 
 // TestUserKeysReadOnly 覆盖用户面列表/详情只读回显 mcp_servers，且不会被越权更新扩大。
 func TestUserKeysReadOnly(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	want := wantAlphaGrant(f)
 	detailPath := "/api/user/keys/" + itoa(f.keyID)
@@ -195,6 +199,8 @@ func TestUserKeysReadOnly(t *testing.T) {
 
 // TestUserKeyMCPGrantScopeUnion 覆盖多把已有密钥的服务器/工具并集与「不限工具」上限。
 func TestUserKeyMCPGrantScopeUnion(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	setUserKeyLimit(t, f.srv, f.adminToken, 0)
 	second := seedAdminKeyForUser(t, f.srv, f.adminToken, f.userID, f.modelID)
@@ -238,6 +244,8 @@ func TestUserKeyMCPGrantScopeUnion(t *testing.T) {
 // TestUserKeyUpdateScopeRejectsWithoutPartialWrite 覆盖「bindings + 越权 mcp_servers」组合请求：
 // 403 时既有绑定与授权都不得被替换（范围校验必须先于任何 Replace*）。
 func TestUserKeyUpdateScopeRejectsWithoutPartialWrite(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	// 用户无模型白名单，bindings 更新到 m2 本身合法；用例只验证 mcp_servers 越权时不产生半更新。
 	model2 := seedServiceModelViaAPI(t, f.srv, f.adminToken, "uk-mcp-m2")
@@ -272,6 +280,8 @@ func TestUserKeyUpdateScopeRejectsWithoutPartialWrite(t *testing.T) {
 // TestUserKeyRejectsAllModelsBinding 覆盖自助接口不接受 service_model_id = 0：
 // POST 与 PUT 都返回 403 + model not available for this user，且 PUT 不产生半更新。
 func TestUserKeyRejectsAllModelsBinding(t *testing.T) {
+	t.Parallel()
+
 	f := newKeyMCPScopeFixture(t)
 	allModels := []map[string]any{{"service_model_id": 0}}
 

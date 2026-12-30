@@ -189,6 +189,8 @@ const multiTurnBody = `{"model":"%s","messages":[` +
 
 // 单候选：不调决策模型，直接用该候选（省一次决策费用）。
 func TestChain_SingleCandidateSkipsDecision(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	only := a.mustCreateChatModel(t, "only-model")
@@ -212,6 +214,8 @@ func TestChain_SingleCandidateSkipsDecision(t *testing.T) {
 
 // 决策路径：问决策模型并按其选择转发。
 func TestChain_DecisionPicksModel(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -276,6 +280,8 @@ func decisionChoices(t *testing.T, raw []byte) map[string]string {
 
 // 策略无法给出结论（决策模型不可用）→ 取 (priority, provider_model_id) 首个，请求照常成功。
 func TestChain_StrategyErrorFallsBackToFirstCandidate(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	early := a.mustCreateChatModel(t, "early-id")
 	first := a.mustCreateChatModel(t, "later-id-first-priority")
@@ -297,6 +303,8 @@ func TestChain_StrategyErrorFallsBackToFirstCandidate(t *testing.T) {
 
 // 决策模型返回候选集之外的 choice → 兜底到首个候选，不能把请求打成错误。
 func TestChain_FallbackOnUnknownChoice(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"does-not-exist"}]}`))
 	decider := a.mustCreateDecisionModel(t, "decider")
@@ -317,6 +325,8 @@ func TestChain_FallbackOnUnknownChoice(t *testing.T) {
 
 // 决策调用必须记账（成本可查），但不能计入用户配额。
 func TestChain_DecisionCallBilledButNotCountedTowardQuota(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -355,6 +365,8 @@ func TestChain_DecisionCallBilledButNotCountedTowardQuota(t *testing.T) {
 
 // 决策协议上游即使挂在同一个下游名下，也不能进 chat 入口的候选集。
 func TestChain_ExcludesDecisionModelFromCandidates(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	only := a.mustCreateChatModel(t, "only-model")
@@ -376,6 +388,7 @@ func TestChain_ExcludesDecisionModelFromCandidates(t *testing.T) {
 
 // 价格装配存在时，同一层级内候选按价格排序择优。
 func TestChain_PriceSourceWired(t *testing.T) {
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -411,6 +424,8 @@ func TestChain_PriceSourceWired(t *testing.T) {
 
 // 非 chat 入口的系统提示必须进入决策题面：只看 messages 会让决策模型看不见角色设定。
 func TestChain_AnthropicSystemPromptIncluded(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")
@@ -436,6 +451,8 @@ func TestChain_AnthropicSystemPromptIncluded(t *testing.T) {
 
 // 策略配置规范化后不应携带已移除的 max_candidates 字段。
 func TestDecisionStrategyConfigDefaults(t *testing.T) {
+	t.Parallel()
+
 	s, err := proxy.StrategyByName("decision")
 	if err != nil {
 		t.Fatalf("strategy missing: %v", err)
@@ -455,6 +472,8 @@ func TestDecisionStrategyConfigDefaults(t *testing.T) {
 
 // 策略描述把 decision_model_id 指向 ai_model 行；ValidateConfig 仍不做表引用检查。
 func TestDecisionStrategyDescribeReferencesAIModel(t *testing.T) {
+	t.Parallel()
+
 	s, err := proxy.StrategyByName("decision")
 	if err != nil {
 		t.Fatalf("strategy missing: %v", err)
@@ -500,6 +519,8 @@ func (previewNoopAttempt) Finish(routemetrics.Outcome) {}
 
 // Preview 只为 RuntimeAware 策略取运行态快照；decision 行为保持不变，不拉快照。
 func TestPreviewDoesNotFetchRuntimeForDecision(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("up-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "svc-a")
@@ -522,6 +543,8 @@ func TestPreviewDoesNotFetchRuntimeForDecision(t *testing.T) {
 
 // Preview 结果透传策略 Detail：decision 命中层级时 detail.tier 返回所选层级 id。
 func TestPreviewCarriesDecisionTierDetail(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, nil)
 	decider := a.mustCreateDecisionModel(t, "decider")
 	cheap := a.mustCreateChatModel(t, "cheap-model")

@@ -230,6 +230,8 @@ func TestSettingsSMTPDefaultsAndUpdate(t *testing.T) {
 
 // TestSettingsSMTPValidationRejectsInvalid 覆盖 SMTP 配置校验的 400 原文与不落库。
 func TestSettingsSMTPValidationRejectsInvalid(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		body    map[string]any

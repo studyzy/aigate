@@ -50,6 +50,8 @@ func respondSSEHold(chunks []string, release <-chan struct{}) func(http.Response
 // TestStreamRoutesDeliverTerminalWhenUpstreamHoldsOpen 覆盖所有行内流式路线：
 // 上游写终态后不关连接，客户端仍收到终态且 usage ledger 非零，不超时/不死锁。
 func TestStreamRoutesDeliverTerminalWhenUpstreamHoldsOpen(t *testing.T) {
+	t.Parallel()
+
 	routes := []struct {
 		name     string
 		endpoint string // chat / messages / responses
@@ -148,6 +150,8 @@ func TestStreamRoutesDeliverTerminalWhenUpstreamHoldsOpen(t *testing.T) {
 // TestChatStreamPostOutputErrorStillAccounts 覆盖 chat 流已写出内容后上游读错误：
 // 必须按失败状态记账（usage 非零），且不会泄漏未记账的成功终态。
 func TestChatStreamPostOutputErrorStillAccounts(t *testing.T) {
+	t.Parallel()
+
 	const (
 		chunk1 = `data: {"id":"chatcmpl-x","object":"chat.completion.chunk","choices":[` +
 			`{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}` + "\n\n"

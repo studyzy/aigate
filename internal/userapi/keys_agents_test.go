@@ -61,6 +61,8 @@ func assertUserKeyAgents(t *testing.T, got, want []userKeyAgentGrantResp) {
 // 用户没有任何已授 Agent 时带 agents 创建/更新返回 403；管理员授予 key A 后，
 // 用户可为 key B 授予同一 Agent；越权 Agent 返回 403 且原密钥保持不变。
 func TestUserKeyAgentsScopeCeiling(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
 	uid, userToken := seedUser(t, store, "u1", model.RoleUser, 0, true)

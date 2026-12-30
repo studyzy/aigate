@@ -27,6 +27,8 @@ import (
 // TestSQLiteDSNWithPragmas 覆盖 DSN 形态与 pragma 生效性：
 // busy_timeout=5000 与 journal_mode=WAL 是并发写入不报 SQLITE_BUSY 的前提。
 func TestSQLiteDSNWithPragmas(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		in   string
 		want string
@@ -75,6 +77,7 @@ func TestSQLiteDSNWithPragmas(t *testing.T) {
 
 // TestOpen_SQLiteBusyTimeoutApplied 覆盖 Open 路径：通过 Store 打开后 pragma 仍生效。
 func TestOpen_SQLiteBusyTimeoutApplied(t *testing.T) {
+
 	store, err := Open(DBTypeSQLite, filepath.Join(t.TempDir(), "open.db"))
 	if err != nil {
 		t.Fatalf("open store: %v", err)

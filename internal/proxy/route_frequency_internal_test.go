@@ -24,6 +24,8 @@ import (
 )
 
 func TestRouteSessionKey(t *testing.T) {
+	t.Parallel()
+
 	t.Run("prefers conversation id", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		r.Header.Set("X-Conversation-ID", "conv-1")
@@ -83,6 +85,8 @@ func TestRouteSessionKey(t *testing.T) {
 }
 
 func TestRouteTurnRequestID(t *testing.T) {
+	t.Parallel()
+
 	t.Run("returns header value", func(t *testing.T) {
 		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 		r.Header.Set("X-Conversation-Request-ID", "req-1")
@@ -108,6 +112,8 @@ func TestRouteTurnRequestID(t *testing.T) {
 }
 
 func TestNewestTurnIsHumanAsk(t *testing.T) {
+	t.Parallel()
+
 	msg := func(role string, content any) map[string]any {
 		return map[string]any{"role": role, "content": content}
 	}
@@ -244,6 +250,8 @@ func TestNewestTurnIsHumanAsk(t *testing.T) {
 // TestNewestTurnIsHumanAsk_ResponsesInput：resolveRouter 收到的是原始入站 body，
 // Responses 入口用 input（字符串 / item 数组）而不是 messages；必须按同一口径判定新一轮。
 func TestNewestTurnIsHumanAsk_ResponsesInput(t *testing.T) {
+	t.Parallel()
+
 	item := func(typ, role, text string) map[string]any {
 		m := map[string]any{"content": []any{map[string]any{"type": "input_text", "text": text}}}
 		if typ != "" {

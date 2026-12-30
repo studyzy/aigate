@@ -21,6 +21,8 @@ import (
 // TestResponsesToChat_ClosesDanglingToolCall 覆盖末尾停在工具调用上的历史：
 // 上游要求 assistant.tool_calls 必须被 tool 消息应答，网关必须补上占位结果。
 func TestResponsesToChat_ClosesDanglingToolCall(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -51,6 +53,8 @@ func TestResponsesToChat_ClosesDanglingToolCall(t *testing.T) {
 
 // TestResponsesToChat_KeepsBalancedToolCalls 确认已经配平的序列不会被改动。
 func TestResponsesToChat_KeepsBalancedToolCalls(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -76,6 +80,8 @@ func TestResponsesToChat_KeepsBalancedToolCalls(t *testing.T) {
 // TestResponsesToChat_ClosesEveryMissingToolCall 覆盖一条 assistant 消息带多个调用、
 // 只有部分被应答的情况：缺的都要补，且不重复补已有的。
 func TestResponsesToChat_ClosesEveryMissingToolCall(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"model": "minimax-m4",
 		"input": []any{
@@ -114,6 +120,8 @@ func TestResponsesToChat_ClosesEveryMissingToolCall(t *testing.T) {
 
 // TestCloseDanglingToolCalls_NoToolCalls 确认没有工具调用的序列原样返回。
 func TestCloseDanglingToolCalls_NoToolCalls(t *testing.T) {
+	t.Parallel()
+
 	messages := []any{
 		map[string]any{"role": "user", "content": "hi"},
 		map[string]any{"role": "assistant", "content": "hello"},
@@ -126,6 +134,8 @@ func TestCloseDanglingToolCalls_NoToolCalls(t *testing.T) {
 
 // TestCloseDanglingToolCalls_EmptyInput 确认空输入不被改动。
 func TestCloseDanglingToolCalls_EmptyInput(t *testing.T) {
+	t.Parallel()
+
 	if got := closeDanglingToolCalls(nil); got != nil {
 		t.Fatalf("nil in, nil out; got %#v", got)
 	}

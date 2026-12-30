@@ -24,16 +24,16 @@ import (
 	"testing"
 
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func newDeleteTestHandler(t *testing.T) (*Handler, *http.Request) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "delete.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "delete.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	_, userHash, _, err := model.GenerateToken(model.TokenPrefixAccess)

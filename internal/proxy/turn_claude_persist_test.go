@@ -23,6 +23,8 @@ import (
 // metadata.user_id.session_id 识别会话；本地命令/工具续跑归入同一 inferred 轮次，新真人提问
 // 开启新轮，标题生成辅助请求落为单条。
 func TestUsageTurns_ClaudeCodeInferredGrouping(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okOpenAIChatForAnthropic))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-gpt", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))

@@ -158,6 +158,8 @@ func gemGuardSSEGeminiText(t *testing.T, raw string) string {
 }
 
 func TestGeminiIngressGuardrailPreCallMaskBothPaths(t *testing.T) {
+	t.Parallel()
+
 	newRule := func(t *testing.T, e *env, eng *guardrail.Engine) {
 		t.Helper()
 		proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
@@ -220,6 +222,8 @@ func TestGeminiIngressGuardrailPreCallMaskBothPaths(t *testing.T) {
 }
 
 func TestGeminiIngressGuardrailStripOnlyRebuildsPassthrough(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, gemGuardGeminiReply("clean ok")))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:     "gem-strip-only",
@@ -252,6 +256,8 @@ func TestGeminiIngressGuardrailStripOnlyRebuildsPassthrough(t *testing.T) {
 }
 
 func TestGeminiIngressGuardrailPostCallStreamBufferBlock(t *testing.T) {
+	t.Parallel()
+
 	const sensitiveReply = "leakedresponseword"
 	var e *env
 	var mu sync.Mutex
@@ -327,6 +333,8 @@ func TestGeminiIngressGuardrailPostCallStreamBufferBlock(t *testing.T) {
 }
 
 func TestGeminiIngressGuardrailNonJSON200Passthrough(t *testing.T) {
+	t.Parallel()
+
 	const nonJSONBody = "plain upstream text that is not json {"
 	e, _ := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, nonJSONBody))
 	pm, token := gemGuardBindGemini(t, e, "gem-nonjson-up", e.upstream.URL+"/v1beta", 0)
@@ -607,6 +615,8 @@ func (s *gemGuardLogSink) snapshot() []requestlog.Entry {
 }
 
 func TestGeminiIngressRequestlogIntegration(t *testing.T) {
+	t.Parallel()
+
 	respond := func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ":streamGenerateContent") {
 			gemGuardWriteGeminiSSE(w,
@@ -680,6 +690,8 @@ func TestGeminiIngressRequestlogIntegration(t *testing.T) {
 }
 
 func TestGeminiPassthroughMaxOutputTokensSnakeAlias(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, gemGuardGeminiReply("ok")))
 	pm, token := gemGuardBindGemini(t, e, "gem-snake-budget-up", e.upstream.URL+"/v1beta", 128)
 

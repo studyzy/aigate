@@ -40,6 +40,8 @@ func assertErrorMessageContains(t *testing.T, body []byte, wants ...string) {
 // TestRuleWritesEnforceQuotaUnit 验证所有规则写入口都按当前全局单位校验：
 // 默认 token 单位拒绝 cost 规则、接受缺省 unit 的 token 规则；切到 cost 后相反。
 func TestRuleWritesEnforceQuotaUnit(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 
@@ -314,6 +316,8 @@ func TestRuleWritesEnforceQuotaUnit(t *testing.T) {
 
 // TestRuleWritesFallbackToTokenWhenUnset 验证存量空 quota_unit 回退 token 校验而非 500。
 func TestRuleWritesFallbackToTokenWhenUnset(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ctx := context.Background()
 

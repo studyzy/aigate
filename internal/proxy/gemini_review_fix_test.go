@@ -155,6 +155,8 @@ func gemReviewTruncatedStopSSE(w http.ResponseWriter, r *http.Request) {
 // TestGeminiReviewFixPassthroughStreamAbortAccounting 验证原生直通 alt=sse 流中途断连：
 // 不放出被扣住的终止帧、不触发成功回调放出尾帧，并按非 200 失败状态记账。
 func TestGeminiReviewFixPassthroughStreamAbortAccounting(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name          string
 		withGuardrail bool
@@ -204,6 +206,8 @@ func TestGeminiReviewFixPassthroughStreamAbortAccounting(t *testing.T) {
 // 流中途断连（io.ErrUnexpectedEOF）：客户端未收到任何字节时回 502 Gemini 错误信封，
 // 且推迟到 sink.Commit 提交的用量落账为非 200（502）而非被二次 Abort 复位成的 200。
 func TestGeminiReviewFixPassthroughStreamAbortBufferMode(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name   string
 		suffix string
@@ -271,6 +275,8 @@ func gemReviewTruncatedOpenAISSE(w http.ResponseWriter, r *http.Request) {
 // TestGeminiReviewFixBridgeStreamAbortStatus 验证 Gemini 桥接 OpenAI 上游流中途断流时，
 // 在 buffer 与 observe 两种 stream_mode 下用量落账均不为 200。
 func TestGeminiReviewFixBridgeStreamAbortStatus(t *testing.T) {
+	t.Parallel()
+
 	openaiSrv := httptest.NewServer(http.HandlerFunc(gemReviewTruncatedOpenAISSE))
 	t.Cleanup(openaiSrv.Close)
 

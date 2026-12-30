@@ -45,6 +45,8 @@ func newTestResponseState(id, conversationID string, created time.Time) *model.R
 
 // TestCreateAndGetResponseState 覆盖创建后按 ID 读回，items / response_body 原样保留。
 func TestCreateAndGetResponseState(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -74,6 +76,8 @@ func TestCreateAndGetResponseState(t *testing.T) {
 
 // TestGetResponseState_NotFound 覆盖不存在的 ID 返回哨兵错误。
 func TestGetResponseState_NotFound(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	if _, err := store.GetResponseState(testCtx(), "resp_ffffffffffffffffffffffffffffffff"); !errors.Is(err, model.ErrResponseStateNotFound) {
 		t.Fatalf("err = %v, want ErrResponseStateNotFound", err)
@@ -83,6 +87,8 @@ func TestGetResponseState_NotFound(t *testing.T) {
 // TestUpdateResponseStateStatus_CancelledNotOverwritten 钉住条件更新：
 // 已取消的行不会被后台任务写回的终态覆盖。
 func TestUpdateResponseStateStatus_CancelledNotOverwritten(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -115,6 +121,8 @@ func TestUpdateResponseStateStatus_CancelledNotOverwritten(t *testing.T) {
 
 // TestUpdateResponseStateStatus_WritesTerminal 覆盖正常状态跃迁会写入终态与载荷。
 func TestUpdateResponseStateStatus_WritesTerminal(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -158,6 +166,8 @@ func TestUpdateResponseStateStatus_WritesTerminal(t *testing.T) {
 
 // TestPruneResponseStates 覆盖保留期清理：早于 cutoff 的行删除，其余保留。
 func TestPruneResponseStates(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -197,6 +207,8 @@ func TestPruneResponseStates(t *testing.T) {
 // TestLatestResponseStateInConversation 覆盖会话内取最新一条，且不受其他会话干扰；
 // 未完成 / 已取消的行不作为历史前缀（与 Spec §5.6「取最新一条 completed 行」一致）。
 func TestLatestResponseStateInConversation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -231,6 +243,8 @@ func TestLatestResponseStateInConversation(t *testing.T) {
 // TestLatestResponseStateInConversation_SameCreatedAt 钉住「created_at DESC, id DESC」的排序稳定性：
 // 同一毫秒内（created_at 相同）必须取 id 较大的一条，而不是依赖数据库的返回顺序。
 func TestLatestResponseStateInConversation_SameCreatedAt(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	created := time.Now().UTC().Truncate(time.Millisecond)
@@ -316,6 +330,8 @@ func assertTieBaseline(t *testing.T, db *gorm.DB, conversationID, firstID, secon
 
 // TestCreateResponseState_EmptyID 钉住空 ID 的防御：空主键会落一行「谁都可能命中」的脏数据。
 func TestCreateResponseState_EmptyID(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
