@@ -139,7 +139,10 @@ may be applied at any time before the upgrade; the table is write-only and histo
 backfilled; SQLite creates it through AutoMigrate); `sql/20261230-custom-api-passthrough.sql` adds the
 `ai_model_prices` custom-pricing columns (`pricing_mode`, `unit_price_nanos`, `usage_field`,
 `usage_aggregate`) and `llm_usage_logs.usage_quantity` (no `AFTER` clause on the high-traffic table), is
-upgrade-only and non-idempotent, and has no ordering dependency with the other `20261230` scripts).
+upgrade-only and non-idempotent, and has no ordering dependency with the other `20261230` scripts;
+`sql/20261230-agent-proxy.sql` adds the `settings.proxy_hosts`, `proxy_ca_cert` and `proxy_ca_key`
+columns (its `ALTER TABLE ... ADD COLUMN` statements are non-idempotent; fresh installs from
+`sql/init.sql` already include them and must not run it; see "Agent HTTPS forward proxy").
 
 ## Production: Kingbase / openGauss
 
@@ -235,8 +238,9 @@ outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-day
 `guardrail-run-retention-days` or `notification-retention-days`),
 `max-request-body-mb` outside `1`..`1024`, a non-positive
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
-non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, an
-empty `request-log`/`callback` name or an invalid config object/path for either or
+non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, a proxy
+CA load/decrypt failure while `proxy-addr` is set, an empty `request-log`/`callback`
+name or an invalid config object/path for either or
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
 object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
@@ -253,6 +257,7 @@ overridden still refuses to start.
 |------|----------------------|---------|--------------------|
 | `-config` | `AIGATE_CONFIG` | (empty) | Path to the YAML configuration file; empty means no file is read (no implicit discovery of `aigate.yaml` etc.). A missing/unreadable file, YAML syntax error, unknown key (including an unknown key with value `null`), known key with a `null` value, or type mismatch refuses to start; `config` cannot be written in YAML. See "YAML configuration file". |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address. Must not be empty. |
+| `-proxy-addr` | `AIGATE_PROXY_ADDR` | (empty) | Agent HTTPS forward-proxy listen address. Empty (the default) disables the proxy: no listener, no CA generation, no extra startup dependency. Non-empty starts an independent proxy listener that serves only proxy semantics (`CONNECT host:443`) and exposes no `/admin/*`, `/v1/*` or WebUI routes; startup logs `agent proxy listening` with `addr`. **Bind it to a trusted internal address only; never expose it publicly.** The proxy URL is plain `http://` (the Basic credential crosses the internal hop in plaintext); issue dedicated revocable keys for the proxy. CA generation and startup refusal are described under "Agent HTTPS forward proxy" and in [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md). |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite`, `mysql`, `postgres`, `kingbase` or `opengauss`. |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path, MySQL DSN, or PostgreSQL DSN (`postgres`, `kingbase`, `opengauss`). Must not be empty. |
 | `-dev` | `AIGATE_DEV` | `false` | Development mode. Relaxes exactly two defaults: a missing master key is allowed (plaintext storage plus a startup warning), and `-allow-private-upstreams` defaults to `true`. Everything else stays strict, and an explicit flag or env value still overrides. Do not use in production. |
@@ -1283,13 +1288,57 @@ upstream requests: with a proxy, the dial-time check would validate the proxy
 address instead of the real target, which conflicts with the always-on SSRF
 chain. Terminate egress through a transparent proxy or a dedicated NAT instead.
 
+## Agent HTTPS forward proxy
+
+The gateway can optionally start an independent HTTPS forward-proxy listener so employee-owned agent
+tools can connect through `HTTPS_PROXY`: the gateway terminates TLS for `inspect` allowlisted hosts,
+runs request-side guardrails and writes request-log audit records. The full client setup, CA
+distribution and host-rule examples are in [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md); the
+management API contract is in the API reference and [openapi.yaml](openapi.yaml). The proxy is off by
+default: an empty `-proxy-addr` starts no listener, generates no CA, reads no proxy configuration and
+does not change the startup or behaviour of the admin plane, data plane or WebUI.
+
+**Configuration and startup.** Set `-proxy-addr` (or `AIGATE_PROXY_ADDR`, YAML `proxy-addr`) to a
+listen address to enable it, for example `-proxy-addr 10.0.0.10:18080`; empty disables it. The proxy
+listener is an independent `http.Server` that accepts only proxy semantics (`CONNECT host:443`),
+registers no `/v1/*`, `/admin/*` or `/ui/*` routes and is not wrapped by the main request-log, callback
+or metrics middleware; a proxy listener failure fails startup just like a main listener failure.
+Startup logs `agent proxy listening` with `addr`. **Bind the proxy port to a trusted internal address
+only; never expose it publicly.** The proxy URL is plain `http://`, so the Basic credential (an
+`sk-ag-` key) crosses the internal hop in plaintext; issue dedicated, separately revocable keys for
+proxy use.
+
+**CA generation and startup failure.** Only when `-proxy-addr` is non-empty, startup ensures the root
+CA exists: if absent it generates an ECDSA P-256 self-signed root CA (10-year validity), stores the
+public certificate in `settings.proxy_ca_cert` and the PKCS#8 private key sealed by `internal/crypto`
+in `settings.proxy_ca_key` (under `-dev` without a master key it is stored in plaintext with the
+existing warning), and if present it decrypts and loads it; concurrent first starts create one CA via
+a conditional update. **If existing CA material fails to decrypt or parse, startup is refused with an
+explicit error and the CA is never silently regenerated** (that would invalidate every distributed
+CA); restore the original master key, or after deciding to replace the CA and redistribute it, clear
+the corrupt CA rows and restart. `GET /admin/proxy/ca` returns only the public CA certificate PEM (409
+`proxy is not enabled` while `proxy-addr` is empty or the CA has not been generated); the private key
+has no export channel. There is no CA rotation or revocation (CRL/OCSP) in this release, so changing
+the CA requires redistributing it.
+
+**Outbound and security.** Proxy forwarding and tunnel dialing reuse the upstream SSRF protection
+(URL validation plus re-resolution at dial time, permanent-deny rules always enforced; no redirect
+following and no environment proxy); private/loopback targets are denied by default and require an
+explicit `-allow-private-upstreams` to proxy to them. Host rules live in `settings.proxy_hosts` and
+are read from the database on every `CONNECT`, so changes take effect immediately; an empty or
+unparseable list denies everything and never fails open. The proxy management endpoints
+`GET/PUT /admin/proxy/config` and `GET /admin/proxy/ca` are admin-only; `PUT` validates host rules
+strictly and records an admin audit log entry. See [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md)
+for CA distribution and `HTTPS_PROXY` examples.
+
 ## Operations
 
 ### Start-up and graceful shutdown
 
 On `SIGINT`/`SIGTERM` the gateway stops accepting new requests, waits up to
 10 seconds for in-flight requests to finish, then drains in this order:
-`srv.Shutdown` → MCP gateway → Agent audit writer → request-log writer → callback Dispatcher
+`srv.Shutdown` → agent proxy listener (when enabled) → MCP gateway → Agent audit writer
+→ request-log writer → callback Dispatcher
 → alert and FinOps evaluators → notification service → guardrail → usage outbox worker →
 webhook event queue. All stages share the same 10-second budget, so undrained events are
 lost when it runs out. The `stopped` log line reports four counters: `webhook_dropped`,
@@ -1297,7 +1346,9 @@ lost when it runs out. The `stopped` log line reports four counters: `webhook_dr
 `Submit`-side drops only). There is no usage counter: usage accounting is synchronous and
 either commits before a success terminal or fails the request (see "Durable usage accounting
 and quota reservation"). Derived daily aggregates are projected asynchronously through the
-outbox, and webhook delivery is best-effort with retries.
+outbox, and webhook delivery is best-effort with retries. The proxy listener shares the
+same 10-second budget, in-flight `CONNECT` tunnels are closed without extra drain, and the
+stage is skipped when the proxy is disabled.
 
 ### Startup security self-check
 

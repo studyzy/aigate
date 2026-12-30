@@ -109,7 +109,10 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `20261230` 脚本无顺序依赖，可在升级前任意时点执行；新表本轮只写不读、不回填历史行；SQLite 由
 AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_model_prices` 增加自定义计价列
 （`pricing_mode`、`unit_price_nanos`、`usage_field`、`usage_aggregate`）并为 `llm_usage_logs` 增加
-`usage_quantity` 列（高流量表不加 `AFTER`），仅用于升级、不可重复执行，与其它 `20261230` 脚本无顺序依赖。
+`usage_quantity` 列（高流量表不加 `AFTER`），仅用于升级、不可重复执行，与其它 `20261230` 脚本无顺序依赖；
+`sql/20261230-agent-proxy.sql` 为 `settings` 增加 `proxy_hosts`、`proxy_ca_cert`、`proxy_ca_key`
+三列（`ALTER TABLE ... ADD COLUMN` 不可重复执行；全新安装的 `sql/init.sql` 已包含，不得再执行；
+见「Agent 透明代理（HTTPS 前向代理）」）。
 
 ## 生产：人大金仓 / openGauss
 
@@ -191,12 +194,13 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
 | `-config` | `AIGATE_CONFIG` | （空） | YAML 总配置文件路径；为空则不解析任何配置文件（不隐式发现 `aigate.yaml` 等）。指定后文件缺失/不可读、YAML 语法错误、未知键（含值为 `null` 的未知键）、已知键值为 `null` 或类型不符都会拒绝启动；`config` 不能写入 YAML。见「YAML 配置文件」。 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址，不能为空。 |
+| `-proxy-addr` | `AIGATE_PROXY_ADDR` | （空） | Agent HTTPS 透明代理监听地址；为空（默认）时关闭，不监听、不生成 CA、无新增启动依赖；非空时额外启动独立代理监听（仅代理语义，不暴露管理面/数据面/WebUI 路由），启动日志输出 `agent proxy listening`（带 `addr`）。**只应绑定受信内网地址，不要暴露公网**；代理 URL 为 `http://`，Basic 凭据明文经内网一跳。CA 生成与失败拒绝启动见下文「Agent 透明代理（HTTPS 前向代理）」。 |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite`、`mysql`、`postgres`、`kingbase` 或 `opengauss`。 |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径、MySQL DSN 或 PostgreSQL DSN（`postgres`、`kingbase`、`opengauss`），不能为空。 |
 | `-dev` | `AIGATE_DEV` | `false` | 开发模式。只放宽两项默认值：允许缺主密钥（明文存储 + 启动告警），`-allow-private-upstreams` 默认 `true`；其余一律严格，显式 flag/环境变量仍优先。不要用于生产。 |
@@ -1009,18 +1013,50 @@ webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持�
 校验的将是代理地址而非真实目标，与「SSRF 全链硬化」冲突。需要代理出口时请使用透明
 代理或专用 NAT。
 
+## Agent 透明代理（HTTPS 前向代理）
+
+网关可选启动一个独立的 HTTPS 前向代理监听，让员工自购的 agent 工具通过 `HTTPS_PROXY` 接入，
+由网关终结 inspect 白名单域名的 TLS、执行请求侧护栏并落请求日志审计。完整接入、CA 分发与
+主机规则示例见 [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md)；管理接口字段见 API 参考与
+[openapi.yaml](openapi.yaml)。默认关闭：`-proxy-addr` 为空时不监听、不生成 CA、不读取代理配置，
+也不改变现有管理面/数据面/WebUI 的启动与行为。
+
+**配置与启动。** `-proxy-addr`（或 `AIGATE_PROXY_ADDR`、YAML `proxy-addr`）设为监听地址即启用，
+例如 `-proxy-addr 10.0.0.10:18080`；为空即关闭。代理监听是独立 `http.Server`，只接受代理语义
+（`CONNECT host:443`），不注册任何 `/v1/*`、`/admin/*`、`/ui/*` 路由，也不套主站的请求日志、
+回调或指标中间件；代理监听失败与主监听失败同样按启动失败处理。启动日志输出 `agent proxy listening`
+（带 `addr`）。**代理端口只应绑定受信内网地址，不要暴露公网**：代理 URL 是 `http://`，Basic 凭据
+（`sk-ag-` 密钥）在客户端到网关的内网一跳到明文传输；建议为代理用途发放独立、可单独吊销的密钥。
+
+**CA 生成与启动失败。** 仅在 `-proxy-addr` 非空时，启动阶段会确保根 CA 存在：不存在则生成
+ECDSA P-256 自签根 CA（有效期 10 年），公钥证书写入 `settings.proxy_ca_cert`，PKCS#8 私钥经
+`internal/crypto` 加密后写入 `settings.proxy_ca_key`（`-dev` 未配主密钥时明文落库并沿用现有告警
+口径）；存在则解密加载；多实例首次并发启动由条件更新保证只生成一张 CA。**已存在但解密或解析
+失败时拒绝启动并输出明确错误，绝不静默重新生成**（否则已下发 CA 的客户端全部失效）；此时应找回
+原主密钥，或在确认更换 CA 并准备重新分发后清理损坏的 CA 行再重启。`GET /admin/proxy/ca` 只返回
+公钥证书 PEM（`proxy-addr` 为空或 CA 尚未生成时返回 `409` `proxy is not enabled`），私钥无任何
+导出通道；首期无 CA 轮换/吊销（CRL/OCSP），更换 CA 需重新下发。
+
+**出站与安全。** 代理转发与 tunnel 拨号沿用上游 SSRF 防护（URL 校验 + 拨号时重解析，永久拒绝集
+始终拦截；不跟随重定向，不使用环境变量代理）；默认拒绝私网/回环目标，需要代理到私网目标时才
+显式放开 `-allow-private-upstreams`。主机规则存于 `settings.proxy_hosts`，每次 `CONNECT` 从数据库
+读取，修改立即生效；规则为空或解析失败按空名单处理（全部拒绝），绝不 fail open。代理管理接口
+`GET/PUT /admin/proxy/config` 与 `GET /admin/proxy/ca` 仅管理员可访问；`PUT` 严格校验主机规则并记
+admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md)。
+
 ## 运维要点
 
 ### 启动与优雅停机
 
 收到 `SIGINT`/`SIGTERM` 后，网关先停止接受新请求，最多等待 10 秒让在途请求完成，随后
-按 `srv.Shutdown` → MCP 网关 → Agent 审计写入器 → 请求日志 writer → 回调 Dispatcher
+按 `srv.Shutdown` → 代理监听（启用时）→ MCP 网关 → Agent 审计写入器 → 请求日志 writer → 回调 Dispatcher
 → 告警与 FinOps 评估循环 → 通知服务 → 护栏 → 用量派生投影 worker → webhook 队列的顺序
 排空；各阶段共用同一 10 秒预算，预算耗尽时未排空事件会丢失。`stopped` 日志给出四个
 计数：`webhook_dropped` / `request_log_dropped` / `callback_dropped` / `mcp_dropped`
 （回调计数只统计 `Submit` 侧丢弃）。没有用量丢弃计数：用量记账是同步的，要么在成功
 终态前提交、要么让请求失败（见「用量必须入账与配额硬上限」）。派生日聚合经 outbox 异步
-投影；webhook 投递仍是「尽力而为 + 重试」语义。
+投影；webhook 投递仍是「尽力而为 + 重试」语义。代理监听与主服务共用同一 10 秒预算，
+正在传输的 `CONNECT` 隧道直接关闭连接、不做额外排空；未启用代理时跳过该阶段。
 
 ### 启动安全自检
 

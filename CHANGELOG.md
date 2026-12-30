@@ -37,6 +37,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through); docs (`API*.md`, `CLI*.md`, `deploy*.md`, `openapi.yaml` and the embedded OpenAPI snapshot)
   and this changelog are updated. No version bump.
 
+- **Agent HTTPS transparent forward proxy.** Adds an optional standalone forward-proxy listener selected
+  by `-proxy-addr` / `AIGATE_PROXY_ADDR` / YAML `proxy-addr` (empty, the default, keeps the proxy off
+  with no listener, no CA generation and no extra startup dependency). It accepts only
+  `CONNECT host:443`; `Proxy-Authorization: Basic` authenticates with an existing enabled, unexpired
+  `sk-ag-` key as the password (any username; missing, invalid, disabled or expired credentials return
+  407 with `Proxy-Authenticate: Basic realm="AIGate"` and never dial upstream), then applies the
+  per-host rules in `settings.proxy_hosts`, read from the database on every CONNECT. `inspect` hosts get
+  a dynamically signed 24-hour leaf certificate from a gateway-generated ECDSA P-256 root CA (10-year
+  validity; private key sealed in `settings.proxy_ca_key`, CA values loaded or generated at startup,
+  and a load/decrypt failure refuses to start instead of silently regenerating), TLS 1.2+ termination
+  with `http/1.1` ALPN, SNI/Host pinning (mismatch is rejected), request-side `pre_call` guardrails
+  (site- and key-level bindings only; `block`/`mask`/fail-closed with protocol-native error envelopes)
+  and existing `requestlog` capture for the four inference routes (`POST /v1/messages`,
+  `/v1/chat/completions`, `/v1/responses`, Gemini `:generateContent`/`:streamGenerateContent`, with an
+  `https://<host><path>` Path and the proxy key's hash), while other paths on inspect hosts and allowed
+  `tunnel` hosts are forwarded transparently. `tunnel` dials through SSRF-safe resolution; non-CONNECT
+  methods, invalid authorities, unlisted hosts and tunnel dial failures return 405/400/403/502 without
+  fail-open. Upstream requests keep the employee's provider credentials, never follow redirects and
+  never use environment proxies; responses including SSE stream back unchanged, `Accept-Encoding` is
+  normalized to `identity`, and inference requests with a non-identity `Content-Encoding` return 415.
+  Adds admin endpoints `GET/PUT /admin/proxy/config` (strict host-rule validation: lower-case DNS host
+  without IP/wildcard/port, action `inspect|tunnel`, max 256, unique; PUT records an admin audit log)
+  and `GET /admin/proxy/ca` (CA public PEM only, 409 while the proxy is disabled or the CA has not been
+  generated); `aigatectl proxy config-get`, `proxy config-update` and `proxy ca`; and a WebUI settings
+  tab showing proxy status, editing host rules and downloading the CA. No usage/billing/quota/rate-limit
+  integration, no response-side guardrails, no HTTP/2, HTTP/3, WebSocket or gRPC, no CA rotation; the
+  proxy URL is plain `http://` (Basic credential on an internal hop in plaintext), so bind the listener
+  to an internal address only. Docs (`deploy*.md`, `aigate.example.yaml`, new
+  `docs/agent-proxy.zh-CN.md`) updated. Schema adds three `settings` columns (`proxy_hosts`,
+  `proxy_ca_cert`, `proxy_ca_key`): MySQL needs `sql/20261230-agent-proxy.sql`; fresh `sql/init.sql`
+  and `sql/init-postgres.sql` include them and SQLite uses AutoMigrate. No new Go dependency and no
+  version bump.
+
 - **Batch API passthrough.** Adds four OpenAI-compatible batch endpoints — `POST /v1/batches`,
   `GET /v1/batches`, `GET /v1/batches/{batch_id}` and `POST /v1/batches/{batch_id}/cancel` — each
   with the unversioned `/batches` and provider-segment `/{provider}/v1/batches` aliases (4 endpoints ×
@@ -467,6 +500,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Fresh installs from the updated `sql/init.sql` already include the table and must not run it; SQLite
   creates it through AutoMigrate.
 - **MySQL: `sql/20261229-agent-identification.sql`.** Adds the `settings.agent_identify_rules` column (`TEXT NOT NULL DEFAULT ('')`) and creates the `agent_profiles` table. Run it on MySQL **before starting the upgraded binary**. Its `CREATE TABLE IF NOT EXISTS` is safe to re-run, but `ALTER TABLE ... ADD COLUMN` is not (a second run fails with `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` already contain them and must not run the script; SQLite picks both up through AutoMigrate at startup. On first start with an empty `agent_identify_rules` column the engine seeds or migrates rules as described under Added above.
+- **MySQL: `sql/20261230-agent-proxy.sql`.** Adds `settings.proxy_hosts`, `settings.proxy_ca_cert` and
+  `settings.proxy_ca_key` (`TEXT NOT NULL DEFAULT ('')`) for the agent HTTPS transparent proxy host
+  rules and CA material. Run it on MySQL before starting the upgraded binary with `-proxy-addr` set;
+  the `ALTER TABLE ... ADD COLUMN` statements are non-idempotent (a second run fails with
+  `Duplicate column name`, deliberately). Fresh installs from the updated `sql/init.sql` and
+  `sql/init-postgres.sql` already include the columns and must not run it; SQLite picks them up
+  through AutoMigrate.
 
 ### Database migration
 

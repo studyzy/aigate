@@ -5,6 +5,7 @@
 # 敏感值（如 master-key、previous-master-key）建议用环境变量 AIGATE_MASTER_KEY / AIGATE_PREVIOUS_MASTER_KEY 或命令行传入，配置文件权限建议 0600。
 
 addr: ":8080"
+proxy-addr: ""
 db-type: mysql
 db-dsn: "user:CHANGE_ME@tcp(127.0.0.1:3306)/aigate?parseTime=true&charset=utf8mb4&loc=Local"
 timezone: Asia/Shanghai
