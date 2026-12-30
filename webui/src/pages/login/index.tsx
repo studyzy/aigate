@@ -91,7 +91,13 @@ export function LoginPage() {
     setError("");
     setBusy(true);
     // 先用候选 token 打一次 /api/user/me 校验身份与角色，失败即丢弃。
-    setToken(token.trim());
+    // 剔除粘贴带入的零宽字符等非可见 ASCII，避免拼 Authorization 头触发 fetch 非 Latin-1 报错。
+    const cleanToken = token.replace(/[^\x21-\x7e]/g, "");
+    if (!cleanToken) {
+      setBusy(false);
+      return;
+    }
+    setToken(cleanToken);
     try {
       const me = await api<MeResponse>("/api/user/me");
       clearCSRFToken();

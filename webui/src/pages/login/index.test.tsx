@@ -92,6 +92,19 @@ describe("LoginPage", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url) === "/api/user/me")).toBe(true);
   });
 
+  it("strips invisible non-ASCII characters pasted into the token", async () => {
+    setLang("en");
+    renderLogin("admin");
+    fireEvent.click(screen.getByRole("button", { name: "Sign in with admin token" }));
+    fireEvent.change(screen.getByLabelText("Access token"), {
+      target: { value: "\u200btest-token\u2060\ufeff" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByText("home page")).toBeTruthy();
+    expect(getToken()).toBe("test-token");
+  });
+
   it("signs in with a username or email identifier", async () => {
     setLang("en");
     let loginBody: Record<string, string> | undefined;
