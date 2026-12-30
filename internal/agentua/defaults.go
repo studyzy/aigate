@@ -24,6 +24,9 @@ var defaultIdentifyRulesJSON []byte
 //go:embed default_workdir_rules.json
 var defaultWorkdirRulesJSON []byte
 
+//go:embed default_session_rules.json
+var defaultSessionRulesJSON []byte
+
 // DefaultRulesJSON 返回初始规则 JSON 的副本；只用于引擎首次启动写入配置。
 func DefaultRulesJSON() []byte { return append([]byte(nil), defaultRulesJSON...) }
 
@@ -32,3 +35,25 @@ func DefaultIdentifyRulesJSON() []byte { return append([]byte(nil), defaultIdent
 
 // DefaultWorkdirRulesJSON 返回默认工作目录规则 JSON 的副本；只用于引擎首次启动写入配置。
 func DefaultWorkdirRulesJSON() []byte { return append([]byte(nil), defaultWorkdirRulesJSON...) }
+
+// DefaultSessionRulesJSON 返回初始会话识别规则 JSON 的副本；只用于引擎首次启动写入配置。
+func DefaultSessionRulesJSON() []byte { return append([]byte(nil), defaultSessionRulesJSON...) }
+
+// defaultCompiledSessionRules 是默认会话识别规则的已编译只读实例（供未注入引擎时的回退使用）。
+var defaultCompiledSessionRules = mustCompileDefaultSessionRules()
+
+// DefaultSessionRules 返回默认会话识别规则的已编译实例。
+func DefaultSessionRules() *SessionRules { return defaultCompiledSessionRules }
+
+// mustCompileDefaultSessionRules 校验并编译内嵌默认会话识别规则；默认资产非法属于构建缺陷。
+func mustCompileDefaultSessionRules() *SessionRules {
+	rules, err := DecodeSessionRules(defaultSessionRulesJSON)
+	if err != nil {
+		panic("agentua: invalid default_session_rules.json: " + err.Error())
+	}
+	compiled, err := CompileSessionRules(rules)
+	if err != nil {
+		panic("agentua: invalid default_session_rules.json: " + err.Error())
+	}
+	return compiled
+}

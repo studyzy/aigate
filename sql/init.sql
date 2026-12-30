@@ -527,6 +527,8 @@ CREATE TABLE IF NOT EXISTS `settings` (
     `agent_identify_rules`           TEXT            NOT NULL DEFAULT (''),
     -- agent_workdir_rules: ordered workdir extraction rules JSON ('' = not yet initialized; engine seeds defaults on first start)
     `agent_workdir_rules`            TEXT            NOT NULL DEFAULT (''),
+    -- session_identify_rules: ordered session identification rules JSON ('' = not yet initialized; engine seeds defaults on first start)
+    `session_identify_rules`         TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
     -- SMTP email channel for notifications; smtp_password is write-only and encrypted (default enc:v2:<key-id>:...; legacy enc:v1: readable)
     `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',

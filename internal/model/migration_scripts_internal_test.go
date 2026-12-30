@@ -41,6 +41,7 @@ const (
 	dailyUsageGroupKeySQLPath  = "../../sql/20261228-daily-usage-group-key.sql"
 	agentIdentificationSQLPath = "../../sql/20261229-agent-identification.sql"
 	agentWorkdirSQLPath        = "../../sql/20261230-agent-workdir.sql"
+	sessionIdentifySQLPath     = "../../sql/20261230-session-identify.sql"
 )
 
 // historicalAIModelsTable 是 0.2.x 升级窗口里的模型表名；用拼接写出以免本文件命中
@@ -450,6 +451,22 @@ func TestAgentWorkdirMigrationMatchesInitSQL(t *testing.T) {
 	}
 	if strings.Contains(usageBlocks[0], "AFTER") {
 		t.Errorf("%s 的 llm_usage_logs 加列块仍带 AFTER 位置子句", agentWorkdirSQLPath)
+	}
+}
+
+// TestSessionIdentifyMigration 钉住会话识别规则增量脚本的 settings 加列语句与 init.sql 列一致。
+func TestSessionIdentifyMigration(t *testing.T) {
+	fromInit := migrationCreateTables(t, readMigrationSQL(t, initSQLPath))
+	if !fromInit["settings"].cols["session_identify_rules"] {
+		t.Fatal("sql/init.sql 的 settings 表缺少 session_identify_rules 列（比对基准失效）")
+	}
+	raw := readMigrationSQL(t, sessionIdentifySQLPath)
+	blocks := migrationAlterBlocks(raw, "settings")
+	if len(blocks) != 1 {
+		t.Fatalf("%s 的 settings ALTER 语句块 = %d, want 1", sessionIdentifySQLPath, len(blocks))
+	}
+	if !strings.Contains(blocks[0], "ADD COLUMN `session_identify_rules` TEXT NOT NULL DEFAULT ('')") {
+		t.Errorf("%s 的 settings 加列语句缺少 %q", sessionIdentifySQLPath, "ADD COLUMN `session_identify_rules` TEXT NOT NULL DEFAULT ('')")
 	}
 }
 

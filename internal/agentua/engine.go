@@ -44,6 +44,7 @@ type engineSnapshot struct {
 	rules        *Rules
 	profiles     map[string]Profile // key 为规范 agent name
 	workdirRules *WorkdirRules
+	sessionRules *SessionRules
 }
 
 // Engine 持有进程内识别规则、图标配置与工作目录规则快照，请求路径只读快照，不访问存储。
@@ -218,12 +219,26 @@ func (e *Engine) HasWorkdirRules(agent string) bool {
 	return snap.workdirRules.hasAgent(agent)
 }
 
+// ResolveSessionID 按当前快照的已配置会话识别规则，从 Agent 作用域对应的请求头取值；
+// nil 引擎、未初始化快照或未命中返回空串。
+func (e *Engine) ResolveSessionID(agent string, headerValue func(string) string) string {
+	if e == nil {
+		return ""
+	}
+	snap := e.snapshot.Load()
+	if snap == nil || snap.sessionRules == nil {
+		return ""
+	}
+	return snap.sessionRules.ResolveSessionID(agent, headerValue)
+}
+
 // load 读取识别规则、图标配置与工作目录规则并原子替换快照；调用方必须持有 reloadMu。
 // agent_identify_rules 为空串表示尚未初始化：seed 为 true 时先由旧 agent_ua_rules 迁移
 // （旧规则损坏直接报错，不回退默认值），再经 SeedAgentIdentifyRules CAS 写入并回读数据库权威值
 // （并发启动时以实际写入结果为准，避免本地快照与数据库不一致）；seed 为 false 时返回错误。
 // agent_workdir_rules 为空串同样表示尚未初始化：seed 为 true 时校验默认种子后 CAS 写入并回读
 // 权威值，seed 为 false 时返回错误；非空则解码编译，失败返回错误（Reload 保留旧快照）。
+// session_identify_rules 未初始化时以同样方式写入默认会话识别规则。
 func (e *Engine) load(ctx context.Context, seed bool) error {
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
@@ -289,6 +304,36 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 	if err != nil {
 		return err
 	}
+	sessionRaw := st.SessionIdentifyRules
+	if sessionRaw == "" {
+		if !seed {
+			return errors.New("session_identify_rules is not initialized")
+		}
+		defaultRaw := DefaultSessionRulesJSON()
+		defaultSessionRules, err := DecodeSessionRules(defaultRaw)
+		if err != nil {
+			return fmt.Errorf("validate default session_identify_rules: %w", err)
+		}
+		if _, err := CompileSessionRules(defaultSessionRules); err != nil {
+			return fmt.Errorf("validate default session_identify_rules: %w", err)
+		}
+		if _, err := e.store.SeedSessionIdentifyRules(ctx, string(defaultRaw)); err != nil {
+			return fmt.Errorf("seed session_identify_rules: %w", err)
+		}
+		st, err = e.store.GetSettings(ctx)
+		if err != nil {
+			return fmt.Errorf("load session_identify_rules after seed: %w", err)
+		}
+		sessionRaw = st.SessionIdentifyRules
+	}
+	sessionRules, err := DecodeSessionRules([]byte(sessionRaw))
+	if err != nil {
+		return err
+	}
+	compiledSession, err := CompileSessionRules(sessionRules)
+	if err != nil {
+		return err
+	}
 	rows, err := e.store.ListAgentProfiles(ctx)
 	if err != nil {
 		return fmt.Errorf("list agent_profiles: %w", err)
@@ -297,7 +342,7 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 	for _, row := range rows {
 		profiles[strings.ToLower(strings.TrimSpace(row.Name))] = Profile{Name: row.Name, Icon: row.Icon}
 	}
-	e.snapshot.Store(&engineSnapshot{rules: compiled, profiles: profiles, workdirRules: compiledWorkdir})
+	e.snapshot.Store(&engineSnapshot{rules: compiled, profiles: profiles, workdirRules: compiledWorkdir, sessionRules: compiledSession})
 	return nil
 }
 
