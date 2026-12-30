@@ -154,6 +154,8 @@ func newPriceBody(extra map[string]any) map[string]any {
 
 // TestAdminBilling_PriceCRUD 覆盖价目增删查与重复生效时刻的 409。
 func TestAdminBilling_PriceCRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	modelID := createBillingModel(t, srv, adminToken, map[string]any{"currency": "CNY"})
@@ -256,6 +258,8 @@ func TestAdminBilling_PriceCRUD(t *testing.T) {
 // TestAdminBilling_PriceEffectiveAtNormalizedToUTC 覆盖同一生效时刻的不同时区写法按 UTC
 // 归一化：首次以 +08:00 写入并回显 UTC，第二次以 Z 写入同一时刻返回 409。单模型与分组创建都覆盖。
 func TestAdminBilling_PriceEffectiveAtNormalizedToUTC(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 
@@ -307,6 +311,8 @@ func TestAdminBilling_PriceEffectiveAtNormalizedToUTC(t *testing.T) {
 
 // TestAdminBilling_RejectsBadPeakHours 覆盖时段与币种的写入校验：不可评估的时段必须 400。
 func TestAdminBilling_RejectsBadPeakHours(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	modelID := createBillingModel(t, srv, adminToken, map[string]any{"currency": "CNY"})
@@ -381,6 +387,8 @@ func TestAdminBilling_RejectsBadPeakHours(t *testing.T) {
 
 // TestAdminBilling_PriceValidation 覆盖价目创建的入场校验：负数、非数字字符串、非法费率行等一律 400。
 func TestAdminBilling_PriceValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	modelID := createBillingModel(t, srv, adminToken, map[string]any{"currency": "CNY"})
@@ -460,6 +468,8 @@ func TestAdminBilling_PriceValidation(t *testing.T) {
 // TestAdminBilling_PriceCorrection 覆盖纠错接口：重算历史自算用量、拒绝不可变字段、
 // 未知价目 404、非法 rates 400，以及纠错后数据面缓存立刻看到新价目。
 func TestAdminBilling_PriceCorrection(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -760,6 +770,8 @@ func TestAdminBilling_PriceCorrection(t *testing.T) {
 
 // TestAdminBilling_PriceDeleteProtection 覆盖删除保护：被用量引用的快照 409，未引用的仍可删除。
 func TestAdminBilling_PriceDeleteProtection(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -796,6 +808,8 @@ func TestAdminBilling_PriceDeleteProtection(t *testing.T) {
 // TestAdminBilling_PriceUsageCountAndCurrentPrice 覆盖 current_price 的 base+rates 形态
 // 与列表接口的 usage_count 统计。
 func TestAdminBilling_PriceUsageCountAndCurrentPrice(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -833,6 +847,8 @@ func TestAdminBilling_PriceUsageCountAndCurrentPrice(t *testing.T) {
 
 // TestAdminBilling_ModelCarriesPricingFields 覆盖模型创建/更新对计价字段的透传与 current_price 回显。
 func TestAdminBilling_ModelCarriesPricingFields(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 
@@ -898,6 +914,8 @@ func TestAdminBilling_ModelCarriesPricingFields(t *testing.T) {
 // TestAdminBilling_PriceWritesInvalidateCache 是「漏调 InvalidateModel」的回归测试：
 // 经管理面写入后，用**同一个** StoreSource 实例必须立刻读到新价目与新的模型计价配置。
 func TestAdminBilling_PriceWritesInvalidateCache(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -954,6 +972,8 @@ func TestAdminBilling_PriceWritesInvalidateCache(t *testing.T) {
 // TestAdminBilling_DeleteModelInvalidatesCache：删除模型（连同价目快照）后，共享实例
 // 必须立刻停止服务它的计价配置与价目缓存，而不是等到进程重启。
 func TestAdminBilling_DeleteModelInvalidatesCache(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -989,6 +1009,8 @@ func TestAdminBilling_DeleteModelInvalidatesCache(t *testing.T) {
 
 // TestAdminBilling_CalendarUpsertAndRead 覆盖登记、读取、删除与 is_workday 显式性。
 func TestAdminBilling_CalendarUpsertAndRead(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	body := map[string]any{"days": []map[string]any{
@@ -1039,6 +1061,8 @@ func TestAdminBilling_CalendarUpsertAndRead(t *testing.T) {
 
 // TestAdminBilling_CalendarRejectsBadInput 覆盖日历写入的入场校验。
 func TestAdminBilling_CalendarRejectsBadInput(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 
@@ -1073,6 +1097,8 @@ func TestAdminBilling_CalendarRejectsBadInput(t *testing.T) {
 
 // TestAdminBilling_CalendarWritesInvalidateCache 证明日历写入/删除后共享实例立刻可见。
 func TestAdminBilling_CalendarWritesInvalidateCache(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -1149,6 +1175,8 @@ func TestAdminBilling_CalendarNegativeOffsetTimezone(t *testing.T) {
 
 // TestAdminBilling_RateCRUD 覆盖汇率增删查、409 与入场校验。
 func TestAdminBilling_RateCRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	body := map[string]any{"from_currency": "USD", "to_currency": "CNY",
@@ -1182,6 +1210,8 @@ func TestAdminBilling_RateCRUD(t *testing.T) {
 
 // TestAdminBilling_RateValidation 覆盖汇率写入的入场校验。
 func TestAdminBilling_RateValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 
@@ -1219,6 +1249,8 @@ func TestAdminBilling_RateValidation(t *testing.T) {
 
 // TestAdminBilling_RateWritesInvalidateCache 证明汇率写入/删除后共享实例立刻可见。
 func TestAdminBilling_RateWritesInvalidateCache(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -1255,6 +1287,8 @@ func TestAdminBilling_RateWritesInvalidateCache(t *testing.T) {
 
 // TestAdminSettings_PlatformCurrencyNormalized 覆盖结算币种的读取、大写归一、校验与缓存失效。
 func TestAdminSettings_PlatformCurrencyNormalized(t *testing.T) {
+	t.Parallel()
+
 	srv, store, src := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 	ctx := context.Background()
@@ -1315,6 +1349,8 @@ func TestAdminSettings_PlatformCurrencyNormalized(t *testing.T) {
 // TestAdminBilling_ModelCapabilityFields 覆盖模型能力字段的创建、回显与局部更新：
 // 未配置时 effort_levels 必须是 []（不是 null），配置后按阶梯升序归一化。
 func TestAdminBilling_ModelCapabilityFields(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _ := newTestBillingServer(t)
 	_, adminToken := seedAdmin(t, store)
 

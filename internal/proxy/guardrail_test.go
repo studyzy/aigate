@@ -153,6 +153,8 @@ func chatMessagesContain(t *testing.T, body map[string]any) string {
 // ---------------------------------------------------------------------------
 
 func TestChatPreCallBlockNoUsage(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:     "pre-block",
@@ -197,6 +199,8 @@ func TestChatPreCallBlockNoUsage(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatPreCallMaskUpstreamSeesMasked(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:     "pre-mask",
@@ -236,6 +240,8 @@ func TestChatPreCallMaskUpstreamSeesMasked(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatPostCallBlockStillLogsUsage(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:     "post-block",
@@ -278,6 +284,8 @@ func TestChatPostCallBlockStillLogsUsage(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatMetadataStrippedBeforeUpstream(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:   "g1",
@@ -319,6 +327,8 @@ func TestChatMetadataStrippedBeforeUpstream(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatUnknownGuardrailRejected(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.ReloadGuardrailEngineForTest(t, eng)
 	_, _, token := bindMockModel(t, e, "mock-a")
@@ -403,6 +413,8 @@ func TestChatStripMetadataRebuildFailureRejected(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatNilEngineBehaviorUnchanged(t *testing.T) {
+	t.Parallel()
+
 	// newEnv 不装配引擎，等价于未启用护栏的部署。
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	_, _, token := bindMockModel(t, e, "mock-a")
@@ -429,6 +441,8 @@ func TestChatNilEngineBehaviorUnchanged(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatOptOutKeysIgnored(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name:     "site-block",
@@ -488,6 +502,8 @@ func assertOutcome(t *testing.T, resp *http.Response, want string) {
 // TestGuardrailHeaders：护栏名按 ID 升序、逗号分隔；非流式写 Outcome；
 // 流式 observe 只写 Guardrails、不写 Outcome（Task 20 硬约束）。
 func TestGuardrailHeaders(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	// 故意让名字的字典序与 ID 升序相反，钉住「按 ID 排序」而非按名字或执行顺序。
 	firstID := proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
@@ -522,6 +538,8 @@ func TestGuardrailHeaders(t *testing.T) {
 // TestGuardrailStreamingOmitsOutcome：流式 observe 下结论未定，只写 Guardrails 不写 Outcome
 // （判据是 stream_mode/入口是否为 buffer，不是 Observe 返回的 Decision；Task 20 硬约束）。
 func TestGuardrailStreamingOmitsOutcome(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondSSEHello)
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "stream-flag", Hooks: `["pre_call"]`,
@@ -566,6 +584,8 @@ var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // TestRequestIDNotOverwritten：装配请求日志中间件时，护栏复用而不覆盖日志行的 ID；
 // 未装配中间件时由护栏自己生成 32 位 hex。
 func TestRequestIDNotOverwritten(t *testing.T) {
+	t.Parallel()
+
 	collector := &requestIDCollector{}
 	mw := func(next http.Handler) http.Handler { return requestlog.Middleware(next, collector, 1<<20) }
 
@@ -972,6 +992,8 @@ func TestGuardrailStreamingObserveFlaggedEvent(t *testing.T) {
 // 引擎聚合出 ActionError。pre_call 必须回 503 且不发起上游调用——这条路径若被
 // 当作 allow 放行，fail_closed 就退化成 fail_open，未脱敏内容会直送上游。
 func TestChatPreCallFailClosedRejects(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateFailingGuardrailForTest(t, e.store, "pre-failing", `["pre_call"]`)
 	proxy.ReloadGuardrailEngineForTest(t, eng)
@@ -1008,6 +1030,8 @@ func TestChatPreCallFailClosedRejects(t *testing.T) {
 // TestChatPostCallMaskRewritesResponse：上游响应含敏感串、post_call 返回 mask 时，
 // 客户端收到的 body 必须是脱敏后的；上游只被调用一次，用量照常记 1 行 200。
 func TestChatPostCallMaskRewritesResponse(t *testing.T) {
+	t.Parallel()
+
 	const upstreamBody = `{"id":"chatcmpl-m","object":"chat.completion","model":"mock-a",` +
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"secret is topsecretvalue"},"finish_reason":"stop"}],` +
 		`"usage":{"prompt_tokens":3,"completion_tokens":2,"total_tokens":5}}`
@@ -1055,6 +1079,8 @@ func TestChatPostCallMaskRewritesResponse(t *testing.T) {
 // TestChatPostCallFailClosedRejects：上游已返回但 post_call 失败且 fail_closed 时
 // 回 503，用量仍记 1 行（token 已消耗）。
 func TestChatPostCallFailClosedRejects(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateFailingGuardrailForTest(t, e.store, "post-failing", `["post_call"]`)
 	proxy.ReloadGuardrailEngineForTest(t, eng)

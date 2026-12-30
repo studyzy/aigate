@@ -140,6 +140,8 @@ func bindGroupAdmin(t *testing.T, store *model.Store, groupID uint) {
 // TestQuotaRequestListAndEligibility 覆盖列表与月度可提额资格：
 // 空列表、默认/自定义平台币种、已通过追加叠加、祖先 cap 不参与资格、上月 pending 派生 expired。
 func TestQuotaRequestListAndEligibility(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-month", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	uid, token := seedUser(t, store, "alice", model.RoleUser, gid, true)
@@ -243,6 +245,8 @@ func TestQuotaRequestListAndEligibility(t *testing.T) {
 // TestQuotaRequestCreateValidation 覆盖提交校验顺序与文案、成功创建、重复提交冲突，
 // 以及 ?user_id= 不被接受为代提交目标。
 func TestQuotaRequestCreateValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	const basePath = "/api/user/quota-requests"
 
@@ -441,6 +445,8 @@ func TestQuotaRequestCreateValidation(t *testing.T) {
 // TestQuotaRequestProjectTarget 覆盖项目目标提交：绑定项目成功并按项目分组路由、
 // 非绑定项目 404，以及解绑后不可查看但原提交人仍可撤回。
 func TestQuotaRequestProjectTarget(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-project", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	bindGroupAdmin(t, store, gid)
@@ -515,6 +521,8 @@ func TestQuotaRequestProjectTarget(t *testing.T) {
 // TestQuotaRequestWithdraw 覆盖撤回：非法 id 400、他人/不存在 404、非 pending 409、
 // 上月 pending 409 expired、成功撤回返回重读后的 withdrawn 单。
 func TestQuotaRequestWithdraw(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-month", `[{"mode":"month","limit":100,"unit":"cost"}]`)
 	aliceID, aliceToken := seedUser(t, store, "alice", model.RoleUser, gid, true)

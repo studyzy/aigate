@@ -25,6 +25,8 @@ import (
 )
 
 func TestCreateEmbeddingModelDefaultsInputOnly(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
@@ -96,6 +98,8 @@ func TestModelGroupUpdateCrossFamilyBlocksEmbedding(t *testing.T) {
 
 // 导入的嵌入模型默认 billing_mode=input_only（与手工创建一致）。
 func TestImportEmbeddingModelDefaultsInputOnly(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 	payload := map[string]any{
 		"dry_run": false,

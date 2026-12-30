@@ -24,6 +24,8 @@ import (
 
 // TestMe_RequiresToken 覆盖用户面鉴权：无 token / 坏 token / 禁用用户均 401，普通用户放行。
 func TestMe_RequiresToken(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
 	_, disabledToken := seedUser(t, store, "bob", model.RoleUser, 0, false)
@@ -48,6 +50,8 @@ func TestMe_RequiresToken(t *testing.T) {
 
 // TestMe_ReturnsIdentityWithoutSecrets 覆盖个人信息：字段齐全、含分组名、不含 token 哈希。
 func TestMe_ReturnsIdentityWithoutSecrets(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	gid := seedGroup(t, store, "team-a", "[]")
 	uid, token := seedUser(t, store, "alice", model.RoleUser, gid, true)
@@ -95,6 +99,8 @@ func TestMe_ReturnsIdentityWithoutSecrets(t *testing.T) {
 
 // TestMe_ReturnsQuotaUnit 覆盖 /api/user/me 返回全局预算计量单位：缺省 token，切换后 cost。
 func TestMe_ReturnsQuotaUnit(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, token := seedUser(t, store, "alice", model.RoleUser, 0, true)
 

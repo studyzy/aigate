@@ -21,6 +21,8 @@ import (
 )
 
 func TestServiceModelTargetAutoCreatedPersists(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	svc := mustCreateServiceModel(t, store, "svc-a")
@@ -43,6 +45,8 @@ func TestServiceModelTargetAutoCreatedPersists(t *testing.T) {
 }
 
 func TestServiceModelAutoKeyNullableAndUnique(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	// 手工实例 auto_key 为 NULL，多个 NULL 不冲突。
@@ -62,6 +66,8 @@ func TestServiceModelAutoKeyNullableAndUnique(t *testing.T) {
 }
 
 func TestSettingsAutoServiceModelBackfillFlag(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	st, err := store.GetSettings(ctx)

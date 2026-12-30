@@ -40,6 +40,8 @@ func createProjectInGroup(
 // TestGroupAdminProjects 覆盖 Project API 的部门作用域：列表过滤、范围内创建/改名/改预算/改模型/删除，
 // 范围外与未分组项目不可操作、不能跨组移动，系统管理员保持原有行为。
 func TestGroupAdminProjects(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	root := createGroup(t, srv, adminToken, "root", nil)
 	child := createGroupUnder(t, srv, adminToken, "child", root.ID)

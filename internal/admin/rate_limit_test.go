@@ -68,6 +68,8 @@ func assertKeyLimits(t *testing.T, got keyResp, rpm, tpm int, modelRPM, modelTPM
 
 // TestRateLimit_KeyCreateAndEcho 覆盖创建回显、管理面列表与用户面只读响应。
 func TestRateLimit_KeyCreateAndEcho(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken, ownerID, userToken := newRateLimitServer(t)
 	createServiceModel(t, srv, adminToken, "svc-a")
 
@@ -133,6 +135,8 @@ func TestRateLimit_KeyCreateAndEcho(t *testing.T) {
 
 // TestRateLimit_KeyValidation 覆盖负值、空名、未知下游名的 400 文案，以及拒绝后不留半更新。
 func TestRateLimit_KeyValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	createServiceModel(t, srv, adminToken, "svc-a")
@@ -198,6 +202,8 @@ func TestRateLimit_KeyValidation(t *testing.T) {
 
 // TestRateLimit_KeyUpdatePerMetricReplace 覆盖按指标整体替换、另一指标保持与空行删除。
 func TestRateLimit_KeyUpdatePerMetricReplace(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	createServiceModel(t, srv, adminToken, "svc-a")
@@ -263,6 +269,8 @@ func TestRateLimit_KeyUpdatePerMetricReplace(t *testing.T) {
 
 // TestRateLimit_KeyRenameKeepsConfig 覆盖归一化名解析与「按下游模型 ID 存储、改名不丢配置」。
 func TestRateLimit_KeyRenameKeepsConfig(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	ownerID := seedOwner(t, store)
 	svc := createServiceModel(t, srv, adminToken, "svc-a")
@@ -304,6 +312,8 @@ func TestRateLimit_KeyRenameKeepsConfig(t *testing.T) {
 
 // TestRateLimit_ProviderModelCRUD 覆盖上游模型限流字段的创建回显、清零与负值校验。
 func TestRateLimit_ProviderModelCRUD(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	base := map[string]any{
 		"provider":       "mock",

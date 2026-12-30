@@ -22,6 +22,8 @@ import (
 
 // 手写 JOIN 的软删过滤：候选查询不得再返回已软删的上游（或已软删的边）。
 func TestSoftDelete_MatchTargetsExcludesDeleted(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -51,6 +53,8 @@ func TestSoftDelete_MatchTargetsExcludesDeleted(t *testing.T) {
 // 手写 JOIN 的软删过滤：密钥绑定查询不得返回已软删的下游模型或其绑定行，
 // 也不得返回已软删密钥的绑定。
 func TestSoftDelete_KeyBindingsExcludeDeleted(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

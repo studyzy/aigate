@@ -77,6 +77,8 @@ type matrixDecisionCase struct {
 }
 
 func TestDecisionMatrix_FourCells(t *testing.T) {
+	t.Parallel()
+
 	// mock 上游按收到的路径回本协议的响应体：某格打到错的路径时，响应形状断言立刻变红，
 	// 而不是被一段「两协议通吃」的万用 body 掩盖。
 	upstream := func(w http.ResponseWriter, r *http.Request) {

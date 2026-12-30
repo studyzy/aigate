@@ -51,6 +51,8 @@ func latencyDetailFloat(t *testing.T, res RouteResult, key string) float64 {
 }
 
 func TestLatencyValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := latencyStrategy{}
 
 	t.Run("empty config normalizes to defaults", func(t *testing.T) {
@@ -141,6 +143,8 @@ func TestLatencyValidateConfig(t *testing.T) {
 }
 
 func TestLatencyDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := latencyStrategy{}.Describe()
 	if d.Name != "latency-based" || d.Title != "Latency based" {
 		t.Fatalf("descriptor = %+v, want name=latency-based title=Latency based", d)
@@ -163,6 +167,8 @@ func TestLatencyDescribe(t *testing.T) {
 }
 
 func TestLatencySelect(t *testing.T) {
+	t.Parallel()
+
 	s := latencyStrategy{}
 
 	t.Run("streaming uses the TTFT series", func(t *testing.T) {
@@ -509,6 +515,8 @@ func TestLatencySelect(t *testing.T) {
 }
 
 func TestLatencyIsRuntimeAware(t *testing.T) {
+	t.Parallel()
+
 	if !strategyUsesRuntime(latencyStrategy{}) {
 		t.Fatal("latency-based must be runtime-aware: it needs TTFT/Total and RPM/TPM")
 	}

@@ -34,6 +34,8 @@ func mustCreateAgentContextPolicy(t *testing.T, store *model.Store, agent string
 // TestAgentContextPolicyCRUD 覆盖创建回填 ID、字段往返（含 enabled=false 与空 agent 全局默认）、
 // 列表按 ID 升序与按 ID 查询缺失。
 func TestAgentContextPolicyCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -104,6 +106,8 @@ func TestAgentContextPolicyCRUD(t *testing.T) {
 // TestAgentContextPolicyDuplicateAndSoftDelete 覆盖同一 Agent 活动行唯一（含空串全局行），
 // 以及软删除后可重新创建同一 Agent。
 func TestAgentContextPolicyDuplicateAndSoftDelete(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

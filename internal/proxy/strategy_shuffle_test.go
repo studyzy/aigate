@@ -38,6 +38,8 @@ func shuffleCandidates(ids ...uint) []model.Candidate {
 
 // 权重的累计区间：候选 1 [0,1)，候选 2 [1,4)，候选 3 [4,10)（缺失 key 用 default_weight=6）。
 func TestSimpleShuffleWeightsFromRoutingInstanceArgs(t *testing.T) {
+	t.Parallel()
+
 	s := shuffleStrategy{}
 	cfg := json.RawMessage(`{"weights":{"1":1,"2":3},"default_weight":6}`)
 
@@ -152,6 +154,8 @@ func TestSimpleShuffleWeightsFromRoutingInstanceArgs(t *testing.T) {
 }
 
 func TestSimpleShuffleSingleCandidateShortCircuits(t *testing.T) {
+	t.Parallel()
+
 	s := shuffleStrategy{}
 	noRand := func(int) int {
 		t.Fatal("RandIntn must not be called when only one candidate is eligible")
@@ -190,6 +194,8 @@ func TestSimpleShuffleSingleCandidateShortCircuits(t *testing.T) {
 }
 
 func TestSimpleShuffleFiltersUpstreamLimitsBeforeWeighting(t *testing.T) {
+	t.Parallel()
+
 	s := shuffleStrategy{}
 
 	t.Run("over-limit candidate is excluded even with the highest weight", func(t *testing.T) {
@@ -307,6 +313,8 @@ func TestSimpleShuffleFiltersUpstreamLimitsBeforeWeighting(t *testing.T) {
 
 // 落库配置的规范化输出：空输入等价 "{}"，且总是同时写出 weights 与 default_weight。
 func TestSimpleShuffleValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := shuffleStrategy{}
 
 	t.Run("normalizes valid configs", func(t *testing.T) {
@@ -391,6 +399,8 @@ func TestSimpleShuffleValidateConfig(t *testing.T) {
 }
 
 func TestSimpleShuffleDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := shuffleStrategy{}.Describe()
 	if d.Name != "simple-shuffle" || d.Title != "Weighted shuffle" {
 		t.Fatalf("descriptor = %+v, want name=simple-shuffle title=Weighted shuffle", d)
@@ -419,6 +429,8 @@ func TestSimpleShuffleDescribe(t *testing.T) {
 }
 
 func TestSimpleShuffleIsRuntimeAware(t *testing.T) {
+	t.Parallel()
+
 	if !strategyUsesRuntime(shuffleStrategy{}) {
 		t.Fatal("simple-shuffle must be runtime-aware for cooldown filtering")
 	}

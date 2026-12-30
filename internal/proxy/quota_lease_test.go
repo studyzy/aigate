@@ -83,6 +83,8 @@ func quotaReservationStatus(t *testing.T, store *model.Store, id uint) string {
 // 未结算时 defer 兜底释放预占；markSettled 后不再释放；transfer 后普通兜底不释放，
 // 强制兜底仍释放；重复调用无副作用。
 func TestQuotaStateRefundAndTransfer(t *testing.T) {
+	t.Parallel()
+
 	t.Run("unsettled refund releases", func(t *testing.T) {
 		store := newQuotaStateStore(t)
 		st := &quotaState{store: store}
@@ -162,6 +164,8 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 // TestQuotaStateHeartbeatStopsOnRelease 覆盖心跳句柄的关闭时机：
 // 退回兜底后 stop 通道必须关闭，心跳 goroutine 随之退出。
 func TestQuotaStateHeartbeatStopsOnRelease(t *testing.T) {
+	t.Parallel()
+
 	store := newQuotaStateStore(t)
 	st := &quotaState{store: store}
 	st.addReservation(newActiveQuotaReservation(t, store, 11))

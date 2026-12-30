@@ -60,6 +60,8 @@ func readTestOutbox(t *testing.T, store *model.Store, id uint) model.UsageOutbox
 // next_attempt_at 推后一个租约；同一 now 再次抢占不会重复拿到同一行，租约到期后可再次抢占；
 // 未到期与非 pending（done/dead）行不返回。
 func TestClaimDueUsageOutbox(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -113,6 +115,8 @@ func TestClaimDueUsageOutbox(t *testing.T) {
 // TestOutboxFailedAndDone 验证失败/完成状态迁移写回 status、last_error、next_attempt_at，
 // 以及 PruneDoneUsageOutbox 只删除 done 且 updated_at 早于 cutoff 的行。
 func TestOutboxFailedAndDone(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -182,6 +186,8 @@ func TestOutboxFailedAndDone(t *testing.T) {
 // 空列表重驱动全部 dead 行；结果置回 pending、attempts=0、next_attempt_at 约等于当前时间，
 // 非 dead 行不受影响。
 func TestRedriveDeadUsageOutbox(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -255,6 +261,8 @@ func TestRedriveDeadUsageOutbox(t *testing.T) {
 // TestMarkUsageOutboxDoneConflict 验证 MarkUsageOutboxDone/MarkUsageOutboxFailed 对非 pending 行
 // 命中 0 行时返回 ErrUsageOutboxConflict，且不改写已 done 行的状态、last_error 与更新时间。
 func TestMarkUsageOutboxDoneConflict(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	now := time.Now().UTC().Truncate(time.Millisecond)

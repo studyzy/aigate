@@ -502,6 +502,8 @@ func waitAnyStatus(t *testing.T, e *env, token, id string, wants []string) map[s
 // 之后用 statusTracker 记录整段轮询序列，断言状态机经过 queued——后台任务一旦启动就跃迁到
 // in_progress，轮询可能错过该窗口，因此按「整段序列」而不是「某一次读到」断言。
 func TestResponseBackground_ReturnsQueued(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -551,6 +553,8 @@ func TestResponseBackground_ReturnsQueued(t *testing.T) {
 // TestResponseBackground_QueuedBodyMeetsContract：background 同步回包（及此刻 GET 的同一份
 // queued 快照）必须满足官方 Response required 字段，created_at 是创建时刻而不是旧的 created。
 func TestResponseBackground_QueuedBodyMeetsContract(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -603,6 +607,8 @@ func mustJSON(t *testing.T, v map[string]any) string {
 // TestResponseBackground_TerminalBodiesNormalized：conversion 与 passthrough 两条后台终态路径
 // 落库的 body 与 GET 输出都满足契约，且 output item id 在归一化后生成。
 func TestResponseBackground_TerminalBodiesNormalized(t *testing.T) {
+	t.Parallel()
+
 	t.Run("conversion", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 		m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -654,6 +660,8 @@ func TestResponseBackground_TerminalBodiesNormalized(t *testing.T) {
 // TestResponseBackground_GetNormalizesLegacyRowWithoutWrite：历史缺字段行在 GET 输出中补齐
 // required 字段，但不回写数据库。
 func TestResponseBackground_GetNormalizesLegacyRowWithoutWrite(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 
@@ -687,6 +695,8 @@ func TestResponseBackground_GetNormalizesLegacyRowWithoutWrite(t *testing.T) {
 // TestResponseBackground_CancelResponseMeetsContract：取消回包与后续 GET 的 status 一致，
 // required 字段齐全，store 保持 true。
 func TestResponseBackground_CancelResponseMeetsContract(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -720,6 +730,8 @@ func TestResponseBackground_CancelResponseMeetsContract(t *testing.T) {
 // TestResponseBackground_FailedBodyMeetsContract：后台失败 body 的 error 同时带有
 // message / code / param，且类型符合契约（code/param 可为 null 或 string）。
 func TestResponseBackground_FailedBodyMeetsContract(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 	token, _ := setupBackground(t, e)
 
@@ -757,6 +769,8 @@ func TestResponseBackground_FailedBodyMeetsContract(t *testing.T) {
 // TestResponseBackground_PollUntilCompleted：后台跑完后 GET 返回完整的 completed 响应
 // （output 文本正确、usage 落库、store 回显 true）。
 func TestResponseBackground_PollUntilCompleted(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 
@@ -796,6 +810,8 @@ func TestResponseBackground_PollUntilCompleted(t *testing.T) {
 // 后台任务的请求体也必须满足 Responses 协议，不能因模型 max_output_tokens 设置被注入
 // chat 专用的 max_tokens。
 func TestResponseBackground_PassthroughNeverInjectsChatMaxTokens(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	m := newResponsesProviderModel("deepseek-flash", e.upstream.URL)
 	m.ContextWindow = 1000000
@@ -820,6 +836,8 @@ func TestResponseBackground_PassthroughNeverInjectsChatMaxTokens(t *testing.T) {
 // TestResponseBackground_StreamingCompletes：stream:true + background:true——上游 SSE 被后台
 // 完整消费后落库为 completed（后台任务不向客户端写任何事件，只写终态行）。
 func TestResponseBackground_StreamingCompletes(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -861,6 +879,8 @@ func TestResponseBackground_StreamingCompletes(t *testing.T) {
 // 这是 storage 层 `WHERE status <> 'cancelled'` 条件更新的端到端验证：
 // 删掉该条件或后台改用无条件写回，本用例都会变红。
 func TestResponseBackground_CancelNotOverwritten(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -897,6 +917,7 @@ func TestResponseBackground_CancelNotOverwritten(t *testing.T) {
 //
 // 无论走哪一支，都不能出现「200 之后又被后台改回 failed」这种取消失效。
 func TestResponseBackground_CancelAfterTimeoutStaysCancelled(t *testing.T) {
+
 	gate := newBackgroundGate()
 	e := newSteerableEnv(t,
 		respondChatGate(gate, responsesOKChatBody),
@@ -934,6 +955,8 @@ func TestResponseBackground_CancelAfterTimeoutStaysCancelled(t *testing.T) {
 
 // TestResponseBackground_Delete：终态行可删，返回 {"deleted":true}，随后 GET 404。
 func TestResponseBackground_Delete(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 
@@ -960,6 +983,8 @@ func TestResponseBackground_Delete(t *testing.T) {
 
 // TestResponseBackground_DeleteNonTerminalRejected：queued / in_progress 行不允许删除（要先 cancel）。
 func TestResponseBackground_DeleteNonTerminalRejected(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -989,6 +1014,8 @@ func TestResponseBackground_DeleteNonTerminalRejected(t *testing.T) {
 // TestResponseBackground_CrossUserForbidden：他人密钥访问 GET / DELETE / cancel 全部 404，
 // 状态码、响应体与「id 根本不存在」逐字节一致（防存在性枚举）。
 func TestResponseBackground_CrossUserForbidden(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, otherToken := setupBackground(t, e)
 
@@ -1030,6 +1057,8 @@ func TestResponseBackground_CrossUserForbidden(t *testing.T) {
 
 // TestResponseBackground_LifecycleRequiresAuth：三个端点都要求有效密钥（缺失 → 401）。
 func TestResponseBackground_LifecycleRequiresAuth(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 	id, _ := postBackground(t, e, token, "auth")
@@ -1051,6 +1080,8 @@ func TestResponseBackground_LifecycleRequiresAuth(t *testing.T) {
 // TestResponseBackground_RequiresStore：background:true 与 store:false 互斥（结果无处存放）→ 400；
 // background:false 是缺省语义，照常走同步路径。
 func TestResponseBackground_RequiresStore(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -1078,6 +1109,8 @@ func TestResponseBackground_RequiresStore(t *testing.T) {
 
 // TestResponseBackground_StorageDisabled：站点关闭存储时 background:true → 400（无存储无法异步）。
 func TestResponseBackground_StorageDisabled(t *testing.T) {
+	t.Parallel()
+
 	e := newSteerableEnv(t,
 		respondConstantJSON(http.StatusOK, responsesOKChatBody),
 		func(h *proxy.Handler) { _ = h.SetResponseStorage(false) })
@@ -1096,6 +1129,8 @@ func TestResponseBackground_StorageDisabled(t *testing.T) {
 
 // TestResponseBackground_InvalidBackground：background 非布尔 → 400。
 func TestResponseBackground_InvalidBackground(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -1112,6 +1147,7 @@ func TestResponseBackground_InvalidBackground(t *testing.T) {
 // TestResponseBackground_TimeoutFails：上游一直不回（挂到 ctx 取消），后台超时后行变 failed，
 // 且失败原因可观测（error 列非空）。
 func TestResponseBackground_TimeoutFails(t *testing.T) {
+
 	gate := newBackgroundGate()
 	e := newSteerableEnv(t,
 		respondChatGate(gate, responsesOKChatBody),
@@ -1147,6 +1183,8 @@ func TestResponseBackground_TimeoutFails(t *testing.T) {
 
 // TestResponseBackground_UpstreamErrorFails：上游 500 时后台任务收尾为 failed（不静默丢弃）。
 func TestResponseBackground_UpstreamErrorFails(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusInternalServerError, `{"error":{"message":"boom"}}`))
 	token, _ := setupBackground(t, e)
 
@@ -1161,6 +1199,8 @@ func TestResponseBackground_UpstreamErrorFails(t *testing.T) {
 // TestResponseBackground_PreflightRejectionHasNoRow：§5.4.1 第 4/5 步（模型解析、配额）在**建行之前**
 // 完成——被拒的请求不能在表里留下永久 queued 的孤儿行，也不能进上游。
 func TestResponseBackground_PreflightRejectionHasNoRow(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -1187,6 +1227,8 @@ func TestResponseBackground_PreflightRejectionHasNoRow(t *testing.T) {
 // 必须由保留期清理循环的首次执行标记为 failed，原因 "interrupted by restart"；
 // 未超过后台超时的在途行与已完成的旧行都不受影响。
 func TestResponseBackground_StaleInProgressMarkedFailed(t *testing.T) {
+	t.Parallel()
+
 	store, _ := newTestStore(t)
 	usage := accounting.NewRecorder(store, nil)
 
@@ -1264,6 +1306,7 @@ func waitRowStatusStore(t *testing.T, store *model.Store, id, want string) *mode
 
 // TestResponseBackground_SetTimeoutRejectsNonPositive：装配期校验——后台超时必须是正数。
 func TestResponseBackground_SetTimeoutRejectsNonPositive(t *testing.T) {
+
 	h := proxy.NewHandler(nil, nil, http.StatusTooManyRequests)
 	for _, d := range []time.Duration{0, -time.Second} {
 		if err := h.SetResponseBackgroundTimeout(d); err == nil {
@@ -1274,6 +1317,7 @@ func TestResponseBackground_SetTimeoutRejectsNonPositive(t *testing.T) {
 
 // TestResponseBackground_DefaultTimeout：不装配时缺省 30 分钟（规格 §5.6）。
 func TestResponseBackground_DefaultTimeout(t *testing.T) {
+
 	h := proxy.NewHandler(nil, nil, http.StatusTooManyRequests)
 	if got := h.ResponseBackgroundTimeout(); got != 30*time.Minute {
 		t.Fatalf("default background timeout = %v, want 30m", got)
@@ -1291,6 +1335,8 @@ func TestResponseBackground_DefaultTimeout(t *testing.T) {
 // 若网关真的传播了取消，handler 会从 Done() 分支返回——这是「请求被中断」的直接证据，
 // 与「放行后跑完」可区分。
 func TestResponseBackground_CancelAbortsUpstream(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -1325,6 +1371,8 @@ func TestResponseBackground_CancelAbortsUpstream(t *testing.T) {
 // （取消与超时同时发生，以先到者为准）。因此这里**不对状态做断言**，只断言「不触达上游」，
 // 后者与两种结局都相容，也更接近本用例要守的边界。
 func TestResponseBackground_CancelBeforeStartSkipsUpstream(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newSteerableEnv(t,
 		respondChatGate(gate, responsesOKChatBody),
@@ -1362,6 +1410,8 @@ func TestResponseBackground_CancelBeforeStartSkipsUpstream(t *testing.T) {
 // 观测点在上游 handler **内部**（此刻任务一定在跑）：读 DB 断言当行 status 恒为 in_progress。
 // 把跃迁改成 queued（即根本不写 in_progress）时，这里会读到 queued 而失败。
 func TestResponseBackground_PassesThroughInProgress(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -1398,6 +1448,8 @@ func TestResponseBackground_PassesThroughInProgress(t *testing.T) {
 // （-race 下实测会读到 in_progress，曾因此偶发红）。“结果未被提前写回”由「GET 回包仍是
 // queued 快照」表达，这正是客户端可见的口径。
 func TestResponseBackground_RowExistsBeforePostReturns(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newEnv(t, respondChatGate(gate, responsesOKChatBody))
 	t.Cleanup(gate.closeGate)
@@ -1431,6 +1483,8 @@ func TestResponseBackground_RowExistsBeforePostReturns(t *testing.T) {
 // 黑盒可观测的后果：对同一行并发 DELETE 只有一个成功（其余 404），且不存在
 // 「非终态却删成功」或「终态却 404（除并发抢先者）」之外的结果。
 func TestResponseBackground_DeleteIsSingleConditionalDelete(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 
@@ -1482,6 +1536,8 @@ func TestResponseBackground_DeleteIsSingleConditionalDelete(t *testing.T) {
 // 之所以不能只断言「entered == false」：删除在 worker 抢到之后失败时，上游当然会被触达，
 // 那与「行已消失仍发上游」是两件不同的事，必须按 DELETE 的实际结果区分。
 func TestResponseBackground_DeletedRowSkipsUpstream(t *testing.T) {
+	t.Parallel()
+
 	gate := newBackgroundGate()
 	e := newSteerableEnv(t,
 		respondChatGate(gate, responsesOKChatBody),
@@ -1523,6 +1579,8 @@ func TestResponseBackground_DeletedRowSkipsUpstream(t *testing.T) {
 // → ChatCompletionStream 返回 error。仅「连接提前关闭」不会报错（那等价于正常的流结束，
 // 上游是否发终态事件由翻译器自行收尾），因此不能用来构造本条路径。
 func TestResponsesIngress_StreamingErrorStillLogsUsage(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -1555,6 +1613,8 @@ func TestResponsesIngress_StreamingErrorStillLogsUsage(t *testing.T) {
 // TestResponseBackgroundRecordsRawUserAgent 覆盖后台任务脱离请求链后仍能恢复原始 User-Agent：
 // 快照里的 UA 经 runResponseBackground 挂回后台 ctx，最终由 UsageWriter 落进观察列表。
 func TestResponseBackgroundRecordsRawUserAgent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody))
 	token, _ := setupBackground(t, e)
 	const ua = "BgClient/7.3 (raw)"
@@ -1585,6 +1645,8 @@ func TestResponseBackgroundRecordsRawUserAgent(t *testing.T) {
 // TestResponseBackground_CopiesTurnAndRequestID：后台任务脱离请求链后，用量行仍须带上
 // 后台提交时的轮次归属（header 来源与原始轮次 ID）以及请求日志行 ID。
 func TestResponseBackground_CopiesTurnAndRequestID(t *testing.T) {
+	t.Parallel()
+
 	logs := &logEntries{}
 	e := newEnv(t, respondConstantJSON(http.StatusOK, responsesOKChatBody), requestLogMiddleware(logs))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))

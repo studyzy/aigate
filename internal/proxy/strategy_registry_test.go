@@ -25,6 +25,8 @@ import (
 )
 
 func TestAllBuiltInStrategiesRegistered(t *testing.T) {
+	t.Parallel()
+
 	want := map[string]string{
 		"decision": StrategyCategoryAuto, "llm": StrategyCategoryAuto, "keyword": StrategyCategoryAuto,
 		"simple-shuffle": StrategyCategorySimple,
@@ -61,6 +63,8 @@ func TestAllBuiltInStrategiesRegistered(t *testing.T) {
 // decision 归自动路由（auto），其 decision_model_id 字段声明 model_mode=decisions；
 // simple-shuffle 归简单路由（simple）。
 func TestHandlerListCarriesCategoryAndModelMode(t *testing.T) {
+	t.Parallel()
+
 	h := &Handler{}
 	got := make(map[string]dto.RouterStrategy)
 	for _, s := range h.List() {
@@ -94,6 +98,8 @@ func TestHandlerListCarriesCategoryAndModelMode(t *testing.T) {
 // TestDecisionDescriptorFields 钉住 decision 策略的新字段集合：
 // 层级配置 tiers / fallback_tier / default_model_id 存在且类型正确，旧的 max_candidates 已移除。
 func TestDecisionDescriptorFields(t *testing.T) {
+	t.Parallel()
+
 	s, err := StrategyByName("decision")
 	if err != nil {
 		t.Fatalf("decision is not registered: %v", err)
@@ -130,6 +136,8 @@ func TestDecisionDescriptorFields(t *testing.T) {
 }
 
 func TestBuiltInStrategyRuntimeAwareness(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name         string
 		runtimeAware bool
@@ -154,6 +162,8 @@ func TestBuiltInStrategyRuntimeAwareness(t *testing.T) {
 }
 
 func TestSimpleShuffleDescriptorFieldTypes(t *testing.T) {
+	t.Parallel()
+
 	s, err := StrategyByName("simple-shuffle")
 	if err != nil {
 		t.Fatalf("simple-shuffle is not registered: %v", err)

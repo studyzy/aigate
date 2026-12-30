@@ -68,6 +68,8 @@ func mustBindServiceModels(t *testing.T, store *model.Store, keyID uint, ids ...
 
 // 归一化后的 name_key 是数据面唯一匹配键：大小写与 '/'、':' 的差异在归一化阶段消除。
 func TestLookupServiceModelNameKeyExact(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("upstream-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "A/B")
@@ -97,6 +99,8 @@ func TestLookupServiceModelNameKeyExact(t *testing.T) {
 
 // 名字存在但密钥未绑定：权限错误，不能继续取候选。
 func TestLookupServiceModelPermission(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("upstream-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "svc-a")
@@ -110,6 +114,8 @@ func TestLookupServiceModelPermission(t *testing.T) {
 
 // 请求未指定 model：不再有 primary 兜底。
 func TestLookupServiceModelRequiresModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	key, _ := mustCreateKey(t, e.store, e.user.ID, 0)
 	for _, requested := range []string{"", "   "} {
@@ -121,6 +127,8 @@ func TestLookupServiceModelRequiresModel(t *testing.T) {
 
 // 停用的下游名表现为「未知模型」，而不是「候选为空」。
 func TestDisabledServiceModelIsUnknown(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("upstream-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "svc-a")
@@ -138,6 +146,8 @@ func TestDisabledServiceModelIsUnknown(t *testing.T) {
 
 // 通配绑定（service_model_id = 0）跳过逐条绑定计数，但仍受下游名启用状态约束。
 func TestLookupServiceModelAllModelsBinding(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("upstream-a", e.upstream.URL))
 	svcA := mustCreateServiceModel(t, e.store, "svc-a")
@@ -166,6 +176,8 @@ func TestLookupServiceModelAllModelsBinding(t *testing.T) {
 
 // 五条错误文案（Spec §7 旧→新映射）逐条钉住。
 func TestErrorMessages(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("up-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "svc-a")
@@ -222,6 +234,8 @@ func TestErrorMessages(t *testing.T) {
 
 // 首选目标的凭据不可用 → 顺延下一个候选；全部候选都不可用才 500。
 func TestCredentialFailureAdvancesToNextCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	first := mustCreateProviderModel(t, e.store, newProviderModel("up-first", e.upstream.URL))
 	second := mustCreateProviderModel(t, e.store, newProviderModel("up-second", e.upstream.URL))
@@ -253,6 +267,8 @@ func TestCredentialFailureAdvancesToNextCandidate(t *testing.T) {
 
 // chat 入口与决策入口的候选集互为补集。
 func TestCandidateKindComplement(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[],"usage":{"input_tokens":5,"output_tokens":0}}`))
 	chat := a.mustCreateChatModel(t, "chat-up")
@@ -291,6 +307,8 @@ func TestCandidateKindComplement(t *testing.T) {
 
 // /v1/models 只列该密钥绑定的下游名，不再注入 auto 伪模型。
 func TestV1ModelsNoAuto(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("up-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "Public-A")
@@ -326,6 +344,8 @@ func TestV1ModelsNoAuto(t *testing.T) {
 
 // 预览结果的新契约：service_model_id / provider_model_id，无 router_id / ai_model_id / fallback。 // renamed:asserts-absence
 func TestPreviewResultContract(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("up-a", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "svc-a")
@@ -371,6 +391,8 @@ func TestPreviewResultContract(t *testing.T) {
 // 决策协议候选的下游名（/v1/decisions 的正常形态）也必须能预览：
 // 预览契约里没有入口 kind，不能因硬编码 chat 过滤而误报「没有可路由候选」。
 func TestPreviewDecisionOnlyServiceModel(t *testing.T) {
+	t.Parallel()
+
 	a := newAutoEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[],"usage":{"input_tokens":5,"output_tokens":0}}`))
 	first := a.mustCreateDecisionModel(t, "decider-one")
@@ -396,6 +418,8 @@ func TestPreviewDecisionOnlyServiceModel(t *testing.T) {
 // svc 的候选是 down 行（downB → upP）时，预览报告最终 up 的 provider_model_id / model_id，
 // 而不是 down 行的空 model_id；Cause 是外层策略的判定原因，内层原因记在 Detail["down_cause"]。
 func TestPreviewResolvesDownCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("final-up-model", e.upstream.URL))
 
@@ -449,6 +473,8 @@ func mustCreateDown(t *testing.T, store *model.Store, name string) *model.AIMode
 // TestResolveRecursiveDownCandidate：downA → downB → upP，请求 downA 必须打到 upP 的上游。
 // 响应体 model 回显最外层下游名 downA，X-AIGate-Routed-Model 回告最终 up 的 model_id。
 func TestResolveRecursiveDownCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("final-up-model", e.upstream.URL))
 
@@ -482,6 +508,8 @@ func TestResolveRecursiveDownCandidate(t *testing.T) {
 // 内层原因单独保留在 Detail["down_cause"]。多跳 downA → downB → upP 时，
 // Preview 暴露外层 cause 与 Detail["down_cause"]。
 func TestResolveDownCandidateKeepsOuterCause(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("final-up-model", e.upstream.URL))
 
@@ -512,6 +540,8 @@ func TestResolveDownCandidateKeepsOuterCause(t *testing.T) {
 
 // TestResolveRoutingLoopFails：downA → downB → downA 成环必须 400 且报 routing loop detected。
 func TestResolveRoutingLoopFails(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	downA := mustCreateDown(t, e.store, "down-a")
 	downB := mustCreateDown(t, e.store, "down-b")
@@ -530,6 +560,8 @@ func TestResolveRoutingLoopFails(t *testing.T) {
 
 // TestResolveSelfLoopFails：downA → downA（router_id == upstream_id 的自环）同样必须 400。
 func TestResolveSelfLoopFails(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	downA := mustCreateDown(t, e.store, "down-self")
 	// 自环边会被管理面拒绝，这里绕过校验直接写库，验证数据面的环路防护仍然生效。
@@ -551,6 +583,8 @@ func TestResolveSelfLoopFails(t *testing.T) {
 
 // TestResolveDepthLimitFails：超过 4 层的链（depth 上限 4）必须 400 且报 routing depth limit exceeded。
 func TestResolveDepthLimitFails(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("deep-up", e.upstream.URL))
 
@@ -579,6 +613,8 @@ func TestResolveDepthLimitFails(t *testing.T) {
 // TestResolveFallbackReachesDownCandidate：外层候选 [upA(启用 fallback 且失败), downB]，
 // upA 失败后兜底链必须能把 downB 递归解析成它自己的 up 目标并实际打到它。
 func TestResolveFallbackReachesDownCandidate(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("primary-up", upA.URL()),
 		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
@@ -606,6 +642,8 @@ func TestResolveFallbackReachesDownCandidate(t *testing.T) {
 // TestResolveRecursiveHopUsesAllEnabledTargets：递归下钻同样取路由的全部启用候选边，
 // 不再按请求密钥过滤历史 key 级边。
 func TestResolveRecursiveHopUsesAllEnabledTargets(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	keyScopedUp := mustCreateProviderModel(t, e.store, newProviderModel("key-scoped-up", e.upstream.URL))
 
@@ -634,6 +672,8 @@ func TestResolveRecursiveHopUsesAllEnabledTargets(t *testing.T) {
 // TestResolveEmptyDownstreamRouteReturnsNoUsableTarget：唯一候选是一条没有可用目标的
 // 服务模型时，外层应返回 400 无可用上游，而不是把错误吞成 500。
 func TestResolveEmptyDownstreamRouteReturnsNoUsableTarget(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	downB := mustCreateDown(t, e.store, "empty-b")
 	downA := mustCreateDown(t, e.store, "empty-a")
@@ -651,6 +691,8 @@ func TestResolveEmptyDownstreamRouteReturnsNoUsableTarget(t *testing.T) {
 // TestResolveEmptyDownCandidateFallsThrough：外层 [downB(无可用候选), upP] 应跳过空的 down 候选，
 // 用 upP 成功，而不是整单 400。
 func TestResolveEmptyDownCandidateFallsThrough(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	upP := mustCreateProviderModel(t, e.store, newProviderModel("fallthrough-up", e.upstream.URL))
 	downB := mustCreateDown(t, e.store, "down-empty")
@@ -672,6 +714,8 @@ func TestResolveEmptyDownCandidateFallsThrough(t *testing.T) {
 // TestResolveFallbackDownOnAnthropicIngress：/v1/messages 入口的主候选（Anthropic 直通模型）失败后，
 // 兜底到 down 候选时按 Anthropic 入口的进入形态（kind + 转换后的 OpenAI 请求体）解析并成功返回。
 func TestResolveFallbackDownOnAnthropicIngress(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"), failThenSucceed(0, 0))
 	primary := mustCreateProviderModel(t, e.store, withCompat(
 		newAnthropicProviderModel("mock-primary", upA.URL()),
@@ -700,6 +744,8 @@ func TestResolveFallbackDownOnAnthropicIngress(t *testing.T) {
 // TestPreviewInfersKindThroughDownCandidate：候选里混有 down 行时，预览应按递归后的叶子协议族
 // 推断入口种类，而不是因为看到 down 行就退回 chat。
 func TestPreviewInfersKindThroughDownCandidate(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	embedModel := newProviderModel("leaf-embed-a", e.upstream.URL)
 	embedModel.Protocols = []string{model.ModelTypeEmbeddings}

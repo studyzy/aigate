@@ -68,6 +68,8 @@ func newSSEGate(t *testing.T, rec *gateRecorder) (*terminalGate, http.ResponseWr
 }
 
 func TestTerminalGateHoldsLastSSEEvent(t *testing.T) {
+	t.Parallel()
+
 	const (
 		event1 = "data: one\n\n"
 		event2 = "data: two\n\n"
@@ -199,6 +201,8 @@ func TestTerminalGateHoldsLastSSEEvent(t *testing.T) {
 }
 
 func TestTerminalGatePassesNonSSE(t *testing.T) {
+	t.Parallel()
+
 	rec := newGateRecorder()
 	rec.header.Set("Content-Type", "application/json")
 	w, r := withTerminalGate(rec, httptest.NewRequest(http.MethodPost, "/", nil))

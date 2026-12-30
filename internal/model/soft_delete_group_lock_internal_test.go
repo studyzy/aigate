@@ -83,6 +83,8 @@ func newLockCapturingStore(t *testing.T) (*Store, *lockSQLRecorder) {
 // 组内存在软删行时，锁语句不得锁住软删行（必须带 deleted_at 过滤），
 // 且锁后重新创建（同 provider/model_id）成功。
 func TestSoftDelete_GroupLockExcludesDeletedRows(t *testing.T) {
+	t.Parallel()
+
 	store, rec := newLockCapturingStore(t)
 	ctx := context.Background()
 
@@ -121,6 +123,8 @@ func TestSoftDelete_GroupLockExcludesDeletedRows(t *testing.T) {
 // 组内没有活跃 up 行（全部软删）时，组锁仍必须发出无副作用 UPDATE，
 // 保持 MySQL 范围/间隙锁行为，避免并发回归（不能因 RowsAffected==0 静默跳过）。
 func TestSoftDelete_GroupLockStillLocksEmptyGroup(t *testing.T) {
+	t.Parallel()
+
 	store, rec := newLockCapturingStore(t)
 	ctx := context.Background()
 
@@ -154,6 +158,8 @@ func TestSoftDelete_GroupLockStillLocksEmptyGroup(t *testing.T) {
 
 // 组内仍有活跃行时，锁语句只锁活跃行（deleted_at 过滤）。
 func TestSoftDelete_GroupLockActiveRowFiltered(t *testing.T) {
+	t.Parallel()
+
 	store, rec := newLockCapturingStore(t)
 	ctx := context.Background()
 

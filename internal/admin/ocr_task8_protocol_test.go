@@ -33,6 +33,8 @@ import (
 // TestTask8_CurrencyRateEffectiveAtUTC 验证带偏移的 effective_at 归一到 UTC 后才落库：
 // 同一时刻的另一种写法必须被唯一索引挡住，且列表排序口径一致。
 func TestTask8_CurrencyRateEffectiveAtUTC(t *testing.T) {
+	t.Parallel()
+
 	srv, store, token := newAdminServer(t)
 
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/currency-rates", token, map[string]any{
@@ -70,6 +72,8 @@ func TestTask8_CurrencyRateEffectiveAtUTC(t *testing.T) {
 // TestTask8_MaskedSecretWithPaddedKey 验证入参 key 带空白时，先规范化再回填掩码，
 // 真实密钥不会被掩码串覆盖。
 func TestTask8_MaskedSecretWithPaddedKey(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, token := credServer(t)
 	ctx := context.Background()
 	const plain = "sk-real-secret-123456"
@@ -110,6 +114,8 @@ func TestTask8_MaskedSecretWithPaddedKey(t *testing.T) {
 // TestTask8_GuardrailKindsMatchWriteValidation 验证 /kinds 的 actions 与写入校验同源：
 // 每个被广告的顶层动作都能保存，未广告的顶层 mask 仍被拒绝。
 func TestTask8_GuardrailKindsMatchWriteValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, _ := newGuardrailServer(t)
 
 	status, raw := doRequest(t, srv, http.MethodGet, "/admin/guardrails/kinds", token, nil)
@@ -167,6 +173,7 @@ func TestTask8_GuardrailKindsMatchWriteValidation(t *testing.T) {
 // TestTask8_GuardrailTimeoutDefaultsOnlyWhenBothOmitted 验证 config.timeout 省略时
 // 类型默认值不再覆盖显式给出的顶层 timeout_ms；两者都省略才用类型默认值。
 func TestTask8_GuardrailTimeoutDefaultsOnlyWhenBothOmitted(t *testing.T) {
+
 	srv, store, token, _ := newGuardrailServer(t)
 	ctx := context.Background()
 
@@ -226,6 +233,8 @@ func TestTask8_GuardrailTimeoutDefaultsOnlyWhenBothOmitted(t *testing.T) {
 // TestTask8_RequestLogDetailRowMatchesListRow 验证详情与列表共用同一行映射器，
 // 且列表专属的衍生列在详情响应中保持契约规定的空值。
 func TestTask8_RequestLogDetailRowMatchesListRow(t *testing.T) {
+	t.Parallel()
+
 	srv, _, token, fake := newRequestLogServer(t)
 	created := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
 	row := requestlog.Row{
@@ -269,6 +278,7 @@ func TestTask8_RequestLogDetailRowMatchesListRow(t *testing.T) {
 // TestTask8_UsageLogsMatchByRequestIDExactlyOnce 验证用量日志按 RequestID 精确关联，
 // 且启发式回退中一条用量最多被一行消费。
 func TestTask8_UsageLogsMatchByRequestIDExactlyOnce(t *testing.T) {
+
 	srv, store, token, fake := newRequestLogServer(t)
 	ctx := context.Background()
 	base := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)

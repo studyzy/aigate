@@ -22,6 +22,8 @@ import (
 )
 
 func TestRerankGuard_ProtocolFamilyRejection(t *testing.T) {
+	t.Parallel()
+
 	if got := provider.ProtocolFamily(model.ModelTypeRerank); got != provider.FamilyRerank {
 		t.Fatalf("ProtocolFamily(%q) = %q, want %q", model.ModelTypeRerank, got, provider.FamilyRerank)
 	}

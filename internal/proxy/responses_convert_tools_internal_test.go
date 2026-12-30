@@ -45,6 +45,8 @@ const codexToolsRequest = `{
 }`
 
 func TestResponsesToChat_FlattensNamespaceAndCustomTools(t *testing.T) {
+	t.Parallel()
+
 	out, tools, err := responsesRequestToChatWithTools([]byte(codexToolsRequest))
 	if err != nil {
 		t.Fatalf("convert: %v", err)
@@ -110,6 +112,8 @@ func TestResponsesToChat_FlattensNamespaceAndCustomTools(t *testing.T) {
 }
 
 func TestResponsesToChat_ToolChoiceUsesFlatName(t *testing.T) {
+	t.Parallel()
+
 	body := `{"model":"m","input":"hi","tools":[{"type":"namespace","name":"mcp__x","tools":[{"type":"function","name":"y","parameters":{"type":"object"}}]}],` +
 		`"tool_choice":{"type":"function","namespace":"mcp__x","name":"y"}}`
 	out, err := responsesRequestToChat([]byte(body))
@@ -123,6 +127,8 @@ func TestResponsesToChat_ToolChoiceUsesFlatName(t *testing.T) {
 }
 
 func TestChatResponseToResponses_RestoresNamespaceAndCustomCalls(t *testing.T) {
+	t.Parallel()
+
 	_, tools, err := responsesRequestToChatWithTools([]byte(codexToolsRequest))
 	if err != nil {
 		t.Fatalf("convert: %v", err)
@@ -154,6 +160,8 @@ func TestChatResponseToResponses_RestoresNamespaceAndCustomCalls(t *testing.T) {
 }
 
 func TestResponsesStream_RestoresNamespaceAndCustomCalls(t *testing.T) {
+	t.Parallel()
+
 	_, tools, err := responsesRequestToChatWithTools([]byte(codexToolsRequest))
 	if err != nil {
 		t.Fatalf("convert: %v", err)

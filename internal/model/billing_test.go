@@ -25,6 +25,8 @@ import (
 
 // 价目 4 个基础价列、时段 JSON 与费率行全字段回读。
 func TestAIModelPrice_RoundTrip(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{
@@ -61,6 +63,8 @@ func TestAIModelPrice_RoundTrip(t *testing.T) {
 
 // 价目头与费率行同一事务写入；列表/单快照读取按 (component, period, context_min_tokens) 排序。
 func TestCreateProviderModelPrice_WithRates(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{
@@ -124,6 +128,8 @@ func TestCreateProviderModelPrice_WithRates(t *testing.T) {
 
 // 校验拒绝重复的 (component, period, context_min_tokens) 组合。
 func TestValidatePriceRates_RejectsDuplicates(t *testing.T) {
+	t.Parallel()
+
 	rates := []model.AIModelPriceRate{
 		{Component: "input", Period: "peak", ContextMinTokens: 128000, AmountNanos: 1},
 		{Component: "input", Period: "peak", ContextMinTokens: 128000, AmountNanos: 2},
@@ -146,6 +152,8 @@ func TestValidatePriceRates_RejectsDuplicates(t *testing.T) {
 
 // 非法费率字段逐项拒绝，且都是 ValidationError。
 func TestValidatePriceRates_RejectsInvalidFields(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name  string
 		rates []model.AIModelPriceRate
@@ -179,6 +187,8 @@ func TestValidatePriceRates_RejectsInvalidFields(t *testing.T) {
 
 // 创建价目时任一基础价为负都返回 ValidationError，且不落库。
 func TestCreateProviderModelPrice_RejectsNegativeBase(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -211,6 +221,8 @@ func TestCreateProviderModelPrice_RejectsNegativeBase(t *testing.T) {
 
 // 同一模型同一生效时刻只允许一条价目（uk_ai_model_prices_effective）。
 func TestAIModelPrice_UniqueEffectiveAt(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -228,6 +240,8 @@ func TestAIModelPrice_UniqueEffectiveAt(t *testing.T) {
 
 // 价目列表按 effective_at 倒序（新快照在前）。
 func TestListProviderModelPriceSnapshots_NewestFirst(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -253,6 +267,8 @@ func TestListProviderModelPriceSnapshots_NewestFirst(t *testing.T) {
 
 // 删除价目与费率行后不再出现在列表里。
 func TestDeleteProviderModelPrice(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
@@ -274,6 +290,8 @@ func TestDeleteProviderModelPrice(t *testing.T) {
 
 // 删除 id==0 是 no-op：不查不删，已有价目与费率行保持原样。
 func TestDeleteProviderModelPrice_ZeroIDIsNoOp(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
@@ -296,6 +314,8 @@ func TestDeleteProviderModelPrice_ZeroIDIsNoOp(t *testing.T) {
 
 // 没有费率行的快照在 List/Get 返回非 nil 空切片，而不是 nil。
 func TestProviderModelPriceSnapshot_EmptyRatesNonNil(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
@@ -320,6 +340,8 @@ func TestProviderModelPriceSnapshot_EmptyRatesNonNil(t *testing.T) {
 
 // 复用同一费率结构体切片追加新快照时，旧主键被清零，不会撞 PK。
 func TestCreateProviderModelPrice_ReusesRateStructs(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -357,6 +379,8 @@ func TestCreateProviderModelPrice_ReusesRateStructs(t *testing.T) {
 
 // 已被用量明细引用的价目快照不可删除，返回 ErrPriceInUse 且快照与费率行保持不变。
 func TestDeleteProviderModelPrice_RejectsWhenUsed(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	p := &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
@@ -382,6 +406,8 @@ func TestDeleteProviderModelPrice_RejectsWhenUsed(t *testing.T) {
 
 // 删除模型时其价目在同一事务内级联删除。
 func TestDeleteProviderModel_CascadesPrices(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	m := &model.AIModel{ModelID: "m", URL: "https://x", Currency: "CNY"}
@@ -402,6 +428,8 @@ func TestDeleteProviderModel_CascadesPrices(t *testing.T) {
 // 删除上游模型遵循明确的级联契约：即使历史用量引用其价目快照，也连同快照与费率行一起删除；
 // 用量明细与纠错审计行保留（与直接 DELETE /admin/model-prices/{id} 的 409 保护不同）。
 func TestDeleteProviderModel_CascadesPricesWithReferencingUsage(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	m := &model.AIModel{ModelID: "m", URL: "https://x", Currency: "CNY"}
@@ -441,6 +469,8 @@ func TestDeleteProviderModel_CascadesPricesWithReferencingUsage(t *testing.T) {
 
 // 删除模型时级联清理其价目费率行（含多个快照），且不影响其他模型的价目与费率。
 func TestDeleteProviderModel_CascadesRates(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	m := &model.AIModel{ModelID: "m", URL: "https://x", Currency: "CNY"}
@@ -487,6 +517,8 @@ func TestDeleteProviderModel_CascadesRates(t *testing.T) {
 
 // 日历按日期主键覆盖写：同一日期先登记节假日、再改为工作日，只留一行。
 func TestBillingCalendar_UpsertOverrides(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -519,6 +551,8 @@ func TestBillingCalendar_UpsertOverrides(t *testing.T) {
 
 // 日历区间含首含尾，区间外的日期不返回。
 func TestListBillingCalendarDays_RangeInclusive(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	base := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -545,6 +579,8 @@ func TestListBillingCalendarDays_RangeInclusive(t *testing.T) {
 
 // 单个日期登记可被删除。
 func TestDeleteBillingCalendarDay(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	day := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
@@ -607,6 +643,8 @@ func TestBillingCalendar_NegativeOffsetTimezone(t *testing.T) {
 
 // 汇率往返；同一币种对同一生效时刻只允许一条。
 func TestCurrencyRate_RoundTrip(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -628,6 +666,8 @@ func TestCurrencyRate_RoundTrip(t *testing.T) {
 
 // 汇率按币种对过滤且按 effective_at 倒序；删除后不再返回。
 func TestListCurrencyRates_FiltersAndOrders(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	base := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
@@ -658,6 +698,8 @@ func TestListCurrencyRates_FiltersAndOrders(t *testing.T) {
 
 // 消息记录表只有两列金额：累加正确，且不引入分项列。
 func TestUpsertDailyUsage_AccumulatesTwoCostColumns(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	db := openReadDB(t, dsn)
 	ctx := testCtx()
@@ -688,6 +730,8 @@ func TestUpsertDailyUsage_AccumulatesTwoCostColumns(t *testing.T) {
 
 // 结算币种默认 CNY：首建默认行即带值，后续可更新。
 func TestGetSettings_PlatformCurrencyDefaultsToCNY(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	st, err := s.GetSettings(ctx)
@@ -708,6 +752,8 @@ func TestGetSettings_PlatformCurrencyDefaultsToCNY(t *testing.T) {
 
 // 窗口内金额求和：按用户过滤，左闭右开；未配置金额的旧行仍计入 0。
 func TestSumUsageCostNanosInWindow(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	base := time.Now().UTC().Add(-time.Hour)
@@ -745,6 +791,8 @@ func TestSumUsageCostNanosInWindow(t *testing.T) {
 //
 // 这是 design §7.7 方案 a 的核心不变量，也是这次改动最大的回归面（§9）。
 func TestCountTowardQuota_ExcludedFromAllQuotaSums(t *testing.T) {
+	t.Parallel()
+
 	s, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 	// 以业务时区当天中午为基准：避免 UTC 零点后一小时内 time.Now().UTC().Add(-time.Hour)
@@ -825,6 +873,8 @@ func TestCountTowardQuota_ExcludedFromAllQuotaSums(t *testing.T) {
 // UpdateUsageLogCosts 按 (id, price_id) 守卫：值未变化重复写入成功（MySQL RowsAffected=0 语义），
 // 错误 price_id 或未知 id 返回错误且不改行。
 func TestUpdateUsageLogCosts_PriceGuardAndUnchangedValues(t *testing.T) {
+	t.Parallel()
+
 	s := newTestStore(t)
 	ctx := testCtx()
 	const priceID = 42

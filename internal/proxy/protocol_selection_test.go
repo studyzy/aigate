@@ -47,6 +47,8 @@ func respondByPath(w http.ResponseWriter, r *http.Request) {
 // TestProtocolSelection_MultiProtocolRoutesByEntry：多协议上游 [responses, anthropic, completions]
 // 上，三种入口分别命中各自期望的协议端点，且客户端拿到对应形态的响应。
 func TestProtocolSelection_MultiProtocolRoutesByEntry(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondByPath)
 	m := newProviderModel("multi", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeResponses, model.ModelTypeAnthropic, model.ModelTypeOpenAI}
@@ -90,6 +92,8 @@ func TestProtocolSelection_MultiProtocolRoutesByEntry(t *testing.T) {
 // TestProtocolSelection_AnthropicEntryFallsBackToPreferredProtocol：上游只有 [responses, completions]
 // 时，/v1/messages 未命中期望协议，按优先级走 openai-responses 的转换路径。
 func TestProtocolSelection_AnthropicEntryFallsBackToPreferredProtocol(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondByPath)
 	m := newProviderModel("combo", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeResponses, model.ModelTypeOpenAI}
@@ -110,6 +114,8 @@ func TestProtocolSelection_AnthropicEntryFallsBackToPreferredProtocol(t *testing
 // TestProtocolSelection_AnthropicEntryChatOnlyUpstream：仅 [openai-completions] 的上游
 // 收到 /v1/messages 请求时仍走 chat 转换路径（回归）。
 func TestProtocolSelection_AnthropicEntryChatOnlyUpstream(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondByPath)
 	m := newProviderModel("chat-only", e.upstream.URL+"/v1")
 	m.Protocols = []string{model.ModelTypeOpenAI}
@@ -130,6 +136,8 @@ func TestProtocolSelection_AnthropicEntryChatOnlyUpstream(t *testing.T) {
 // TestProtocolSelection_FallbackKeepsEntryProtocol：主候选返回 500 后切到多协议候选，
 // fallback 目标仍按入口期望协议（anthropic-messages）选择端点。
 func TestProtocolSelection_FallbackKeepsEntryProtocol(t *testing.T) {
+	t.Parallel()
+
 	primaryUpstream := newCountingUpstream(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusInternalServerError)
@@ -157,6 +165,8 @@ func TestProtocolSelection_FallbackKeepsEntryProtocol(t *testing.T) {
 // TestProtocolSelection_ChatEntryRejectsRealtimeModel：实时协议上游不会进入 chat 入口候选集，
 // 解析阶段按「无可用目标」返回 400，且不向任何上游发出 HTTP 请求。
 func TestProtocolSelection_ChatEntryRejectsRealtimeModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondByPath)
 	m := newProviderModel("realtime-only", e.upstream.URL+"/v1")
 	m.Protocols = []string{protocol.TypeOpenAIRealtime}

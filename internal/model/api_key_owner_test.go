@@ -22,6 +22,8 @@ import (
 
 // TestListAndCountAPIKeysByOwner 覆盖按属主过滤与计数：只返回该用户名下的密钥，他人与不存在的属主互不影响。
 func TestListAndCountAPIKeysByOwner(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

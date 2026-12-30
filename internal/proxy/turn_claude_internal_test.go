@@ -34,6 +34,8 @@ func claudeSessionID(sessionID string) string {
 // metadata.user_id.session_id 识别会话；本地命令、工具结果与 Tool loaded 不拆轮，新真人提问
 // 开启新轮；超长会话头按单条。
 func TestComputeTurnInfo_ClaudeCodeGrouping(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	r.Header.Set("User-Agent", claudeTestUA)
 	r.Header.Set("x-claude-code-session-id", "claude-session-1")
@@ -114,6 +116,8 @@ func TestComputeTurnInfo_ClaudeCodeGrouping(t *testing.T) {
 // TestComputeTurnInfo_ClaudeCodeAuxiliaryAndInjectedOnly：标题生成、安全监控与摘要辅助请求
 // 以及只有注入消息的请求按单条（每次随机键），不并入用户轮次。
 func TestComputeTurnInfo_ClaudeCodeAuxiliaryAndInjectedOnly(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	r.Header.Set("User-Agent", claudeTestUA)
 	r.Header.Set("x-claude-code-session-id", "claude-session-1")

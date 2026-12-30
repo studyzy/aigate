@@ -26,17 +26,17 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/protocol"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 // newInternalCallStore 建一个隔离的临时 SQLite 库（已建表）。
 func newInternalCallStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "internalcall.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "internalcall.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

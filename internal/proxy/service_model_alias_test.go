@@ -54,6 +54,8 @@ func indexServiceModelAliasEntries(t *testing.T, entries []map[string]any) map[s
 
 // TestListModelsIncludesAliases 覆盖别名条目的 id 与字段一致性，以及密钥可见性/启用状态口径。
 func TestListModelsIncludesAliases(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	chatUp := mustCreateProviderModel(t, e.store, newProviderModel("alias-chat-up", e.upstream.URL))
 	// 混入嵌入协议候选，使推导出的 mode 不是默认的 chat，便于钉住别名沿用同一 mode。
@@ -146,6 +148,8 @@ func TestListModelsIncludesAliases(t *testing.T) {
 
 // TestChatRequestResolvesViaAlias 覆盖别名请求命中同一条路由链：上游与响应体都用规范名。
 func TestChatRequestResolvesViaAlias(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	up := mustCreateProviderModel(t, e.store, newProviderModel("up-primary", e.upstream.URL))
 	svc := mustAddCandidateService(t, e.store, "primary", up)

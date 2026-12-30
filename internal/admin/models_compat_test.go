@@ -22,6 +22,8 @@ import (
 
 // TestModelCompatOptions_RoundTrip 覆盖 compat_options 的创建、读取、更新与清空。
 func TestModelCompatOptions_RoundTrip(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
@@ -71,6 +73,8 @@ func TestModelCompatOptions_RoundTrip(t *testing.T) {
 
 // TestModelCompatOptions_Rejected 覆盖非法 compat_options 一律 400，且错误文案指向具体字段。
 func TestModelCompatOptions_Rejected(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 	cases := []struct {
 		name    string

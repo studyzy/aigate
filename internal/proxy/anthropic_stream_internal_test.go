@@ -146,6 +146,8 @@ func anthStreamCount(events [][2]string, eventName string) int {
 // ---------------------------------------------------------------------------
 
 func TestAnthStream_TextStreamEventSequence(t *testing.T) {
+	t.Parallel()
+
 	// 逐字节喂入：每个事件都会被切在中间，验证内部缓冲。
 	sizes := []int{1, 3, 7, 64}
 	for _, size := range sizes {
@@ -267,6 +269,8 @@ func TestAnthStream_TextStreamEventSequence(t *testing.T) {
 }
 
 func TestAnthStream_TextStreamFinishWithoutDone(t *testing.T) {
+	t.Parallel()
+
 	// 上游未给 [DONE]：Finish() 补发收尾。
 	tr, rec := anthStreamNew(t, "m")
 	anthStreamFeed(t, tr, anthStreamSSE(`{"choices":[{"delta":{"content":"a"}}]}`), 4)
@@ -288,6 +292,8 @@ func TestAnthStream_TextStreamFinishWithoutDone(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthStream_ToolCallStream(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"get_weather"` +
@@ -357,6 +363,8 @@ func TestAnthStream_ToolCallStream(t *testing.T) {
 }
 
 func TestAnthStream_TextThenToolBlocksIndexIncrement(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(`{"choices":[{"delta":{"content":"thinking"},"finish_reason":null}]}`),
 		anthStreamSSE(
@@ -393,6 +401,8 @@ func TestAnthStream_TextThenToolBlocksIndexIncrement(t *testing.T) {
 }
 
 func TestAnthStream_MultipleToolCallsParallel(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"f0","arguments":"{}"}}]},` +
@@ -426,6 +436,8 @@ func TestAnthStream_MultipleToolCallsParallel(t *testing.T) {
 }
 
 func TestAnthStream_ToolCallMissingIDGeneratesTooluPrefix(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(
 			`{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":"{}"}}]},"finish_reason":null}]}`,
@@ -449,6 +461,8 @@ func TestAnthStream_ToolCallMissingIDGeneratesTooluPrefix(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthStream_FinishReasonBeforeDoneWins(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(`{"choices":[{"delta":{"content":"x"},"finish_reason":null}]}`),
 		anthStreamSSE(`{"choices":[{"delta":{},"finish_reason":"length"}]}`),
@@ -472,6 +486,8 @@ func TestAnthStream_FinishReasonBeforeDoneWins(t *testing.T) {
 }
 
 func TestAnthStream_DoneBeforeFinishReasonWins(t *testing.T) {
+	t.Parallel()
+
 	payload := strings.Join([]string{
 		anthStreamSSE(`{"choices":[{"delta":{"content":"x"},"finish_reason":null}]}`),
 		anthStreamSSE(`[DONE]`),
@@ -497,6 +513,8 @@ func TestAnthStream_DoneBeforeFinishReasonWins(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthStream_EmptyStreams(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		payload string
@@ -558,6 +576,8 @@ func TestAnthStream_EmptyStreams(t *testing.T) {
 }
 
 func TestAnthStream_WroteFlag(t *testing.T) {
+	t.Parallel()
+
 	tr, _ := anthStreamNew(t, "m")
 	if tr.Wrote() {
 		t.Fatalf("initial Wrote() = true, want false")
@@ -578,6 +598,8 @@ func TestAnthStream_WroteFlag(t *testing.T) {
 }
 
 func TestAnthStream_CRLFDelimitedEvents(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := anthStreamNew(t, "m")
 	payload := "data: {\"choices\":[{\"delta\":{\"content\":\"a\"}}]}\r\n\r\n" +
 		"data: [DONE]\r\n\r\n"
@@ -596,6 +618,8 @@ func TestAnthStream_CRLFDelimitedEvents(t *testing.T) {
 // （stream_options.include_usage 的语义），该分片的 usage 必须被采纳进 message_delta ——
 // finish_reason 不得触发提前收尾（否则 output_tokens 恒为 0）。
 func TestAnthStream_UsageChunkAfterFinishReason(t *testing.T) {
+	t.Parallel()
+
 	tr, rec := anthStreamNew(t, "m")
 	payload := anthStreamSSE(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":null}]}`) +
 		anthStreamSSE(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`) +

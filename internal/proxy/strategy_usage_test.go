@@ -37,6 +37,8 @@ func usageCandidates(ids ...uint) []model.Candidate {
 }
 
 func TestUsageBasedValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := usageBasedStrategy{}
 
 	t.Run("accepts empty config and normalizes to an empty object", func(t *testing.T) {
@@ -89,6 +91,8 @@ func TestUsageBasedValidateConfig(t *testing.T) {
 }
 
 func TestUsageBasedDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := usageBasedStrategy{}.Describe()
 	if d.Name != "usage-based" || d.Title != "Usage based" {
 		t.Fatalf("descriptor = %+v, want name=usage-based title=Usage based", d)
@@ -99,6 +103,8 @@ func TestUsageBasedDescribe(t *testing.T) {
 }
 
 func TestUsageBasedSelect(t *testing.T) {
+	t.Parallel()
+
 	s := usageBasedStrategy{}
 
 	t.Run("picks the candidate with the lowest TPM usage", func(t *testing.T) {
@@ -366,6 +372,8 @@ func TestUsageBasedSelect(t *testing.T) {
 }
 
 func TestUsageBasedIsRuntimeAware(t *testing.T) {
+	t.Parallel()
+
 	if !strategyUsesRuntime(usageBasedStrategy{}) {
 		t.Fatal("usage-based must be runtime-aware: it needs TPM and RPM")
 	}

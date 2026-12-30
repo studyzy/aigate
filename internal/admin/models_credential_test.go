@@ -81,6 +81,8 @@ func resolveModelKey(t *testing.T, store *model.Store, keyID uint, serviceModelN
 
 // TestCreateModel_WithCredentialRef 覆盖创建模型时引用凭据（>0）与响应字段。
 func TestCreateModel_WithCredentialRef(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	cred := createCredential(
 		t,
@@ -110,6 +112,8 @@ func TestCreateModel_WithCredentialRef(t *testing.T) {
 
 // TestCreateModel_UnknownCredentialRejected 覆盖创建时引用不存在的凭据 → 400。
 func TestCreateModel_UnknownCredentialRejected(t *testing.T) {
+	t.Parallel()
+
 	srv, _, _, adminToken := credServer(t)
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/provider-models", adminToken, map[string]any{
 		"model_id":       "gpt-bad-cred",
@@ -125,6 +129,8 @@ func TestCreateModel_UnknownCredentialRejected(t *testing.T) {
 
 // TestUpdateModel_CredentialRef 覆盖更新模型绑定 / 解绑凭据与非法引用。
 func TestUpdateModel_CredentialRef(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	cred := createCredential(
 		t,
@@ -182,6 +188,8 @@ func TestUpdateModel_CredentialRef(t *testing.T) {
 
 // TestModelCredential_ResolveLiveAndNoFallback 覆盖凭据优先、实时生效与禁用凭据直接报错。
 func TestModelCredential_ResolveLiveAndNoFallback(t *testing.T) {
+	t.Parallel()
+
 	srv, store, _, adminToken := credServer(t)
 	ownerID := seedOwner(t, store)
 	cred := createCredential(t, srv, adminToken, "cred", []map[string]any{

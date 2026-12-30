@@ -41,6 +41,8 @@ func disableServiceModel(t *testing.T, store *model.Store, id uint) {
 // TestUserModelsCandidateScope 校验 GET /api/user/models 的候选范围：
 // 分组与成员都没有白名单时返回全部已启用的下游模型；存在白名单时只返回有效交集内的启用模型。
 func TestUserModelsCandidateScope(t *testing.T) {
+	t.Parallel()
+
 	t.Run("unrestricted returns all enabled models", func(t *testing.T) {
 		srv, store := newTestServer(t)
 		_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)

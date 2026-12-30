@@ -25,15 +25,17 @@ import (
 	"aigate/internal/accounting"
 	"aigate/internal/model"
 	"aigate/internal/requestlog"
+	"aigate/internal/testdb"
 )
 
 func TestLogRoutingCallInheritsTurnAndRequestID(t *testing.T) {
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "r.db"))
+	t.Parallel()
+
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "r.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	usageRecorder := accounting.NewRecorder(store, nil)
 	h := NewHandler(store, usageRecorder, 429)

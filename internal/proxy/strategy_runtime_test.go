@@ -30,6 +30,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/ratelimit"
 	"aigate/internal/routemetrics"
+	"aigate/internal/testdb"
 )
 
 // stubMetrics 是可观测的 routemetrics.Metrics 桩：记录 Snapshot 调用次数与上下文 deadline。
@@ -210,6 +211,7 @@ func candidateIDs(cands []model.Candidate) []uint {
 
 // fetchRuntime 只对 RuntimeAware 策略取快照；decision 不取。
 func TestFetchRuntime(t *testing.T) {
+
 	cands := []model.Candidate{{ProviderModelID: 2}, {ProviderModelID: 3}}
 
 	t.Run("non runtime-aware strategy returns nil without snapshots", func(t *testing.T) {
@@ -319,6 +321,8 @@ func TestFetchRuntime(t *testing.T) {
 // Strategy 接口的 RuntimeAware 标记：decision 与普通桩为 false，声明了标记的为 true。
 // 5 个新策略的标记断言留给各自任务与最终注册表测试（预检裁决）。
 func TestStrategyUsesRuntime(t *testing.T) {
+	t.Parallel()
+
 	if strategyUsesRuntime(decisionStrategy{}) {
 		t.Fatal("decision must not be runtime-aware: its behaviour must stay unchanged")
 	}
@@ -333,6 +337,8 @@ func TestStrategyUsesRuntime(t *testing.T) {
 // selectCandidate 在策略前过滤冷却候选（全冷却 fail-open），并透传 Runtime/RandIntn，
 // 最后仍按 (priority, provider_model_id) 排序把候选交给策略。
 func TestSelectCandidate(t *testing.T) {
+	t.Parallel()
+
 	now := time.Date(2026, 12, 17, 1, 2, 3, 0, time.UTC)
 
 	t.Run("filters cooled-down candidates", func(t *testing.T) {
@@ -443,6 +449,8 @@ func TestSelectCandidate(t *testing.T) {
 
 // randIntn 是策略共用的随机源解析：注入优先、越界兜底、n<=1 恒为 0。
 func TestRandIntn(t *testing.T) {
+	t.Parallel()
+
 	called := false
 	in := RouteInput{RandIntn: func(int) int { called = true; return 1 }}
 	if got := randIntn(in, 1); got != 0 {
@@ -470,6 +478,8 @@ func TestRandIntn(t *testing.T) {
 
 // requestShape 填 Streaming 与 TPMReserveTokens（输入估算 + 输出预留），并安全处理非 bool 的 stream。
 func TestRequestShapeStreaming(t *testing.T) {
+	t.Parallel()
+
 	msg := []any{map[string]any{"role": "user", "content": "please explain runtime routing"}}
 	body := map[string]any{"stream": true, "messages": msg}
 	shape := requestShape(body)
@@ -515,12 +525,11 @@ func newPreviewFixtureWithProtocol(
 	t *testing.T, strategyName, protocolType string,
 ) (*model.Store, uint, uint, uint) {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "proxy-runtime-preview.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "proxy-runtime-preview.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open preview store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate preview store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 

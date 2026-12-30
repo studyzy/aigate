@@ -26,6 +26,8 @@ import (
 )
 
 func TestCreateProviderModelGroupAutoCreatesServiceModel(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{
@@ -61,6 +63,8 @@ func TestCreateProviderModelGroupAutoCreatesServiceModel(t *testing.T) {
 }
 
 func TestAddProviderModelVariantAppendsAutoTarget(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -85,6 +89,8 @@ func TestAddProviderModelVariantAppendsAutoTarget(t *testing.T) {
 }
 
 func TestEnsureSkipsExistingManualSameNameServiceModel(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	existing := &model.AIModel{Name: "p/m", DisplayName: "Custom", Enabled: false,
@@ -120,6 +126,8 @@ func TestEnsureSkipsExistingManualSameNameServiceModel(t *testing.T) {
 // 这里用一个不经 auto_key 归属的同名手工实例（auto_key 为空）占住 name_key，
 // 再触发 ensure：修复后返回 Skipped，修复前会插入第二条同名 down 行。
 func TestEnsureAutoServiceModelUsesStoreNameKeyGuard(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	// 手工实例占住自动实例会生成的 name_key（provider/model_id 归一化后）。
@@ -159,6 +167,8 @@ func TestEnsureAutoServiceModelUsesStoreNameKeyGuard(t *testing.T) {
 }
 
 func TestAutoServiceModelNameTruncatesLongNames(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	longModelID := strings.Repeat("m", 200)
@@ -182,6 +192,8 @@ func TestAutoServiceModelNameTruncatesLongNames(t *testing.T) {
 }
 
 func TestEnsureAfterAdminRenameStillMaintainsByAutoKey(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -211,6 +223,8 @@ func TestEnsureAfterAdminRenameStillMaintainsByAutoKey(t *testing.T) {
 // TestAutoServiceModelKeyTrimsAndMatchesSha256 固定 auto_key 口径：trim 后的 provider 与 model_id
 // 以 NUL 分隔取 sha256 十六进制。
 func TestAutoServiceModelKeyTrimsAndMatchesSha256(t *testing.T) {
+	t.Parallel()
+
 	const want = "77a2d7eefddf0a244a51bae6b5f9edf2cbb2c711decbd88cc76d42ca180c4f46"
 	if got := model.AutoServiceModelKey("openai", "gpt-5"); got != want {
 		t.Fatalf("AutoServiceModelKey = %q, want %q", got, want)
@@ -223,6 +237,8 @@ func TestAutoServiceModelKeyTrimsAndMatchesSha256(t *testing.T) {
 // TestEnsureAutoServiceModelForGroupIsIdempotent 覆盖导出 ensure 的幂等性：首次新建并挂边，
 // 再次执行不重复建实例/边；不存在的组返回 gorm.ErrRecordNotFound。
 func TestEnsureAutoServiceModelForGroupIsIdempotent(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	pm := newTestProviderModel("m1")
@@ -267,6 +283,8 @@ func TestEnsureAutoServiceModelForGroupIsIdempotent(t *testing.T) {
 // TestEnsurePreservesAutoServiceModelEdits 覆盖已存在的自动实例（按 auto_key 找到）不被覆盖：
 // 名称、策略、参数、能力声明、启用状态均保留，只追加缺失的自动边。
 func TestEnsurePreservesAutoServiceModelEdits(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -321,6 +339,8 @@ func TestEnsurePreservesAutoServiceModelEdits(t *testing.T) {
 // TestEnsureAppendsOnlyMissingAutoEdges 覆盖已有候选边（即使不是自动边）不被重复插入或改写，
 // 只补挂缺失的自动边。
 func TestEnsureAppendsOnlyMissingAutoEdges(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{
@@ -383,6 +403,8 @@ func TestEnsureAppendsOnlyMissingAutoEdges(t *testing.T) {
 
 // TestAutoServiceModelNameTruncatesLongUnicodeNames 覆盖按 rune 截断（非字节）且保留合法 UTF-8。
 func TestAutoServiceModelNameTruncatesLongUnicodeNames(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	modelID := strings.Repeat("模", 200)
@@ -414,6 +436,8 @@ func TestAutoServiceModelNameTruncatesLongUnicodeNames(t *testing.T) {
 // TestEnsureAutoServiceModelDisplayNameFallback 覆盖模型名为空时回退到 model_id，
 // 展示名一律为 "供应商名/模型名" 口径。
 func TestEnsureAutoServiceModelDisplayNameFallback(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -434,6 +458,8 @@ func TestEnsureAutoServiceModelDisplayNameFallback(t *testing.T) {
 
 // TestEnsureAutoServiceModelDisplayNameTrimsProvider 覆盖供应商名首尾空白被裁剪后的展示名。
 func TestEnsureAutoServiceModelDisplayNameTrimsProvider(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -454,6 +480,8 @@ func TestEnsureAutoServiceModelDisplayNameTrimsProvider(t *testing.T) {
 
 // TestEnsureAutoServiceModelDisplayNameTruncatesLong 覆盖拼接后的展示名超过列宽（191 rune）时按 rune 截断。
 func TestEnsureAutoServiceModelDisplayNameTruncatesLong(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	provider := strings.Repeat("p", 60)
@@ -481,6 +509,8 @@ func TestEnsureAutoServiceModelDisplayNameTruncatesLong(t *testing.T) {
 }
 
 func TestDeleteProviderModelCleansAutoTargetsAndKeepsManualRefusal(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{
@@ -553,6 +583,8 @@ func TestDeleteProviderModelCleansAutoTargetsAndKeepsManualRefusal(t *testing.T)
 }
 
 func TestDeleteProviderModelGroupCleansAutoTargets(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{Provider: "g", ModelID: "m", ModelName: "M", URL: "https://up/v1",
@@ -577,6 +609,8 @@ func TestDeleteProviderModelGroupCleansAutoTargets(t *testing.T) {
 }
 
 func TestRenameProviderModelSyncsAutoKey(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{Provider: "old", ModelID: "m1", ModelName: "M", URL: "https://up/v1",
@@ -605,6 +639,8 @@ func TestRenameProviderModelSyncsAutoKey(t *testing.T) {
 }
 
 func TestBackfillAutoServiceModelsOnce(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	for _, id := range []string{"m1", "m1", "m2"} {
@@ -646,6 +682,8 @@ func TestBackfillAutoServiceModelsOnce(t *testing.T) {
 }
 
 func TestBackfillSkipsManualNameConflict(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	if err := store.CreateServiceModel(ctx, &model.AIModel{Name: "legacy/m1", Enabled: true, RoutingStrategy: "simple-shuffle"}); err != nil {
@@ -672,6 +710,8 @@ func TestBackfillSkipsManualNameConflict(t *testing.T) {
 // TestPreviewAutoEnsure 固定只读预演与 ensure 同口径：缺组返回未找到；未创建时返回 Created 与组内全部行；
 // 既有自动实例只补缺失边；同名手工实例返回 Skipped，且全程不写库。
 func TestPreviewAutoEnsure(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -784,6 +824,8 @@ func assertIDs(t *testing.T, label string, got map[uint]bool, want ...uint) {
 // TestRenameMultiVariantGroupKeepsOldAutoModelAndAttachesDestination 覆盖多行模型组重命名其中一行：
 // 旧组仍保留原自动实例并挂剩余行；重命名行脱旧实例自动边后挂到目的地自动实例。
 func TestRenameMultiVariantGroupKeepsOldAutoModelAndAttachesDestination(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{
@@ -832,6 +874,8 @@ func TestRenameMultiVariantGroupKeepsOldAutoModelAndAttachesDestination(t *testi
 // TestRenameLastRowMigratesAutoKeyAndAttachesExistingDestinationRows 覆盖最后一行重命名：
 // 旧实例 auto_key 迁到新组合（名称/实例/已有边保留），并为既有目的地行补挂自动边。
 func TestRenameLastRowMigratesAutoKeyAndAttachesExistingDestinationRows(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	destRows := []*model.AIModel{
@@ -879,6 +923,8 @@ func TestRenameLastRowMigratesAutoKeyAndAttachesExistingDestinationRows(t *testi
 // TestRenameLastRowWithDestinationKeyClashAttachesDestinationAndRetainsOld 覆盖目的地 auto_key 已被占用：
 // 不覆盖目的地实例，旧实例保留旧 auto_key 与名称；本行脱旧实例自动边后挂到目的地自动实例。
 func TestRenameLastRowWithDestinationKeyClashAttachesDestinationAndRetainsOld(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	destRows := []model.AIModel{{Provider: "dest", ModelID: "m2", ModelName: "M", URL: "https://up/v1",
@@ -927,6 +973,8 @@ func TestRenameLastRowWithDestinationKeyClashAttachesDestinationAndRetainsOld(t 
 // TestRenameWithoutOldAutoServiceModelOnlyEnsuresDestination 覆盖旧身份没有自动实例：
 // 只 ensure 目的地组（这里新建目的地自动实例并挂上组内全部行）。
 func TestRenameWithoutOldAutoServiceModelOnlyEnsuresDestination(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	destRow := &model.AIModel{Provider: "dest", ModelID: "m2", ModelName: "M", URL: "https://up/v1",
@@ -1019,6 +1067,8 @@ func TestConcurrentCreateProviderModelWithAutoServiceModelSameGroup(t *testing.T
 // TestDeleteProviderModelCascadeRemovesDependentRows 断言级联删除自动下游模型时，连带清理
 // 它的密钥绑定、密钥级模型限流与 scope=model 护栏绑定（与 DeleteServiceModel 同口径）。
 func TestDeleteProviderModelCascadeRemovesDependentRows(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "cascade-auto-owner")
@@ -1075,6 +1125,8 @@ func TestDeleteProviderModelCascadeRemovesDependentRows(t *testing.T) {
 }
 
 func TestDeleteAIModelTargetCascadesEmptyAutoServiceModel(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	rows := []model.AIModel{{

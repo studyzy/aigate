@@ -142,6 +142,9 @@ func TestGetProvider_RealtimeNoHTTP(t *testing.T) {
 			if _, _, err := p.ImageGenerations(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); err == nil {
 				t.Fatal("ImageGenerations should fail without sending an HTTP request")
 			}
+			if _, _, err := p.ImageEdits(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), "multipart/form-data; boundary=x", nil); err == nil {
+				t.Fatal("ImageEdits should fail without sending an HTTP request")
+			}
 			if _, _, err := p.Rerank(ctx, "key", "http://127.0.0.1:1/v1", "m", []byte(`{}`), nil); err == nil {
 				t.Fatal("Rerank should fail without sending an HTTP request")
 			}

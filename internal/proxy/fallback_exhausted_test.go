@@ -29,6 +29,8 @@ import (
 // TestFallbackExhausted_ReturnsUpstreamError 覆盖各入口在单候选 fallback=on 时
 // 上游 503 不得变成空 200。
 func TestFallbackExhausted_ReturnsUpstreamError(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"error":{"message":"primary down"}}`
 
 	t.Run("chat_openai", func(t *testing.T) {
@@ -124,6 +126,8 @@ func TestFallbackExhausted_ReturnsUpstreamError(t *testing.T) {
 // TestFallbackExhausted_AllFallbackCandidatesOpen 验证链上后续候选熔断打开时，
 // 当前失败的响应仍被回写，而不是静默返回空 200。
 func TestFallbackExhausted_AllFallbackCandidatesOpen(t *testing.T) {
+	t.Parallel()
+
 	e, upA, upB := newResilienceEnv(t,
 		failAll(http.StatusServiceUnavailable, "primary down"),
 		failAll(http.StatusServiceUnavailable, "backup down"))
@@ -161,6 +165,8 @@ func TestFallbackExhausted_AllFallbackCandidatesOpen(t *testing.T) {
 // TestFallbackExhausted_StreamingRecordsFailureOnce：流式分支在「可 fallback 但链已用尽」
 // 时只能记一次失败；重复记账会让阈值 2 在一次失败后就打开熔断。
 func TestFallbackExhausted_StreamingRecordsFailureOnce(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusServiceUnavailable, `{"error":{"message":"primary down"}}`))
 	m := mustCreateProviderModel(t, e.store, withCompat(
 		newProviderModel("mock-a", e.upstream.URL),
@@ -186,6 +192,8 @@ func TestFallbackExhausted_StreamingRecordsFailureOnce(t *testing.T) {
 // TestFallbackExhausted_StreamingReturnsUpstreamError 覆盖各流式入口在单候选
 // fallback=on 时，上游 429/5xx 必须回写错误状态与非空错误体，不能变成空 200。
 func TestFallbackExhausted_StreamingReturnsUpstreamError(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"error":{"message":"primary down"}}`
 	const anthropicErr = `{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`
 
@@ -276,6 +284,8 @@ func TestFallbackExhausted_StreamingReturnsUpstreamError(t *testing.T) {
 // 流式请求遇到不可重试的上游 4xx 不得被改写成 502」：状态码与错误体按各路线
 // 未启用 fallback 时的形态保留（chat/responses 透传上游 JSON，Anthropic 转换路线回 Anthropic 信封）。
 func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"error":{"message":"bad request detail","type":"invalid_request_error"}}`
 
 	assertPreserved := func(t *testing.T, resp *http.Response) {
@@ -365,6 +375,8 @@ func TestFallbackEnabled_StreamingClientErrorPreserved(t *testing.T) {
 // TestDeferredClientErrorNotCopiedAsGuardrailResponse：deferred 4xx 写回前必须走 sink.Abort，
 // 否则流式 logging-only 护栏会把上游错误体当成普通响应副本投递。
 func TestDeferredClientErrorNotCopiedAsGuardrailResponse(t *testing.T) {
+	t.Parallel()
+
 	const upstreamErr = `{"error":{"message":"bad request detail","type":"invalid_request_error"}}`
 
 	for _, tc := range []struct {

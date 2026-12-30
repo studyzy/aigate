@@ -63,6 +63,8 @@ func adaptiveCompat() model.CompatOptions {
 // TestConvertResponsesToMessages_SystemToolsAndThinking 覆盖 system 抽取、custom 工具投影、
 // namespace 扁平化、托管工具丢弃、adaptive 思考与 effort 映射、max_tokens 默认值。
 func TestConvertResponsesToMessages_SystemToolsAndThinking(t *testing.T) {
+	t.Parallel()
+
 	req := mustJSONMap(t, `{
 		"model":"claude","instructions":"be brief","reasoning":{"effort":"xhigh"},
 		"tools":[
@@ -116,6 +118,8 @@ func TestConvertResponsesToMessages_SystemToolsAndThinking(t *testing.T) {
 // TestConvertResponsesToMessages_ThinkingRoundTripAndImages 覆盖：网关思考封装回放、
 // 其他上游推理密文丢弃、custom 工具历史、工具结果图片挪到独立 user 消息。
 func TestConvertResponsesToMessages_ThinkingRoundTripAndImages(t *testing.T) {
+	t.Parallel()
+
 	enc, ok := encodeThinkingBlock(map[string]any{"type": "thinking", "thinking": "plan", "signature": "sig"})
 	if !ok {
 		t.Fatal("encode thinking failed")
@@ -172,6 +176,8 @@ func TestConvertResponsesToMessages_ThinkingRoundTripAndImages(t *testing.T) {
 // TestConvertResponsesToMessages_BudgetThinkingGuard 覆盖非 adaptive 形态：当前工具循环里
 // assistant 不以思考块开头（中途切入）时不开启思考，否则按 effort 生成 budget 并抬高 max_tokens。
 func TestConvertResponsesToMessages_BudgetThinkingGuard(t *testing.T) {
+	t.Parallel()
+
 	compat := model.CompatOptions{ResponsesRoute: model.ResponsesRouteMessages}
 	plain := map[string]any{
 		"reasoning": map[string]any{"effort": "high"}, "max_output_tokens": float64(1000),
@@ -207,6 +213,8 @@ func TestConvertResponsesToMessages_BudgetThinkingGuard(t *testing.T) {
 // TestConvertResponsesToMessages_CompactionFlattensTools 覆盖 Codex 压缩请求：不声明工具，
 // 工具历史压平为文本，否则 Anthropic 会拒绝 tool_use 块。
 func TestConvertResponsesToMessages_CompactionFlattensTools(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{
 		"tools": []any{},
 		"input": []any{
@@ -234,6 +242,8 @@ func TestConvertResponsesToMessages_CompactionFlattensTools(t *testing.T) {
 
 // TestCleanMessagesHistory 覆盖参数修复、坏调用连带结果丢弃、重复 call_id 重命名、孤立项丢弃。
 func TestCleanMessagesHistory(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{"input": []any{
 		map[string]any{"type": "function_call", "call_id": "a", "name": "f", "arguments": `{"x":1}{}`},
 		map[string]any{"type": "function_call_output", "call_id": "a", "output": "1"},
@@ -261,6 +271,8 @@ func TestCleanMessagesHistory(t *testing.T) {
 
 // TestCleanPassthroughHistory 覆盖 openai_only（丢弃明文推理 / 外来密文 / 网关思考封装）与剥离图片。
 func TestCleanPassthroughHistory(t *testing.T) {
+	t.Parallel()
+
 	enc, _ := encodeThinkingBlock(map[string]any{"type": "thinking", "thinking": "x", "signature": "s"})
 	req := map[string]any{"input": []any{
 		map[string]any{"type": "reasoning", "id": "rs_1", "encrypted_content": "gAAAAok"},
@@ -297,6 +309,8 @@ func TestCleanPassthroughHistory(t *testing.T) {
 
 // TestCleanPassthroughHistoryDropsNullFields 覆盖历史项顶层 null 字段的删除（与兼容选项无关）。
 func TestCleanPassthroughHistoryDropsNullFields(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{"input": []any{
 		map[string]any{"type": "reasoning", "id": "rs_1", "summary": []any{}, "content": nil, "encrypted_content": nil},
 		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "hi"}}},
@@ -320,6 +334,8 @@ func TestCleanPassthroughHistoryDropsNullFields(t *testing.T) {
 
 // TestApplyResponsesCompatDefaults 覆盖默认值补齐与模型级封顶。
 func TestApplyResponsesCompatDefaults(t *testing.T) {
+	t.Parallel()
+
 	compat := model.CompatOptions{DefaultMaxOutputTokens: 100, MaxOutputTokensLimit: 200, DefaultReasoningEffort: "high"}
 	req := map[string]any{}
 	applyResponsesCompatDefaults(req, compat)
@@ -538,6 +554,8 @@ func TestMessagesStreamConverter_Terminals(t *testing.T) {
 
 // TestMessagesErrorClassification 覆盖上下文超限（含多层包裹）与思考签名错误的识别。
 func TestMessagesErrorClassification(t *testing.T) {
+	t.Parallel()
+
 	wrapped := `{"error":{"message":"{\"error\":{\"message\":\"prompt is too long: 1242056 tokens > 1000000 maximum\"}}"}}`
 	if !isContextLengthError([]byte(wrapped)) {
 		t.Fatal("wrapped prompt-too-long not classified as context length")
@@ -559,6 +577,8 @@ func TestMessagesErrorClassification(t *testing.T) {
 // TestRepairHistory_Passthrough 覆盖 repair_history：外来 id 去掉、前缀与类型不符的 id 去掉、
 // 合法 id 保留、占位调用连同结果丢弃、序列化文本展开；直通不做孤立项丢弃。
 func TestRepairHistory_Passthrough(t *testing.T) {
+	t.Parallel()
+
 	req := map[string]any{"input": []any{
 		map[string]any{"type": "message", "id": "2e47f409-5ba8", "role": "assistant", "content": []any{
 			map[string]any{"type": "output_text", "text": "[{type=text, text=A}, {type=text, text=B}]"},
@@ -599,6 +619,8 @@ func TestRepairHistory_Passthrough(t *testing.T) {
 // TestAnthropicImageBlock_WebPBecomesPNG：WebP 在发往 Anthropic 前转成 PNG（上游对部分 WebP 会
 // 400 "Could not process image"，并因图片留在历史里导致后续每轮都失败）。
 func TestAnthropicImageBlock_WebPBecomesPNG(t *testing.T) {
+	t.Parallel()
+
 	raw, err := os.ReadFile("../imagex/testdata/yellow_rose.lossy-with-alpha.webp")
 	if err != nil {
 		t.Fatal(err)
@@ -619,8 +641,10 @@ func TestAnthropicImageBlock_WebPBecomesPNG(t *testing.T) {
 // TestResponsesBackgroundMessagesReusesRequestMeta：后台 messages 路径必须复用请求开始时
 // 固定的 meta（created_at / 回显字段），而不是在终态落库时重新构造。
 func TestResponsesBackgroundMessagesReusesRequestMeta(t *testing.T) {
+	t.Parallel()
+
 	provider.SetAllowPrivateUpstreams(true)
-	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
+	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(true) })
 
 	stream := "" +
 		"data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\n" +
@@ -695,6 +719,8 @@ func configuredBudgetThinkingCompat() model.CompatOptions {
 // anthropic_thinking={"type":"enabled","budget_tokens":N} 时，同样要过
 // currentToolLoopHasThinking 与 max_tokens > budget 两道守卫。
 func TestConvertResponsesToMessages_ConfiguredBudgetThinkingGuard(t *testing.T) {
+	t.Parallel()
+
 	compat := configuredBudgetThinkingCompat()
 	t.Run("plain request keeps configured thinking", func(t *testing.T) {
 		req := map[string]any{"input": "hi", "max_output_tokens": float64(1000)}
@@ -746,6 +772,8 @@ func TestConvertResponsesToMessages_ConfiguredBudgetThinkingGuard(t *testing.T) 
 // TestConvertResponsesToMessages_ThinkingRaiseRespectsCaps：抬高 max_tokens 满足思考预算时
 // 不得越过 compat 模型级封顶，也不得越过密钥级上限（内部标记）。
 func TestConvertResponsesToMessages_ThinkingRaiseRespectsCaps(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name    string
 		compat  model.CompatOptions

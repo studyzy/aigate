@@ -44,6 +44,8 @@ func gemGet(t *testing.T, e *env, path string, headers map[string]string) *http.
 }
 
 func TestGeminiModelsListAndGetEndpoints(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m1 := newProviderModel("gemini-2.5-flash", e.upstream.URL+"/v1beta")
 	m1.Protocols = []string{model.ModelTypeGemini}
@@ -118,6 +120,8 @@ func assertGeminiErrorShape(t *testing.T, contentType, body string, wantStatus i
 }
 
 func TestGeminiModelsAuthAndVisibility(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	chatUp := mustCreateProviderModel(t, e.store, newProviderModel("chat-up", e.upstream.URL+"/v1"))
@@ -216,6 +220,8 @@ func assertGeminiErrorStatus(t *testing.T, body, want string) {
 
 // TestGeminiModelsAliases 覆盖 Gemini 模型列表与详情对下游模型别名的展开、归一化匹配与可见性隔离。
 func TestGeminiModelsAliases(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	chatUp := mustCreateProviderModel(t, e.store, newProviderModel("alias-chat-up", e.upstream.URL+"/v1"))
 	embPM := newProviderModel("alias-emb-up", e.upstream.URL+"/v1")
@@ -424,6 +430,8 @@ func assertGemTextAndUsage(t *testing.T, raw string, wantText string, wantPrompt
 }
 
 func TestGeminiIngressBridgeOpenAINonStream(t *testing.T) {
+	t.Parallel()
+
 	reply := mustMarshalMapP(t, map[string]any{
 		"id": "chatcmpl-9", "object": "chat.completion", "model": "up-model",
 		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": "bridge ok"}, "finish_reason": "stop"}},
@@ -463,6 +471,8 @@ func TestGeminiIngressBridgeOpenAINonStream(t *testing.T) {
 }
 
 func TestGeminiIngressBridgeAntigravityMultiTurnTools(t *testing.T) {
+	t.Parallel()
+
 	var mu sync.Mutex
 	var reqs []map[string]any
 	var e *env
@@ -598,6 +608,8 @@ func TestGeminiIngressBridgeAntigravityMultiTurnTools(t *testing.T) {
 }
 
 func TestGeminiIngressBridgeStreamAndErrors(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		writeEv := func(obj map[string]any) {
@@ -631,6 +643,8 @@ func TestGeminiIngressBridgeStreamAndErrors(t *testing.T) {
 }
 
 func TestGeminiIngressActionParseAndBadRequests(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("up-parse", e.upstream.URL+"/v1"))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
@@ -663,6 +677,8 @@ func TestGeminiIngressActionParseAndBadRequests(t *testing.T) {
 }
 
 func TestGeminiIngressBridgeAnthropicAndResponses(t *testing.T) {
+	t.Parallel()
+
 	var mu sync.Mutex
 	paths := map[string][]string{}
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
@@ -723,6 +739,8 @@ func TestGeminiIngressBridgeAnthropicAndResponses(t *testing.T) {
 }
 
 func TestGeminiIngressBridgeStreamJSONArray(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: "+string(mustMarshalMapP(t, map[string]any{
@@ -776,6 +794,8 @@ func TestGeminiIngressBridgeStreamJSONArray(t *testing.T) {
 }
 
 func TestGeminiIngressBridgeStreamUpstreamErrorCleanEnvelope(t *testing.T) {
+	t.Parallel()
+
 	t.Run("non-deferred alt=sse", func(t *testing.T) {
 		e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -840,6 +860,8 @@ func TestGeminiIngressBridgeStreamUpstreamErrorCleanEnvelope(t *testing.T) {
 }
 
 func TestGeminiIngressCommonErrorExits(t *testing.T) {
+	t.Parallel()
+
 	t.Run("quota exceeded 429", func(t *testing.T) {
 		e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 		m := mustCreateProviderModel(t, e.store, newProviderModel("up-quota", e.upstream.URL+"/v1"))
@@ -908,6 +930,8 @@ func TestGeminiIngressCommonErrorExits(t *testing.T) {
 }
 
 func TestGeminiIngressStreamUnknownModelWithoutAltSSE(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("up-known", e.upstream.URL+"/v1"))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
@@ -933,6 +957,8 @@ func TestGeminiIngressStreamUnknownModelWithoutAltSSE(t *testing.T) {
 }
 
 func TestGeminiIngressFallbackAcrossProtocols(t *testing.T) {
+	t.Parallel()
+
 	openReplyOK := func(text string) string {
 		return string(mustMarshalMapP(t, map[string]any{
 			"id": "chatcmpl-fb", "object": "chat.completion", "model": "open-up",

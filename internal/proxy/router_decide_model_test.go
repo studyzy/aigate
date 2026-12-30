@@ -42,6 +42,8 @@ func assertDecideRejectsNonDecision(t *testing.T, handler *proxy.Handler, modelI
 
 // TestDecideRejectsChatProtocolModel：chat 协议（up 行）不能当决策模型。
 func TestDecideRejectsChatProtocolModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	// newProviderModel 默认 protocol_type=openai-completions（chat 协议）。
@@ -51,6 +53,8 @@ func TestDecideRejectsChatProtocolModel(t *testing.T) {
 
 // TestDecideDownstreamWithoutTargets：down 行按策略递归解析，没有可用候选时报错而不是协议错误。
 func TestDecideDownstreamWithoutTargets(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	down := mustCreateServiceModel(t, e.store, "down-decide-candidate")
@@ -63,6 +67,8 @@ func TestDecideDownstreamWithoutTargets(t *testing.T) {
 
 // TestDecideAcceptsDecisionProtocolModel：决策协议 up 行可以正常调用（正向对照）。
 func TestDecideAcceptsDecisionProtocolModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK,
 		`{"model":"decider","answers":[{"type":"choice","name":"auto","choice":"x"}]}`))
 	m := newProviderModel("up-decider", e.upstream.URL+"/v1")
@@ -82,6 +88,8 @@ func TestDecideAcceptsDecisionProtocolModel(t *testing.T) {
 
 // TestDecideUnknownModel：不存在的模型 ID 返回 NotFound，而不是协议错误。
 func TestDecideUnknownModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	_, err := e.handler.Decide(t.Context(), 0, 999999, "state",
@@ -99,6 +107,8 @@ func TestDecideUnknownModel(t *testing.T) {
 
 // TestDecideRejectsDisabledModel：停用的决策协议 up 行不能当决策模型调用。
 func TestDecideRejectsDisabledModel(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 
 	m := newProviderModel("up-decider-disabled", e.upstream.URL+"/v1")

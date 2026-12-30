@@ -22,6 +22,8 @@ import (
 )
 
 func TestGeminiBridgeStreamWriter(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	bw := newGeminiBridgeStreamWriter(rec)
 	payload := string(gemMustMarshal(t, map[string]any{
@@ -42,6 +44,8 @@ func TestGeminiBridgeStreamWriter(t *testing.T) {
 }
 
 func TestSSEToJSONArrayWriter_SSEAndPassthroughError(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	aw := newSSEToJSONArrayWriter(rec)
 	aw.Header().Set("Content-Type", "text/event-stream")
@@ -75,6 +79,8 @@ func TestSSEToJSONArrayWriter_SSEAndPassthroughError(t *testing.T) {
 }
 
 func TestGeminiBridgeStreamWriter_ErrorPassthroughAndHeaderDeferral(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	bw := newGeminiBridgeStreamWriter(rec)
 	if bw.Wrote() {
@@ -127,6 +133,8 @@ func (s *gemSpyWriter) Write(p []byte) (int, error) {
 func (s *gemSpyWriter) Flush() {}
 
 func TestGeminiBridgeStreamWriter_Non2xxNeverPassthrough(t *testing.T) {
+	t.Parallel()
+
 	spy := &gemSpyWriter{header: http.Header{}}
 	bw := newGeminiBridgeStreamWriter(spy)
 	bw.WriteHeader(http.StatusBadRequest)
@@ -160,6 +168,8 @@ func TestGeminiBridgeStreamWriter_Non2xxNeverPassthrough(t *testing.T) {
 }
 
 func TestSSEToJSONArrayWriter_SplitFramesMixedNewlinesAndSkip(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	aw := newSSEToJSONArrayWriter(rec)
 	if aw.Header() == nil || aw.Unwrap() != http.ResponseWriter(rec) {
@@ -192,6 +202,8 @@ func TestSSEToJSONArrayWriter_SplitFramesMixedNewlinesAndSkip(t *testing.T) {
 }
 
 func TestSSEToJSONArrayWriter_EmptyStreamAndNonSSEPassthrough(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	aw := newSSEToJSONArrayWriter(rec)
 	aw.Header().Set("Content-Type", "text/event-stream")
@@ -225,6 +237,8 @@ func TestSSEToJSONArrayWriter_EmptyStreamAndNonSSEPassthrough(t *testing.T) {
 	}
 }
 func TestSSEToJSONArrayWriter_PassthroughFlushBeforeWrite(t *testing.T) {
+	t.Parallel()
+
 	rec := httptest.NewRecorder()
 	aw := newSSEToJSONArrayWriter(rec)
 	aw.Header().Set("Content-Type", "application/json")

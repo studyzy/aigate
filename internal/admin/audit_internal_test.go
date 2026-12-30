@@ -27,18 +27,17 @@ import (
 
 	"aigate/internal/auth"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 // newAuditTestStore 建一个临时 SQLite 文件库并完成建表。
 func newAuditTestStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "audit.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "audit.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test db: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		_ = store.Close()
-		t.Fatalf("migrate test db: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -102,6 +101,8 @@ func findAuditRow(t *testing.T, rows []model.AdminAuditLog, path string) model.A
 }
 
 func TestSanitizeAuditChanges(t *testing.T) {
+	t.Parallel()
+
 	changes := []auditChange{
 		{Field: "secret", Before: nil, After: "s3cr3t"},
 		{Field: "Authorization", Before: "Bearer old", After: "Bearer new"},
@@ -174,6 +175,8 @@ func TestSanitizeAuditChanges(t *testing.T) {
 }
 
 func TestWithAuditMiddleware(t *testing.T) {
+	t.Parallel()
+
 	store := newAuditTestStore(t)
 	adminID, token := seedAuditAdmin(t, store)
 
@@ -329,6 +332,8 @@ func (f *flushRecorder) Flush()                      { f.flushed = true }
 // TestWithAuditMiddlewarePreservesFlusher 断言审计中间件包装后的 ResponseWriter
 // 仍可断言 http.Flusher，且 Flush 会透到底层。
 func TestWithAuditMiddlewarePreservesFlusher(t *testing.T) {
+	t.Parallel()
+
 	store := newAuditTestStore(t)
 	_, token := seedAuditAdmin(t, store)
 

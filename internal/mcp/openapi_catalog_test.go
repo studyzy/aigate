@@ -686,3 +686,19 @@ func TestBuildGroupToolsErrorBoundaries(t *testing.T) {
 		t.Errorf("未知 operation 白名单 = %+v, 期望空工具集且无 outcomes", entry)
 	}
 }
+
+// TestRealSpecSkipsImageEditsMultipart 钉住 /v1/images/edits 因 multipart/form-data
+// 被跳过、不会同步成 MCP 工具；ID 由既有 fallbackOperationID("post", path) 规则生成，
+// 与 docs/openapi.yaml 内其它 path 一样不写显式 operationId。
+func TestRealSpecSkipsImageEditsMultipart(t *testing.T) {
+	spec := realAIGateSpec(t)
+	for _, s := range spec.Skipped {
+		if s.ID == "post_v1_images_edits" {
+			if s.Reason != "multipart/form-data" {
+				t.Fatalf("post_v1_images_edits 跳过原因 = %q, 期望 multipart/form-data", s.Reason)
+			}
+			return
+		}
+	}
+	t.Fatal("docs/openapi.yaml 的 /v1/images/edits 未被记为 multipart/form-data 跳过")
+}

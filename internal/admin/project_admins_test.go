@@ -50,6 +50,8 @@ func changeIDs(t *testing.T, v any) []uint {
 
 // TestProjectAdmins_AdminListAndReplace 覆盖系统管理员对项目管理员绑定的查询、全量替换与持久化。
 func TestProjectAdmins_AdminListAndReplace(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	project := createProjectAPI(t, srv, adminToken, "project-admins")
 	firstID, _ := seedUser(t, store, "pa-first", model.RoleProjectAdmin, true)
@@ -107,6 +109,8 @@ func TestProjectAdmins_AdminListAndReplace(t *testing.T) {
 
 // TestProjectAdmins_PutValidation 覆盖 PUT 绑定的全部校验分支且校验失败不改动既有绑定。
 func TestProjectAdmins_PutValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	project := createProjectAPI(t, srv, adminToken, "project-validation")
 	plainID, _ := seedUser(t, store, "plain", model.RoleUser, true)
@@ -185,6 +189,8 @@ func TestProjectAdmins_PutValidation(t *testing.T) {
 // TestProjectAdmins_AccessControl 覆盖非系统管理员（普通用户、group_admin、project_admin）均被拒绝，
 // 而系统管理员可正常访问，证明这两条路由只对系统管理员开放。
 func TestProjectAdmins_AccessControl(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	project := createProjectAPI(t, srv, adminToken, "project-access")
 	_, userToken := seedUser(t, store, "plain", model.RoleUser, true)
@@ -224,6 +230,8 @@ func TestProjectAdmins_AccessControl(t *testing.T) {
 
 // TestProjectAdmins_PathAndProjectValidation 覆盖非法路径 id（400）与项目不存在/非项目（404）。
 func TestProjectAdmins_PathAndProjectValidation(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	plainID, _ := seedUser(t, store, "plain", model.RoleUser, true)
 	projectAdminID, _ := seedUser(t, store, "project-admin", model.RoleProjectAdmin, true)
@@ -287,6 +295,8 @@ func TestProjectAdmins_PathAndProjectValidation(t *testing.T) {
 
 // TestProjectAdmins_Audit 断言全量替换绑定会记录一条 update/project 审计，含 admins 差异。
 func TestProjectAdmins_Audit(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	project := createProjectAPI(t, srv, adminToken, "project-audit")
 	firstID, _ := seedUser(t, store, "pa-first", model.RoleProjectAdmin, true)

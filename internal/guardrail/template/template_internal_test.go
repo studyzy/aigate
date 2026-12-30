@@ -34,6 +34,7 @@ import (
 	"aigate/internal/model"
 	"aigate/internal/protocol"
 	"aigate/internal/provider"
+	"aigate/internal/testdb"
 )
 
 const testBrand = "Acme Airlines"
@@ -44,12 +45,11 @@ const testBrand = "Acme Airlines"
 
 func newTemplateStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "template.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "template.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open test store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store

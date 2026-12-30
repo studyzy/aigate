@@ -99,6 +99,8 @@ func respondSSEThenAbort(t *testing.T, chunks []string) func(http.ResponseWriter
 // TestProxy_StreamAbortStillBilled 覆盖 /v1/messages 流式中断：
 // 上游先发事件再断开，客户端读到截断的流（没有收尾事件），网关仍须以 502 落库且金额非零。
 func TestProxy_StreamAbortStillBilled(t *testing.T) {
+	t.Parallel()
+
 	// 只发前两片文本增量后断开：上游 usage 帧（收尾片）永不送达。
 	// 这正是中断流的常态——token 数拿不到，但这次请求确实被消耗了，行必须落库。
 	aborted := append([]string(nil), openAIStreamChunks[:2]...)

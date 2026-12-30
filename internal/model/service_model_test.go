@@ -22,6 +22,8 @@ import (
 
 // TestNormalizeServiceModelName 固定 name_key 的归一化口径：小写、trim、'/' 与 ':' 等价 '-'。
 func TestNormalizeServiceModelName(t *testing.T) {
+	t.Parallel()
+
 	cases := map[string]string{
 		"A/B":      "a-b",
 		" gpt:4o ": "gpt-4o",
@@ -35,6 +37,8 @@ func TestNormalizeServiceModelName(t *testing.T) {
 
 // TestCreateServiceModelNameKeyUnique 归一化后同名（含大小写差异）必须被拒绝，避免请求匹配歧义。
 func TestCreateServiceModelNameKeyUnique(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -62,6 +66,8 @@ func TestCreateServiceModelNameKeyUnique(t *testing.T) {
 
 // TestUpdateServiceModelRecomputesNameKey 改名后 name_key 同步重算，且撞名更新被拒绝。
 func TestUpdateServiceModelRecomputesNameKey(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -103,6 +109,8 @@ func TestUpdateServiceModelRecomputesNameKey(t *testing.T) {
 
 // TestTargetUniqueConstraint 同一 (router_id, upstream_id) 重复建边必须命中唯一约束（供管理面映射 409）。
 func TestTargetUniqueConstraint(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -130,6 +138,8 @@ func TestTargetUniqueConstraint(t *testing.T) {
 
 // TestCreateDisabledServiceModelAndTarget 显式要求停用时不得被默认值翻转为启用。
 func TestCreateDisabledServiceModelAndTarget(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -164,6 +174,8 @@ func TestCreateDisabledServiceModelAndTarget(t *testing.T) {
 
 // TestUpdateServiceModelFieldTypesAndNoMutation 非字符串 name 明确报错，且不改写调用方的 fields。
 func TestUpdateServiceModelFieldTypesAndNoMutation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -198,6 +210,8 @@ func TestUpdateServiceModelFieldTypesAndNoMutation(t *testing.T) {
 
 // TestUpdateAIModelTargetFieldsAndNoMutation priority/enabled 更新生效，且不改写调用方的 fields。
 func TestUpdateAIModelTargetFieldsAndNoMutation(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -234,6 +248,8 @@ func TestUpdateAIModelTargetFieldsAndNoMutation(t *testing.T) {
 // 这里直接断言**绑定表**而非管理面视图：管理面的密钥绑定视图 inner-JOIN ai_model（down 行），
 // 下游名删掉后 JOIN 必然为空，用它断言等于没有断言。
 func TestDeleteServiceModelCascades(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "cascade-owner")
@@ -308,6 +324,8 @@ func TestDeleteServiceModelCascades(t *testing.T) {
 
 // TestDeleteServiceModelUnknownID 覆盖删除不存在的下游模型：返回 ErrServiceModelNotFound。
 func TestDeleteServiceModelUnknownID(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	err := store.DeleteServiceModel(testCtx(), 999999)
 	if !errors.Is(err, model.ErrServiceModelNotFound) {
@@ -319,6 +337,8 @@ func TestDeleteServiceModelUnknownID(t *testing.T) {
 // downA 的候选边指向 downB 时删除 downB 必须拒绝（ServiceModelTargetRefsError），
 // 该行及其出边不被改动；detach 边后删除成功。
 func TestDeleteServiceModelReferencedAsTarget(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -365,6 +385,8 @@ func TestDeleteServiceModelReferencedAsTarget(t *testing.T) {
 // TestServiceModelNameKeyDBConstraint 钉住活跃 down 行 name_key 的库级唯一约束：
 // 直接写入同名活跃 down 行会被数据库拒绝；up 行的空 name_key 不参与冲突；软删后同名可重建。
 func TestServiceModelNameKeyDBConstraint(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

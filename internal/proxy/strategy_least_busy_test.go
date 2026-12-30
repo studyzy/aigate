@@ -39,6 +39,8 @@ func leastBusyCandidates(ids ...uint) []model.Candidate {
 // filterByUpstreamLimits 的口径与限流层一致：RPM 用量 +1、TPM 用量 +TPM 预留量，
 // 超过候选项限额才剔除；Limit=0 表示不限；全部超限返回空切片。
 func TestFilterByUpstreamLimits(t *testing.T) {
+	t.Parallel()
+
 	t.Run("removes candidates over RPM or TPM limits", func(t *testing.T) {
 		candidates := []model.Candidate{
 			{ProviderModelID: 1, RPMLimit: 5},
@@ -106,6 +108,8 @@ func TestFilterByUpstreamLimits(t *testing.T) {
 }
 
 func TestLeastBusySelect(t *testing.T) {
+	t.Parallel()
+
 	s := leastBusyStrategy{}
 
 	t.Run("picks the candidate with the fewest inflight requests", func(t *testing.T) {
@@ -283,6 +287,8 @@ func TestLeastBusySelect(t *testing.T) {
 }
 
 func TestLeastBusyValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := leastBusyStrategy{}
 
 	t.Run("accepts empty config and normalizes to an empty object", func(t *testing.T) {
@@ -324,6 +330,8 @@ func TestLeastBusyValidateConfig(t *testing.T) {
 }
 
 func TestLeastBusyDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := leastBusyStrategy{}.Describe()
 	if d.Name != "least-busy" || d.Title != "Least busy" {
 		t.Fatalf("descriptor = %+v, want name=least-busy title=Least busy", d)
@@ -334,6 +342,8 @@ func TestLeastBusyDescribe(t *testing.T) {
 }
 
 func TestLeastBusyIsRuntimeAware(t *testing.T) {
+	t.Parallel()
+
 	if !strategyUsesRuntime(leastBusyStrategy{}) {
 		t.Fatal("least-busy must be runtime-aware: it needs inflight and RPM/TPM")
 	}

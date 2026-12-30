@@ -22,6 +22,8 @@ import (
 // 软告警落库按 (scope, scope_id, rule_index, window_start) 去重：
 // 首次写入返回 true；同一窗口重复写入返回 false 且不报错；换窗口后再次返回 true。
 func TestRecordQuotaSoftAlertIdempotent(t *testing.T) {
+	t.Parallel()
+
 	store, dsn := newTestStoreAt(t)
 	ctx := testCtx()
 

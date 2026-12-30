@@ -33,6 +33,8 @@ import (
 
 // TestChatResponseEchoesDownstreamName 覆盖 chat 非流式响应体的 model 回显。
 func TestChatResponseEchoesDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	m := mustCreateProviderModel(t, e.store, newProviderModel("up-chat", e.upstream.URL))
 	svc := mustCreateServiceModel(t, e.store, "Public-Chat")
@@ -94,6 +96,8 @@ func TestRequestCompletedEventEchoesDownstreamName(t *testing.T) {
 
 // TestChatStreamEchoesDownstreamName 覆盖 SSE 每个 chunk 的 model 回显。
 func TestChatStreamEchoesDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	chunks := []string{
 		`data: {"id":"c1","object":"chat.completion.chunk","model":"up-stream",` +
 			`"choices":[{"index":0,"delta":{"content":"he"}}]}` + "\n\n",
@@ -150,6 +154,8 @@ func TestChatStreamEchoesDownstreamName(t *testing.T) {
 
 // TestAnthropicStreamEchoesDownstreamName 覆盖 Anthropic 直通 SSE 事件的 model 回显。
 func TestAnthropicStreamEchoesDownstreamName(t *testing.T) {
+	t.Parallel()
+
 	chunks := []string{
 		"event: message_start\n" +
 			`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant",` +
@@ -200,6 +206,8 @@ func TestAnthropicStreamEchoesDownstreamName(t *testing.T) {
 // Anthropic 直通按 32 KiB 读块转发，事件行跨读边界是常态。若在行未凑齐时把残留字节
 // 原样写出，前半段会泄漏上游 model_id、后半段也不再以 "data: " 开头（无法改写）。
 func TestAnthropicStreamEchoSurvivesSplitReads(t *testing.T) {
+	t.Parallel()
+
 	chunks := []string{
 		"event: message_start\n" +
 			`data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant",` +

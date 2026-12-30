@@ -25,6 +25,8 @@ import (
 )
 
 func TestUsageLogRecordsAgentFromUserAgent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
@@ -69,6 +71,8 @@ func TestUsageLogRecordsAgentFromUserAgent(t *testing.T) {
 }
 
 func TestUsageLogAgentFollowsConfiguredRules(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)
@@ -122,6 +126,8 @@ func TestUsageLogAgentFollowsConfiguredRules(t *testing.T) {
 // TestUsageLogRecordsRawUserAgent 覆盖异步写入器消费侧落观察列表：
 // 真实请求的原始 UA 记为一条 request_count=1 的样本；空 UA 请求不新增样本行。
 func TestUsageLogRecordsRawUserAgent(t *testing.T) {
+	t.Parallel()
+
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
 	pm := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, pm.ID)

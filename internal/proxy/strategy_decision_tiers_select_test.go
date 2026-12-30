@@ -68,6 +68,8 @@ func tierSelectRequest() RequestShape {
 // TestDecisionTierSelectOptionsAndChoice 断言下发给判定模型的选项（id、名称+说明、顺序）
 // 以及判定选 complex 时在 complex 池内比价，未分配层级的候选不进入模型池。
 func TestDecisionTierSelectOptionsAndChoice(t *testing.T) {
+	t.Parallel()
+
 	decider := &tierSelectDecider{choice: "complex"}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, Tier: "simple"},
@@ -121,6 +123,8 @@ func TestDecisionTierSelectOptionsAndChoice(t *testing.T) {
 
 // TestDecisionTierSelectFallsBackToFallbackTier 断言层级未知或所选层级无候选时回退到 fallback_tier。
 func TestDecisionTierSelectFallsBackToFallbackTier(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name   string
 		choice string
@@ -164,6 +168,8 @@ func TestDecisionTierSelectFallsBackToFallbackTier(t *testing.T) {
 
 // TestDecisionTierSelectMatchesTierName 断言判定回答按层级 Name 大小写不敏感匹配（去首尾空白）。
 func TestDecisionTierSelectMatchesTierName(t *testing.T) {
+	t.Parallel()
+
 	cfg := json.RawMessage(`{"decision_model_id":7,"tiers":[` +
 		`{"id":"s","name":"Simple Name"},{"id":"m","name":"Medium Name"}],` +
 		`"fallback_tier":"m"}`)
@@ -191,6 +197,8 @@ func TestDecisionTierSelectMatchesTierName(t *testing.T) {
 
 // TestDecisionTierSelectMatchesTierIDCaseInsensitive 断言判定回答按层级 ID 大小写不敏感匹配（去首尾空白）。
 func TestDecisionTierSelectMatchesTierIDCaseInsensitive(t *testing.T) {
+	t.Parallel()
+
 	cfg := json.RawMessage(`{"decision_model_id":7,"tiers":[` +
 		`{"id":"rank-low","name":"Low"},{"id":"rank-high","name":"High"}],` +
 		`"fallback_tier":"rank-low"}`)
@@ -219,6 +227,8 @@ func TestDecisionTierSelectMatchesTierIDCaseInsensitive(t *testing.T) {
 // TestDecisionTierSelectDefaultModelFallback 断言回退层级无候选或判定调用失败时使用默认模型；
 // 默认模型不在候选池或未配置时返回 error。
 func TestDecisionTierSelectDefaultModelFallback(t *testing.T) {
+	t.Parallel()
+
 	baseCands := []model.Candidate{
 		{ProviderModelID: 1, Tier: "simple"},
 		{ProviderModelID: 5, Tier: "simple"},
@@ -302,6 +312,8 @@ func TestDecisionTierSelectDefaultModelFallback(t *testing.T) {
 // TestDecisionTierSelectFallbackErrorToSelectCandidate 断言策略返回 error 时由 selectCandidate
 // 取 (priority, provider_model_id) 首个候选，原因为 first_candidate。
 func TestDecisionTierSelectFallbackErrorToSelectCandidate(t *testing.T) {
+	t.Parallel()
+
 	decider := &tierSelectDecider{err: errors.New("decider down")}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, Tier: "simple", Priority: 2},
@@ -324,6 +336,8 @@ func TestDecisionTierSelectFallbackErrorToSelectCandidate(t *testing.T) {
 
 // TestDecisionTierSelectUnassignedExcludedFromPools 断言未分配层级的候选不会进入任何模型池。
 func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
+	t.Parallel()
+
 	t.Run("decision path", func(t *testing.T) {
 		decider := &tierSelectDecider{choice: "simple"}
 		cands := []model.Candidate{
@@ -371,6 +385,8 @@ func TestDecisionTierSelectUnassignedExcludedFromPools(t *testing.T) {
 
 // TestDecisionTierSelectSingleCandidateSkipsDecider 断言单候选早于层级逻辑直接返回。
 func TestDecisionTierSelectSingleCandidateSkipsDecider(t *testing.T) {
+	t.Parallel()
+
 	decider := &tierSelectDecider{choice: "simple"}
 	cands := []model.Candidate{{ProviderModelID: 9, Tier: ""}}
 	in := RouteInput{Candidates: cands, Request: tierSelectRequest(), Now: costNow}
@@ -389,6 +405,8 @@ func TestDecisionTierSelectSingleCandidateSkipsDecider(t *testing.T) {
 
 // TestDecisionTierSelectNonChatSkipsDecider 断言非 chat 请求按现有规则取已定价升序首个，不调用判定模型。
 func TestDecisionTierSelectNonChatSkipsDecider(t *testing.T) {
+	t.Parallel()
+
 	decider := &tierSelectDecider{err: errors.New("must not be called")}
 	cands := []model.Candidate{
 		{ProviderModelID: 1, Tier: "simple"},
@@ -414,6 +432,8 @@ func TestDecisionTierSelectNonChatSkipsDecider(t *testing.T) {
 // TestDecisionSelectRejectsIncompleteTierConfig 断言旧版只有 decision_model_id（缺 tiers / 回退层级未定义）
 // 的配置在调用判定模型前被拒绝：返回 error 且不发起付费判定调用。
 func TestDecisionSelectRejectsIncompleteTierConfig(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		cfg  string

@@ -22,6 +22,8 @@ import (
 
 // GetSettings 首次创建默认设置行时填充 FinOps 成本告警默认值。
 func TestGetSettingsFinOpsDefaults(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	st, err := store.GetSettings(testCtx())
 	if err != nil {
@@ -43,6 +45,8 @@ func TestGetSettingsFinOpsDefaults(t *testing.T) {
 
 // 成本突增阈值覆盖：按作用域读写、单值清空、双值清空删行、group 与 project 互不串。
 func TestFinOpsAlertOverrideCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -125,6 +129,8 @@ func TestFinOpsAlertOverrideCRUD(t *testing.T) {
 // 阈值覆盖字段级补丁：只更新 set 标记为真的分量，插入时未指定列为 NULL，
 // 连续覆盖/清除某一分量不丢失另一分量，双 NULL 后删除行。
 func TestFinOpsAlertOverridePatch(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -233,6 +239,8 @@ func TestFinOpsAlertOverridePatch(t *testing.T) {
 
 // 告警状态行：插入去重、条件迁移只成功一次、窗口删除、按类型列表。
 func TestFinOpsAlertStateTransitions(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 
@@ -394,6 +402,8 @@ func TestFinOpsAlertStateTransitions(t *testing.T) {
 
 // 用量成本聚合：按用户/分组 SUM，[from,to) 半开区间，quotaOnly 过滤，键 0 也返回。
 func TestAggregateUsageCost(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 

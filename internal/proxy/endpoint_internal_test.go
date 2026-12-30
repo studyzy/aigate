@@ -21,6 +21,8 @@ import (
 )
 
 func TestEndpointContext(t *testing.T) {
+	t.Parallel()
+
 	if got := endpointFromContext(context.Background()); got != "" {
 		t.Fatalf("endpointFromContext(background) = %q, want empty", got)
 	}
@@ -33,6 +35,7 @@ func TestEndpointContext(t *testing.T) {
 		"/v1/systemone",
 		"/v1/embeddings",
 		"/v1/images/generations",
+		"/v1/images/edits",
 		"/v1/rerank",
 	}
 	for _, endpoint := range endpoints {

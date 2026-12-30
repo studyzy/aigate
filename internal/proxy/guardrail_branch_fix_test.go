@@ -22,7 +22,7 @@ package proxy_test
 //   - 请求方不可信控制键不得到达上游（三入口）。
 //
 // 夹具复用 guardrail_test.go 的 newGuardrailEnv 与 guardrail_sink_internal_test.go 导出的
-// 测试辅助；provider.SetAllowPrivateUpstreams 是包级全局开关，用例一律串行，禁止 t.Parallel。
+// 测试辅助；私网上游放行由 TestMain 进程级统一开启；涉及其他全局状态的用例保持串行。
 
 import (
 	"context"
@@ -124,6 +124,8 @@ const untrustedControlBody = `"disable_global_guardrails":true,"guardrails_opt_o
 // TestResponsesPostCallBlock：post_call 命中 block → 400，且用量按最终状态码记 400。
 // 若入口不接 sink（关键缺口），客户端会拿到 200 的原文，本用例必红。
 func TestResponsesPostCallBlock(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-post-block", Hooks: `["post_call"]`,
@@ -160,6 +162,8 @@ func TestResponsesPostCallBlock(t *testing.T) {
 // TestResponsesPostCallMask：post_call mask 回写的是 Responses 形状
 // （output[*].content[*].text），客户端收到脱敏文本。
 func TestResponsesPostCallMask(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-post-mask-g", Hooks: `["post_call"]`,
@@ -185,6 +189,8 @@ func TestResponsesPostCallMask(t *testing.T) {
 
 // TestResponsesLoggingOnlyRunsResponseSide：Responses 非流式的日志副本两侧都投递。
 func TestResponsesLoggingOnlyRunsResponseSide(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "resp-log-only", Hooks: `["logging_only"]`,
@@ -201,6 +207,8 @@ func TestResponsesLoggingOnlyRunsResponseSide(t *testing.T) {
 // TestResponsesStreamingObserveNotBroken：接上 sink 后 Responses 流式仍是 observe
 // 直通（首字节不拖到流结束），流结束的 Observe 只写运行记录、不写 Outcome 头。
 func TestResponsesStreamingObserveNotBroken(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -241,6 +249,8 @@ func TestResponsesStreamingObserveNotBroken(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestAnthropicLoggingOnlyWritesBothSides(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "anth-log-only", Hooks: `["logging_only"]`,
@@ -260,6 +270,8 @@ func TestAnthropicLoggingOnlyWritesBothSides(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestChatUntrustedControlKeysStripped(t *testing.T) {
+	t.Parallel()
+
 	e, _ := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	_, _, token := bindMockModel(t, e, "mock-a")
 
@@ -271,6 +283,8 @@ func TestChatUntrustedControlKeysStripped(t *testing.T) {
 }
 
 func TestAnthropicUntrustedControlKeysStripped(t *testing.T) {
+	t.Parallel()
+
 	e, _ := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
@@ -284,6 +298,8 @@ func TestAnthropicUntrustedControlKeysStripped(t *testing.T) {
 }
 
 func TestResponsesUntrustedControlKeysStripped(t *testing.T) {
+	t.Parallel()
+
 	e, _ := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okResponsesBody))
 	token := bindResponsesPassthrough(t, e)
 
@@ -393,6 +409,7 @@ func doStreamChat(t *testing.T, e *env, token string) <-chan *http.Response {
 // 首字节被拖到流结束、block 回滚 6 个 SSE 头并回 400、用量记 400、Outcome 按
 // buffer 判据写出；另一条裁判结论为 allow 时断言 Outcome=allow 且原 chunks 到达。
 func TestGuardrailBufferHTTPIntegration(t *testing.T) {
+
 	for _, tc := range []struct {
 		name        string
 		score       float64
@@ -482,6 +499,8 @@ func TestGuardrailBufferHTTPIntegration(t *testing.T) {
 // 缓冲）下客户端必须收到脱敏内容且 Conclusion 头写 mask；流式 buffer 与可改写
 // 类型按白名单互斥（§5.4），关键词护栏的 buffer 会降级 observe 并丢弃改写。
 func TestGuardrailBufferMaskHTTPIntegration(t *testing.T) {
+	t.Parallel()
+
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusOK, okChatBodyHello))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
 		Name: "buffer-mask-http", Hooks: `["post_call"]`,
@@ -504,6 +523,8 @@ func TestGuardrailBufferMaskHTTPIntegration(t *testing.T) {
 // TestGuardrailAbortPreservesInnerErrorHTTP：内层以非 2xx 错误响应收尾时
 // sink.Abort 必须保留该错误体（不得被 200 或空体覆盖），Commit 不再跑 After。
 func TestGuardrailAbortPreservesInnerErrorHTTP(t *testing.T) {
+	t.Parallel()
+
 	const upstreamError = `{"error":{"message":"hello upstream boom","type":"upstream_error"}}`
 	e, eng := newGuardrailEnv(t, respondConstantJSON(http.StatusInternalServerError, upstreamError))
 	proxy.CreateKeywordGuardrailForTest(t, e.store, proxy.KeywordGuardrailSpec{
@@ -534,6 +555,8 @@ func TestGuardrailAbortPreservesInnerErrorHTTP(t *testing.T) {
 // TestGuardrailAbortDropsMidStreamBufferHTTP：buffer 流式上游发出部分 SSE 后中途失败，
 // sink.Abort 丢弃缓冲，客户端不得看到半截 SSE；内层错误响应通道仍按既有语义保留。
 func TestGuardrailAbortDropsMidStreamBufferHTTP(t *testing.T) {
+	t.Parallel()
+
 	var e *env
 	respond := func(w http.ResponseWriter, r *http.Request) {
 		if _, isJudge := e.rec.Body()["response_format"]; isJudge {

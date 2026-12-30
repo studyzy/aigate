@@ -17,6 +17,8 @@ import "testing"
 
 // TestEffectivePrefix 覆盖工具名前缀的分配口径：Alias 非空取 Alias，否则取 Name。
 func TestEffectivePrefix(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		alias string
 		name  string
@@ -34,6 +36,8 @@ func TestEffectivePrefix(t *testing.T) {
 // TestValidateMCPServerOpenAPIEnum 白盒断言校验函数对 transport 新枚举、spec_path 一致性与
 // base_url 形式的口径；source 缺省为 manual 且是封闭枚举。
 func TestValidateMCPServerOpenAPIEnum(t *testing.T) {
+	t.Parallel()
+
 	base := func() *MCPServer {
 		return &MCPServer{
 			Name: "ok", Transport: mcpTransportHTTP, AuthMode: mcpAuthModeNone,

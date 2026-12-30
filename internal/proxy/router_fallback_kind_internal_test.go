@@ -23,16 +23,16 @@ import (
 
 	"aigate/internal/accounting"
 	"aigate/internal/model"
+	"aigate/internal/testdb"
 )
 
 func newFallbackKindStore(t *testing.T) *model.Store {
 	t.Helper()
-	store, err := model.Open(model.DBTypeSQLite, filepath.Join(t.TempDir(), "fallback-kind.db"))
+	testSeedDSN := testdb.DSN(filepath.Join(t.TempDir(), "fallback-kind.db"))
+	testdb.Seed(t, testSeedDSN)
+	store, err := model.Open(model.DBTypeSQLite, testSeedDSN)
 	if err != nil {
 		t.Fatalf("open fallback kind store: %v", err)
-	}
-	if err := store.AutoMigrate(); err != nil {
-		t.Fatalf("auto migrate fallback kind store: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	return store
@@ -41,6 +41,8 @@ func newFallbackKindStore(t *testing.T) *model.Store {
 // TestResolveFallbacksThreadsIngressKind：同一个 down 候选（唯一候选是决策协议模型），
 // KindDecision 能解析出来、KindChat 被 candidatesForKind 过滤成不可解析（候选集为空 → 跳过）。
 func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
+	t.Parallel()
+
 	store := newFallbackKindStore(t)
 	ctx := context.Background()
 
@@ -96,6 +98,8 @@ func TestResolveFallbacksThreadsIngressKind(t *testing.T) {
 // TestResolveFallbacksThreadsImageKind：同一个 down 候选（唯一候选是生图协议模型），
 // KindImage 能经 down 候选解析到生图上游、KindChat 被 candidatesForKind 过滤成不可解析。
 func TestResolveFallbacksThreadsImageKind(t *testing.T) {
+	t.Parallel()
+
 	store := newFallbackKindStore(t)
 	ctx := context.Background()
 

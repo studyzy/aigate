@@ -71,6 +71,8 @@ func refreshKey(t *testing.T, store *model.Store, keyID uint) *model.APIKey {
 // TestInternalKeyIdentity_ProxyIngress 覆盖 OpenAI 入口的模型列表/对话、内部密钥优先于 header、
 // 停用与过期仍 401，以及无内部身份时 header 路径不变。
 func TestInternalKeyIdentity_ProxyIngress(t *testing.T) {
+	t.Parallel()
+
 	var internalKey *model.APIKey
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody), injectInternalKey(&internalKey))
 	mine := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
@@ -198,6 +200,8 @@ func TestInternalKeyIdentity_ProxyIngress(t *testing.T) {
 // TestInternalKeyIdentity_AnthropicIngress 覆盖 /v1/messages 不带 x-api-key 时按内部密钥放行，
 // 停用/过期内部密钥仍按 Anthropic 错误体返回 401。
 func TestInternalKeyIdentity_AnthropicIngress(t *testing.T) {
+	t.Parallel()
+
 	var internalKey *model.APIKey
 	e := newEnv(t, respondConstantJSON(http.StatusOK, okAnthropicMessage), injectInternalKey(&internalKey))
 	m := mustCreateProviderModel(t, e.store, newAnthropicProviderModel("mock-claude", e.upstream.URL))

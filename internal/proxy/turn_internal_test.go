@@ -27,6 +27,8 @@ import (
 // TestComputeTurnInfo_HeaderWins：X-Conversation-Request-ID 优先，去空白、按 API key 作用域，
 // 超长忽略并退回推断/单条。
 func TestComputeTurnInfo_HeaderWins(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("X-Conversation-Request-ID", "  turn-1  ")
 	body := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "hello"}}}
@@ -49,6 +51,8 @@ func TestComputeTurnInfo_HeaderWins(t *testing.T) {
 // TestComputeTurnInfo_MessagesInferenceStableAcrossToolLoop：会话 + 最新真人提问推断在同一条
 // 提问的续跑（工具调用、tool_result、reminder-only 消息）中键稳定；出现第二条真人提问或换会话后键变化。
 func TestComputeTurnInfo_MessagesInferenceStableAcrossToolLoop(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
 	msgs := []any{
@@ -104,6 +108,8 @@ func TestComputeTurnInfo_MessagesInferenceStableAcrossToolLoop(t *testing.T) {
 // TestComputeTurnInfo_ResponsesInputInference：Responses 原生 input（数组/字符串）在 KindChat +
 // 会话头下推断；无会话头或无人类输入时退化为单条且每次随机。
 func TestComputeTurnInfo_ResponsesInputInference(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
 	items := map[string]any{"input": []any{
@@ -142,6 +148,8 @@ func TestComputeTurnInfo_ResponsesInputInference(t *testing.T) {
 // TestLatestHumanAskWithOrdinal：messages 与 Responses 两种形状都跳过 reminder-only 与
 // tool_result 类消息，返回最新真人提问与其提问序号；非 chat 的 input 不抽取。
 func TestLatestHumanAskWithOrdinal(t *testing.T) {
+	t.Parallel()
+
 	messages := map[string]any{"messages": []any{
 		map[string]any{"role": "user", "content": "old ask"},
 		map[string]any{"role": "user", "content": []any{
@@ -182,6 +190,8 @@ func TestLatestHumanAskWithOrdinal(t *testing.T) {
 // TestTurnInfoContext：上下文持有器记录并读回轮次信息；withTurnInfo 的固定值可读回；
 // 未挂载时为零值。
 func TestTurnInfoContext(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("X-Conversation-Request-ID", "turn-1")
 	body := map[string]any{}
@@ -209,6 +219,8 @@ func TestTurnInfoContext(t *testing.T) {
 // TestComputeTurnInfo_StatefulResponsesSingle：仅凭 previous_response_id / conversation 续接的
 // Responses 请求无轮次头时一律单条（每次随机），不从请求体或服务端合并历史推断；轮次头仍优先。
 func TestComputeTurnInfo_StatefulResponsesSingle(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
 	bodies := []map[string]any{
@@ -237,6 +249,8 @@ func TestComputeTurnInfo_StatefulResponsesSingle(t *testing.T) {
 // TestRecordTurnInfo_FirstWriteWins：原始请求体阶段先记录的结果不会被 resolve 阶段用改写后的
 // body 覆盖；非 chat 入口未提前记录时仍由 resolve 阶段记录。
 func TestRecordTurnInfo_FirstWriteWins(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
 	r.Header.Set("x-deepseek-harness-session-id", "sess-1")
 	original := map[string]any{"messages": []any{
@@ -291,6 +305,8 @@ func dshRespBody(promptCacheKey string, items ...any) map[string]any {
 // prompt_cache_key 取得；提醒、技能注入、代理通知不改变当前轮次，模型最终回复之后的通知
 // 开启新一轮；工具续跑与新的真人提问按 DSH 语义分组。
 func TestComputeTurnInfo_DSHOpenersAndInjectedMessages(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", dshTestUA)
 	items := []any{
@@ -331,6 +347,8 @@ func TestComputeTurnInfo_DSHOpenersAndInjectedMessages(t *testing.T) {
 // TestComputeTurnInfo_DSHSessionSources：DSH 会话键可从 prompt_cache_key、pi-ai 会话头或既有
 // 会话头取得并得到同一个轮次键；非 DSH 请求不读取 prompt_cache_key。
 func TestComputeTurnInfo_DSHSessionSources(t *testing.T) {
+	t.Parallel()
+
 	body := dshRespBody("session-abc", dshRespUser("hello"))
 	sources := []struct {
 		name string
@@ -375,6 +393,8 @@ func TestComputeTurnInfo_DSHSessionSources(t *testing.T) {
 // TestComputeTurnInfo_DSHSubagentAndAuxiliaryRequests：子代理会话以代理消息开轮；会话标题、
 // 修复摘要与压缩摘要等辅助请求不产生推断轮次；时间线报告沿用对话历史中的开轮消息。
 func TestComputeTurnInfo_DSHSubagentAndAuxiliaryRequests(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	r.Header.Set("User-Agent", dshTestUA)
 
@@ -425,6 +445,8 @@ func TestComputeTurnInfo_DSHSubagentAndAuxiliaryRequests(t *testing.T) {
 // TestComputeTurnInfo_DSHChatMessages：DSH 的 messages 形态也按开轮消息识别：工具续跑中的
 // 代理通知保持同一轮，新的真人提问开启新轮。
 func TestComputeTurnInfo_DSHChatMessages(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("User-Agent", dshTestUA)
 	msgs := []any{
@@ -462,6 +484,8 @@ const ompTestUA = "omp/19.7.1"
 // 消息里的工具输出、工具调用失败反馈、侧信道与代理通知不拆轮，新真人提问开启新轮，纯注入
 // 请求按单条处理。
 func TestComputeTurnInfo_OMPChatGrouping(t *testing.T) {
+	t.Parallel()
+
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	r.Header.Set("User-Agent", ompTestUA)
 	r.Header.Set("x-litellm-session-id", "omp-session-1")
@@ -519,6 +543,8 @@ func TestComputeTurnInfo_OMPChatGrouping(t *testing.T) {
 // 得到同一轮次键；用户工作期间插话算新的真人提问；非 omp 请求不读取 omp 会话头；超长会话头
 // 忽略为单条。
 func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
+	t.Parallel()
+
 	body := map[string]any{"messages": []any{
 		map[string]any{"role": "user", "content": "hello"},
 	}}

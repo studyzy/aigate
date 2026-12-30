@@ -81,6 +81,8 @@ func costCandidates(ids ...uint) []model.Candidate {
 }
 
 func TestCostBasedValidateConfig(t *testing.T) {
+	t.Parallel()
+
 	s := costBasedStrategy{}
 
 	t.Run("accepts empty config and normalizes to an empty object", func(t *testing.T) {
@@ -133,6 +135,8 @@ func TestCostBasedValidateConfig(t *testing.T) {
 }
 
 func TestCostBasedDescribe(t *testing.T) {
+	t.Parallel()
+
 	d := costBasedStrategy{}.Describe()
 	if d.Name != "cost-based" || d.Title != "Cost based" {
 		t.Fatalf("descriptor = %+v, want name=cost-based title=Cost based", d)
@@ -143,6 +147,8 @@ func TestCostBasedDescribe(t *testing.T) {
 }
 
 func TestCostBasedSelect(t *testing.T) {
+	t.Parallel()
+
 	s := costBasedStrategy{}
 	ctx := context.Background()
 	cfg := json.RawMessage(`{}`)
@@ -362,6 +368,8 @@ func TestCostBasedSelect(t *testing.T) {
 }
 
 func TestCostBasedIsRuntimeAware(t *testing.T) {
+	t.Parallel()
+
 	if !strategyUsesRuntime(costBasedStrategy{}) {
 		t.Fatal("cost-based must be runtime-aware: over-limit filtering needs RPM/TPM")
 	}

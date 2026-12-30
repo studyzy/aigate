@@ -40,6 +40,8 @@ func mustCreateMemoryBinding(t *testing.T, store *model.Store, apiKeyID uint) *m
 // TestMemoryBindingUniqueAPIKeyID 覆盖同一 api_key_id 的活动绑定唯一（与软删哨兵组合），
 // 以及软删除后可重建同一 api_key_id。
 func TestMemoryBindingUniqueAPIKeyID(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "binding-owner")
@@ -79,6 +81,8 @@ func TestMemoryBindingUniqueAPIKeyID(t *testing.T) {
 // TestMemoryBindingCRUD 覆盖创建回填 ID、字段往返（含 enabled=false 与 task_id）、
 // 列表按 ID 升序、局部更新、按 ID 查询缺失与更新缺失。
 func TestMemoryBindingCRUD(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "crud-owner")
@@ -144,6 +148,8 @@ func TestMemoryBindingCRUD(t *testing.T) {
 
 // TestMemoryBindingSoftDelete 覆盖 DeleteMemoryBinding 是 GORM 软删：行保留、只读查询看不到。
 func TestMemoryBindingSoftDelete(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "softdelete-owner")
@@ -176,6 +182,8 @@ func TestMemoryBindingSoftDelete(t *testing.T) {
 
 // TestDeleteAPIKeyCascadesMemoryBinding 覆盖删除密钥时同事务软删其绑定，且不影响其他密钥的绑定。
 func TestDeleteAPIKeyCascadesMemoryBinding(t *testing.T) {
+	t.Parallel()
+
 	store := newTestStore(t)
 	ctx := testCtx()
 	owner := mustCreateUser(t, store, "cascade-owner")

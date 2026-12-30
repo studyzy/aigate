@@ -72,6 +72,8 @@ func seedDashboardFixture(t *testing.T, store *model.Store) {
 
 // TestUsageDashboard_DefaultDate 覆盖默认 group_by=date 的信封与指标。
 func TestUsageDashboard_DefaultDate(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedDashboardFixture(t, store)
 
@@ -109,6 +111,8 @@ func TestUsageDashboard_DefaultDate(t *testing.T) {
 
 // TestUsageDashboard_Dimensions 覆盖各分组维度的行字段与 0/空串显式输出。
 func TestUsageDashboard_Dimensions(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedDashboardFixture(t, store)
 
@@ -236,6 +240,8 @@ func TestUsageDashboard_Dimensions(t *testing.T) {
 
 // TestUsageDashboard_FiltersAndPagination 覆盖实体过滤、空端点过滤与 limit 不影响总计。
 func TestUsageDashboard_FiltersAndPagination(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedDashboardFixture(t, store)
 
@@ -299,6 +305,8 @@ func TestUsageDashboard_FiltersAndPagination(t *testing.T) {
 
 // TestUsageDashboard_BadRequests 覆盖参数错误映射为 400。
 func TestUsageDashboard_BadRequests(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	seedDashboardFixture(t, store)
 
@@ -328,6 +336,8 @@ func TestUsageDashboard_BadRequests(t *testing.T) {
 
 // TestUsageDashboard_Auth 覆盖未登录 401 与普通用户 403。
 func TestUsageDashboard_Auth(t *testing.T) {
+	t.Parallel()
+
 	srv, store := newTestServer(t)
 	_, userToken := seedUser(t, store, "alice", model.RoleUser, true)
 
@@ -340,6 +350,8 @@ func TestUsageDashboard_Auth(t *testing.T) {
 
 // TestUsageDashboard_PlatformCurrencyAndEmpty 覆盖币种取设置值，以及无数据时的空态形状。
 func TestUsageDashboard_PlatformCurrencyAndEmpty(t *testing.T) {
+	t.Parallel()
+
 	srv, _, adminToken := newAdminServer(t)
 
 	status, body := doRequest(t, srv, http.MethodPut, "/admin/settings", adminToken, map[string]any{
@@ -374,6 +386,8 @@ func TestUsageDashboard_PlatformCurrencyAndEmpty(t *testing.T) {
 
 // TestUsageDashboard_AgentFilter 覆盖 agent 分组、agent 过滤、按天走势与非法组合。
 func TestUsageDashboard_AgentFilter(t *testing.T) {
+	t.Parallel()
+
 	srv, store, adminToken := newAdminServer(t)
 	d1 := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
 	d2 := time.Date(2026, 9, 2, 10, 0, 0, 0, time.UTC)

@@ -120,6 +120,8 @@ const absenceMarker = "renamed:asserts-absence"
 // TestNoRawSQLLegacyIdentifiers 扫描 internal/ 与 test/e2e/ 的全部 .go 源码，
 // 断言不再出现 legacyIdentifiers 里的旧字面量（有意断言旧名消失的行除外）。
 func TestNoRawSQLLegacyIdentifiers(t *testing.T) {
+	t.Parallel()
+
 	root := repoRootDir(t)
 
 	roots := []string{
@@ -183,6 +185,8 @@ func TestNoRawSQLLegacyIdentifiers(t *testing.T) {
 // 「service_models」不算违规，其余位置（含前缀/后缀拼接）仍然算命中。
 // 防止未来有人把豁免从「包在保留表名里」放宽成「包含即放行」，从而漏掉真正的旧表名裸 SQL。
 func TestLegacyOccurrenceBoundary(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		line string
 		want []string
