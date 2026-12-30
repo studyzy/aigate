@@ -38,6 +38,7 @@ const baseSettings: Settings = {
     { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
   ],
   agent_workdir_rules: [],
+  session_identify_rules: [],
   smtp_host: "",
   smtp_port: 587,
   smtp_username: "",
@@ -653,6 +654,7 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(resolveGet).toBeDefined());
     expect(screen.queryByTestId("agent-identify-save")).toBeNull();
     expect(screen.queryByTestId("agent-workdir-save")).toBeNull();
+    expect(screen.queryByTestId("agent-session-save")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     expect(screen.queryByTestId("settings-smtp-password")).toBeNull();
     expect(putBodies).toHaveLength(0);
@@ -662,6 +664,7 @@ describe("SettingsPage", () => {
     });
     expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
     expect(await screen.findByTestId("agent-workdir-save")).toBeTruthy();
+    expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     expect(putBodies).toHaveLength(0);
   });
@@ -761,6 +764,123 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(screen.getAllByTestId("agent-workdir-row")).toHaveLength(1));
     expect((screen.getByTestId("agent-workdir-agent") as HTMLInputElement).value).toBe("codex");
     expect((screen.getByTestId("agent-workdir-pattern") as HTMLInputElement).value).toBe("<cwd>");
+  });
+
+
+  it("renders session rules editor with suggested agents and session/parent headers", async () => {
+    storedSettings.session_identify_rules = [
+      { agent: "opencode", header: "x-opencode-session-id", parent_header: "x-opencode-parent-session-id" },
+      { parent_header: "x-parent-session-id" },
+    ];
+    storedSettings.agent_identify_rules = [
+      { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
+    ];
+    renderPage("/settings?tab=agent-identification");
+
+    expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
+    expect(screen.getByText("Session Identification Rules")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-session-row")).toHaveLength(2);
+
+    const agent = screen.getAllByTestId("agent-session-agent")[0] as HTMLInputElement;
+    expect(agent.value).toBe("opencode");
+    expect((screen.getAllByTestId("agent-session-header")[0] as HTMLInputElement).value).toBe(
+      "x-opencode-session-id",
+    );
+    expect((screen.getAllByTestId("agent-session-parent-header")[0] as HTMLInputElement).value).toBe(
+      "x-opencode-parent-session-id",
+    );
+    expect((screen.getAllByTestId("agent-session-parent-header")[1] as HTMLInputElement).value).toBe(
+      "x-parent-session-id",
+    );
+    const listId = agent.getAttribute("list");
+    expect(listId).toBeTruthy();
+    const options = [...(document.getElementById(listId ?? "")?.querySelectorAll("option") ?? [])].map(
+      (option) => option.getAttribute("value"),
+    );
+    expect(options).toEqual(["openclaw"]);
+  });
+
+  it("saves only session_identify_rules, supports reordering and refreshes the draft from the response", async () => {
+    const serverRules = [
+      { parent_header: "x-parent-session-id" },
+      { agent: "opencode", header: "x-opencode-session-id", parent_header: "x-opencode-parent-session-id" },
+    ];
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings, session_identify_rules: serverRules });
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage("/settings?tab=agent-identification");
+    const save = await screen.findByTestId("agent-session-save");
+    fireEvent.click(screen.getByTestId("agent-session-add"));
+    fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
+    fireEvent.change(screen.getByTestId("agent-session-header"), {
+      target: { value: "x-opencode-session-id" },
+    });
+    fireEvent.change(screen.getByTestId("agent-session-parent-header"), {
+      target: { value: "x-opencode-parent-session-id" },
+    });
+    fireEvent.click(screen.getByTestId("agent-session-add"));
+    fireEvent.change(screen.getAllByTestId("agent-session-parent-header")[1], {
+      target: { value: "x-parent-session-id" },
+    });
+    fireEvent.click(screen.getAllByTestId("agent-session-up")[1]);
+    fireEvent.click(save);
+
+    await waitFor(() => expect(putBodies).toHaveLength(1));
+    expect(Object.keys(putBodies[0])).toEqual(["session_identify_rules"]);
+    expect(putBodies[0].session_identify_rules).toEqual([
+      { agent: "", header: "", parent_header: "x-parent-session-id" },
+      { agent: "opencode", header: "x-opencode-session-id", parent_header: "x-opencode-parent-session-id" },
+    ]);
+    await waitFor(() => expect(screen.getAllByTestId("agent-session-row")).toHaveLength(2));
+    expect((screen.getAllByTestId("agent-session-parent-header")[0] as HTMLInputElement).value).toBe(
+      "x-parent-session-id",
+    );
+    expect((screen.getAllByTestId("agent-session-header")[1]) as HTMLInputElement).toHaveValue(
+      "x-opencode-session-id",
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
+    expect(putBodies).toHaveLength(1);
+  });
+
+  it("keeps the session draft and reports the error when saving fails", async () => {
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        return Promise.reject(
+          new Error("400 session_identify_rules[0].header or .parent_header must be set"),
+        );
+      }
+      if (path === "/admin/settings/agent-ua-samples") {
+        return Promise.resolve({ samples: [], rule_count: 0, limit: 2000 });
+      }
+      if (path === "/api/user/agent-icons") {
+        return Promise.resolve({ profiles: [] });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderPage("/settings?tab=agent-identification");
+    const save = await screen.findByTestId("agent-session-save");
+    fireEvent.click(screen.getByTestId("agent-session-add"));
+    fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
+    fireEvent.click(save);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "session_identify_rules[0].header or .parent_header must be set",
+    );
+    expect(screen.queryByText("Saved")).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId("agent-session-row")).toHaveLength(1));
+    expect((screen.getByTestId("agent-session-agent") as HTMLInputElement).value).toBe("opencode");
   });
 
   it("AgentIdentificationTab gates rule editor while settings GET is pending and saves loaded rules (not []) after resolve", async () => {

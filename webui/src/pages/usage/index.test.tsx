@@ -8,6 +8,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,6 +18,47 @@ import { formatDateTime } from "@/lib/format";
 
 import { UsagePage } from "./index";
 
+const rechartsProps = vi.hoisted(() => ({
+  charts: [] as Array<Record<string, unknown>>,
+  lines: [] as Array<Record<string, unknown>>,
+  axes: [] as Array<Record<string, unknown>>,
+  grids: [] as Array<Record<string, unknown>>,
+  tooltips: [] as Array<Record<string, unknown>>,
+  legends: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("recharts", () => ({
+  ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  LineChart: (props: Record<string, unknown>) => {
+    rechartsProps.charts.push(props);
+    return <div>{props.children as ReactNode}</div>;
+  },
+  CartesianGrid: (props: Record<string, unknown>) => {
+    rechartsProps.grids.push(props);
+    return null;
+  },
+  Tooltip: (props: Record<string, unknown>) => {
+    rechartsProps.tooltips.push(props);
+    return null;
+  },
+  Legend: (props: Record<string, unknown>) => {
+    rechartsProps.legends.push(props);
+    return null;
+  },
+  XAxis: (props: Record<string, unknown>) => {
+    rechartsProps.axes.push(props);
+    return null;
+  },
+  YAxis: (props: Record<string, unknown>) => {
+    rechartsProps.axes.push(props);
+    return null;
+  },
+  Line: (props: Record<string, unknown>) => {
+    rechartsProps.lines.push(props);
+    return null;
+  },
+}));
+
 const mockApi = vi.hoisted(() => {
   const calls: string[] = [];
   const state = {
@@ -24,6 +66,9 @@ const mockApi = vi.hoisted(() => {
     failSessionTurns: false,
     emptySessionTurns: false,
     pendingSessionTurns: false,
+    failDate: false,
+    pendingDate: false,
+    dateRows: null as Array<Record<string, unknown>> | null,
   };
   const longSessionId = "conv-session-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   const turnFixtures = [
@@ -241,16 +286,19 @@ const mockApi = vi.hoisted(() => {
             ],
           });
         }
+        if (state.pendingDate) return new Promise<never>(() => {});
+        if (state.failDate) return Promise.reject(new Error("date usage failed"));
+        const rows = state.dateRows ?? [
+          { date: "2026-12-20", request_count: 4, success_count: 3, failure_count: 1, prompt_tokens: 500, prompt_cache_read_tokens: 100, prompt_cache_write_tokens: 20, completion_tokens: 80, total_tokens: 600, latency_sum_ms: 400, timed_requests: 4, cost_platform_nanos: "2000000000" },
+          { date: "2026-12-21", request_count: 6, success_count: 5, failure_count: 1, prompt_tokens: 500, prompt_cache_read_tokens: 150, prompt_cache_write_tokens: 10, completion_tokens: 100, total_tokens: 900, latency_sum_ms: 400, timed_requests: 6, cost_platform_nanos: "2000000000" },
+        ];
         return Promise.resolve({
           group_by: "date",
           platform_currency: "CNY",
-          row_count: 2,
+          row_count: rows.length,
           coverage_start: "2026-12-01",
           totals: { request_count: 10, success_count: 8, failure_count: 2, prompt_tokens: 1000, prompt_cache_read_tokens: 250, prompt_cache_write_tokens: 30, completion_tokens: 180, total_tokens: 1500, latency_sum_ms: 400, timed_requests: 10, cost_platform_nanos: "4000000000" },
-          rows: [
-            { date: "2026-12-20", request_count: 4, success_count: 3, failure_count: 1, prompt_tokens: 500, prompt_cache_read_tokens: 100, prompt_cache_write_tokens: 20, completion_tokens: 80, total_tokens: 600, latency_sum_ms: 400, timed_requests: 4, cost_platform_nanos: "2000000000" },
-            { date: "2026-12-21", request_count: 6, success_count: 5, failure_count: 1, prompt_tokens: 500, prompt_cache_read_tokens: 150, prompt_cache_write_tokens: 10, completion_tokens: 100, total_tokens: 900, latency_sum_ms: 400, timed_requests: 6, cost_platform_nanos: "2000000000" },
-          ],
+          rows,
         });
       }
       if (groupBy === "model" && !modelFilter) {
@@ -528,6 +576,15 @@ describe("UsagePage dashboard", () => {
     mockApi.state.failSessionTurns = false;
     mockApi.state.emptySessionTurns = false;
     mockApi.state.pendingSessionTurns = false;
+    mockApi.state.failDate = false;
+    mockApi.state.pendingDate = false;
+    mockApi.state.dateRows = null;
+    rechartsProps.charts.length = 0;
+    rechartsProps.lines.length = 0;
+    rechartsProps.axes.length = 0;
+    rechartsProps.grids.length = 0;
+    rechartsProps.tooltips.length = 0;
+    rechartsProps.legends.length = 0;
   });
 
   it("renders overview by default and issues the three overview queries", async () => {
@@ -1080,6 +1137,176 @@ describe("UsagePage dashboard", () => {
     expect(status.textContent).toBe("Loading…");
     expect(within(expanded).queryByRole("table")).toBeNull();
     expect(within(expanded).queryByRole("alert")).toBeNull();
+  });
+
+  const lastChart = () => rechartsProps.charts[rechartsProps.charts.length - 1];
+  const lastLine = () => rechartsProps.lines[rechartsProps.lines.length - 1];
+  const lastAxis = () => rechartsProps.axes[rechartsProps.axes.length - 1];
+  const lastTooltip = () => rechartsProps.tooltips[rechartsProps.tooltips.length - 1];
+  const trendGroup = () => screen.getByRole("group", { name: "Daily trend" });
+  const chartPoints = () => lastChart().data as Array<{ date: string; value: number | null; exact: string }>;
+
+  it("renders one monotone themed line with a compact currency axis and exact tooltip value", async () => {
+    renderPage();
+
+    expect(await screen.findByTestId("usage-trend-chart")).toBeTruthy();
+    const buttons = within(trendGroup()).getAllByRole("button");
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "Cost (settlement)",
+      "Requests",
+      "Accounted success rate",
+      "Cache read ratio",
+    ]);
+    expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+      "false",
+      "false",
+    ]);
+
+    expect(chartPoints()).toEqual([
+      { date: "2026-12-20", value: 2, exact: "¥2.00" },
+      { date: "2026-12-21", value: 2, exact: "¥2.00" },
+    ]);
+    expect(rechartsProps.lines).toHaveLength(1);
+    const line = lastLine();
+    expect(line.dataKey).toBe("value");
+    expect(line.name).toBe("Cost (settlement)");
+    expect(line.type).toBe("monotone");
+    expect(line.strokeWidth).toBe(2.5);
+    expect(line.dot).toBe(false);
+    expect(line.activeDot).toEqual({ r: 4, strokeWidth: 0 });
+    expect(String(line.stroke)).not.toContain("var(");
+    expect((line.style as { stroke?: string }).stroke).toBe("rgb(var(--chart-requests))");
+
+    const yAxis = lastAxis();
+    expect(yAxis.tickLine).toBe(false);
+    expect(yAxis.axisLine).toBe(false);
+    expect((yAxis.tick as { style?: { fill?: string } }).style?.fill).toBe("rgb(var(--slate-500))");
+    expect((yAxis.tickFormatter as (value: number) => string)(1234)).toBe("¥1.2K");
+
+    const grid = rechartsProps.grids[rechartsProps.grids.length - 1];
+    expect(grid.strokeDasharray).toBe("3 3");
+    expect(grid.vertical).toBe(false);
+    expect((grid.style as { stroke?: string }).stroke).toBe("rgb(var(--chart-grid))");
+
+    expect(rechartsProps.legends.length).toBeGreaterThan(0);
+    expect(lastTooltip().contentStyle).toEqual({
+      backgroundColor: "rgb(var(--surface-overlay))",
+      borderColor: "rgb(var(--border))",
+      color: "rgb(var(--slate-700))",
+    });
+    expect(
+      (lastTooltip().formatter as (...args: unknown[]) => string)(2, "Cost (settlement)", {
+        payload: { exact: "¥2.00" },
+      }),
+    ).toBe("¥2.00");
+    // 曲线下方不再渲染按日明细表。
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("switches the four metrics, each with one line and its own axis format", async () => {
+    renderPage();
+    await screen.findByTestId("usage-trend-chart");
+
+    const cases = [
+      { label: "Requests", values: [4, 6], exacts: ["4", "6"], tick: 1234, tickText: "1.2K" },
+      {
+        label: "Accounted success rate",
+        values: [75, (5 * 100) / 6],
+        exacts: ["75%", "83.3%"],
+        tick: 25,
+        tickText: "25%",
+      },
+      { label: "Cache read ratio", values: [20, 30], exacts: ["20%", "30%"], tick: 25, tickText: "25%" },
+      { label: "Cost (settlement)", values: [2, 2], exacts: ["¥2.00", "¥2.00"], tick: 1234, tickText: "¥1.2K" },
+    ];
+    for (const item of cases) {
+      fireEvent.click(within(trendGroup()).getByRole("button", { name: item.label }));
+      expect(within(trendGroup()).getByRole("button", { name: item.label }).getAttribute("aria-pressed")).toBe("true");
+      expect(chartPoints().map((point) => point.value)).toEqual(item.values);
+      expect(chartPoints().map((point) => point.exact)).toEqual(item.exacts);
+      expect(lastLine().name).toBe(item.label);
+      expect(lastLine().dataKey).toBe("value");
+      expect((lastAxis().tickFormatter as (value: number) => string)(item.tick)).toBe(item.tickText);
+      expect(
+        (lastTooltip().formatter as (...args: unknown[]) => string)(item.values[0], item.label, {
+          payload: { exact: item.exacts[0] },
+        }),
+      ).toBe(item.exacts[0]);
+    }
+    expect(rechartsProps.charts.length).toBe(cases.length + 1);
+  });
+
+  it("sorts daily rows by date ascending", async () => {
+    mockApi.state.dateRows = [
+      { date: "2026-12-22", request_count: 6, cost_platform_nanos: "1000000000", prompt_tokens: 100, prompt_cache_read_tokens: 30 },
+      { date: "2026-12-20", request_count: 4, cost_platform_nanos: "2000000000", prompt_tokens: 100, prompt_cache_read_tokens: 20 },
+    ];
+    renderPage();
+
+    await screen.findByTestId("usage-trend-chart");
+    expect(chartPoints().map((point) => point.date)).toEqual(["2026-12-20", "2026-12-22"]);
+    expect(chartPoints().map((point) => point.value)).toEqual([2, 1]);
+  });
+
+  it("shows a dot when only one day has data", async () => {
+    mockApi.state.dateRows = [
+      { date: "2026-12-20", request_count: 4, cost_platform_nanos: "2000000000", prompt_tokens: 500, prompt_cache_read_tokens: 100 },
+    ];
+    renderPage();
+
+    await screen.findByTestId("usage-trend-chart");
+    expect(chartPoints()).toHaveLength(1);
+    expect(lastLine().dot).toEqual({ r: 3, strokeWidth: 0 });
+  });
+
+  it("leaves null ratios as gaps and keeps isolated points visible", async () => {
+    mockApi.state.dateRows = [
+      { date: "2026-12-20", request_count: 4, cost_platform_nanos: "2000000000", prompt_tokens: 500, prompt_cache_read_tokens: 100 },
+      { date: "2026-12-21", request_count: 2, cost_platform_nanos: "0", prompt_tokens: 0, prompt_cache_read_tokens: 0 },
+      { date: "2026-12-22", request_count: 6, cost_platform_nanos: "1000000000", prompt_tokens: 500, prompt_cache_read_tokens: 150 },
+    ];
+    renderPage();
+    await screen.findByTestId("usage-trend-chart");
+
+    fireEvent.click(within(trendGroup()).getByRole("button", { name: "Cache read ratio" }));
+    expect(chartPoints().map((point) => point.value)).toEqual([20, null, 30]);
+    expect(chartPoints().map((point) => point.exact)).toEqual(["20%", "—", "30%"]);
+    expect(lastLine().connectNulls).toBeUndefined();
+    expect(lastLine().dot).toEqual({ r: 3, strokeWidth: 0 });
+  });
+
+  it("keeps the loading state while daily rows are pending", async () => {
+    mockApi.state.pendingDate = true;
+    renderPage();
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Loading…");
+    expect(screen.queryByTestId("usage-trend-chart")).toBeNull();
+  });
+
+  it("keeps the error/retry state for the daily trend query", async () => {
+    mockApi.state.failDate = true;
+    renderPage();
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Could not load data");
+    expect(alert.textContent).toContain("date usage failed");
+    expect(screen.queryByTestId("usage-trend-chart")).toBeNull();
+
+    mockApi.state.failDate = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("usage-trend-chart")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the existing empty copy when there are no daily rows", async () => {
+    mockApi.state.dateRows = [];
+    renderPage();
+
+    expect(await screen.findByText("No usage in this range")).toBeTruthy();
+    expect(screen.queryByTestId("usage-trend-chart")).toBeNull();
   });
 
   it("shows session ownership, full session id and times in the expanded area", async () => {

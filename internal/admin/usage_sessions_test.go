@@ -34,6 +34,7 @@ type usageSessionModelResp struct {
 type usageSessionResp struct {
 	Key                    string                  `json:"key"`
 	SessionID              string                  `json:"session_id"`
+	ParentSessionID        string                  `json:"parent_session_id"`
 	StartedAt              time.Time               `json:"started_at"`
 	EndedAt                time.Time               `json:"ended_at"`
 	APIKeyID               uint                    `json:"api_key_id"`
@@ -77,6 +78,7 @@ func usageSessionsFixture(t *testing.T, store *model.Store) (key1, key2 string, 
 		TurnKey:           "ta1",
 		SessionKey:        key1,
 		SessionID:         "sess-A",
+		ParentSessionID:   "sess-parent-A",
 		Agent:             "codex",
 		Provider:          "anthropic",
 		Model:             "claude-3",
@@ -134,6 +136,7 @@ func usageSessionsFixture(t *testing.T, store *model.Store) (key1, key2 string, 
 	s2 := &model.LLMUsageLog{
 		SessionKey:        key2,
 		SessionID:         "sess-A",
+		ParentSessionID:   "sess-parent-B",
 		Agent:             "codex",
 		Provider:          "google",
 		Model:             "gemini-2",
@@ -198,7 +201,7 @@ func TestUsageSessions_ResponseShapeAndAggregation(t *testing.T) {
 		t.Fatalf("raw sessions len want 2, got %d", len(rawSessions))
 	}
 	requiredFields := []string{
-		"key", "session_id", "started_at", "ended_at", "api_key_id", "user_id", "group_id",
+		"key", "session_id", "parent_session_id", "started_at", "ended_at", "api_key_id", "user_id", "group_id",
 		"turn_count", "call_count", "success_count", "failure_count", "prompt_tokens",
 		"completion_tokens", "total_tokens", "prompt_cache_read_tokens",
 		"prompt_cache_write_tokens", "cost_platform_nanos", "agents", "models",
@@ -234,6 +237,9 @@ func TestUsageSessions_ResponseShapeAndAggregation(t *testing.T) {
 		if session.SessionID != "sess-A" {
 			t.Errorf("session_id want sess-A, got %q", session.SessionID)
 		}
+		if session.ParentSessionID != "sess-parent-B" {
+			t.Errorf("parent_session_id want sess-parent-B, got %q", session.ParentSessionID)
+		}
 		if !session.StartedAt.Equal(base.Add(3*time.Second)) || !session.EndedAt.Equal(base.Add(3*time.Second)) {
 			t.Errorf("time range want [base+3s,base+3s], got [%v,%v]", session.StartedAt, session.EndedAt)
 		}
@@ -263,6 +269,9 @@ func TestUsageSessions_ResponseShapeAndAggregation(t *testing.T) {
 		session := got.Sessions[1]
 		if session.SessionID != "sess-A" {
 			t.Errorf("session_id want sess-A, got %q", session.SessionID)
+		}
+		if session.ParentSessionID != "sess-parent-A" {
+			t.Errorf("parent_session_id want sess-parent-A, got %q", session.ParentSessionID)
 		}
 		if !session.StartedAt.Equal(base) || !session.EndedAt.Equal(base.Add(2*time.Second+30*time.Millisecond)) {
 			t.Errorf("time range want [base,base+2.03s], got [%v,%v]", session.StartedAt, session.EndedAt)

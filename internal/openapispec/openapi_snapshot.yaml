@@ -4746,18 +4746,20 @@ paths:
       tags: [admin]
       summary: 用量会话聚合查询
       description: |
-        一个会话 = 同一 `session_key` 下的全部用量调用（可含多轮、辅助请求与网关内部调用）。
-        按会话分页（按会话内匹配调用的最近活动时间 `MAX(created_at)` 倒序，同时间按 `session_key`
+        一个会话 = `sessions` 表中按 `session_key` 记录的会话实体及其在 `llm_usage_logs` 中的全部用量调用
+        （可含多轮、辅助请求与网关内部调用）。会话在首次写入用量账本的同一事务内创建，保存
+        `session_id`、`parent_session_id`（subagent 场景）、归属快照（`api_key_id`/`user_id`/`group_id`）、
+        `agent`、首次抽到的工作目录与首末活动时间；空字段只补不改。旧 `session_workdirs` 与历史用量会话
+        在升级/启动时一次性迁移回填（历史父会话标识为空）。
+        按会话分页（按会话内匹配调用的最近活动时间 `MAX(created_at)` 降序，同时间按 `session_key`
         降序）。只返回会话摘要，不内联轮次或调用明细；展开会话请用
         `GET /admin/usage/turns?session_key=<key>`。
-        筛选口径与 `/admin/usage/turns` 同源：`user_id`/`group_id`/`api_key_id` 为会话级归属
-        （归属取会话内最早一条 `api_key_id != 0` 的调用，全为 0 时取最早调用），命中会话后
-        返回该会话的全部匹配调用；`provider_model_id`/`service_model_id` 与 `start`/`end`
+        筛选口径：`user_id`/`group_id`/`api_key_id` 为会话级归属，按 `sessions` 实体字段（创建时归属快照）
+        命中，命中后返回该会话的全部匹配调用；`provider_model_id`/`service_model_id` 与 `start`/`end`
         作用在调用上，只保留至少有一条匹配调用的会话，汇总只统计匹配调用并据此重算。
-        归属判定不受调用级条件影响。注意密钥中途改分组/归属时同一会话内早先与后续调用
-        归属可能不同：会话级筛选命中后返回整会话匹配调用，与按轮次逐轮归属筛选的结果
-        不保证一致。
-        仅返回 `session_key` 非空的会话，历史无会话标识的行不出现。时间口径：`started_at`
+        归属判定不受调用级条件影响；密钥中途改分组/归属不改变已创建会话的归属快照。
+        仅返回存在 `sessions` 实体且 `session_key` 非空的会话，历史无会话标识的行不出现。
+        `session_id`/`parent_session_id` 与归属取 `sessions` 实体；时间口径：`started_at`
         取会话内匹配调用最早的 `created_at`，`ended_at` 取最晚的 `created_at + latency`。
         `sessions` 恒为数组（空结果 `[]`），`currency` 取设置中的结算币种。
       security:
@@ -5248,7 +5250,8 @@ paths:
       description: |
         部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段
         `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、
-        `agent_ua_rules`、`agent_workdir_rules`、`public_base_url` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+        `agent_ua_rules`、`agent_workdir_rules`、`session_identify_rules`、`public_base_url` 等其它设置。
+        `PUT /admin/settings` 仍仅 `admin` 可用。
 
         默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建。
         新列 `agent_identify_rules` 尚未初始化时，服务启动会写入默认种子或从旧 `agent_ua_rules` 列迁移
@@ -5259,6 +5262,9 @@ paths:
         工作目录规则字段 `agent_workdir_rules`：`settings.agent_workdir_rules` 列尚未初始化（空串）时，
         服务启动会写入默认 3 条种子规则（`codex`、`kilo-code`、`dsh`；该字段没有旧列可迁移）；
         响应返回已存储的规则，显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`（恒为数组）。
+        会话识别规则字段 `session_identify_rules`：`settings.session_identify_rules` 列尚未初始化（空串）时，
+        服务启动会写入默认种子（既有客户端会话头、opencode 会话头与 DSH/OpenCode/Claude Code 父会话头，
+        以及 `X-Parent-Session-Id` 通用兜底）；显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
@@ -5294,6 +5300,9 @@ paths:
         （`agent_identify_rules` 列），不写旧 `agent_ua_rules` 列。规则非法返回 400 且不落库。
         `agent_workdir_rules` 可选：传 JSON 数组（含 `[]`）时整体替换工作目录规则，`[]` 为显式清空，
         重启不会重新写入默认种子；显式 `null` 或规则非法返回 400 且不落库，只更新 `agent_workdir_rules` 列。
+        `session_identify_rules` 可选：传 JSON 数组（含 `[]`）时整体替换会话识别规则，`[]` 为显式清空，
+        重启不会重新写入默认种子；显式 `null` 或规则非法（含至少一个 header/parent_header、规范 agent、
+        合法非凭据头等校验）返回 400 且不落库，只更新 `session_identify_rules` 列。
         保存成功后当前实例立即生效，其他实例在 30 秒内收敛
         （若设置已保存但当前实例重载规则失败则返回 500，文案为
         `settings saved, but this instance failed to reload user-agent rules: …`）。
@@ -12357,6 +12366,31 @@ components:
             必填；Go RE2 正则，去空白后非空、最长 512 字节、可编译且**恰好包含一个捕获组**
             （`NumSubexp == 1`）；默认区分大小写（需要时写 `(?i)`）。
 
+    AgentSessionRule:
+      type: object
+      description: |
+        一条会话识别规则：Agent 为空时匹配任意 Agent，非空时按规范 Agent 名精确匹配；header 读取会话
+        自身标识，parent_header 读取父会话标识（subagent 场景），至少填写一个。两个字段各自按数组
+        顺序独立取第一条命中去空白后非空的值，因此可只配置父会话头；请求头名归一化为
+        CanonicalMIMEHeaderKey，凭据类请求头禁止配置。
+      additionalProperties: false
+      anyOf:
+        - required: [header]
+        - required: [parent_header]
+      properties:
+        agent:
+          type: string
+          maxLength: 64
+          description: 可选；规范 Agent 名（`CanonicalName(agent) == agent`），省略或空串匹配任意 Agent
+        header:
+          type: string
+          minLength: 1
+          description: 可选（与 parent_header 至少填一个）；读取会话自身标识的 HTTP 请求头名，合法且非凭据头
+        parent_header:
+          type: string
+          minLength: 1
+          description: 可选（与 header 至少填一个）；读取父会话标识的 HTTP 请求头名，合法且非凭据头
+
     AgentProfile:
       type: object
       description: 一个 Agent 的展示名称与图标配置
@@ -12592,6 +12626,16 @@ components:
             工作目录抽取规则（按 Agent 规范名绑定正则）。服务启动时若列尚未初始化会写入默认 3 条种子规则
             （`codex`、`kilo-code`、`dsh`）；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。
             恒为非 null 数组。抽取出的工作目录只写入用量与会话数据并在 `/my` 个人看板聚合，不出现在管理端接口。
+        session_identify_rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentSessionRule'
+          description: |
+            会话与父会话识别规则（按 Agent 作用域绑定 HTTP 请求头）。服务启动时若列尚未初始化会写入默认
+            种子（覆盖既有客户端会话头与 opencode 会话头，并含 DSH/OpenCode/Claude Code 父会话头与通用
+            `X-Parent-Session-Id` 兜底）；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
+            null 数组。会话标识与父会话标识写入 `sessions` 表，会话页归属与元数据以该表为准。
         smtp_host:
           type: string
           default: ''
@@ -12676,7 +12720,7 @@ components:
           type: string
           default: ''
           description: 登录按钮显示名（空串表示使用默认文案）；保存时去首尾空白，最长 64 字节
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, agent_workdir_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, agent_workdir_rules, session_identify_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
 
     SettingsUpdateRequest:
       type: object
@@ -12758,6 +12802,18 @@ components:
             恰好包含一个捕获组；未知字段、`null`、超 100 条等均返回 400 且不落库（错误前缀 `agent_workdir_rules`）。
             只写 `agent_workdir_rules` 列，不影响其他设置字段；保存成功后当前实例立即生效，其他实例在 30 秒内收敛。
             审计日志在 `settings` 资源记录 `agent_workdir_rules` 的前后规则文本（不记录抽取出的工作目录）。
+        session_identify_rules:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/AgentSessionRule'
+          description: |
+            可选。会话识别规则 JSON 数组（最多 100 条）：省略保持不变；显式 `null` 返回 400；传入数组
+            （含 `[]`）整体替换规则列表与顺序，`[]` 表示清空（显式清空后重启不会重新写入默认种子）。
+            每条规则至少填写 `header` 或 `parent_header` 之一；`agent` 非空须为规范名；请求头名须合法且
+            不得为凭据头。错误以 `session_identify_rules` 开头，校验失败不落库。只写
+            `settings.session_identify_rules` 列，不影响其他设置；保存成功后当前实例立即重载规则快照，
+            其他实例在 30 秒内收敛；审计日志在 `settings` 资源记录该字段前后规则文本。
         smtp_host:
           type: string
           description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
@@ -13505,7 +13561,10 @@ components:
           description: 会话键（64 位小写十六进制，含 `api_key_id` 作用域）
         session_id:
           type: string
-          description: 会话标识原文（解析后去空白、≤128 字节），供展示
+          description: 会话标识原文（解析后去空白、≤128 字节），取自 `sessions` 实体
+        parent_session_id:
+          type: string
+          description: 父会话标识（subagent 场景，解析规则与清洗同 session_id）；无父会话或历史回填时为空串
         started_at:
           type: string
           format: date-time
@@ -13517,13 +13576,15 @@ components:
         api_key_id:
           type: integer
           format: uint
-          description: 会话归属调用的 `api_key_id`
+          description: 会话归属代理的 `api_key_id`（取自 `sessions` 实体的创建时归属快照）
         user_id:
           type: integer
           format: uint
+          description: 会话归属用户的 `user_id`（取自 `sessions` 实体的创建时归属快照）
         group_id:
           type: integer
           format: uint
+          description: 会话归属分组的 `group_id`（取自 `sessions` 实体的创建时归属快照）
         turn_count:
           type: integer
           description: 匹配调用去重后的轮次数（按 `turn_key`，历史空 `turn_key` 回退 `r:<用量行 id>`），含 `single` 轮（与展开后的轮次行数一致）
@@ -13563,7 +13624,7 @@ components:
           description: 匹配调用中非空模型去重（按 `provider`、`model` 升序）
           items:
             $ref: '#/components/schemas/UsageSessionModel'
-      required: [key, session_id, started_at, ended_at, api_key_id, user_id, group_id, turn_count, call_count, success_count, failure_count, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, cost_platform_nanos, agents, models]
+      required: [key, session_id, parent_session_id, started_at, ended_at, api_key_id, user_id, group_id, turn_count, call_count, success_count, failure_count, prompt_tokens, completion_tokens, total_tokens, prompt_cache_read_tokens, prompt_cache_write_tokens, cost_platform_nanos, agents, models]
 
     UsageSessions:
       type: object
@@ -13998,10 +14059,10 @@ components:
           description: 原始响应体文本（流式时为原始 SSE 字节文本；仅响应体如此，请求体始终是原文）
         request_headers:
           type: string
-          description: 白名单请求头的 JSON 对象字符串
+          description: 黑名单外全部请求头的 JSON 对象字符串（凭据类与传输/框架头不记录）
         response_headers:
           type: string
-          description: 白名单响应头的 JSON 对象字符串
+          description: 黑名单外全部响应头的 JSON 对象字符串（凭据类与传输/框架头不记录）
       required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:

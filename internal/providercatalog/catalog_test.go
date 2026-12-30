@@ -32,6 +32,9 @@ func TestEmbeddedCatalogIsStructurallyValid(t *testing.T) {
 	cnyProviders := map[string]bool{
 		"deepseek": true, "moonshot": true, "dashscope": true, "zai": true,
 		"volcengine": true, "tencent": true, "minimax": true,
+		"baidu": true, "iflytek": true, "stepfun": true, "sensenova": true,
+		"siliconflow": true, "longcat": true, "xiaomi_mimo": true,
+		"huawei_maas": true, "streamlake": true, "modelscope": true,
 	}
 	components := map[string]bool{"input": true, "output": true, "cache_read": true, "cache_write": true}
 	for _, p := range c.Providers {
@@ -112,8 +115,11 @@ func TestEmbeddedCatalogIsStructurallyValid(t *testing.T) {
 		}
 	}
 	want := []string{"openai", "anthropic", "gemini", "deepseek", "moonshot", "dashscope", "zai",
-		"volcengine", "tencent", "minimax", "xai", "mistral", "cohere", "groq", "together_ai",
-		"fireworks_ai", "openrouter"}
+		"volcengine", "tencent", "minimax", "baidu", "iflytek", "stepfun", "sensenova",
+		"siliconflow", "longcat", "xiaomi_mimo", "huawei_maas", "streamlake", "modelscope",
+		"xai", "mistral", "cohere", "groq", "together_ai", "fireworks_ai", "openrouter",
+		"meta", "perplexity", "nvidia_nim", "deepinfra", "novita", "cerebras", "sambanova",
+		"vercel_ai_gateway", "huggingface"}
 	for _, key := range want {
 		if !keys[key] {
 			t.Errorf("catalog missing provider %q", key)
@@ -122,7 +128,11 @@ func TestEmbeddedCatalogIsStructurallyValid(t *testing.T) {
 }
 
 func TestEmbeddedCatalogNormalizesModelIDs(t *testing.T) {
-	namespaced := map[string]bool{"groq": true, "together_ai": true, "fireworks_ai": true, "openrouter": true}
+	namespaced := map[string]bool{
+		"groq": true, "together_ai": true, "fireworks_ai": true, "openrouter": true,
+		"deepinfra": true, "novita": true, "nvidia_nim": true, "vercel_ai_gateway": true,
+		"siliconflow": true, "modelscope": true, "huggingface": true,
+	}
 	for _, p := range providercatalog.Get().Providers {
 		for _, m := range p.Models {
 			if strings.HasPrefix(m.ID, p.Key+"/") {
@@ -233,5 +243,21 @@ func TestEmbeddedCatalogKeyModels(t *testing.T) {
 		if w.Workdays || len(w.Days) != 5 || w.Days[0] != 1 || w.Days[4] != 5 {
 			t.Fatalf("tencent peak window should be Monday-Friday: %+v", w)
 		}
+	}
+
+	baidu := mustPricing(t, "baidu", "ernie-5.1")
+	if baidu.Currency != "CNY" || baidu.InputPerMillion != "4" || baidu.OutputPerMillion != "18" ||
+		mustRate(t, baidu, "input", "", 32000) != "6" || mustRate(t, baidu, "output", "", 32000) != "22" {
+		t.Fatalf("baidu ernie-5.1 pricing = %+v", baidu)
+	}
+
+	step := mustPricing(t, "stepfun", "deepseek-v4.1-flash")
+	if step.InputPerMillion != "1" || step.OutputPerMillion != "4" || step.CacheReadPerMillion != "0.02" ||
+		mustRate(t, step, "input", "peak", 0) != "2" || mustRate(t, step, "output", "peak", 0) != "8" ||
+		mustRate(t, step, "cache_read", "peak", 0) != "0.04" {
+		t.Fatalf("stepfun deepseek-v4.1-flash pricing = %+v", step)
+	}
+	if step.PeakHours == nil || len(step.PeakHours.Windows) != 2 || !step.PeakHours.Windows[0].Workdays {
+		t.Fatalf("stepfun deepseek-v4.1-flash peak_hours = %+v", step.PeakHours)
 	}
 }

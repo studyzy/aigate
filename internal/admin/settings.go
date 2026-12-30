@@ -130,6 +130,8 @@ type settingsResponse struct {
 	AgentIdentifyRules []agentua.Rule `json:"agent_identify_rules"`
 	// AgentWorkdirRules 工作目录抽取规则（按 Agent 绑定正则）；未初始化时以空数组返回，不返回 null。
 	AgentWorkdirRules []agentua.WorkdirRule `json:"agent_workdir_rules"`
+	// SessionIdentifyRules 会话与父会话识别规则（按 Agent 作用域绑定请求头）；未初始化时以空数组返回。
+	SessionIdentifyRules []agentua.SessionRule `json:"session_identify_rules"`
 	// SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。
 	SMTPHost        string `json:"smtp_host"`
 	SMTPPort        int    `json:"smtp_port"`
@@ -183,6 +185,8 @@ type settingsUpdateRequest struct {
 	PublicBaseURL *string         `json:"public_base_url"`
 	// AgentWorkdirRules 工作目录规则 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
 	AgentWorkdirRules json.RawMessage `json:"agent_workdir_rules"`
+	// SessionIdentifyRules 会话识别规则 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
+	SessionIdentifyRules json.RawMessage `json:"session_identify_rules"`
 	// OIDC 单点登录配置；指针用于区分「未传」与零值。
 	OIDCEnabled      *bool   `json:"oidc_enabled"`
 	OIDCIssuerURL    *string `json:"oidc_issuer_url"`
@@ -419,6 +423,14 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			}
 			fields["agent_workdir_rules"] = agentua.MarshalWorkdirRules(rules)
 		}
+		if req.SessionIdentifyRules != nil {
+			rules, err := agentua.DecodeSessionRules(req.SessionIdentifyRules)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			fields["session_identify_rules"] = agentua.MarshalSessionRules(rules)
+		}
 
 		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
 		// 仅在本次请求涉及 SMTP 字段时才校验：无关字段更新不得读取或解密已保存密码，
@@ -567,7 +579,7 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 		if req.PlatformCurrency != nil {
 			invalidatePlatformCurrency(src)
 		}
-		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil || req.AgentWorkdirRules != nil) && agentUA != nil {
+		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil || req.AgentWorkdirRules != nil || req.SessionIdentifyRules != nil) && agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
 				slog.Error("user-agent rules reload failed after admin write", "error", err)
 				httpx.WriteError(w, http.StatusInternalServerError,
@@ -615,6 +627,17 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 	if workdirRules == nil {
 		workdirRules = []agentua.WorkdirRule{}
 	}
+	sessionRules := []agentua.SessionRule{}
+	if st.SessionIdentifyRules != "" {
+		var err error
+		sessionRules, err = agentua.DecodeSessionRules([]byte(st.SessionIdentifyRules))
+		if err != nil {
+			return settingsResponse{}, err
+		}
+	}
+	if sessionRules == nil {
+		sessionRules = []agentua.SessionRule{}
+	}
 	return settingsResponse{
 		DefaultTokenQuotaRules:    st.DefaultTokenQuotaRules,
 		GlobalTokenQuotaRules:     st.GlobalTokenQuotaRules,
@@ -628,6 +651,7 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		AgentUARules:              userAgentLegacyRules(rules),
 		AgentIdentifyRules:        rules,
 		AgentWorkdirRules:         workdirRules,
+		SessionIdentifyRules:      sessionRules,
 		SMTPHost:                  st.SMTPHost,
 		SMTPPort:                  st.SMTPPort,
 		SMTPUsername:              st.SMTPUsername,
@@ -891,6 +915,13 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			Field:  "agent_workdir_rules",
 			Before: boundedAuditRulesValue(before.AgentWorkdirRules),
 			After:  boundedAuditRulesValue(after.AgentWorkdirRules),
+		})
+	}
+	if before.SessionIdentifyRules != after.SessionIdentifyRules {
+		changes = append(changes, auditChange{
+			Field:  "session_identify_rules",
+			Before: boundedAuditRulesValue(before.SessionIdentifyRules),
+			After:  boundedAuditRulesValue(after.SessionIdentifyRules),
 		})
 	}
 	if before.SMTPHost != after.SMTPHost {

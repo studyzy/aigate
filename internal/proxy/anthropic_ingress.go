@@ -316,11 +316,12 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// 轮次判定：在 Agent 改写与 Anthropic→OpenAI 转换之前，基于刚解析的原始 Anthropic body；
-	// 改写与转换都不会覆盖结果。
-	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与记忆注入。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteAnthropic))))
+	// 轮次与会话识别：在 Agent 改写与 Anthropic→OpenAI 转换之前，基于刚解析的原始 Anthropic body；
+	// 改写与转换都不会覆盖结果。Agent 识别先执行，使按 Agent 作用域配置的会话识别规则使用完整
+	// Agent 结果。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与记忆注入之前，
 	// 基于原始请求体；失败只告警放行。
 	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteAnthropic), reqBody)))

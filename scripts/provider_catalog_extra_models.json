@@ -1,0 +1,2654 @@
+{
+  "providers": {
+    "baidu": {
+      "models": [
+        {
+          "id": "ernie-5.1",
+          "name": "ernie-5.1",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "ernie-5.0",
+          "name": "ernie-5.0",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "ernie-5.0-thinking-preview",
+          "name": "ernie-5.0-thinking-preview",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "name": "deepseek-v4-pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 393216,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-v3.2",
+          "name": "deepseek-v3.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": []
+        }
+      ]
+    },
+    "iflytek": {
+      "models": [
+        {
+          "id": "spark-x2.6",
+          "name": "spark-x2.6",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1024000,
+          "max_output_tokens": 262144,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "spark-x2.6-4b",
+          "name": "spark-x2.6-4b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1024000,
+          "max_output_tokens": 262144,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "spark-x2.6-preview",
+          "name": "spark-x2.6-preview",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 0,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "spark-x2.5",
+          "name": "spark-x2.5",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "spark-x2.5-4b",
+          "name": "spark-x2.5-4b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "spark-x2.5-1.7b",
+          "name": "spark-x2.5-1.7b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": []
+        }
+      ]
+    },
+    "stepfun": {
+      "models": [
+        {
+          "id": "step-3.5-flash-2603",
+          "name": "step-3.5-flash-2603",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 256000,
+          "max_output_tokens": 256000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "step-3.7-flash",
+          "name": "step-3.7-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 256000,
+          "max_output_tokens": 256000,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "step-1o-turbo-vision",
+          "name": "step-1o-turbo-vision",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 32768,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "step-5",
+          "name": "step-5",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "step-5-preview",
+          "name": "step-5-preview",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "step-3.5-flash",
+          "name": "step-3.5-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 256000,
+          "max_output_tokens": 256000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "name": "deepseek-v4.1-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 384000,
+          "supports_image": true,
+          "effort_levels": []
+        }
+      ]
+    },
+    "sensenova": {
+      "models": [
+        {
+          "id": "sensenova-6.9-flash",
+          "name": "sensenova-6.9-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 393216,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "sensenova-6.8-flash-lite",
+          "name": "sensenova-6.8-flash-lite",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "name": "deepseek-v4-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "name": "deepseek-v4-pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-flash",
+          "name": "deepseek-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "kimi-k3",
+          "name": "kimi-k3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "glm-5.2",
+          "name": "glm-5.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": []
+        }
+      ]
+    },
+    "siliconflow": {
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 384000,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash",
+          "name": "deepseek-ai/DeepSeek-V4-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 384000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro",
+          "name": "deepseek-ai/DeepSeek-V4-Pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1049000,
+          "max_output_tokens": 393000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.2",
+          "name": "deepseek-ai/DeepSeek-V3.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 164000,
+          "max_output_tokens": 164000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "Pro/deepseek-ai/DeepSeek-V3.2",
+          "name": "Pro/deepseek-ai/DeepSeek-V3.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 164000,
+          "max_output_tokens": 164000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.1-Terminus",
+          "name": "deepseek-ai/DeepSeek-V3.1-Terminus",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 164000,
+          "max_output_tokens": 164000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.8-27B",
+          "name": "Qwen/Qwen3.8-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.6-35B-A3B",
+          "name": "Qwen/Qwen3.6-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.6-27B",
+          "name": "Qwen/Qwen3.6-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.5-35B-A3B",
+          "name": "Qwen/Qwen3.5-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.5-27B",
+          "name": "Qwen/Qwen3.5-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.5-9B",
+          "name": "Qwen/Qwen3.5-9B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "name": "zai-org/GLM-5.3-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "zai-org/GLM-5.3",
+          "name": "zai-org/GLM-5.3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "zai-org/GLM-5.2",
+          "name": "zai-org/GLM-5.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1049000,
+          "max_output_tokens": 262000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "zai-org/GLM-4.5-Air",
+          "name": "zai-org/GLM-4.5-Air",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131000,
+          "max_output_tokens": 131000,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "moonshotai/Kimi-K2.7-Code",
+          "name": "moonshotai/Kimi-K2.7-Code",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Pro/moonshotai/Kimi-K2.6",
+          "name": "Pro/moonshotai/Kimi-K2.6",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262000,
+          "max_output_tokens": 262000,
+          "supports_image": true,
+          "effort_levels": []
+        }
+      ]
+    },
+    "longcat": {
+      "models": [
+        {
+          "id": "LongCat-2.0",
+          "name": "LongCat-2.0",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": []
+        }
+      ]
+    },
+    "xiaomi_mimo": {
+      "models": [
+        {
+          "id": "mimo-v2.6-pro-ultraspeed",
+          "name": "mimo-v2.6-pro-ultraspeed",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": []
+        }
+      ]
+    },
+    "huawei_maas": {
+      "models": [
+        {
+          "id": "openpangu-2.0-flash",
+          "name": "openpangu-2.0-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 524288,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": []
+        },
+        {
+          "id": "openpangu-2.0-pro",
+          "name": "openpangu-2.0-pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 524288,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": []
+        }
+      ]
+    },
+    "modelscope": {
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 393216,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 393216,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen4-35B-A3B",
+          "name": "Qwen/Qwen4-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.8-Flash-Next",
+          "name": "Qwen/Qwen3.8-Flash-Next",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": []
+        },
+        {
+          "id": "Qwen/Qwen3.8-27B",
+          "name": "Qwen/Qwen3.8-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": []
+        }
+      ]
+    },
+    "perplexity": {
+      "models": [
+        {
+          "id": "sonar",
+          "name": "sonar",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 4096,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1",
+            "output_per_million": "1",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "sonar-pro",
+          "name": "sonar-pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 200000,
+          "max_output_tokens": 8192,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "3",
+            "output_per_million": "15",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "sonar-reasoning-pro",
+          "name": "sonar-reasoning-pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 4096,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "2",
+            "output_per_million": "8",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "sonar-deep-research",
+          "name": "sonar-deep-research",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "2",
+            "output_per_million": "8",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        }
+      ]
+    },
+    "huggingface": {
+      "models": [
+        {
+          "id": "inclusionAI/LingSante-3.1-air-VL",
+          "name": "inclusionAI/LingSante-3.1-air-VL",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.12",
+            "output_per_million": "0.36",
+            "cache_read_per_million": "0.024",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-R1-0528",
+          "name": "deepseek-ai/DeepSeek-R1-0528",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 163840,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.5",
+            "output_per_million": "2.15",
+            "cache_read_per_million": "0.35",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro-0813",
+          "name": "deepseek-ai/DeepSeek-V4-Pro-0813",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.9",
+            "output_per_million": "2.6",
+            "cache_read_per_million": "0.0873",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.03",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "0.018",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash",
+          "name": "deepseek-ai/DeepSeek-V4-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.07",
+            "output_per_million": "0.14",
+            "cache_read_per_million": "0.014",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro",
+          "name": "deepseek-ai/DeepSeek-V4-Pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 393216,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.87894",
+            "output_per_million": "1.5069",
+            "cache_read_per_million": "0.2",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+          "name": "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.2156",
+            "output_per_million": "0.6468",
+            "cache_read_per_million": "0.0069",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3",
+          "name": "deepseek-ai/DeepSeek-V3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 163840,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.32",
+            "output_per_million": "0.89",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.2",
+          "name": "deepseek-ai/DeepSeek-V3.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 163840,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.26",
+            "output_per_million": "0.38",
+            "cache_read_per_million": "0.13",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3-0324",
+          "name": "deepseek-ai/DeepSeek-V3-0324",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.67",
+            "output_per_million": "1.75875",
+            "cache_read_per_million": "0.0134",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.05",
+            "output_per_million": "0.24",
+            "cache_read_per_million": "0.018",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "name": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.06",
+            "output_per_million": "0.18",
+            "cache_read_per_million": "0.015",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "name": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 384000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.045",
+            "output_per_million": "0.27",
+            "cache_read_per_million": "0.0025",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.1",
+          "name": "deepseek-ai/DeepSeek-V3.1",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 163840,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.25",
+            "output_per_million": "0.95",
+            "cache_read_per_million": "0.13",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Sao10K/L3-8B-Lunaris-v1",
+          "name": "Sao10K/L3-8B-Lunaris-v1",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 8192,
+          "max_output_tokens": 7372,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.04",
+            "output_per_million": "0.05",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "ibm-granite/granite-4.2-8b",
+          "name": "ibm-granite/granite-4.2-8b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 117964,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.06",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "0.015",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "RekaAI/reka-edge-2603",
+          "name": "RekaAI/reka-edge-2603",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 16384,
+          "max_output_tokens": 14745,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.1",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "RadixArk/DaisyRose-27B",
+          "name": "RadixArk/DaisyRose-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.2",
+            "output_per_million": "2.5",
+            "cache_read_per_million": "0.05",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "CohereLabs/c4ai-command-r7b-12-2024",
+          "name": "CohereLabs/c4ai-command-r7b-12-2024",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 4000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.0375",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "CohereLabs/c4ai-command-r-plus-08-2024",
+          "name": "CohereLabs/c4ai-command-r-plus-08-2024",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 4000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "2.5",
+            "output_per_million": "10",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "CohereLabs/command-a-plus-05-2026-bf16",
+          "name": "CohereLabs/command-a-plus-05-2026-bf16",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 192000,
+          "max_output_tokens": 64000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1.5",
+            "cache_read_per_million": "0.15",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "CohereLabs/c4ai-command-a-03-2025",
+          "name": "CohereLabs/c4ai-command-a-03-2025",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 256000,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "2.5",
+            "output_per_million": "10",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "CohereLabs/c4ai-command-r-08-2024",
+          "name": "CohereLabs/c4ai-command-r-08-2024",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 4000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.15",
+            "output_per_million": "0.6",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.7",
+          "name": "MiniMaxAI/MiniMax-M2.7",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 196608,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.6",
+            "output_per_million": "1.8",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M3",
+          "name": "MiniMaxAI/MiniMax-M3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 524288,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.23",
+            "output_per_million": "0.96",
+            "cache_read_per_million": "0.05",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.5",
+          "name": "MiniMaxAI/MiniMax-M2.5",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 65536,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1.2",
+            "cache_read_per_million": "0.06",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M3.1-Flash",
+          "name": "MiniMaxAI/MiniMax-M3.1-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 524288,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.09",
+            "output_per_million": "0.38",
+            "cache_read_per_million": "0.009",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-models/Muse-Glimmer-30B",
+          "name": "meta-models/Muse-Glimmer-30B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1.2",
+            "cache_read_per_million": "0.04",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-models/Muse-Glimmer-1.5-30B",
+          "name": "meta-models/Muse-Glimmer-1.5-30B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 1048576,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.26",
+            "output_per_million": "1.08",
+            "cache_read_per_million": "0.035",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-models/Muse-Spark-Open-816B-A42B",
+          "name": "meta-models/Muse-Spark-Open-816B-A42B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1.25",
+            "output_per_million": "4.25",
+            "cache_read_per_million": "0.15",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-3.1-70B-Instruct",
+          "name": "meta-llama/Llama-3.1-70B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 4096,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.72",
+            "output_per_million": "0.72",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-3.2-3B-Instruct",
+          "name": "meta-llama/Llama-3.2-3B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.05",
+            "output_per_million": "0.33",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-3.3-70B-Instruct",
+          "name": "meta-llama/Llama-3.3-70B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 128000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.32",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-3.1-8B-Instruct",
+          "name": "meta-llama/Llama-3.1-8B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 4096,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.02",
+            "output_per_million": "0.04",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+          "name": "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 327680,
+          "max_output_tokens": 16384,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.3",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-Guard-4-12B",
+          "name": "meta-llama/Llama-Guard-4-12B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 163840,
+          "max_output_tokens": 163840,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.18",
+            "output_per_million": "0.18",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+          "name": "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 524288,
+          "max_output_tokens": 16384,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.35",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.17",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.2",
+          "name": "zai-org/GLM-5.2",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.5625",
+            "output_per_million": "1.8",
+            "cache_read_per_million": "0.105",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3",
+          "name": "zai-org/GLM-5.3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.0774",
+            "output_per_million": "1.554",
+            "cache_read_per_million": "0.0765",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-4.6",
+          "name": "zai-org/GLM-4.6",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 202752,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.5",
+            "output_per_million": "2",
+            "cache_read_per_million": "0.1",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.4",
+          "name": "zai-org/GLM-5.4",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.9",
+            "output_per_million": "2.4",
+            "cache_read_per_million": "0.19",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "name": "zai-org/GLM-5.3-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.042",
+            "output_per_million": "0.184",
+            "cache_read_per_million": "0.041",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-4.7",
+          "name": "zai-org/GLM-4.7",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 202752,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.4",
+            "output_per_million": "1.75",
+            "cache_read_per_million": "0.08",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-5",
+          "name": "zai-org/GLM-5",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 202752,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1",
+            "output_per_million": "3.2",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "zai-org/GLM-4.7-Flash",
+          "name": "zai-org/GLM-4.7-Flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 128000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.0605",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "LiquidAI/LFM2.5-24B-A2B",
+          "name": "LiquidAI/LFM2.5-24B-A2B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 128000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.05",
+            "output_per_million": "0.7",
+            "cache_read_per_million": "0.025",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "LiquidAI/LFM3-1.7B",
+          "name": "LiquidAI/LFM3-1.7B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.08",
+            "output_per_million": "0.2",
+            "cache_read_per_million": "0.02",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "dphn/Dolphin-Mistral-24B-Venice-Edition",
+          "name": "dphn/Dolphin-Mistral-24B-Venice-Edition",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.45",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "PrimeIntellect/INTELLECT-4",
+          "name": "PrimeIntellect/INTELLECT-4",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "0.01",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Motif-Technologies/Motif-3",
+          "name": "Motif-Technologies/Motif-3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1.2",
+            "cache_read_per_million": "0.06",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Gryphe/MythoMax-L2-13b",
+          "name": "Gryphe/MythoMax-L2-13b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 4096,
+          "max_output_tokens": 3200,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.08",
+            "output_per_million": "0.11",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+          "name": "mistralai/NemoChonk-Flash-422B-A24B-Preview",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.105",
+            "output_per_million": "0.3",
+            "cache_read_per_million": "0.0125",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "mistralai/Mistral-Large-4-1T-A52B",
+          "name": "mistralai/Mistral-Large-4-1T-A52B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.7",
+            "output_per_million": "2.1",
+            "cache_read_per_million": "0.07",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+          "name": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.0525",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "0.00625",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+          "name": "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.07",
+            "output_per_million": "0.14",
+            "cache_read_per_million": "0.0014",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+          "name": "XiaomiMiMo/MiMo-V2.6-Flash-MOPD",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.5",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.05",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+          "name": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3655",
+            "output_per_million": "0.7395",
+            "cache_read_per_million": "0.00306",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "thinkingmachines/Inkling-2-Mini",
+          "name": "thinkingmachines/Inkling-2-Mini",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.06",
+            "output_per_million": "0.24",
+            "cache_read_per_million": "0.012",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "thinkingmachines/Inkling",
+          "name": "thinkingmachines/Inkling",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 1048576,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1.2",
+            "output_per_million": "5",
+            "cache_read_per_million": "0.27",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "thinkingmachines/Inkling-2-Small",
+          "name": "thinkingmachines/Inkling-2-Small",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.03",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K2.5",
+          "name": "moonshotai/Kimi-K2.5",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.6",
+            "output_per_million": "3",
+            "cache_read_per_million": "0.1",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K3",
+          "name": "moonshotai/Kimi-K3",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 1048576,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1.5",
+            "output_per_million": "7.5",
+            "cache_read_per_million": "0.15",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K3.1-Pro",
+          "name": "moonshotai/Kimi-K3.1-Pro",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 1048576,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.66",
+            "output_per_million": "4.01",
+            "cache_read_per_million": "0.059",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K2.6",
+          "name": "moonshotai/Kimi-K2.6",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.57",
+            "output_per_million": "2.4",
+            "cache_read_per_million": "0.114",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "moonshotai/Kimi-K2.7-Code",
+          "name": "moonshotai/Kimi-K2.7-Code",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.6",
+            "output_per_million": "3",
+            "cache_read_per_million": "0.12",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "reflection/Beam-1.0-501B-A23B",
+          "name": "reflection/Beam-1.0-501B-A23B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.125",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "0.015",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "tngtech/DeepSeek-TNG-R1T2-Chimera",
+          "name": "tngtech/DeepSeek-TNG-R1T2-Chimera",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "1",
+            "output_per_million": "2.625",
+            "cache_read_per_million": "0.02",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "ByteDance-Seed/UI-TARS-1.5-7B",
+          "name": "ByteDance-Seed/UI-TARS-1.5-7B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 128000,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.2",
+            "cache_read_per_million": "0.1",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "microsoft/phi-4",
+          "name": "microsoft/phi-4",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 16384,
+          "max_output_tokens": 16384,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.07",
+            "output_per_million": "0.14",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "tencent/Hy4.1-flash",
+          "name": "tencent/Hy4.1-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.055",
+            "output_per_million": "0.165",
+            "cache_read_per_million": "0.00165",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "tencent/Hy4",
+          "name": "tencent/Hy4",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.417",
+            "output_per_million": "1.2505",
+            "cache_read_per_million": "0.021",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "tencent/Hy4-flash",
+          "name": "tencent/Hy4-flash",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.035",
+            "output_per_million": "0.1405",
+            "cache_read_per_million": "0.0015",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "name": "openai/gpt-oss-120b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.03",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "0.015",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "openai/gpt-oss-20b",
+          "name": "openai/gpt-oss-20b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.03",
+            "output_per_million": "0.13",
+            "cache_read_per_million": "0.03",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "openai/gpt-oss-safeguard-20b",
+          "name": "openai/gpt-oss-safeguard-20b",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.07",
+            "output_per_million": "0.2",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Amazon-FMR/Ergo",
+          "name": "Amazon-FMR/Ergo",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.9",
+            "output_per_million": "2.1",
+            "cache_read_per_million": "0.03",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+          "name": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 128000,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1.2",
+            "cache_read_per_million": "0.06",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+          "name": "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 8192,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "0.08",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+          "name": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.075",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+          "name": "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 262144,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.025",
+            "output_per_million": "0.1",
+            "cache_read_per_million": "0.005",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-3-12b-it",
+          "name": "google/gemma-3-12b-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.05",
+            "output_per_million": "0.15",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-3-27b-it",
+          "name": "google/gemma-3-27b-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.08",
+            "output_per_million": "0.16",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-4-31B-it",
+          "name": "google/gemma-4-31B-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.103",
+            "output_per_million": "0.173",
+            "cache_read_per_million": "0.052",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-4-26B-A4B-it",
+          "name": "google/gemma-4-26B-A4B-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.06375",
+            "output_per_million": "0.19125",
+            "cache_read_per_million": "0.031875",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-2-27b-it",
+          "name": "google/gemma-2-27b-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 8192,
+          "max_output_tokens": 2048,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.65",
+            "output_per_million": "0.65",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "google/gemma-3-4b-it",
+          "name": "google/gemma-3-4b-it",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 131072,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.04",
+            "output_per_million": "0.05",
+            "cache_read_per_million": "0.02",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.5-9B",
+          "name": "Qwen/Qwen3.5-9B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.085",
+            "output_per_million": "0.125",
+            "cache_read_per_million": "0.0765",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen4-35B-A3B",
+          "name": "Qwen/Qwen4-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.03",
+            "output_per_million": "0.18",
+            "cache_read_per_million": "0.003",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.5-397B-A17B",
+          "name": "Qwen/Qwen3.5-397B-A17B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.45",
+            "output_per_million": "3",
+            "cache_read_per_million": "0.22",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen2.5-VL-72B-Instruct",
+          "name": "Qwen/Qwen2.5-VL-72B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 128000,
+          "max_output_tokens": 8192,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.8",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.4",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.8-27B",
+          "name": "Qwen/Qwen3.8-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 131072,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.04",
+            "output_per_million": "1.35",
+            "cache_read_per_million": "0.018",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen2.5-Coder-32B-Instruct",
+          "name": "Qwen/Qwen2.5-Coder-32B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 32768,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.66",
+            "output_per_million": "1",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-14B",
+          "name": "Qwen/Qwen3-14B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 40960,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.12",
+            "output_per_million": "0.24",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen2.5-72B-Instruct",
+          "name": "Qwen/Qwen2.5-72B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 32768,
+          "max_output_tokens": 8192,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.36",
+            "output_per_million": "0.4",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.5-27B",
+          "name": "Qwen/Qwen3.5-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.26",
+            "output_per_million": "2.6",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+          "name": "Qwen/Qwen3-VL-30B-A3B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.15",
+            "output_per_million": "0.6",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-30B-A3B",
+          "name": "Qwen/Qwen3-30B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 40960,
+          "max_output_tokens": 16384,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.12",
+            "output_per_million": "0.5",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.5-35B-A3B",
+          "name": "Qwen/Qwen3.5-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.14",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.05",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.6-27B",
+          "name": "Qwen/Qwen3.6-27B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.32",
+            "output_per_million": "3.2",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "name": "Qwen/Qwen3-235B-A22B-Instruct-2507",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 16384,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.09",
+            "output_per_million": "0.55",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+          "name": "Qwen/Qwen3-Coder-480B-A35B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.3",
+            "output_per_million": "1",
+            "cache_read_per_million": "0.1",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-32B",
+          "name": "Qwen/Qwen3-32B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 40960,
+          "max_output_tokens": 16384,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.08",
+            "output_per_million": "0.28",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+          "name": "Qwen/Qwen3-Next-80B-A3B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.09",
+            "output_per_million": "1.1",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+          "name": "Qwen/Qwen3-VL-235B-A22B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.2",
+            "output_per_million": "0.88",
+            "cache_read_per_million": "0.11",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "name": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.15",
+            "output_per_million": "0.6",
+            "cache_read_per_million": "",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-Coder-Next",
+          "name": "Qwen/Qwen3-Coder-Next",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.12",
+            "output_per_million": "0.8",
+            "cache_read_per_million": "0.07",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.6-35B-A3B",
+          "name": "Qwen/Qwen3.6-35B-A3B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 65536,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.1",
+            "output_per_million": "0.89",
+            "cache_read_per_million": "0.035",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3.8-2.4T-A95B",
+          "name": "Qwen/Qwen3.8-2.4T-A95B",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 1000000,
+          "max_output_tokens": 131072,
+          "supports_image": false,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "2",
+            "output_per_million": "6",
+            "cache_read_per_million": "0.25",
+            "cache_write_per_million": ""
+          }
+        },
+        {
+          "id": "Qwen/Qwen3-VL-8B-Instruct",
+          "name": "Qwen/Qwen3-VL-8B-Instruct",
+          "protocols": [
+            "openai-completions"
+          ],
+          "context_window": 262144,
+          "max_output_tokens": 32768,
+          "supports_image": true,
+          "effort_levels": [],
+          "pricing": {
+            "currency": "USD",
+            "input_per_million": "0.25",
+            "output_per_million": "0.75",
+            "cache_read_per_million": "0.12",
+            "cache_write_per_million": ""
+          }
+        }
+      ]
+    }
+  }
+}

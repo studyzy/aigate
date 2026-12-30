@@ -16,6 +16,7 @@
   {"agent": "dsh", "header": "session_id"},
   {"agent": "dsh", "header": "x-client-request-id"},
   {"agent": "dsh", "header": "x-session-id"},
+  {"agent": "claude-cli", "header": "x-claude-code-agent-id"},
   {"agent": "claude-cli", "header": "x-claude-code-session-id"},
   {"agent": "pi", "header": "x-session-id"},
   {"agent": "pi", "header": "session-id"},
@@ -33,5 +34,10 @@
   {"agent": "opencode", "header": "x-opencode-session-id"},
   {"agent": "opencode", "header": "x-session-affinity"},
   {"agent": "opencode", "header": "x-session-id"},
-  {"agent": "opencode", "header": "x-opencode-session"}
+  {"agent": "opencode", "header": "x-opencode-session"},
+  {"agent": "dsh", "parent_header": "x-deepseek-harness-subagent-parent-session-id"},
+  {"agent": "claude-cli", "parent_header": "x-claude-code-parent-agent-id"},
+  {"agent": "claude-cli", "parent_header": "x-claude-code-session-id"},
+  {"agent": "opencode", "parent_header": "x-opencode-parent-session-id"},
+  {"parent_header": "x-parent-session-id"}
 ]

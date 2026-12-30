@@ -152,9 +152,9 @@ func TestResolveWorkdirSessionFallbackAfterCacheClear(t *testing.T) {
 	if got := h.resolveWorkdir(ctxKilo, route, bodyWith("/other")); got != "/data/workspace" {
 		t.Fatalf("resolveWorkdir(new candidate after cache clear) = %q, want session dir %q", got, "/data/workspace")
 	}
-	row, found, err := store.GetSessionWorkdir(context.Background(), sessionKey)
+	row, found, err := store.GetSession(context.Background(), sessionKey)
 	if err != nil {
-		t.Fatalf("GetSessionWorkdir: %v", err)
+		t.Fatalf("GetSession: %v", err)
 	}
 	if !found || row.WorkDir != "/data/workspace" {
 		t.Fatalf("session workdir after new candidate = (%+v, found=%v), want /data/workspace", row, found)
@@ -205,9 +205,9 @@ func TestResolveWorkdirConcurrentPositiveNotDowngraded(t *testing.T) {
 		close(start)
 		wg.Wait()
 
-		row, found, err := store.GetSessionWorkdir(context.Background(), sessionKey)
+		row, found, err := store.GetSession(context.Background(), sessionKey)
 		if err != nil {
-			t.Fatalf("GetSessionWorkdir(%s): %v", sessionKey, err)
+			t.Fatalf("GetSession(%s): %v", sessionKey, err)
 		}
 		if !found || row.WorkDir != "/race/work" {
 			t.Fatalf("session workdir %s = (%+v, found=%v), want /race/work", sessionKey, row, found)
@@ -254,16 +254,16 @@ func TestResolveWorkdirConcurrentFirstValue(t *testing.T) {
 		wg.Wait()
 
 		var count int64
-		if err := store.UnscopedDB().Model(&model.SessionWorkdir{}).
+		if err := store.UnscopedDB().Model(&model.Session{}).
 			Where("session_key = ?", sessionKey).Count(&count).Error; err != nil {
-			t.Fatalf("count session_workdirs(%s): %v", sessionKey, err)
+			t.Fatalf("count sessions(%s): %v", sessionKey, err)
 		}
 		if count != 1 {
-			t.Fatalf("session_workdirs rows for %s = %d, want 1", sessionKey, count)
+			t.Fatalf("sessions rows for %s = %d, want 1", sessionKey, count)
 		}
-		row, found, err := store.GetSessionWorkdir(context.Background(), sessionKey)
+		row, found, err := store.GetSession(context.Background(), sessionKey)
 		if err != nil {
-			t.Fatalf("GetSessionWorkdir(%s): %v", sessionKey, err)
+			t.Fatalf("GetSession(%s): %v", sessionKey, err)
 		}
 		if !found || (row.WorkDir != "/first" && row.WorkDir != "/second") {
 			t.Fatalf("session workdir %s = (%+v, found=%v), want /first or /second", sessionKey, row, found)

@@ -53,7 +53,7 @@ mysql -h 127.0.0.1 -P 3306 -u root aigate < sql/init.sql
 `ai_model_price_rates`、`ai_model_price_corrections`、`billing_calendar`、`currency_rates`、`ai_model_targets`、
 `api_key_service_models`、`api_key_model_rate_limits`、`mcp_servers`、`api_key_mcp_servers`、`mcp_tool_calls`、
 `agents`、`api_key_agents`、`agent_calls`、`memory_bindings`、`guardrails`、`guardrail_bindings`、`guardrail_runs`、`agent_context_policies`、
-`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`session_workdirs`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
+`admin_audit_logs`、`quota_soft_alerts`、`quota_requests`、`notifications`、`agent_ua_samples`、`agent_profiles`、`sessions`、`finops_alert_overrides`、`finops_alert_states`、`assistant_config`、`assistant_sessions`、`assistant_runs`、`assistant_session_events`、`assistant_run_events`、`assistant_approvals`），
 并写入单例 `settings` 行，作为全局默认值的承载。
 `ai_model` 一张表同时承载上下游模型行，由 `model_type` 区分（`up` 上游部署、`down` 公开下游名），
 协议列为 `protocol_type`（`up` 行存 JSON 字符串数组，`down` 行为空串）；`ai_model_targets` 是路由关联边（`router_id` 必须是
@@ -102,7 +102,9 @@ schema 执行。增量升级脚本见 `CHANGELOG.md` 的 0.3.0 → Database migr
 `sql/20261229-usage-sessions.sql` 为 `llm_usage_logs` 增加 `session_key` / `session_id` 两列与
 `idx_llm_usage_logs_session_key` 索引，供用量页会话特性使用；`sql/20261230-agent-workdir.sql` 为
 `llm_usage_logs` 增加 `work_dir` 列、为 `settings` 增加 `agent_workdir_rules` 列并创建
-`session_workdirs` 表（见「工作目录识别 schema 升级（仅 MySQL）」）。
+`session_workdirs` 表（见「工作目录识别 schema 升级（仅 MySQL）」）；`sql/20261230-session-identify.sql` 为
+`settings` 增加 `session_identify_rules` 列、创建 `sessions` 表，把旧 `session_workdirs` 与历史
+`llm_usage_logs` 会话迁移进 `sessions` 后删除旧表（见「会话识别 schema 升级（仅 MySQL）」）。
 
 ## 生产：人大金仓 / openGauss
 
@@ -1426,7 +1428,10 @@ mysql -u... -p dbname < sql/20261229-oidc-sso.sql              # OIDC 设置列 
 mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_identify_rules 列 + agent_profiles 表（Unreleased，含 ALTER TABLE 不可重复执行）
 mysql -u... -p dbname < sql/20261229-usage-sessions.sql        # llm_usage_logs 的 session_key/session_id 两列 + session_key 索引
 mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.work_dir 列 + settings.agent_workdir_rules 列 + session_workdirs 表（Unreleased）
+mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules 列 + sessions 表（迁移旧会话后删除 session_workdirs；Unreleased，含 ALTER TABLE 不可重复执行）
 ```
+
+`20261230` 的两个脚本必须按序执行：先 `agent-workdir` 建立旧工作目录表，再 `session-identify` 迁移并删除旧表。
 
 **用量页会话（`sql/20261229-usage-sessions.sql`，Unreleased）。** 请在启动新二进制前执行本脚本。
 旧二进制会忽略新增列并继续把两列写成空默认值，因此脚本可在升级前先执行。两列在一条
@@ -1449,7 +1454,8 @@ mysql -u... -p dbname < sql/20261230-agent-workdir.sql # llm_usage_logs.work_dir
 
 脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但两条 `ALTER TABLE ... ADD COLUMN` 不可重复执行
 （第二次会以 `Duplicate column name` 失败，这是刻意的）。`llm_usage_logs` 的加列**不带** `AFTER` 位置
-子句，MySQL 8 可用 INSTANT DDL 完成；`session_workdirs` 只按主键访问，不新建索引。SQLite 由 AutoMigrate
+子句，MySQL 8 可用 INSTANT DDL 完成；`session_workdirs` 只按主键访问，不新建索引（该表随后并入 `sessions`，
+并在执行会话升级脚本时删除，见下节）。SQLite 由 AutoMigrate
 在启动时补齐列与表；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。旧二进制忽略
 新列与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
 
@@ -1457,3 +1463,29 @@ mysql -u... -p dbname < sql/20261230-agent-workdir.sql # llm_usage_logs.work_dir
 CAS 种子写入：写入 3 条默认工作目录规则（`codex`、`kilo-code`、`dsh`）。管理员显式保存 `[]` 后重启不会
 重新写入种子；列中已有值时原样沿用（不从其他列迁移）。工作目录只写入用量行与会话表并在 `/my` 个人看板
 聚合，历史用量行不回填（`work_dir` 为空，聚合时归「未知工作目录」）。
+
+### 会话识别 schema 升级（仅 MySQL）
+
+会话与父会话识别为 `settings` 新增 `session_identify_rules` 列（`TEXT NOT NULL DEFAULT ('')`），并新建
+`sessions` 表（会话实体，同时承接原 `session_workdirs` 数据）。**请在按上文执行
+`sql/20261230-agent-workdir.sql` 之后、启动新二进制之前执行 `sql/20261230-session-identify.sql`**：
+
+```bash
+mysql -u... -p dbname < sql/20261230-session-identify.sql # settings.session_identify_rules 列 + sessions 表（迁移旧会话后删除 session_workdirs）
+```
+
+脚本做三件事：
+
+1. `ALTER TABLE settings ADD COLUMN session_identify_rules ...`（不可重复执行，第二次会以 `Duplicate column name` 失败）；
+2. `CREATE TABLE IF NOT EXISTS sessions`（与 `sql/init.sql` 一致，含 `parent_session_id` 及归属/末次活动索引）；
+3. 把旧 `session_workdirs` 已保存的工作目录与 `llm_usage_logs` 中已有 `session_key` 的历史会话合并写入
+   `sessions`，随后 `DROP TABLE IF EXISTS session_workdirs`。历史会话可回填归属快照、会话标识与首末活动
+   时间，工作目录仅保留旧 `session_workdirs` 中已有的值，无法追溯父会话标识（`parent_session_id` 保持为空）；
+   `llm_usage_logs` 自身不回填。
+
+旧二进制仍会访问旧 `session_workdirs` 表，脚本删除该表后旧实例的工作目录读写会失败并记录日志（不阻断
+数据面请求），因此请在一次升级窗口内完成脚本与新二进制切换，不要长期保留混跑实例。SQLite 由启动时
+AutoMigrate 建 `sessions` 表，`store.BackfillSessions` 在启动时执行同样的数据迁移（幂等，失败仅告警、
+下次启动重试）；用更新后的 `sql/init.sql` 全新安装的实例已包含全部结构，不得执行本脚本。新二进制启动时
+若 `settings.session_identify_rules` 仍为空串，会写入默认会话识别规则种子（与 Agent 识别规则相同的
+一次性 CAS 种子语义）；显式保存 `[]` 后重启不会重新写入。

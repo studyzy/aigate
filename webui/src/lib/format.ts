@@ -83,6 +83,14 @@ export function formatNanosCompact(nanos: string, currency: string): string {
   return formatCurrencyAmount(amount, negative, code);
 }
 
+/** formatCompactCurrency 把币种单位数值渲染成坐标轴的紧凑金额（¥1.2万 / $1.2K）。 */
+export function formatCompactCurrency(value: number, currency: string): string {
+  const amount = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(
+    Math.abs(value),
+  );
+  return formatCurrencyAmount(amount, value < 0, currency.trim().toUpperCase());
+}
+
 function withThousands(whole: string): string {
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }

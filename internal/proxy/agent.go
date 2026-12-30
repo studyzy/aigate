@@ -62,8 +62,35 @@ func (h *Handler) withRequestAgent(next http.HandlerFunc) http.HandlerFunc {
 		}
 		ctx := withTurnRecorder(withAgent(r.Context(), agent), &turnRecorder{})
 		ctx = withRawUserAgent(ctx, strings.TrimSpace(r.Header.Get("User-Agent")))
+		if h.agentUA != nil {
+			ctx = withSessionResolver(ctx, h.agentUA)
+		}
 		next(w, r.WithContext(ctx))
 	}
+}
+
+// sessionResolver 是会话识别规则解析器（由 agentua.Engine 实现）：按上下文 Agent 作用域与
+// 有序 header 规则取会话标识，并按父会话规则取父会话标识。
+type sessionResolver interface {
+	ResolveSessionID(agent string, headerValue func(string) string) string
+	ResolveParentSessionID(agent string, headerValue func(string) string) string
+}
+
+// sessionResolverContextKey 是会话识别规则解析器的 context 键。
+type sessionResolverContextKey struct{}
+
+// withSessionResolver 把会话识别规则解析器挂到 context 上。
+func withSessionResolver(ctx context.Context, resolver sessionResolver) context.Context {
+	return context.WithValue(ctx, sessionResolverContextKey{}, resolver)
+}
+
+// sessionResolverFromContext 读取会话识别规则解析器；未挂载返回 nil。
+func sessionResolverFromContext(ctx context.Context) sessionResolver {
+	if ctx == nil {
+		return nil
+	}
+	resolver, _ := ctx.Value(sessionResolverContextKey{}).(sessionResolver)
+	return resolver
 }
 
 // identifyPromptAgent 在提示词改写前基于原始请求体做完整 Agent 识别（含系统提示词惰性匹配）。

@@ -139,12 +139,13 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	requestedModel := extractRequestedModel(reqBody)
 	isStream, _ := reqBody["stream"].(bool)
 
-	// 轮次判定：在 Agent 提示词改写与 prepareResponsesState 合并服务端历史之前，基于刚解析的
-	// 原始 Responses body；仅凭 previous_response_id / conversation 续接的请求由 computeTurnInfo
-	// 归为单条。后续阶段不会覆盖结果。
-	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// Agent 识别基于改写前的原始请求体，早于 Agent 上下文改写与历史合并。
 	r = r.WithContext(withAgent(r.Context(), h.identifyPromptAgent(r, reqBody, string(agentcontext.RouteResponses))))
+	// 轮次与会话识别：在 Agent 提示词改写与 prepareResponsesState 合并服务端历史之前，基于刚解析的
+	// 原始 Responses body；仅凭 previous_response_id / conversation 续接的请求由 computeTurnInfo
+	// 归为单条。后续阶段不会覆盖结果。Agent 识别先执行，使按 Agent 作用域配置的会话识别规则使用
+	// 完整 Agent 结果。
+	recordTurnInfo(r.Context(), r, key.ID, KindChat, reqBody)
 	// 工作目录抽取与会话级解析：在 Agent 识别之后、Agent 上下文改写与历史合并之前，
 	// 基于原始请求体；失败只告警放行。
 	r = r.WithContext(withWorkdir(r.Context(), h.resolveWorkdir(r.Context(), string(agentcontext.RouteResponses), reqBody)))
@@ -584,27 +585,28 @@ func (h *Handler) startResponsesBackground(
 	meta := newResponsesMeta(reqBody, respID, requestedModel, true)
 	ti := turnInfoFromContext(r.Context())
 	bg := &responsesBackgroundRequest{
-		key:            key,
-		resolved:       resolved,
-		state:          state,
-		respID:         respID,
-		requestedModel: requestedModel,
-		meta:           meta,
-		reqBody:        reqBody,
-		passthrough:    resolved.ModelType == model.ModelTypeResponses,
-		customHeaders:  upstreamHeaders(r, resolved),
-		rateLimit:      rateLimitStateFromContext(r.Context()),
-		quotaState:     quotaStateFromContext(r.Context()),
-		endpoint:       endpointFromContext(r.Context()),
-		agent:          agentFromContext(r.Context()),
-		workdir:        workdirFromContext(r.Context()),
-		rawUserAgent:   rawUserAgentFromContext(r.Context()),
-		turnKey:        ti.Key,
-		turnSource:     ti.Source,
-		turnID:         ti.TurnID,
-		sessionKey:     ti.SessionKey,
-		sessionID:      ti.SessionID,
-		requestID:      requestlog.RequestIDFromContext(r.Context()),
+		key:             key,
+		resolved:        resolved,
+		state:           state,
+		respID:          respID,
+		requestedModel:  requestedModel,
+		meta:            meta,
+		reqBody:         reqBody,
+		passthrough:     resolved.ModelType == model.ModelTypeResponses,
+		customHeaders:   upstreamHeaders(r, resolved),
+		rateLimit:       rateLimitStateFromContext(r.Context()),
+		quotaState:      quotaStateFromContext(r.Context()),
+		endpoint:        endpointFromContext(r.Context()),
+		agent:           agentFromContext(r.Context()),
+		workdir:         workdirFromContext(r.Context()),
+		rawUserAgent:    rawUserAgentFromContext(r.Context()),
+		turnKey:         ti.Key,
+		turnSource:      ti.Source,
+		turnID:          ti.TurnID,
+		sessionKey:      ti.SessionKey,
+		sessionID:       ti.SessionID,
+		parentSessionID: ti.ParentSessionID,
+		requestID:       requestlog.RequestIDFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
 		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)

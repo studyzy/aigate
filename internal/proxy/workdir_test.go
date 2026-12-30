@@ -84,13 +84,13 @@ func workdirSingleUsageRow(t *testing.T, e *env) model.LLMUsageLog {
 	return rows[0]
 }
 
-// workdirSessionRows 直读 session_workdirs，按 session_key 升序返回（用于断言会话表内容）。
-func workdirSessionRows(t *testing.T, e *env) []model.SessionWorkdir {
+// workdirSessionRows 直读 sessions，按 session_key 升序返回（用于断言会话表内容）。
+func workdirSessionRows(t *testing.T, e *env) []model.Session {
 	t.Helper()
 	db := openReadDB(t, e.dsn)
-	var rows []model.SessionWorkdir
+	var rows []model.Session
 	if err := db.Order("session_key asc").Find(&rows).Error; err != nil {
-		t.Fatalf("query session_workdirs: %v", err)
+		t.Fatalf("query sessions: %v", err)
 	}
 	return rows
 }
@@ -102,8 +102,9 @@ func TestWorkdirRecordedAndSessionFixed(t *testing.T) {
 	m := mustCreateProviderModel(t, e.store, newProviderModel("mock-a", e.upstream.URL))
 	_, token := mustCreateKey(t, e.store, e.user.ID, 0, primary(m.ID, 0))
 	headers := map[string]string{
-		"User-Agent":   workdirKiloUA,
-		"X-Session-Id": "wd-s1",
+		"User-Agent":          workdirKiloUA,
+		"X-Session-Id":        "wd-s1",
+		"X-Parent-Session-ID": "wd-parent",
 	}
 
 	resp := e.postChat(t, token, workdirChatBody(t, workdirKiloEnvironmentDetails("/data/workspace")), headers)
@@ -133,17 +134,20 @@ func TestWorkdirRecordedAndSessionFixed(t *testing.T) {
 
 	sessions := workdirSessionRows(t, e)
 	if len(sessions) != 1 {
-		t.Fatalf("session_workdirs rows = %d, want 1", len(sessions))
+		t.Fatalf("sessions rows = %d, want 1", len(sessions))
 	}
 	got := sessions[0]
 	if got.SessionKey == "" {
-		t.Fatal("session_workdirs.SessionKey is empty, want the per-key session key")
+		t.Fatal("sessions.SessionKey is empty, want the per-key session key")
 	}
 	if got.WorkDir != "/data/workspace" {
-		t.Fatalf("session_workdirs.WorkDir = %q, want %q", got.WorkDir, "/data/workspace")
+		t.Fatalf("sessions.WorkDir = %q, want %q", got.WorkDir, "/data/workspace")
 	}
 	if got.Agent != "kilo-code" {
-		t.Fatalf("session_workdirs.Agent = %q, want %q", got.Agent, "kilo-code")
+		t.Fatalf("sessions.Agent = %q, want %q", got.Agent, "kilo-code")
+	}
+	if got.ParentSessionID != "wd-parent" {
+		t.Fatalf("sessions.ParentSessionID = %q, want %q", got.ParentSessionID, "wd-parent")
 	}
 }
 
@@ -165,7 +169,7 @@ func TestWorkdirSessionlessOnlyCurrentRow(t *testing.T) {
 		t.Fatalf("WorkDir = %q, want %q", row.WorkDir, "/data/workspace")
 	}
 	if sessions := workdirSessionRows(t, e); len(sessions) != 0 {
-		t.Fatalf("session_workdirs rows = %d, want 0 for a sessionless request", len(sessions))
+		t.Fatalf("sessions rows = %d, want 0 for a sessionless request", len(sessions))
 	}
 }
 
@@ -214,10 +218,10 @@ func TestWorkdirSessionLookupWithoutAgentRules(t *testing.T) {
 	}
 	sessions := workdirSessionRows(t, e)
 	if len(sessions) != 1 {
-		t.Fatalf("session_workdirs rows = %d, want 1", len(sessions))
+		t.Fatalf("sessions rows = %d, want 1", len(sessions))
 	}
 	if sessions[0].WorkDir != "/data/workspace" {
-		t.Fatalf("session_workdirs.WorkDir = %q, want %q", sessions[0].WorkDir, "/data/workspace")
+		t.Fatalf("sessions.WorkDir = %q, want %q", sessions[0].WorkDir, "/data/workspace")
 	}
 }
 
@@ -251,7 +255,7 @@ func TestWorkdirBackfillsEarlierEmptyRows(t *testing.T) {
 		}
 	}
 	if sessions := workdirSessionRows(t, e); len(sessions) != 1 {
-		t.Fatalf("session_workdirs rows = %d, want 1", len(sessions))
+		t.Fatalf("sessions rows = %d, want 1", len(sessions))
 	}
 }
 
@@ -372,7 +376,12 @@ func TestWorkdirNonChatEndpointEmpty(t *testing.T) {
 	if row := workdirSingleUsageRow(t, e); row.WorkDir != "" {
 		t.Fatalf("WorkDir = %q, want empty for a non-chat endpoint", row.WorkDir)
 	}
-	if sessions := workdirSessionRows(t, e); len(sessions) != 0 {
-		t.Fatalf("session_workdirs rows = %d, want 0 for a non-chat endpoint", len(sessions))
+	// 会话实体仍会由用量账本创建（会话识别作用于全部入口），但非对话入口不得写入工作目录。
+	sessions := workdirSessionRows(t, e)
+	if len(sessions) != 1 {
+		t.Fatalf("sessions rows = %d, want 1 for a non-chat endpoint with a session id", len(sessions))
+	}
+	if sessions[0].WorkDir != "" {
+		t.Fatalf("sessions[0].WorkDir = %q, want empty for a non-chat endpoint", sessions[0].WorkDir)
 	}
 }

@@ -76,7 +76,8 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
   const [upstreamCost, setUpstreamCost] = useState(model.use_upstream_cost);
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsError, setSettingsError] = useState("");
-  // 币种与两个开关是模型级设置，追加快照前必须先落库，否则价格口径与后端开关不一致。
+  // 币种与两个开关是模型级设置，追加快照前必须先落库，否则价格口径与后端开关不一致；
+  // 追加动作会自动完成这一步，不要求管理员额外点一次「保存设置」。
   const [settingsDirty, setSettingsDirty] = useState(false);
   const [effectiveAt, setEffectiveAt] = useState(() => toLocalInput(new Date()));
   const [peakHours, setPeakHours] = useState("{}");
@@ -113,16 +114,16 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     }
   }
 
-  // saveSettings 把币种与两个开关一起写回模型：币种决定价目单位，必须在追加价目之前落地。
-  async function saveSettings() {
+  // persistSettings 把币种与两个开关一起写回模型：币种决定价目单位，必须在追加价目之前落地。
+  // 返回空串表示成功，否则返回错误文案（同时写入计价设置区的内联错误）。
+  async function persistSettings(): Promise<string> {
     setSettingsError("");
-    const code = currency.trim().toUpperCase();
     setSavingSettings(true);
     try {
       await api("/admin/provider-model-groups/" + model.id, {
         method: "PUT",
         body: JSON.stringify({
-          currency: code,
+          currency: currency.trim().toUpperCase(),
           enable_peak_pricing: peakPricing,
           use_upstream_cost: upstreamCost,
         }),
@@ -130,12 +131,18 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       await client.invalidateQueries({ queryKey: ["provider-models"] });
       await client.invalidateQueries({ queryKey: ["model-prices", model.id] });
       setSettingsDirty(false);
-      toast(t("common.saved"), "success");
+      return "";
     } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setSettingsError(message);
+      return message;
     } finally {
       setSavingSettings(false);
     }
+  }
+
+  async function saveSettings() {
+    if ((await persistSettings()) === "") toast(t("common.saved"), "success");
   }
 
   function startCorrect(price: ProviderModelPrice) {
@@ -195,10 +202,6 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
         body: { peak_hours: snapshotPeakHours, base, rates },
       };
     } else {
-      if (settingsDirty) {
-        setError(t("price.saveSettings") + ": " + t("price.settingsHint"));
-        return;
-      }
       const currencyCode = currency.trim().toUpperCase();
       if (currencyCode === "") {
         setError(t("price.currencyRequired"));
@@ -262,6 +265,14 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setBusy(true);
     try {
       if (payload.mode === "append") {
+        // 模型级开关未落库时先自动保存，否则服务端仍按旧开关计价，刚填的峰值价会被静默忽略。
+        if (settingsDirty) {
+          const failure = await persistSettings();
+          if (failure) {
+            setError(failure);
+            return;
+          }
+        }
         await api("/admin/provider-model-groups/" + model.id + "/prices", {
           method: "POST",
           body: JSON.stringify(payload.body),

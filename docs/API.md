@@ -3337,37 +3337,35 @@ fields described in §4.3.
 
 #### GET /admin/usage/sessions
 
-Usage aggregated by session. A session is all calls sharing one session key: one API key's calls
-that resolved the same session identifier, including several turns, auxiliary requests and internal
-routing calls. Sessions are paginated by the latest matching call time inside the session
-(`MAX(created_at)` descending, ties broken by session key descending). The response carries
-summaries only — no turns or calls; expand a session with
-`GET /admin/usage/turns?session_key=<key>`.
+Usage aggregated by `sessions` entities. A session is the `sessions` row keyed by `session_key` plus all its calls
+in `llm_usage_logs` (several turns, auxiliary requests, and internal routing calls may be included). A session is
+created in the same transaction as its first usage ledger row and stores `session_id`, `parent_session_id`
+(subagent scenarios), its ownership snapshot, and first/last activity times; legacy `session_workdirs` rows and
+historical usage sessions are migrated/backfilled once on upgrade/startup (historical parent identifiers stay
+empty). Sessions are paginated by the latest matching call time inside the session (`MAX(created_at)` descending,
+ties broken by session key descending). The response carries summaries only — no turns or calls; expand a session
+with `GET /admin/usage/turns?session_key=<key>`.
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
-| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are session-level ownership: a session belongs to its earliest call with `api_key_id != 0` (falling back to the earliest call when all are 0). Ownership is resolved over all of the session's calls, so ownership filters select whole sessions and are not affected by the call-level `provider_model_id` / `service_model_id` / `start` / `end` filters. Model and date filters apply to calls: only sessions with at least one matching call are returned, and the session summary is recomputed from the matching calls. |
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same names and semantics as `/admin/usage/logs`. `user_id` / `group_id` / `api_key_id` are session-level ownership: matched by the creation-time ownership snapshot fields of the `sessions` entity, so ownership filters select whole sessions and are not affected by the call-level `provider_model_id` / `service_model_id` / `start` / `end` filters. Model and date filters apply to calls: only sessions with at least one matching call are returned, and the session summary is recomputed from the matching calls. |
 | `page` / `page_size` | integer | `page` defaults to 1; `page_size` defaults to 50 (capped at 500). Invalid values return `400` (`invalid page` / `invalid page_size`). |
 
-Scope and session identity: only rows with a non-empty `session_key` are included. Rows written
-before this feature and requests without a resolved session identifier have empty session fields,
-never appear in the sessions list and are not backfilled. The session identifier is resolved by the
-same per-client header/body rules described above under `/admin/usage/turns`, but independently of
-turn classification: a request belongs to its session whether it forms a `header`, `inferred` or
-`single` turn, is an auxiliary request, or is an internal call. Identifiers are trimmed; an
-identifier longer than 128 bytes, containing invalid UTF-8 or containing C0/DEL control characters
-is treated as missing. `session_id` is the sanitized raw identifier stored for display. The session
-key is scoped by API key (`api_key_id` + identifier hash): the same `session_id` under two different
-API keys yields two separate sessions that are never merged.
+Scope and session identity: only sessions with a `sessions` entity and a non-empty `session_key` are included.
+Identifiers are resolved by `settings.session_identify_rules` plus the existing client body fallbacks (see
+"Session identification rules" below), independently of turn classification: a request belongs to its session
+whether it forms a `header`, `inferred` or `single` turn, is an auxiliary request, or is an internal routing call.
+Identifiers are trimmed; an identifier longer than 128 bytes, containing invalid UTF-8 or containing C0/DEL
+control characters is treated as missing. `session_id` and `parent_session_id` come from the `sessions` entity.
+The session key is scoped by API key (`api_key_id` + identifier hash): the same `session_id` under two different
+API keys yields two separate sessions that are never merged. Historical `llm_usage_logs` sessions are backfilled
+into `sessions` once on upgrade/startup (old rows without a session identifier still never appear).
 
-Ownership: the session owner's `api_key_id` / `user_id` / `group_id` and `session_id` come from the
-session's ownership call — the earliest call with `api_key_id != 0` across the whole session
-(falling back to the earliest call when all are 0); `session_id` falls back to the earliest
-non-empty identifier in the session. Ownership is resolved once per session (not per call), so
-filtering long sessions stays bounded. Known limitation: when an API key changes group or ownership
-mid-session, earlier and later calls of the same session can carry different ownership fields; a
-session-level filter matches the whole session's matching calls and its result is not guaranteed to
-agree with per-turn ownership filtering in `/admin/usage/turns`.
+Ownership and metadata: `api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` come from
+the `sessions` entity. The entity records the ownership snapshot at the time of its first usage ledger row; later
+writes only fill empty fields and never overwrite existing ownership. Changing an API key's group/ownership
+mid-session does not change an already-created session's snapshot (the former per-call ownership limitation is gone
+with the `sessions` table).
 
 Summary semantics: `turn_count` is the number of distinct turns among matching calls (`turn_key`,
 historical rows falling back to `r:<id>`) and includes `single` turns — it equals the `total` of the
@@ -3377,7 +3375,7 @@ the rest; the five token fields and `cost_platform_nanos` (a decimal string) are
 matching calls; `started_at = min(created_at)` and `ended_at = max(created_at + latency)` over the
 matching calls (`created_at` is the request start time and `latency` its duration in milliseconds);
 `agents` is the sorted list of distinct non-empty agents; `models` is the list of distinct non-empty
-`{provider, model}` pairs sorted by `provider` then `model`. The response never includes `turns` or
+`{provider, model}` pairs sorted by `provider` then `model`. `parent_session_id` is the parent session identifier (empty when absent). The response never includes `turns` or
 `calls`.
 
 ```json
@@ -3386,6 +3384,7 @@ matching calls (`created_at` is the request start time and `latency` its duratio
     {
       "key": "[REDACTED]",
       "session_id": "conv-123",
+      "parent_session_id": "",
       "started_at": "2026-09-01T16:00:00Z",
       "ended_at": "2026-09-01T16:00:00.768Z",
       "api_key_id": 3,
@@ -3666,6 +3665,7 @@ Global settings, stored as a single row.
 | `agent_ua_rules` | array | Legacy User-Agent rule view (compatibility field): the subset of the currently effective rules that match the `User-Agent` header. Each element contains strictly `pattern` and optional `name` (the `name` key is omitted when empty). **Always an array** (`[]`, never `null`). Use `agent_identify_rules` for the full rule set; read/write and merge semantics are described below. |
 | `agent_identify_rules` | array | Full ordered Agent identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{source?, header?, pattern, name?}` (only `pattern` is required), array order is match priority, at most 100 items. The resolved identity applies to both the usage `agent` dimension and Agent context policies (§3.17). See "Agent identification rules" below for structure, validation, the 11 default rules and migration. |
 | `agent_workdir_rules` | array | Workdir extraction rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{agent, pattern}` (both required, `additionalProperties: false`), array order is match priority, at most 100 items. On startup an uninitialized column is seeded with 3 default rules (`codex` / `kilo-code` / `dsh`); an explicit `[]` is never re-seeded on restart. It only feeds the `/my` personal dashboard `work_dir` aggregation; see "Workdir rules" below for structure, validation, default seed and save semantics. |
+| `session_identify_rules` | array | Session and parent-session identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{agent?, header?, parent_header?}` (`additionalProperties: false`; at least one of `header`/`parent_header`), array order is match priority, at most 100 items. On startup an uninitialized column is seeded with default rules; an explicit `[]` is never re-seeded on restart. Results populate the `sessions` table and drive `llm_usage_logs.session_key`/`session_id`; see "Session identification rules" below for structure, validation, default seed and save semantics. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
 | `smtp_port` | integer | SMTP port; required and in 1..65535 when `smtp_host` is set. |
 | `smtp_username` | string | SMTP username; `""` = no AUTH. When `smtp_host` is set and this is non-empty, a saved password must exist. |
@@ -3685,7 +3685,7 @@ Global settings, stored as a single row.
 
 #### GET /admin/settings
 
-This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `agent_identify_rules`, `agent_workdir_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
+This read is department-scoped: `admin` receives the full `Settings` object, while a `group_admin` receives only the three display fields `default_token_quota_rules`, `quota_unit`, and `platform_currency` (no SMTP fields, `agent_ua_rules`, `agent_identify_rules`, `agent_workdir_rules`, `session_identify_rules`, `public_base_url`, OIDC fields, or other settings). `PUT /admin/settings` remains `admin`-only.
 
 When the service starts, the default settings row is created, and the Agent identification engine (`agentUAEng.Start`)
 initializes `settings.agent_identify_rules` if that column is still the empty string (not yet initialized), writing the
@@ -3701,6 +3701,11 @@ When the `settings.agent_workdir_rules` column is the empty string (not yet init
 the **3 default workdir rules** (`codex`, `kilo-code`, `dsh`; see "Workdir rules" below) once; there is no
 legacy column to migrate from, an explicit `[]` saved by an administrator is never re-seeded on restart, and
 the field is always an array.
+When the `settings.session_identify_rules` column is the empty string (not yet initialized), startup writes
+the default session identification rules once (existing client session headers, opencode session
+headers, DSH/OpenCode/Claude Code parent headers, and the generic `X-Parent-Session-Id` fallback; see
+"Session identification rules" below); an explicit `[]` saved by an administrator is never re-seeded on
+restart, and the field is always an array.
 
 Aside from the rule fields, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to
 `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`); OIDC fields default to `oidc_enabled = false` and empty strings (so `oidc_client_secret_set` is `false`); the cost-alert fields default to
@@ -3753,6 +3758,49 @@ that same rule list as its `User-Agent` header rule subset (only `pattern` and n
     {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
+  "session_identify_rules": [
+    {"header": "X-Conversation-Id"},
+    {"header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "codex", "header": "Session-Id"},
+    {"agent": "codex", "header": "Session_id"},
+    {"agent": "codex", "header": "X-Client-Request-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
+    {"agent": "omp", "header": "X-Session-Id"},
+    {"agent": "omp", "header": "Session-Id"},
+    {"agent": "omp", "header": "Session_id"},
+    {"agent": "omp", "header": "X-Client-Request-Id"},
+    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
+    {"agent": "omp", "header": "X-Opencode-Session"},
+    {"agent": "dsh", "header": "Session-Id"},
+    {"agent": "dsh", "header": "Session_id"},
+    {"agent": "dsh", "header": "X-Client-Request-Id"},
+    {"agent": "dsh", "header": "X-Session-Id"},
+    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
+    {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
+    {"agent": "pi", "header": "X-Session-Id"},
+    {"agent": "pi", "header": "Session-Id"},
+    {"agent": "pi", "header": "Session_id"},
+    {"agent": "pi", "header": "X-Client-Request-Id"},
+    {"agent": "pi", "header": "X-Session-Affinity"},
+    {"agent": "pi", "header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Session-Id"},
+    {"agent": "kilo-code", "header": "X-Session-Affinity"},
+    {"agent": "kilo-code", "header": "Session-Id"},
+    {"agent": "kilo-code", "header": "Session_id"},
+    {"agent": "kilo-code", "header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "opencode", "header": "X-Opencode-Session-Id"},
+    {"agent": "opencode", "header": "X-Session-Affinity"},
+    {"agent": "opencode", "header": "X-Session-Id"},
+    {"agent": "opencode", "header": "X-Opencode-Session"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
+    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
+    {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
+    {"parent_header": "X-Parent-Session-Id"}
+  ],
   "smtp_host": "",
   "smtp_port": 0,
   "smtp_username": "",
@@ -3790,6 +3838,7 @@ Partial update.
 | `agent_ua_rules` | array | Optional compatibility field that **accepts only `User-Agent` header rules** (each item contains only `pattern` and optional `name`, the legacy rule shape). Rules with `system_prompt` or any other header return `400` (`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`). Omitted keeps current rules; a non-empty array is **merged** into the current full rules in the order "submitted non-catch-all UA rules → preserved non-User-Agent rules (existing `system_prompt` and custom header rules in their existing relative order) → submitted default catch-all `^([^/;(\s]+)` rules", and the merged list must still satisfy the 100-rule cap; `[]` **clears all rules** (including prompt and custom-header rules). Writes only the `agent_identify_rules` column. |
 | `agent_identify_rules` | array | Optional. New full identification rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all rules. When both `agent_identify_rules` and `agent_ua_rules` are sent in the same request, **`agent_identify_rules` takes precedence** (`agent_ua_rules` is neither validated nor applied). Element validation is described under "Agent identification rules" below: unknown fields, invalid `source`, credential headers, invalid/empty `pattern`, wrong capture-group count or a non-canonical `name` all return `400` and nothing is stored. After a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
 | `agent_workdir_rules` | array | Optional. Workdir extraction rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all workdir rules (an explicit `[]` is never re-seeded on restart). Element validation is described under "Workdir rules" below: unknown fields, more than 100 items, an empty or non-canonical `agent`, or a `pattern` that is empty / over 512 bytes / invalid / does not have exactly one capture group all return `400` and nothing is stored (error prefix `agent_workdir_rules`). It writes only the `settings.agent_workdir_rules` column and does not touch any other setting; after a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
+| `session_identify_rules` | array | Optional. Session and parent-session identification rule array (at most 100 items). Omitted keeps current rules; **must be a JSON array — explicit `null` returns `400`**. An array (including `[]`) replaces the entire rule list and its order; `[]` clears all session identification rules (an explicit `[]` is never re-seeded on restart). Element validation is described under "Session identification rules" below: unknown fields, more than 100 items, a non-canonical `agent`, missing or invalid headers, or credential headers all return `400` and nothing is stored (error prefix `session_identify_rules`). It writes only the `settings.session_identify_rules` column and does not touch any other setting; after a successful save the writing instance reloads its snapshot immediately and other instances converge within 30 seconds. |
 | `smtp_host` | string | `""` disables email. Surrounding whitespace is trimmed before validation; internal whitespace or control characters are rejected. |
 | `smtp_port` | integer | Required and in 1..65535 when `smtp_host` is non-empty. |
 | `smtp_username` | string | When `smtp_host` is non-empty and this is non-empty, a saved or submitted password is required; otherwise `400 smtp password is required when smtp_username is set`. With an empty `smtp_host` the username is stored without that check. |
@@ -3809,6 +3858,7 @@ Partial update.
 
 `agent_identify_rules` validation failures return `400` with messages starting with `agent_identify_rules` (for example `agent_identify_rules must be a JSON array` or `agent_identify_rules[0].pattern is not a valid regular expression: …`). `agent_ua_rules` validation failures start with `agent_ua_rules`, and non-User-Agent rules return `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`. Both fields write only the `settings.agent_identify_rules` column; on success the current instance immediately calls `Reload` on the rule and icon snapshot, and other instances converge via the 30-second TTL refresh.
 `agent_workdir_rules` validation failures also return `400` with messages starting with `agent_workdir_rules` (for example `agent_workdir_rules must be a JSON array`, `agent_workdir_rules[0].pattern must contain exactly one capture group`, `agent_workdir_rules[0].agent must be a canonical agent name`). That field writes only the `settings.agent_workdir_rules` column; on success the current instance immediately calls `Reload` on the rule snapshot and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the before/after rule text of `agent_workdir_rules` (never the extracted workdir values).
+`session_identify_rules` validation failures also return `400` with messages starting with `session_identify_rules` (for example `session_identify_rules must be a JSON array`, `session_identify_rules[0].header or .parent_header must be set`, `session_identify_rules[0].header must not be a credential header`). That field writes only the `settings.session_identify_rules` column; on success the current instance reloads the rule snapshot immediately and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the before/after rule text of `session_identify_rules`.
 
 SMTP fields are validated as one effective configuration (the current saved values merged with the
 submitted fields); if any check fails the whole request returns `400` and nothing is written.
@@ -3849,7 +3899,7 @@ Response `200 OK` — the full settings object.
 | Status | Condition |
 |--------|-----------|
 | 200 | Updated. |
-| 400 | Invalid JSON or body over 1 MiB; quota rules not a JSON array; invalid scope; `user_key_limit < 0`; negative rate/parallel limits; invalid `platform_currency`; `agent_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or invalid fixed name; `agent_ua_rules` contains non-User-Agent rules, is not an array, fails its own validation, or exceeds 100 items after merging with preserved rules; `agent_workdir_rules` is `null`/non-array, exceeds 100 items, has unknown fields, an empty or non-canonical `agent`, or a `pattern` that is empty / over 512 bytes / invalid / does not have exactly one capture group; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
+| 400 | Invalid JSON or body over 1 MiB; quota rules not a JSON array; invalid scope; `user_key_limit < 0`; negative rate/parallel limits; invalid `platform_currency`; `agent_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, invalid `source`/`header`, credential headers, invalid/empty regex, wrong capture-group count or invalid fixed name; `agent_ua_rules` contains non-User-Agent rules, is not an array, fails its own validation, or exceeds 100 items after merging with preserved rules; `agent_workdir_rules` is `null`/non-array, exceeds 100 items, has unknown fields, an empty or non-canonical `agent`, or a `pattern` that is empty / over 512 bytes / invalid / does not have exactly one capture group; `session_identify_rules` is `null`/non-array, exceeds 100 items, has unknown fields, a non-canonical `agent`, missing or invalid `header`/`parent_header`, or a credential header; invalid SMTP configuration (security value, host/port, sender, password length, password requirement when `smtp_host` is set, `public_base_url`); invalid OIDC configuration (issuer URL scheme/format/length, client ID or display-name length, missing required fields when enabled, `public_base_url` missing when enabled, a path in `public_base_url` when enabled); invalid cost-alert values (`cost_burn_threshold_percent`, `cost_spike_multiplier`, `cost_spike_min_amount`); invalid `quota_unit` or rules blocked by the switching guard (see below). |
 | 500 | Database error; or the settings were saved but this instance failed to reload the User-Agent rules (`settings saved, but this instance failed to reload user-agent rules: …`). |
 
 ##### Global quota unit
@@ -4005,14 +4055,14 @@ Extraction and matching semantics:
   capture-group text; after `TrimSpace` it must still be non-empty, valid UTF-8, free of control characters
   (C0/DEL) and at most 512 bytes, otherwise the next rule is tried. No match (or no rules for the Agent) yields an
   empty string.
-- **Session affinity**: the directory is stored in `session_workdirs` keyed by the API-Key-scoped `session_key`;
-  **the first successfully extracted directory is fixed** for the session (later requests in the same session keep
-  it even without the first prompt; a directory change mid-session is not tracked). On first insert, earlier usage
-  rows of that session whose `work_dir` is empty are backfilled with the directory. Requests without a session
-  identifier only record the current candidate on their own usage row and never touch `session_workdirs`.
-  Session-table read/write failures only log a warning and continue with the candidate/empty directory; they never
-  block the data plane.
-- **Storage and privacy**: the working directory is stored only in `llm_usage_logs.work_dir`, `session_workdirs`
+- **Session affinity**: the directory is stored in `sessions.work_dir` (the former `session_workdirs` table is merged)
+  keyed by the API-Key-scoped `session_key`; **the first successfully extracted directory is fixed** for the session
+  (later requests in the same session keep it even without the first prompt; a directory change mid-session is not
+  tracked). On first insert, earlier usage rows of that session whose `work_dir` is empty are backfilled with the
+  directory. Requests without a session identifier only record the current candidate on their own usage row and
+  never touch `sessions`. Session-table read/write failures only log a warning and continue with the candidate/empty
+  directory; they never block the data plane.
+- **Storage and privacy**: the working directory is stored only in `llm_usage_logs.work_dir`, `sessions.work_dir`
   and `/my` user-endpoint responses; it **never appears in admin dashboards, exports, usage log rows, request logs
   or audit logs**; no prompt text or system prompt is stored. Historical usage rows are not backfilled: their
   `work_dir` stays empty and is shown as "unknown working directory" on `/my`. This dimension serves only the `/my`
@@ -4035,6 +4085,31 @@ Extraction and matching semantics:
   returns `400` and stores nothing. After a successful save the writing instance immediately calls `Reload` on the
   rule snapshot and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the
   before/after rule text of `agent_workdir_rules` (never the extracted directory paths).
+
+##### Session identification rules (`session_identify_rules`)
+
+`session_identify_rules` maps to the OpenAPI schema `AgentSessionRule` (`type: object`, `additionalProperties: false`, at least one of `header`/`parent_header`). Each rule binds an Agent scope to HTTP request headers used to resolve the session's own identifier (`header`) and its parent session identifier (`parent_header`). The rule array holds at most 100 items; array order is match priority. `header` and `parent_header` are two independent ordered match columns, each taking the first non-empty trimmed value, so parent-only rules are valid.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `agent` | string | Optional; canonical Agent name (ASCII lowercase, RFC 9110 product token characters only, non-empty, at most 64 bytes, i.e. `CanonicalName(agent) == agent`), matched exactly against the Agent resolved by `agent_identify_rules`. Omitted or empty matches every Agent; non-canonical → `400` (`session_identify_rules[i].agent must be a canonical agent name`). |
+| `header` | string | Optional (at least one of `header`/`parent_header` required); HTTP request header name for the session's own identifier. Must be a valid RFC 9110 header name; credential headers are rejected using the same blacklist as Agent identification rules; stored normalized as `CanonicalMIMEHeaderKey`. |
+| `parent_header` | string | Optional (at least one of `header`/`parent_header` required); HTTP request header name for the parent session identifier; same validation, normalization and credential restrictions as `header`. |
+
+Matching and resolution semantics:
+
+- **Agent resolved first**: chat / Anthropic / Responses ingresses finish full Agent identification (including lazy system-prompt matching) before session and turn recording; session rules are filtered by that Agent. Rules with empty `agent` apply to all Agents.
+- **Session identifier**: scan `header` in array order, skipping Agent mismatches and rules without `header`, and take the first request-header value that is non-empty after trimming, sanitized by `sanitizeSessionID` (trim; longer than 128 bytes, invalid UTF-8, or any C0/DEL control byte is treated as missing without body fallback). If no configured rule matched and this is a chat ingress, fall back to the existing client request-body sources: Codex `client_metadata`/`x-codex-turn-metadata` `thread_id` then `session_id`, Claude metadata `session_id`, then each existing client's `prompt_cache_key`; non-chat ingresses only read configured headers. A valid identifier is written to `llm_usage_logs.session_key`/`session_id`; the session key is the 64-hex SHA-256 of `JSON [api_key_id, session_id]`.
+- **Parent session identifier**: scan `parent_header` in array order with the same rules as `header`; a matched value that fails sanitization is treated as missing without body fallback. If no configured rule matched and this is a chat ingress, Codex uses metadata `parent_thread_id`, then `parent_session_id`, and when `thread_source=subagent` has no parent field falls back to `session_id` (a top-level subagent's parent is the root session); other clients have no body parent fallback. A parent identifier is stored in `sessions.parent_session_id` only when the session identifier is non-empty and the parent differs from it (self-references are ignored).
+- **Default seed**: when `settings.session_identify_rules` is the empty string (not yet initialized), startup writes the 41 rules shown in the GET example above once, in that order; an explicit `[]` is never re-seeded on restart. The defaults cover global `X-Conversation-ID` and `x-deepseek-harness-session-id`; the existing codex / omp / dsh / claude-cli / pi / kilo-code session-header order; OpenCode's `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`; Claude Code subagents preferring `x-claude-code-agent-id` (main sessions still use `x-claude-code-session-id`); and parent headers for DSH, Claude Code (`x-claude-code-parent-agent-id`, `x-claude-code-session-id`), OpenCode, plus the generic `X-Parent-Session-Id` fallback.
+- **Independent of turns**: only session and parent-session identification are performed; turn classification is unchanged. Auxiliary requests, stateful Responses continuations, and internal routing calls record their session whenever an identifier resolves.
+
+`sessions` table and merge migration:
+
+- `sessions` uses the API-key-scoped `session_key` (64-hex) as primary key and stores `session_id`, `parent_session_id`, ownership snapshot (`api_key_id`/`user_id`/`group_id`), `agent`, the first captured `work_dir`, and `created_at`/`last_seen_at`. A session is created in the same transaction as its first usage ledger row; later writes only fill empty fields (identifiers, parent identifier, owner, Agent, work directory), keep `created_at` at the earlier value and `last_seen_at` at the later value, and never overwrite existing values.
+- **Legacy table merge**: the former `session_workdirs` table is merged into `sessions`. Fresh installs via `sql/init.sql` no longer create the old table; upgrades run `sql/20261230-session-identify.sql` (MySQL) to move old workdir rows and historical `llm_usage_logs` sessions into `sessions` once and then drop the old table. On SQLite/startup paths, `BackfillSessions` performs the same migration. Historical sessions have no recoverable parent identifier and keep `parent_session_id` empty; a non-empty historical `llm_usage_logs.session_id` is filled into `sessions.session_id` from the session's ownership row (falling back to the session's earliest non-empty identifier).
+- **Consumers**: `GET /admin/usage/sessions` uses `sessions` entities as the session set; `session_id`/`parent_session_id` and the ownership snapshot come from that table, while interval usage aggregates still sum `llm_usage_logs` by `session_key`. Work-directory reads/writes also use `sessions.work_dir` (first value fixed, backfilling earlier empty `work_dir` usage rows of the session).
+- **Read, save and convergence**: `GET /admin/settings` returns the rule array (always an array, `[]` when uninitialized; the restricted `group_admin` response omits it). On `PUT /admin/settings`, omitting the field keeps current rules; passing an array (including `[]`) replaces the whole list and writes only the `settings.session_identify_rules` column (`[]` clears it explicitly). Explicit `null` or validation failures return `400` and store nothing (error prefix `session_identify_rules`). After a successful save the writing instance reloads its snapshot immediately and other instances converge via the 30-second TTL refresh. The `settings` audit entry records the before/after rule text of `session_identify_rules`.
 
 #### POST /admin/settings/test-email
 

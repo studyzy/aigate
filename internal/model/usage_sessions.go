@@ -34,6 +34,7 @@ type UsageSessionModel struct {
 type UsageSessionRow struct {
 	Key                                              string
 	SessionID                                        string
+	ParentSessionID                                  string
 	StartedAt, EndedAt                               time.Time
 	APIKeyID, UserID, GroupID                        uint
 	TurnCount, CallCount, SuccessCount, FailureCount int
@@ -49,28 +50,11 @@ type usageSessionPageRow struct {
 	SessionKey string `gorm:"column:session_key"`
 }
 
-// usageSessionOwnerRow 是会话归属调用（最早一条 api_key_id <> 0，全 0 取最早调用）的关键字段。
-type usageSessionOwnerRow struct {
-	SessionKey string `gorm:"column:session_key"`
-	SessionID  string `gorm:"column:session_id"`
-	APIKeyID   uint   `gorm:"column:api_key_id"`
-	UserID     uint   `gorm:"column:user_id"`
-	GroupID    uint   `gorm:"column:group_id"`
-}
-
-// usageSessionOwnerKeysSQL 返回按会话级归属筛选命中的会话键子查询（参数化条件）。
-//
-// 用 ROW_NUMBER() 窗口函数按 session_key 分区一次取出每会话的归属行，再过滤归属字段：
-// 不能照搬轮次的逐行相关子查询（会话分区可能是数千调用，会退化成平方级）。
-// 归属行判定「最早一条 api_key_id <> 0 的调用；全为 0 时取最早调用」，同时间按 id 升序；
-// 该子查询只看整会话调用，不套用调用级筛选，两类条件互不干扰。
-func usageSessionOwnerKeysSQL(f UsageFilter) (string, []any) {
+// usageSessionFilterKeysSQL 返回按会话级归属筛选命中（sessions 表归属字段）的会话键子查询。
+// 会话归属是创建会话时记录的归属快照，不随会话内后续调用改写。
+func usageSessionFilterKeysSQL(f UsageFilter) (string, []any) {
 	var sql strings.Builder
-	sql.WriteString("SELECT session_key FROM (")
-	sql.WriteString("SELECT session_key, api_key_id, user_id, group_id, ")
-	sql.WriteString("ROW_NUMBER() OVER (PARTITION BY session_key ORDER BY CASE WHEN api_key_id <> 0 THEN 0 ELSE 1 END, created_at ASC, id ASC) AS rn ")
-	sql.WriteString("FROM llm_usage_logs WHERE session_key <> ''")
-	sql.WriteString(") AS owner_rows WHERE rn = 1")
+	sql.WriteString("SELECT session_key FROM sessions WHERE 1=1")
 	args := make([]any, 0, 4)
 	if f.UserID > 0 {
 		sql.WriteString(" AND user_id = ?")
@@ -163,32 +147,28 @@ func (a *usageSessionAccumulator) finalize() {
 	a.row.Models = models
 }
 
-// usageSessionScope 返回会话入选范围查询：调用级条件（至少一条匹配调用）∩ 会话级归属条件：
-// key/user/group 按整会话归属调用命中会话，模型与时间段只作用在调用上。
+// usageSessionScope 返回会话入选范围查询：调用级条件（至少一条匹配调用）∩ sessions 表存在性
+// ∩ 会话级归属条件（sessions 表归属字段）；模型与时间段只作用在调用上。
 func (s *Store) usageSessionScope(ctx context.Context, f UsageFilter) *gorm.DB {
 	q := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), usageTurnCallFilter(f), "created_at").
-		Where("session_key <> ''")
+		Where("session_key <> ''").
+		Where("session_key IN (SELECT session_key FROM sessions)")
 	if hasUsageTurnOwnershipFilter(f) {
-		ownerSQL, args := usageSessionOwnerKeysSQL(f)
+		ownerSQL, args := usageSessionFilterKeysSQL(f)
 		q = q.Where("session_key IN ("+ownerSQL+")", args...)
 	}
 	return q
 }
 
-// usageSessionOwnerRows 按页内会话键一次取每会话的归属调用行（窗口函数派生表）。
-func (s *Store) usageSessionOwnerRows(ctx context.Context, keys []string) (map[string]usageSessionOwnerRow, error) {
-	out := make(map[string]usageSessionOwnerRow, len(keys))
+// usageSessionMetadata 按页内会话键一次取出会话实体（sessions 表）；归属与 session_id 以实体为准。
+func (s *Store) usageSessionMetadata(ctx context.Context, keys []string) (map[string]Session, error) {
+	out := make(map[string]Session, len(keys))
 	if len(keys) == 0 {
 		return out, nil
 	}
-	const sql = "SELECT session_key, session_id, api_key_id, user_id, group_id FROM (" +
-		"SELECT session_key, session_id, api_key_id, user_id, group_id, " +
-		"ROW_NUMBER() OVER (PARTITION BY session_key ORDER BY CASE WHEN api_key_id <> 0 THEN 0 ELSE 1 END, created_at ASC, id ASC) AS rn " +
-		"FROM llm_usage_logs WHERE session_key IN ?" +
-		") AS owner_rows WHERE rn = 1"
-	var rows []usageSessionOwnerRow
-	if err := s.db.WithContext(ctx).Raw(sql, keys).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("select usage session owners: %w", err)
+	var rows []Session
+	if err := s.db.WithContext(ctx).Where("session_key IN ?", keys).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("select usage sessions: %w", err)
 	}
 	for _, row := range rows {
 		out[row.SessionKey] = row
@@ -196,39 +176,15 @@ func (s *Store) usageSessionOwnerRows(ctx context.Context, keys []string) (map[s
 	return out, nil
 }
 
-// usageSessionFallbackIDs 在归属调用的 session_id 为空时，按最早非空调用补齐会话标识。
-func (s *Store) usageSessionFallbackIDs(ctx context.Context, keys []string) (map[string]string, error) {
-	out := make(map[string]string, len(keys))
-	if len(keys) == 0 {
-		return out, nil
-	}
-	const sql = "SELECT session_key, session_id FROM (" +
-		"SELECT session_key, session_id, " +
-		"ROW_NUMBER() OVER (PARTITION BY session_key ORDER BY created_at ASC, id ASC) AS rn " +
-		"FROM llm_usage_logs WHERE session_key IN ? AND session_id <> ''" +
-		") AS fallback_rows WHERE rn = 1"
-	var rows []struct {
-		SessionKey string `gorm:"column:session_key"`
-		SessionID  string `gorm:"column:session_id"`
-	}
-	if err := s.db.WithContext(ctx).Raw(sql, keys).Scan(&rows).Error; err != nil {
-		return nil, fmt.Errorf("select usage session fallback ids: %w", err)
-	}
-	for _, row := range rows {
-		out[row.SessionKey] = row.SessionID
-	}
-	return out, nil
-}
-
 // ListUsageSessions 按会话聚合分页查询用量：先按匹配调用的 MAX(created_at) DESC,
 // session_key DESC 分页取当前页会话键，再只流式聚合当前页会话的匹配调用。
 //
-// 范围只含 session_key 非空的行（无会话标识的旧行不出现）。筛选语义与轮次口径对齐：
-//   - key/user/group 是会话级归属：按会话归属调用（窗口函数派生表一次取每会话归属行）命中，
-//     命中后返回该会话全部匹配调用（含归属字段为 0 的内部调用）；
+// 范围只含 session_key 非空且存在 sessions 表实体的行（无会话标识的旧行不出现）。筛选语义：
+//   - key/user/group 是会话级归属：按 sessions 表记录（会话创建时的归属快照）命中，命中后返回
+//     该会话全部匹配调用（含归属字段为 0 的内部调用）；
 //   - 模型与日期是调用级条件：会话内至少有一条匹配调用才入选，汇总只统计匹配调用；
 //     归属判定不受调用级条件影响；
-//   - 归属字段与 session_id 取会话归属调用，起始时间等汇总字段按匹配调用重算。
+//   - 归属字段与 session_id 取 sessions 实体，起始时间等汇总字段按匹配调用重算。
 func (s *Store) ListUsageSessions(ctx context.Context, f UsageFilter, page, pageSize int) ([]UsageSessionRow, int64, error) {
 	if page < 1 {
 		page = 1
@@ -265,40 +221,24 @@ func (s *Store) ListUsageSessions(ctx context.Context, f UsageFilter, page, page
 		keys = append(keys, row.SessionKey)
 	}
 
-	owners, err := s.usageSessionOwnerRows(ctx, keys)
+	metaByKey, err := s.usageSessionMetadata(ctx, keys)
 	if err != nil {
 		return nil, 0, err
-	}
-	var fallbackKeys []string
-	for _, key := range keys {
-		if owners[key].SessionID == "" {
-			fallbackKeys = append(fallbackKeys, key)
-		}
-	}
-	fallbackIDs := map[string]string{}
-	if len(fallbackKeys) > 0 {
-		fallbackIDs, err = s.usageSessionFallbackIDs(ctx, fallbackKeys)
-		if err != nil {
-			return nil, 0, err
-		}
 	}
 
 	accumulators := make(map[string]*usageSessionAccumulator, len(keys))
 	for _, key := range keys {
-		owner := owners[key]
-		sessionID := owner.SessionID
-		if sessionID == "" {
-			sessionID = fallbackIDs[key]
-		}
+		meta := metaByKey[key]
 		accumulators[key] = &usageSessionAccumulator{
 			row: UsageSessionRow{
-				Key:       key,
-				SessionID: sessionID,
-				APIKeyID:  owner.APIKeyID,
-				UserID:    owner.UserID,
-				GroupID:   owner.GroupID,
-				Agents:    []string{},
-				Models:    []UsageSessionModel{},
+				Key:             key,
+				SessionID:       meta.SessionID,
+				ParentSessionID: meta.ParentSessionID,
+				APIKeyID:        meta.APIKeyID,
+				UserID:          meta.UserID,
+				GroupID:         meta.GroupID,
+				Agents:          []string{},
+				Models:          []UsageSessionModel{},
 			},
 			turns:  make(map[string]struct{}),
 			agents: make(map[string]struct{}),

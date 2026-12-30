@@ -1,3 +1,5 @@
+//
+//
 // Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
 //
 // Copyright (C) 2026 Tencent.
@@ -6,9 +8,13 @@
 // If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
 // please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
 // A copy of the Apache 2.0 License is included in this file.
+//
+//
+
 package agentua
 
-// 本文件实现可配置的会话识别规则：按 Agent 作用域（空表示任意 Agent）从 HTTP 请求头读取会话标识。
+// 本文件实现可配置的会话识别规则：按 Agent 作用域（空表示任意 Agent）从 HTTP 请求头读取会话标识
+// 与可选的父会话标识（用于 subagent 场景）。
 
 import (
 	"bytes"
@@ -20,10 +26,12 @@ import (
 )
 
 // SessionRule 是一条有序会话识别规则：Agent 为空时匹配任意 Agent，非空时必须为规范 Agent 名；
-// Header 为必填的读取会话标识的 HTTP 请求头名。
+// Header 读取会话自身标识，ParentHeader 读取父会话标识（均不区分大小写匹配），至少填写一个。
+// 两个字段各自按规则顺序独立取第一条命中值，因此可以只配置父会话头。
 type SessionRule struct {
-	Agent  string `json:"agent,omitempty"`
-	Header string `json:"header"`
+	Agent        string `json:"agent,omitempty"`
+	Header       string `json:"header,omitempty"`
+	ParentHeader string `json:"parent_header,omitempty"`
 }
 
 // maxSessionRules 是会话识别规则条数上限。
@@ -60,12 +68,27 @@ func validateSessionRules(label string, rules []SessionRule) ([]SessionRule, err
 		if r.Agent != "" && CanonicalName(r.Agent) != r.Agent {
 			return nil, errors.New(itemLabel + ".agent must be a canonical agent name")
 		}
-		if !isValidHeaderName(r.Header) {
-			return nil, errors.New(itemLabel + ".header must be a valid HTTP header name")
+		if r.Header == "" && r.ParentHeader == "" {
+			return nil, errors.New(itemLabel + ".header or .parent_header must be set")
 		}
-		r.Header = textproto.CanonicalMIMEHeaderKey(r.Header)
-		if isCredentialSessionHeader(strings.ToLower(r.Header)) {
-			return nil, errors.New(itemLabel + ".header must not be a credential header")
+		for _, field := range []struct {
+			name  string
+			value *string
+		}{
+			{"header", &r.Header},
+			{"parent_header", &r.ParentHeader},
+		} {
+			if *field.value == "" {
+				continue
+			}
+			if !isValidHeaderName(*field.value) {
+				return nil, errors.New(itemLabel + "." + field.name + " must be a valid HTTP header name")
+			}
+			canon := textproto.CanonicalMIMEHeaderKey(*field.value)
+			if isCredentialSessionHeader(strings.ToLower(canon)) {
+				return nil, errors.New(itemLabel + "." + field.name + " must not be a credential header")
+			}
+			*field.value = canon
 		}
 		out[i] = r
 	}
@@ -99,8 +122,9 @@ func MarshalSessionRules(rules []SessionRule) string {
 
 // compiledSessionRule 是编译后的会话识别规则（仅需保存 Agent 作用域与规范头名）。
 type compiledSessionRule struct {
-	agent  string
-	header string
+	agent        string
+	header       string
+	parentHeader string
 }
 
 // SessionRules 是按配置顺序匹配的已编译会话识别规则集合。
@@ -116,7 +140,7 @@ func CompileSessionRules(rules []SessionRule) (*SessionRules, error) {
 	}
 	compiled := make([]compiledSessionRule, 0, len(norm))
 	for _, r := range norm {
-		compiled = append(compiled, compiledSessionRule{agent: r.Agent, header: r.Header})
+		compiled = append(compiled, compiledSessionRule{agent: r.Agent, header: r.Header, parentHeader: r.ParentHeader})
 	}
 	return &SessionRules{rules: compiled}, nil
 }
@@ -131,7 +155,32 @@ func (s *SessionRules) ResolveSessionID(agent string, headerValue func(string) s
 		if rule.agent != "" && rule.agent != agent {
 			continue
 		}
+		if rule.header == "" {
+			continue
+		}
 		value := strings.TrimSpace(headerValue(rule.header))
+		if value == "" {
+			continue
+		}
+		return value
+	}
+	return ""
+}
+
+// ResolveParentSessionID 按配置顺序返回第一条父会话规则（Agent 匹配且 parent_header 去空白后非空）的值；
+// 与 ResolveSessionID 相互独立，空 Agent 规则匹配任意 Agent；未命中或空串时返回空串。
+func (s *SessionRules) ResolveParentSessionID(agent string, headerValue func(string) string) string {
+	if s == nil || headerValue == nil {
+		return ""
+	}
+	for _, rule := range s.rules {
+		if rule.agent != "" && rule.agent != agent {
+			continue
+		}
+		if rule.parentHeader == "" {
+			continue
+		}
+		value := strings.TrimSpace(headerValue(rule.parentHeader))
 		if value == "" {
 			continue
 		}

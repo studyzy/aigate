@@ -3150,29 +3150,30 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 
 #### GET /admin/usage/sessions
 
-按会话聚合的用量查询。一个会话 = 同一会话键下的全部调用（同一 API Key 下解析出同一会话标识的全部
-调用，可包含多轮、辅助请求与内部路由调用）。按会话内匹配调用的最近活动时间（`MAX(created_at)`
-倒序，同一时间按会话键倒序）分页。响应只含摘要，不内联轮次或调用明细；展开会话请用
-`GET /admin/usage/turns?session_key=<key>`。
+以 `sessions` 会话实体聚合的用量查询。一个会话 = `sessions` 中按 `session_key` 记录的会话实体及其在
+`llm_usage_logs` 中的全部调用（可包含多轮、辅助请求与内部路由调用）。会话在首次写入用量账本的
+同一事务内创建，保存 `session_id`、`parent_session_id`（subagent 场景）、归属快照与首末活动时间；
+旧 `session_workdirs` 与历史用量会话在升级/启动时一次性迁移回填（历史父会话标识为空）。按会话内
+匹配调用的最近活动时间（`MAX(created_at)` 倒序，同一时间按会话键倒序）分页。响应只含摘要，
+不内联轮次或调用明细；展开会话请用 `GET /admin/usage/turns?session_key=<key>`。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是会话级归属：会话归属取会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）。归属按整个会话的调用判定，故归属筛选命中整个会话，不受调用级 `provider_model_id` / `service_model_id` / `start` / `end` 条件影响。模型与日期条件作用在调用上：只返回至少有一条匹配调用的会话，会话汇总按匹配调用重算。 |
+| `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 参数名与含义同 `/admin/usage/logs`。`user_id` / `group_id` / `api_key_id` 是会话级归属：按 `sessions` 实体的创建时归属快照字段命中整个会话，不受调用级 `provider_model_id` / `service_model_id` / `start` / `end` 条件影响。模型与日期条件作用在调用上：只返回至少有一条匹配调用的会话，会话汇总按匹配调用重算。 |
 | `page` / `page_size` | integer | `page` 默认 1；`page_size` 默认 50（上限 500）。非法值返回 `400`（`invalid page` / `invalid page_size`）。 |
 
-范围与会话标识：仅包含 `session_key` 非空的行。本特性上线前的历史行与未解析出会话标识的请求，
-会话字段为空，不出现在会话列表且不回填。会话标识按上文 `/admin/usage/turns` 中同一套按客户端解析
-请求头/请求体的规则解析，但独立于轮次分类：一个请求无论被归为 `header`、
-`inferred` 还是 `single` 轮，是辅助请求还是内部路由调用，只要解析出会话标识就归入其会话。
-会话标识先去空白；超过 128 字节、非法 UTF-8 或含 C0/DEL 控制字符的标识按缺失处理。`session_id`
-为落库用于展示的清洗后原始标识。会话键包含 API Key 作用域（`api_key_id` + 标识哈希）：同一
-`session_id` 在不同 API Key 下是互不合并的两个会话。
+范围与会话标识：仅包含存在 `sessions` 实体且 `session_key` 非空的会话。会话标识由
+`settings.session_identify_rules` 及既有客户端请求体兜底解析（见下文「会话识别规则」），独立于
+轮次分类：一个请求无论被归为 `header`、`inferred` 还是 `single` 轮，是辅助请求还是内部路由调用，
+只要解析出会话标识就归入其会话。会话标识先去空白；超过 128 字节、非法 UTF-8 或含 C0/DEL
+控制字符的标识按缺失处理。`session_id` 与 `parent_session_id` 取自 `sessions` 实体。会话键包含
+API Key 作用域（`api_key_id` + 标识哈希）：同一 `session_id` 在不同 API Key 下是互不合并的两个会话。
+历史 `llm_usage_logs` 会话在升级/启动时一次性回填 `sessions`（无会话标识的旧行不出现）。
 
-归属：会话归属调用的 `api_key_id` / `user_id` / `group_id` 与 `session_id` 取自会话归属调用——
-整个会话内最早一条 `api_key_id != 0` 的调用（全部为 0 时取最早调用）；`session_id` 为空时取会话内
-最早一条非空标识。归属按会话一次判定（不是逐调用），长会话的归属筛选开销有界。已知限制：密钥中途
-改分组/归属时，同一会话内早先与后续调用的归属字段可能不同；会话级筛选命中后返回整个会话的匹配
-调用，与 `/admin/usage/turns` 按轮次逐轮归属筛选的结果不保证一致。
+归属与元数据：`api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` 取自
+`sessions` 实体。实体在首次写入用量账本时记录当时的归属快照；后续只补空字段，不覆盖已有归属。
+密钥中途改分组/归属不会改变已创建会话的归属快照（旧行为按调用重算归属的限制已随 `sessions` 表引入
+而取消）。
 
 汇总口径：`turn_count` 为匹配调用去重后的轮次数（按 `turn_key`，历史行回退 `r:<id>`），包含
 `single` 轮——等于只带 `session_key`、调用级筛选与分页展开该会话时轮次接口返回的 `total`；
@@ -3180,7 +3181,7 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
 字段与 `cost_platform_nanos`（十进制字符串）为匹配调用之和；`started_at = min(created_at)`、
 `ended_at = max(created_at + latency)` 均按匹配调用计算（`created_at` 为请求开始时刻、`latency`
 为其耗时毫秒）；`agents` 为非空 `agent` 去重后升序列表；`models` 为非空 `{provider, model}` 去重后
-按 `provider`、`model` 升序列表。响应不内联 `turns` 或 `calls`。
+按 `provider`、`model` 升序列表。`parent_session_id` 为父会话标识（无则空串）。响应不内联 `turns` 或 `calls`。
 
 ```json
 {
@@ -3188,6 +3189,7 @@ Codex 请求（`User-Agent` 产品 token 为 `codex`，如 `codex_cli_rs` / `cod
     {
       "key": "[REDACTED]",
       "session_id": "conv-123",
+      "parent_session_id": "",
       "started_at": "2026-09-01T16:00:00Z",
       "ended_at": "2026-09-01T16:00:00.768Z",
       "api_key_id": 3,
@@ -3459,6 +3461,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `agent_ua_rules` | array | 旧版 User-Agent 规则视图（兼容字段）：当前生效规则中 User-Agent 头规则的子集，元素严格只含 `pattern` 与可选 `name`（`name` 为空时省略该键），**恒为数组**（`[]` 不为 `null`）。完整识别规则见 `agent_identify_rules`；读写与兼容合并语义见下文。 |
 | `agent_identify_rules` | array | 完整有序 Agent 识别规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{source?, header?, pattern, name?}`（仅 `pattern` 必填），数组顺序即匹配优先级，最多 100 条。识别结果同时作用于用量 `agent` 维度与 Agent 上下文策略（§3.17）；结构、校验、默认 11 条规则与迁移行为详见下文「Agent 识别规则」。 |
 | `agent_workdir_rules` | array | 工作目录抽取规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{agent, pattern}`（两者必填，`additionalProperties: false`），数组顺序即匹配优先级，最多 100 条。服务启动时列未初始化会写入默认 3 条种子规则（`codex`/`kilo-code`/`dsh`）；显式保存 `[]` 后重启不会重写。仅作用于 `/my` 个人看板的 `work_dir` 聚合；结构、校验、默认种子与保存行为详见下文「工作目录规则」。 |
+| `session_identify_rules` | array | 会话与父会话识别规则数组（OpenAPI `Settings.required` 包含本字段，**恒为数组**，空列表为 `[]`）。元素结构 `{agent?, header?, parent_header?}`（`additionalProperties: false`，`header`/`parent_header` 至少填一个），数组顺序即匹配优先级，最多 100 条。服务启动时列未初始化会写入默认种子；显式保存 `[]` 后重启不会重写。结果写入 `sessions` 表并驱动 `llm_usage_logs.session_key`/`session_id`；结构、校验、默认种子与保存行为详见下文「会话识别规则」。 |
 | `smtp_host` | string | SMTP 主机；`""` = 邮件通道关闭（站内通知照常工作）。 |
 | `smtp_port` | integer | SMTP 端口；配置 `smtp_host` 时必填且在 1..65535。 |
 | `smtp_username` | string | SMTP 用户名；`""` = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码。 |
@@ -3478,7 +3481,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 #### GET /admin/settings
 
-本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`agent_identify_rules`、`agent_workdir_rules`、`public_base_url`、OIDC 字段等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+本读取为部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段 `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、`agent_ua_rules`、`agent_identify_rules`、`agent_workdir_rules`、`session_identify_rules`、`public_base_url`、OIDC 字段等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
 
 服务启动时创建默认行；启动阶段识别规则引擎（`agentUAEng.Start`）若发现 `settings.agent_identify_rules` 列
 为空串（尚未初始化），会先执行一次性种子或迁移并写回该新列（旧 `agent_ua_rules` 列不再由引擎或 `PUT` 写入）：
@@ -3490,6 +3493,9 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 `settings.agent_workdir_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认 **3** 条工作目录
 种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
 后重启不会重新写入，恒为数组。
+`settings.session_identify_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认会话识别
+种子规则（既有客户端会话头、opencode 会话头与父会话头，以及 `X-Parent-Session-Id` 通用兜底，见下文
+「会话识别规则」）；显式保存 `[]` 后重启不会重新写入，恒为数组。
 
 除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认 `oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
@@ -3541,6 +3547,49 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
     {"agent": "kilo-code", "pattern": "(?m)^Working directory: ([^\\r\\n]+)$"},
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
+  "session_identify_rules": [
+    {"header": "X-Conversation-Id"},
+    {"header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "codex", "header": "Session-Id"},
+    {"agent": "codex", "header": "Session_id"},
+    {"agent": "codex", "header": "X-Client-Request-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
+    {"agent": "omp", "header": "X-Session-Id"},
+    {"agent": "omp", "header": "Session-Id"},
+    {"agent": "omp", "header": "Session_id"},
+    {"agent": "omp", "header": "X-Client-Request-Id"},
+    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
+    {"agent": "omp", "header": "X-Opencode-Session"},
+    {"agent": "dsh", "header": "Session-Id"},
+    {"agent": "dsh", "header": "Session_id"},
+    {"agent": "dsh", "header": "X-Client-Request-Id"},
+    {"agent": "dsh", "header": "X-Session-Id"},
+    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
+    {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
+    {"agent": "pi", "header": "X-Session-Id"},
+    {"agent": "pi", "header": "Session-Id"},
+    {"agent": "pi", "header": "Session_id"},
+    {"agent": "pi", "header": "X-Client-Request-Id"},
+    {"agent": "pi", "header": "X-Session-Affinity"},
+    {"agent": "pi", "header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Session-Id"},
+    {"agent": "kilo-code", "header": "X-Session-Affinity"},
+    {"agent": "kilo-code", "header": "Session-Id"},
+    {"agent": "kilo-code", "header": "Session_id"},
+    {"agent": "kilo-code", "header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "opencode", "header": "X-Opencode-Session-Id"},
+    {"agent": "opencode", "header": "X-Session-Affinity"},
+    {"agent": "opencode", "header": "X-Session-Id"},
+    {"agent": "opencode", "header": "X-Opencode-Session"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
+    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
+    {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
+    {"parent_header": "X-Parent-Session-Id"}
+  ],
   "smtp_host": "",
   "smtp_port": 0,
   "smtp_username": "",
@@ -3578,6 +3627,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 | `agent_ua_rules` | array | 可选兼容字段，**仅接受 `User-Agent` 头规则**（元素仅含 `pattern` 与可选 `name`（旧版规则结构））。含 `system_prompt` 或其他头名返回 `400`（`agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`）。省略保持不变；传非空数组时与当前完整规则**合并**：顺序为「本次非兜底 UA 规则 → 现有非 User-Agent 规则（`system_prompt` 与自定义头规则，保留其相对顺序）→ 本次默认兜底规则 `^([^/;(\s]+)`」，合并后总条数须 ≤100；传 `[]` **清空全部规则**（连同 prompt 与自定义头规则一起清空）。只写 `agent_identify_rules` 新列。 |
 | `agent_identify_rules` | array | 可选。新版完整识别规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换完整规则列表与顺序，`[]` 表示清空全部规则。同请求同时提供 `agent_identify_rules` 与 `agent_ua_rules` 时，**以 `agent_identify_rules` 为准**（`agent_ua_rules` 不再校验也不生效）。元素校验规则见下文「Agent 识别规则」：未知字段、非法 `source`、凭据请求头、非法正则、空 `pattern`、捕获组数量不符或非规范 `name` 均返回 `400` 且不落库。保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
 | `agent_workdir_rules` | array | 可选。工作目录抽取规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换规则列表与顺序，`[]` 表示清空全部工作目录规则（显式清空后重启不会重新写入默认种子）。元素校验见下文「工作目录规则」：未知字段、超 100 条、`agent` 为空或非规范名、`pattern` 去空白后为空/超 512 字节/非法正则/捕获组数量不为 1 均返回 `400` 且不落库（错误前缀 `agent_workdir_rules`）。只写 `settings.agent_workdir_rules` 列，不影响其他设置字段；保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
+| `session_identify_rules` | array | 可选。会话与父会话识别规则数组（最多 100 条）：省略保持不变；**必须传 JSON 数组，显式 `null` 返回 `400`**；传数组（含 `[]`）整体替换规则列表与顺序，`[]` 表示清空全部规则（显式清空后重启不会重新写入默认种子）。元素校验见下文「会话识别规则」：未知字段、超 100 条、`agent` 非规范名、`header`/`parent_header` 均为空、请求头名非法或为凭据头，均返回 `400` 且不落库（错误前缀 `session_identify_rules`）。只写 `settings.session_identify_rules` 列，不影响其他设置字段；保存后本实例立即重载规则快照，其他实例在 30 秒内收敛。 |
 | `smtp_host` | string | `""` 表示停用邮件通道；保存时先去首尾空白，内部含空白或控制字符则拒绝。 |
 | `smtp_port` | integer | `smtp_host` 非空时必填且在 1..65535。 |
 | `smtp_username` | string | `smtp_host` 非空时，非空用户名必须有已保存或本次设置的密码，否则 `400 smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项。 |
@@ -3597,6 +3647,7 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 `agent_identify_rules` 校验失败返回 `400`，错误文案以 `agent_identify_rules` 开头（如 `agent_identify_rules must be a JSON array`、`agent_identify_rules[0].pattern is not a valid regular expression: …`）；`agent_ua_rules` 自身校验失败以 `agent_ua_rules` 开头，含非 User-Agent 规则时文案为 `agent_ua_rules[i]: only User-Agent header rules are accepted in agent_ua_rules; use agent_identify_rules instead`。两种字段更新都只写 `settings.agent_identify_rules` 列，成功后当前实例立即 `Reload` 规则与图标快照，其他实例通过 30 秒 TTL 刷新收敛。
 `agent_workdir_rules` 校验失败同样返回 `400` 且错误文案以 `agent_workdir_rules` 开头（如 `agent_workdir_rules must be a JSON array`、`agent_workdir_rules[0].pattern must contain exactly one capture group`、`agent_workdir_rules[0].agent must be a canonical agent name`）；该字段更新只写 `settings.agent_workdir_rules` 列，成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `agent_workdir_rules` 前后规则文本（不记录抽取出的目录）。
+`session_identify_rules` 校验失败同样返回 `400` 且错误文案以 `session_identify_rules` 开头（如 `session_identify_rules must be a JSON array`、`session_identify_rules[0].header or .parent_header must be set`、`session_identify_rules[0].header must not be a credential header`）；该字段更新只写 `settings.session_identify_rules` 列，成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `session_identify_rules` 前后规则文本。
 
 SMTP 字段按「当前已保存配置 + 本次提交字段」合并后的生效配置整体校验；任一项非法则整个请求
 返回 `400` 且不写库。`smtp_password_set` 只读，请求中出现会被忽略。审计逐字段记录变更，
@@ -3632,7 +3683,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 状态码 | 条件 |
 |--------|------|
 | 200 | 已更新。 |
-| 400 | JSON 非法或请求体超过 1 MiB；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、非法 `source`/`header`、凭据请求头、正则非法、空 `pattern`、捕获组数量不符或固定名不合法；`agent_ua_rules` 含非 User-Agent 头规则、非数组或其自身校验失败（或与保留规则合并后超过 100 条）；`agent_workdir_rules` 为 `null`/非数组、超 100 条、含未知字段、`agent` 为空或非规范名、`pattern` 为空/超 512 字节/正则非法/捕获组数量不为 1；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或显示名长度、启用时必填项缺失、启用时 `public_base_url` 为空、启用时 `public_base_url` 带路径）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
+| 400 | JSON 非法或请求体超过 1 MiB；配额规则不是 JSON 数组；scope 非法；`user_key_limit < 0`；负值限流/并发上限；`platform_currency` 非法；`agent_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、非法 `source`/`header`、凭据请求头、正则非法、空 `pattern`、捕获组数量不符或固定名不合法；`agent_ua_rules` 含非 User-Agent 头规则、非数组或其自身校验失败（或与保留规则合并后超过 100 条）；`agent_workdir_rules` 为 `null`/非数组、超 100 条、含未知字段、`agent` 为空或非规范名、`pattern` 为空/超 512 字节/正则非法/捕获组数量不为 1；`session_identify_rules` 为 `null`/非数组、超 100 条、含未知字段、`agent` 非规范名、`header`/`parent_header` 均缺失或非法、请求头为凭据头；SMTP 配置非法（security 取值、host/port、发件人、密码长度、`smtp_host` 非空时的用户名密码要求、`public_base_url`）；OIDC 配置非法（issuer URL 协议/格式/长度、client ID 或显示名长度、启用时必填项缺失、启用时 `public_base_url` 为空、启用时 `public_base_url` 带路径）；成本告警字段非法（`cost_burn_threshold_percent`、`cost_spike_multiplier`、`cost_spike_min_amount`）；`quota_unit` 非法或被切换守卫阻止。 |
 | 500 | 数据库错误；或设置已保存但当前实例重载 User-Agent 规则失败（`settings saved, but this instance failed to reload user-agent rules: …`）。 |
 
 ##### 全局预算计量单位
@@ -3777,11 +3828,11 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **规则匹配**：按数组顺序逐条在该 Agent 的规则中查找匹配，每条规则取**首个**匹配的捕获组文本，
   `TrimSpace` 后仍须非空、UTF-8 合法、不含控制字符（C0/DEL）且 ≤512 字节，否则继续下一条规则；
   无命中或规则列表为空时返回空串。
-- **会话级固定**：以 API Key 作用域的 `session_key` 为键记录到 `session_workdirs`，**首次成功抽到的目录即固定**
-  （同会话后续请求即使不再带首条 Prompt 也沿用；会话中途切换目录不追踪）。首次写入时把该会话此前
-  `work_dir` 为空的用量行回填为该目录；无会话标识的请求只把本次抽到的目录记到当前用量行，不落会话表。
-  会话表读写失败只记告警并按当前候选/空目录继续，不阻断数据面请求。
-- **存储与隐私**：工作目录只保存于 `llm_usage_logs.work_dir`、`session_workdirs` 与 `/my` 用户接口响应中；
+- **会话级固定**：以 API Key 作用域的 `session_key` 为键记录到 `sessions.work_dir`（旧 `session_workdirs` 已并入），
+  **首次成功抽到的目录即固定**（同会话后续请求即使不再带首条 Prompt 也沿用；会话中途切换目录不追踪）。
+  首次写入时把该会话此前 `work_dir` 为空的用量行回填为该目录；无会话标识的请求只把本次抽到的目录记到
+  当前用量行，不落会话表。会话表读写失败只记告警并按当前候选/空目录继续，不阻断数据面请求。
+- **存储与隐私**：工作目录只保存于 `llm_usage_logs.work_dir`、`sessions.work_dir` 与 `/my` 用户接口响应中；
   **不出现在管理端看板、导出、用量明细、请求日志或审计日志**；不保存 Prompt 原文或系统提示词；不回填历史
   `work_dir`（本次改动前的用量行保持为空串，聚合时归「未知工作目录」）。该维度只服务 `/my` 个人看板，
   沿用现有登录用户与行级隔离（`currentUsageFilter`）。
@@ -3801,6 +3852,31 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   `settings.agent_workdir_rules` 列，`[]` 为显式清空；显式 `null` 或校验失败返回 `400` 且不落库。
   保存成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛。`settings` 资源的审计条目
   记录 `agent_workdir_rules` 前后规则文本（不记录抽取出的工作目录）。
+
+##### 会话识别规则（`session_identify_rules`）
+
+`session_identify_rules` 对应 OpenAPI schema `AgentSessionRule`（`type: object`，`additionalProperties: false`，`header` 与 `parent_header` 至少填一个），按 Agent 作用域绑定 HTTP 请求头，用于解析会话自身标识（`header`）与父会话标识（`parent_header`）。规则数组最多 100 条，数组顺序即匹配优先级；`header` 与 `parent_header` 是两个相互独立的有序匹配列，各自取第一条命中的去空白非空值，因此可以只配置父会话头。
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `agent` | string | 可选；Agent 规范名（ASCII 小写、仅 RFC 9110 产品 token 字符、非空、最多 64 字节，即 `CanonicalName(agent) == agent`），与 `agent_identify_rules` 识别出的规范名精确匹配。省略或空串匹配任意 Agent；非规范名返回 `400`（`session_identify_rules[i].agent must be a canonical agent name`）。 |
+| `header` | string | 可选（与 `parent_header` 至少填一个）；读取会话自身标识的 HTTP 请求头名。须为合法 RFC 9110 头名，凭据类头禁止配置（同 Agent 识别规则的黑名单口径），保存时归一化为 `CanonicalMIMEHeaderKey` 形式。 |
+| `parent_header` | string | 可选（与 `header` 至少填一个）；读取父会话标识的 HTTP 请求头名；校验、归一化与凭据头限制同 `header`。 |
+
+匹配与解析语义：
+
+- **Agent 识别先行**：chat / Anthropic / Responses 入口在写入会话与轮次前完成完整 Agent 识别（含系统提示词惰性匹配），会话规则按该 Agent 作用域筛选；`agent` 为空的规则对所有 Agent 生效。
+- **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
+- **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
+- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
+- **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。
+
+`sessions` 表与合并迁移：
+
+- `sessions` 以 API Key 作用域的 `session_key`（64 位十六进制）为主键，保存 `session_id`、`parent_session_id`、归属快照（`api_key_id`/`user_id`/`group_id`）、`agent`、首次抽到的 `work_dir` 与 `created_at`/`last_seen_at`。会话在首次写入用量账本的同一事务内创建；后续写入只补空字段（标识、父标识、归属、Agent、工作目录），`created_at` 取更早值、`last_seen_at` 取更晚值，不覆盖已有值。
+- **合并旧表**：原 `session_workdirs` 已并入 `sessions`。新安装的 `sql/init.sql` 不再创建旧表；升级时 MySQL 增量脚本 `sql/20261230-session-identify.sql` 会把旧表数据与 `llm_usage_logs` 历史会话一次性迁移到 `sessions`（旧表随后删除），SQLite/启动路径由 `BackfillSessions` 做同样迁移。历史会话的 `parent_session_id` 无从追溯，保持为空串；历史 `llm_usage_logs.session_id` 非空时按会话归属行补入 `sessions.session_id`（归属行为空则取该会话最早非空值）。
+- **接口消费**：`GET /admin/usage/sessions` 的会话集合以 `sessions` 实体为准，`session_id`/`parent_session_id` 与归属快照取自该表，区间内用量汇总仍按 `session_key` 聚合 `llm_usage_logs`。工作目录读写也改走 `sessions.work_dir`（首次固定并回填该会话此前空目录的用量行）。
+- **读取、保存与收敛**：`GET /admin/settings` 返回当前规则数组（恒为数组，未初始化时 `[]`；`group_admin` 的受限响应不含该字段）；`PUT /admin/settings` 省略该字段保持不变、传数组（含 `[]`）整体替换并只写 `settings.session_identify_rules` 列，`[]` 为显式清空；显式 `null` 或校验失败返回 `400` 且不落库（错误前缀 `session_identify_rules`）。保存成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `session_identify_rules` 前后规则文本。
 
 #### POST /admin/settings/test-email
 

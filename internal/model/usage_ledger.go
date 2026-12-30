@@ -36,6 +36,11 @@ func (s *Store) InsertUsageLogIdempotent(ctx context.Context, entry *LLMUsageLog
 		}
 		return false, fmt.Errorf("insert usage log idempotent: %w", err)
 	}
+	if entry.SessionKey != "" {
+		if err := s.UpsertSessionFromUsage(ctx, entry); err != nil {
+			return false, fmt.Errorf("insert usage log idempotent: %w", err)
+		}
+	}
 	return true, nil
 }
 
