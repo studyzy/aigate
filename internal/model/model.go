@@ -310,15 +310,38 @@ func LocalToday() time.Time {
 	return localDate(time.Now())
 }
 
-// normalizeTimeFields 把字段 map 中的绝对时间归一为 UTC（仅处理 time.Time 与 *time.Time），
+// pgTimeForDialect 仅对 PostgreSQL 族把绝对时间归一为 UTC：PG 的 timestamp without time zone
+// 只保留墙上时钟字段，调用方传入本地时间会与 UTC 约定错位；SQLite/MySQL 既有代码按调用方
+// 原表示写入与比较，转换会破坏其文本时间比较与本地日期语义，因此保持原样。
+func pgTimeForDialect(d Dialect, t time.Time) time.Time {
+	if d == DialectPostgres {
+		return t.UTC()
+	}
+	return t
+}
+
+func (s *Store) pgTime(t time.Time) time.Time { return pgTimeForDialect(s.dialect, t) }
+
+func (s *Store) pgTimePtr(t *time.Time) *time.Time {
+	if t == nil || s.dialect != DialectPostgres {
+		return t
+	}
+	v := t.UTC()
+	return &v
+}
+
+// normalizeTimeFields 仅对 PostgreSQL 族把字段 map 中的绝对时间归一为 UTC（仅处理 time.Time 与 *time.Time），
 // 供 Updates(map) 类写库入口复用，避免调用方传入带本地偏移的时间导致 PostgreSQL 落库偏移。
-func normalizeTimeFields(fields map[string]any) {
+func (s *Store) normalizeTimeFields(fields map[string]any) {
+	if s.dialect != DialectPostgres {
+		return
+	}
 	for k, v := range fields {
 		switch tv := v.(type) {
 		case time.Time:
-			fields[k] = tv.UTC()
+			fields[k] = s.pgTime(tv)
 		case *time.Time:
-			fields[k] = utcTimePtr(tv)
+			fields[k] = s.pgTimePtr(tv)
 		}
 	}
 }

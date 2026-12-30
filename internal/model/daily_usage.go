@@ -168,7 +168,7 @@ func (s *Store) UpsertUsageDailyStats(ctx context.Context, entry *LLMUsageLog) e
 	}
 	date := entry.CreatedAt
 	if date.IsZero() {
-		date = time.Now().UTC()
+		date = s.pgTime(time.Now())
 	}
 	date = localDate(date)
 

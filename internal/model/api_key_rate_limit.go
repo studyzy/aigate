@@ -99,7 +99,7 @@ func (s *Store) ReplaceAPIKeyModelRateLimits(
 		if err := tx.Where("api_key_id = ?", keyID).Delete(&APIKeyModelRateLimit{}).Error; err != nil {
 			return fmt.Errorf("clear api key model rate limits: %w", err)
 		}
-		now := time.Now().UTC()
+		now := s.pgTime(time.Now())
 		for _, row := range rows {
 			if err := ensureServiceModelExists(tx, row.ServiceModelID); err != nil {
 				return err

@@ -169,8 +169,8 @@ func (s *Store) createAPIKey(
 	if err := validateKeyServiceModelIDs(serviceModelIDs); err != nil {
 		return err
 	}
-	key.ExpiresAt = utcTimePtr(key.ExpiresAt)
-	key.ExpiredAt = utcTimePtr(key.ExpiredAt)
+	key.ExpiresAt = s.pgTimePtr(key.ExpiresAt)
+	key.ExpiredAt = s.pgTimePtr(key.ExpiredAt)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(key).Error; err != nil {
 			return fmt.Errorf("create api key: %w", err)
@@ -187,7 +187,7 @@ func (s *Store) createAPIKey(
 				return fmt.Errorf("create key service model: %w", err)
 			}
 		}
-		now := time.Now().UTC()
+		now := s.pgTime(time.Now())
 		for _, row := range rateLimits {
 			if err := ensureServiceModelExists(tx, row.ServiceModelID); err != nil {
 				return err
@@ -234,7 +234,7 @@ func (s *Store) GetAPIKeyByTokenHash(ctx context.Context, hash string) (*APIKey,
 func (s *Store) MarkKeyExpiredIfFirst(ctx context.Context, id uint, now time.Time) (bool, error) {
 	res := s.db.WithContext(ctx).Model(&APIKey{}).
 		Where("id = ? AND expired_at IS NULL", id).
-		Update("expired_at", now.UTC())
+		Update("expired_at", s.pgTime(now))
 	if res.Error != nil {
 		return false, fmt.Errorf("mark key expired: %w", res.Error)
 	}
@@ -271,7 +271,7 @@ func (s *Store) CountAPIKeysByOwner(ctx context.Context, ownerID uint) (int64, e
 // UpdateAPIKey 按字段更新密钥并返回更新后的实体。
 func (s *Store) UpdateAPIKey(ctx context.Context, id uint, fields map[string]any) (*APIKey, error) {
 	if len(fields) > 0 {
-		normalizeTimeFields(fields)
+		s.normalizeTimeFields(fields)
 		if err := s.db.WithContext(ctx).Model(&APIKey{}).Where("id = ?", id).Updates(fields).Error; err != nil {
 			return nil, fmt.Errorf("update api key: %w", err)
 		}

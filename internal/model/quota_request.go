@@ -137,7 +137,7 @@ func (s *Store) SumApprovedQuotaRequestAmount(ctx context.Context, targetUserID 
 // 仅当当前状态仍为 pending 时生效，写入审批人、备注与决定时间，并置空 pending_key
 // 释放「同目标同月唯一待审批」。返回是否有行受影响；0 行表示已被其他请求抢先决定。
 func (s *Store) decideQuotaRequest(ctx context.Context, id, approverID uint, status, note string, decidedAt time.Time) (bool, error) {
-	decidedAt = decidedAt.UTC()
+	decidedAt = s.pgTime(decidedAt)
 	res := s.db.WithContext(ctx).Model(&QuotaRequest{}).
 		Where("id = ? AND status = ?", id, QuotaRequestStatusPending).
 		Updates(map[string]any{
@@ -180,7 +180,7 @@ func (s *Store) WithdrawQuotaRequest(ctx context.Context, id uint) (bool, error)
 		Updates(map[string]any{
 			"status":      QuotaRequestStatusWithdrawn,
 			"pending_key": nil,
-			"updated_at":  time.Now().UTC(),
+			"updated_at":  s.pgTime(time.Now()),
 		})
 	if res.Error != nil {
 		return false, fmt.Errorf("withdraw quota request: %w", res.Error)

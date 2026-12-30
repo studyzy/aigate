@@ -125,3 +125,35 @@ func TestOpenConfigNowFuncUTCForPostgresFamily(t *testing.T) {
 		}
 	}
 }
+
+// TestPGTimeHelpersOnlyNormalizePostgres 覆盖显式时间参数的方言处理：仅 PostgreSQL 族归一为
+// UTC；SQLite/MySQL 保留调用方原表示，避免破坏既有本地时间写入与文本/日期比较。
+func TestPGTimeHelpersOnlyNormalizePostgres(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	local := time.Date(2026, 12, 30, 12, 34, 56, 0, loc)
+	pg := &Store{dialect: DialectPostgres}
+	if got := pg.pgTime(local); got.Location() != time.UTC || !got.Equal(local) {
+		t.Errorf("pgTime(postgres) = %v, want UTC instant of %v", got, local)
+	}
+	for _, s := range []*Store{{dialect: DialectMySQL}, {dialect: DialectSQLite}} {
+		if got := s.pgTime(local); got.Location() != loc || !got.Equal(local) {
+			t.Errorf("pgTime(%s) = %v, want caller representation %v", s.dialect, got, local)
+		}
+	}
+	fields := map[string]any{"at": local, "ptr": &local}
+	pg.normalizeTimeFields(fields)
+	if got := fields["at"].(time.Time); got.Location() != time.UTC {
+		t.Errorf("normalizeTimeFields(at) location = %v, want UTC", got.Location())
+	}
+	if got := fields["ptr"].(*time.Time); got == nil || got.Location() != time.UTC {
+		t.Errorf("normalizeTimeFields(ptr) = %v, want UTC pointer", got)
+	}
+	myFields := map[string]any{"at": local, "ptr": &local}
+	(&Store{dialect: DialectMySQL}).normalizeTimeFields(myFields)
+	if got := myFields["at"].(time.Time); got.Location() != loc {
+		t.Errorf("normalizeTimeFields(mysql at) location = %v, want caller %v", got.Location(), loc)
+	}
+	if got := myFields["ptr"].(*time.Time); got == nil || got.Location() != loc {
+		t.Errorf("normalizeTimeFields(mysql ptr) = %v, want caller representation", got)
+	}
+}

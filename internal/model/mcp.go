@@ -802,7 +802,7 @@ func (s *Store) InsertMCPToolCall(ctx context.Context, call *MCPToolCall) error 
 
 // DeleteMCPToolCallsBefore 按保留期清理审计行，返回删除行数。
 func (s *Store) DeleteMCPToolCallsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	res := s.db.WithContext(ctx).Where("created_at < ?", cutoff.UTC()).Delete(&MCPToolCall{})
+	res := s.db.WithContext(ctx).Where("created_at < ?", s.pgTime(cutoff)).Delete(&MCPToolCall{})
 	if res.Error != nil {
 		return 0, fmt.Errorf("delete mcp tool calls before cutoff: %w", res.Error)
 	}

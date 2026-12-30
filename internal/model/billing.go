@@ -205,11 +205,11 @@ func (s *Store) CreateProviderModelPrice(ctx context.Context, p *AIModelPrice, r
 	if err := ValidatePriceRates(rates); err != nil {
 		return err
 	}
-	p.EffectiveAt = p.EffectiveAt.UTC()
+	p.EffectiveAt = s.pgTime(p.EffectiveAt)
 	if p.CreatedAt.IsZero() {
 		p.CreatedAt = time.Now().UTC()
 	} else {
-		p.CreatedAt = p.CreatedAt.UTC()
+		p.CreatedAt = s.pgTime(p.CreatedAt)
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(p).Error; err != nil {
@@ -383,11 +383,11 @@ func (s *Store) DeleteBillingCalendarDay(ctx context.Context, date time.Time) er
 
 // CreateCurrencyRate 追加一条汇率快照（同一币种对同一 effective_at 唯一）。
 func (s *Store) CreateCurrencyRate(ctx context.Context, r *CurrencyRate) error {
-	r.EffectiveAt = r.EffectiveAt.UTC()
+	r.EffectiveAt = s.pgTime(r.EffectiveAt)
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = time.Now().UTC()
 	} else {
-		r.CreatedAt = r.CreatedAt.UTC()
+		r.CreatedAt = s.pgTime(r.CreatedAt)
 	}
 	if err := s.db.WithContext(ctx).Create(r).Error; err != nil {
 		return fmt.Errorf("create currency rate: %w", err)
@@ -625,7 +625,7 @@ func (s *Store) InsertAIModelPriceCorrection(ctx context.Context, rec *AIModelPr
 	if rec.CorrectedAt.IsZero() {
 		rec.CorrectedAt = time.Now().UTC()
 	} else {
-		rec.CorrectedAt = rec.CorrectedAt.UTC()
+		rec.CorrectedAt = s.pgTime(rec.CorrectedAt)
 	}
 	if err := s.db.WithContext(ctx).Create(rec).Error; err != nil {
 		return fmt.Errorf("insert ai model price correction: %w", err)

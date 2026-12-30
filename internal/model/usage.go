@@ -177,7 +177,7 @@ func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error 
 	// 聚合日期取明细 CreatedAt 的业务日，避免异步落库跨零点错日；零值（调用方未设置）回落当前时刻。
 	date := entry.CreatedAt
 	if date.IsZero() {
-		date = time.Now().UTC()
+		date = s.pgTime(time.Now())
 	}
 	row := DailyUsageSummary{
 		Date:                   localDate(date),
@@ -307,10 +307,10 @@ func (s *Store) SumUserTokensInWindow(
 
 // SumKeyTokensInWindow 统计指定密钥在 [from, to) 的 token 总量（密钥级配额检查用）。
 func (s *Store) SumKeyTokensInWindow(ctx context.Context, apiKeyID uint, from time.Time, to *time.Time) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("api_key_id = ? AND created_at >= ?", apiKeyID, from.UTC())
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("api_key_id = ? AND created_at >= ?", apiKeyID, s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", to.UTC())
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -326,10 +326,10 @@ func (s *Store) SumGroupTokensInWindow(
 	from time.Time,
 	to *time.Time,
 ) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("group_id = ? AND created_at >= ?", groupID, from.UTC())
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("group_id = ? AND created_at >= ?", groupID, s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", to.UTC())
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -340,10 +340,10 @@ func (s *Store) SumGroupTokensInWindow(
 
 // SumGlobalTokensInWindow 统计全站在 [from, to) 的 token 总量。
 func (s *Store) SumGlobalTokensInWindow(ctx context.Context, from time.Time, to *time.Time) (int64, error) {
-	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("created_at >= ?", from.UTC())
+	q := s.db.WithContext(ctx).Model(&LLMUsageLog{}).Where("created_at >= ?", s.pgTime(from))
 	q = q.Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", to.UTC())
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(total_tokens), 0)").Scan(&total).Error; err != nil {
@@ -374,10 +374,10 @@ func (s *Store) SumModelDailyTokens(ctx context.Context, providerModelID uint) (
 // 但不消耗用户配额（见 count_toward_quota 字段注释）。
 func (s *Store) SumUsageCostNanosInWindow(ctx context.Context, f UsageFilter, from time.Time, to *time.Time) (int64, error) {
 	q := s.applyUsageFilter(s.db.WithContext(ctx).Model(&LLMUsageLog{}), f, "created_at").
-		Where("created_at >= ?", from.UTC()).
+		Where("created_at >= ?", s.pgTime(from)).
 		Where("count_toward_quota = ?", true)
 	if to != nil {
-		q = q.Where("created_at < ?", to.UTC())
+		q = q.Where("created_at < ?", s.pgTime(*to))
 	}
 	var total int64
 	if err := q.Select("COALESCE(SUM(cost_platform_nanos), 0)").Scan(&total).Error; err != nil {
@@ -590,7 +590,7 @@ func (s *Store) QueryUserUsageBreakdown(ctx context.Context, f UsageFilter, grou
 func (s *Store) ListUsageLogsInWindow(ctx context.Context, from, to time.Time) ([]LLMUsageLog, error) {
 	var logs []LLMUsageLog
 	err := s.db.WithContext(ctx).Model(&LLMUsageLog{}).
-		Where("created_at >= ? AND created_at <= ?", from.UTC(), to.UTC()).
+		Where("created_at >= ? AND created_at <= ?", s.pgTime(from), s.pgTime(to)).
 		Order("created_at ASC").Find(&logs).Error
 	if err != nil {
 		return nil, fmt.Errorf("list usage logs in window: %w", err)

@@ -59,8 +59,8 @@ func (s *Store) CreateNotifications(ctx context.Context, rows []Notification) er
 		return nil
 	}
 	for i := range rows {
-		rows[i].CreatedAt = rows[i].CreatedAt.UTC()
-		rows[i].UpdatedAt = rows[i].UpdatedAt.UTC()
+		rows[i].CreatedAt = s.pgTime(rows[i].CreatedAt)
+		rows[i].UpdatedAt = s.pgTime(rows[i].UpdatedAt)
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return tx.Create(&rows).Error
@@ -130,7 +130,7 @@ func (s *Store) MarkNotificationRead(ctx context.Context, userID, id uint, now t
 	}
 	if err := s.db.WithContext(ctx).Model(&Notification{}).
 		Where("id = ? AND user_id = ? AND read_at IS NULL", id, userID).
-		Update("read_at", now.UTC()).Error; err != nil {
+		Update("read_at", s.pgTime(now)).Error; err != nil {
 		return nil, fmt.Errorf("mark notification read: %w", err)
 	}
 	// 并发标记时条件更新可能影响 0 行：始终回读最新行，保证返回的 read_at/updated_at 与库一致。
@@ -145,7 +145,7 @@ func (s *Store) MarkNotificationRead(ctx context.Context, userID, id uint, now t
 func (s *Store) MarkAllNotificationsRead(ctx context.Context, userID uint, now time.Time) (int64, error) {
 	res := s.db.WithContext(ctx).Model(&Notification{}).
 		Where("user_id = ? AND read_at IS NULL", userID).
-		Update("read_at", now.UTC())
+		Update("read_at", s.pgTime(now))
 	if res.Error != nil {
 		return 0, fmt.Errorf("mark all notifications read: %w", res.Error)
 	}
@@ -169,8 +169,9 @@ func (s *Store) UpdateNotificationEmail(ctx context.Context, id uint, status, er
 
 // DeleteNotificationsBefore 物理删除 created_at 早于 cutoff 的通知，返回删除行数。
 func (s *Store) DeleteNotificationsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
-	// 写入侧 CreateNotifications 已统一归一为 UTC，这里同口径比较，避免跨时区偏移。
-	res := s.db.WithContext(ctx).Where("created_at < ?", cutoff.UTC()).Delete(&Notification{})
+	// 仅 PostgreSQL 族归一为 UTC（与写入侧一致）；SQLite/MySQL 保持调用方时间表示，
+	// 避免 SQLite 文本时间比较错位。
+	res := s.db.WithContext(ctx).Where("created_at < ?", s.pgTime(cutoff)).Delete(&Notification{})
 	if res.Error != nil {
 		return 0, fmt.Errorf("delete notifications before cutoff: %w", res.Error)
 	}
