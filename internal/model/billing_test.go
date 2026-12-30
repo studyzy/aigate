@@ -913,3 +913,343 @@ func TestUpdateUsageLogCosts_PriceGuardAndUnchangedValues(t *testing.T) {
 		t.Fatalf("row after rejected updates = %+v", rows[0])
 	}
 }
+
+// 自定义计价四字段落库读取往返：per_call 与 field 两种模式都能完整回读。
+func TestAIModelPrice_CustomPricingRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := testCtx()
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		p    *model.AIModelPrice
+	}{
+		{
+			name: "per_call",
+			p: &model.AIModelPrice{
+				ProviderModelID: 1, Currency: "CNY", EffectiveAt: at, PeakHours: "{}",
+				PricingMode: model.PricingModePerCall, UnitPriceNanos: 5_000_000,
+			},
+		},
+		{
+			name: "field",
+			p: &model.AIModelPrice{
+				ProviderModelID: 2, Currency: "CNY", EffectiveAt: at, PeakHours: "{}",
+				PricingMode: model.PricingModeField, UnitPriceNanos: 2_500,
+				UsageField: "usage.total_tokens", UsageAggregate: model.UsageAggregateSum,
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := s.CreateProviderModelPrice(ctx, tc.p, nil); err != nil {
+				t.Fatalf("create: %v", err)
+			}
+			got, err := s.GetProviderModelPrice(ctx, tc.p.ID)
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+			if got.PricingMode != tc.p.PricingMode || got.UnitPriceNanos != tc.p.UnitPriceNanos ||
+				got.UsageField != tc.p.UsageField || got.UsageAggregate != tc.p.UsageAggregate {
+				t.Fatalf("custom pricing fields = mode %q/unit %d/field %q/agg %q, want %q/%d/%q/%q",
+					got.PricingMode, got.UnitPriceNanos, got.UsageField, got.UsageAggregate,
+					tc.p.PricingMode, tc.p.UnitPriceNanos, tc.p.UsageField, tc.p.UsageAggregate)
+			}
+		})
+	}
+}
+
+// ValidatePricePricing 表驱动：token 模式不得混填自定义字段；per_call/field 不得混填
+// base/rates/peakhours；field 要求合法字段路径与聚合口径；非法 mode 一律拒绝。
+func TestValidatePricePricing(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(*model.AIModelPrice)
+		rates   []model.AIModelPriceRate
+		wantErr bool
+	}{
+		{
+			name:   "token mode with base and rates valid",
+			mutate: func(p *model.AIModelPrice) { p.BaseOutputNanos = 300_000_000 },
+			rates:  []model.AIModelPriceRate{{Component: "input", AmountNanos: 75_000_000}},
+		},
+		{
+			name:   "token mode empty custom fields",
+			mutate: func(p *model.AIModelPrice) {},
+		},
+		{
+			name:    "token mode with unit price",
+			mutate:  func(p *model.AIModelPrice) { p.UnitPriceNanos = 1 },
+			wantErr: true,
+		},
+		{
+			name:    "token mode with usage field",
+			mutate:  func(p *model.AIModelPrice) { p.UsageField = "usage.total_tokens" },
+			wantErr: true,
+		},
+		{
+			name:    "token mode with usage aggregate",
+			mutate:  func(p *model.AIModelPrice) { p.UsageAggregate = model.UsageAggregateSum },
+			wantErr: true,
+		},
+		{
+			name: "per_call valid",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.UnitPriceNanos = 9_000_000
+			},
+		},
+		{
+			name:   "per_call zero unit price valid",
+			mutate: func(p *model.AIModelPrice) { p.PricingMode = model.PricingModePerCall },
+		},
+		{
+			name: "per_call empty peak hours valid",
+			mutate: func(p *model.AIModelPrice) {
+				p.PeakHours = ""
+				p.PricingMode = model.PricingModePerCall
+			},
+		},
+		{
+			name: "per_call negative unit price",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.UnitPriceNanos = -1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with usage field",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.UsageField = "usage.total_tokens"
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with usage aggregate",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.UsageAggregate = model.UsageAggregateLast
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base input",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseInputNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base output",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseOutputNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base cache read",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseCacheReadNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base cache write",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseCacheWriteNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name:    "per_call with rates",
+			mutate:  func(p *model.AIModelPrice) { p.PricingMode = model.PricingModePerCall },
+			rates:   []model.AIModelPriceRate{{Component: "input", AmountNanos: 1}},
+			wantErr: true,
+		},
+		{
+			name: "per_call with peak hours",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.PeakHours = `{"timezone":"Asia/Shanghai","windows":[]}`
+			},
+			wantErr: true,
+		},
+		{
+			name: "field valid default aggregate",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "data.0.credits"
+			},
+		},
+		{
+			name: "field valid sum aggregate",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage.total_tokens"
+				p.UsageAggregate = model.UsageAggregateSum
+			},
+		},
+		{
+			name: "field valid last aggregate",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 0
+				p.UsageField = "usage.total_tokens"
+				p.UsageAggregate = model.UsageAggregateLast
+			},
+		},
+		{
+			name: "field missing usage field",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+			},
+			wantErr: true,
+		},
+		{
+			name: "field invalid path",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage..total_tokens"
+			},
+			wantErr: true,
+		},
+		{
+			name: "field invalid aggregate",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage.total_tokens"
+				p.UsageAggregate = "avg"
+			},
+			wantErr: true,
+		},
+		{
+			name: "field negative unit price",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = -1
+				p.UsageField = "usage.total_tokens"
+			},
+			wantErr: true,
+		},
+		{
+			name: "field with base output",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage.total_tokens"
+				p.BaseOutputNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "field with rates",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage.total_tokens"
+			},
+			rates:   []model.AIModelPriceRate{{Component: "output", AmountNanos: 1}},
+			wantErr: true,
+		},
+		{
+			name: "field with peak hours",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModeField
+				p.UnitPriceNanos = 100
+				p.UsageField = "usage.total_tokens"
+				p.PeakHours = `{"timezone":"Asia/Shanghai","windows":[]}`
+			},
+			wantErr: true,
+		},
+		{
+			name:    "unknown pricing mode",
+			mutate:  func(p *model.AIModelPrice) { p.PricingMode = "token" },
+			wantErr: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &model.AIModelPrice{PeakHours: "{}"}
+			tc.mutate(p)
+			err := model.ValidatePricePricing(p, tc.rates)
+			if tc.wantErr {
+				if err == nil || !model.IsValidationError(err) {
+					t.Fatalf("ValidatePricePricing = %v, want ValidationError", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidatePricePricing = %v, want nil", err)
+			}
+		})
+	}
+}
+
+// CreateProviderModelPrice 调用 ValidatePricePricing：混填自定义字段或自定义字段非法时拒绝落库。
+func TestCreateProviderModelPrice_RejectsInvalidCustomPricing(t *testing.T) {
+	t.Parallel()
+
+	s := newTestStore(t)
+	ctx := testCtx()
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		price *model.AIModelPrice
+		rates []model.AIModelPriceRate
+	}{
+		{
+			name: "token mode with usage field",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				UsageField: "usage.total_tokens"},
+		},
+		{
+			name: "per_call with base price",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseOutputNanos: 1},
+		},
+		{
+			name: "field invalid path",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModeField, UsageField: ".bad"},
+		},
+		{
+			name: "unknown pricing mode",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: "token"},
+		},
+		{
+			name: "per_call with rates",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall},
+			rates: []model.AIModelPriceRate{{Component: "input", AmountNanos: 1}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := s.CreateProviderModelPrice(ctx, tc.price, tc.rates)
+			if err == nil || !model.IsValidationError(err) {
+				t.Fatalf("CreateProviderModelPrice = %v, want ValidationError", err)
+			}
+			if tc.price.ID != 0 {
+				t.Fatalf("rejected price got ID %d, want 0", tc.price.ID)
+			}
+		})
+	}
+	if got, err := s.ListProviderModelPriceSnapshots(ctx, 1); err != nil || len(got) != 0 {
+		t.Fatalf("rejected prices left rows: %+v err=%v", got, err)
+	}
+}

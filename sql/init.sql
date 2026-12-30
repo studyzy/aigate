@@ -634,6 +634,8 @@ CREATE TABLE IF NOT EXISTS `response_states` (
 -- in integer nanos per million tokens plus the peak-hour schedule. Extended rate rows live in
 -- ai_model_price_rates. A new price is appended with a new effective_at (price adjustment); a
 -- mistaken snapshot is corrected explicitly with an audit trail.
+-- Custom pricing modes (pricing_mode: '' = token pricing, per_call, field) use unit_price_nanos,
+-- usage_field and usage_aggregate; base prices, rate rows and peak_hours other than {} stay empty.
 -- peak_hours is JSON: {"timezone":"Asia/Shanghai","windows":[{"days":[1,2,3,4,5],"start":"09:00","end":"12:00"}]}
 -- (days use Go time.Weekday, 0=Sunday; "{}" means no schedule).
 CREATE TABLE IF NOT EXISTS `ai_model_prices` (
@@ -647,6 +649,11 @@ CREATE TABLE IF NOT EXISTS `ai_model_prices` (
     `base_output_nanos`       BIGINT          NOT NULL DEFAULT 0,
     `base_cache_read_nanos`   BIGINT          NOT NULL DEFAULT 0,
     `base_cache_write_nanos`  BIGINT          NOT NULL DEFAULT 0,
+    -- pricing_mode: '' = token pricing, per_call, field; custom modes keep base columns and rate rows empty
+    `pricing_mode`            VARCHAR(16)     NOT NULL DEFAULT '',
+    `unit_price_nanos`        BIGINT          NOT NULL DEFAULT 0,
+    `usage_field`             VARCHAR(255)    NOT NULL DEFAULT '',
+    `usage_aggregate`         VARCHAR(16)     NOT NULL DEFAULT '',
     `created_at`              DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_ai_model_prices_effective` (`provider_model_id`, `effective_at`),

@@ -278,6 +278,10 @@ erDiagram
         bigint base_output_nanos "基础输出单价(钠元/百万Token)"
         bigint base_cache_read_nanos "基础缓存读单价(钠元/百万Token)"
         bigint base_cache_write_nanos "基础缓存写单价(钠元/百万Token)"
+        varchar pricing_mode "计价方式(''=token/per_call/field)"
+        bigint unit_price_nanos "自定义计价单价(纳元/次或单位)"
+        varchar usage_field "field模式字段路径"
+        varchar usage_aggregate "聚合口径(''/last/sum)"
         datetime created_at "创建时间"
     }
 ```

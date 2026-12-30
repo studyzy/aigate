@@ -20,13 +20,18 @@ import (
 
 // DatedPrice 是一条按 effective_at 追加的价目快照，含该快照的基础价、扩展费率行、
 // 峰谷时段与币种。快照一经写入不可变，故记账时刻选定哪条，历史行就永远按哪条计价。
+// 自定义计价（PricingMode/UnitPriceNanos/UsageField/UsageAggregate）非空非零时按该口径计价。
 type DatedPrice struct {
-	ID          uint
-	EffectiveAt time.Time
-	Base        BasePrice
-	Rates       []Rate
-	Schedule    PeakSchedule
-	Currency    string
+	ID             uint
+	EffectiveAt    time.Time
+	Base           BasePrice
+	Rates          []Rate
+	Schedule       PeakSchedule
+	Currency       string
+	PricingMode    string
+	UnitPriceNanos int64
+	UsageField     string
+	UsageAggregate string
 }
 
 // SelectPrice 返回 at 时刻生效的最新价目快照。

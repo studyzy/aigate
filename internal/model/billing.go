@@ -32,10 +32,24 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"aigate/internal/customusage"
+)
+
+const (
+	// PricingModePerCall 表示按次固定计价：每次成功调用收 unit_price_nanos。
+	PricingModePerCall = "per_call"
+	// PricingModeField 表示按响应字段提取数量计价：单价乘以提取到的数量。
+	PricingModeField = "field"
+	// UsageAggregateLast 表示 SSE 多帧命中时取最后一个命中的值。
+	UsageAggregateLast = "last"
+	// UsageAggregateSum 表示 SSE 多帧命中时逐帧相加。
+	UsageAggregateSum = "sum"
 )
 
 // AIModelPrice 是一份上游模型价目快照的规则头：4 个基础价列（输入/输出/缓存读/缓存写）+ 峰谷时段，
-// 扩展费率行见 AIModelPriceRate。
+// 扩展费率行见 AIModelPriceRate。自定义计价（per_call/field）使用 PricingMode、UnitPriceNanos、
+// UsageField 与 UsageAggregate，此时基础价与费率行必须为零；token 计价这四列为空/0。
 //
 // 单价语义为「每百万 token 的纳元数」，计价时 token × 单价 / 1_000_000 即得纳元；
 // 峰谷时段以 JSON 存在 PeakHours，空对象表示该价目没有时段配置。
@@ -51,6 +65,10 @@ type AIModelPrice struct {
 	BaseOutputNanos     int64     `gorm:"not null;default:0"`
 	BaseCacheReadNanos  int64     `gorm:"not null;default:0"`
 	BaseCacheWriteNanos int64     `gorm:"not null;default:0"`
+	PricingMode         string    `gorm:"size:16;not null;default:''"`
+	UnitPriceNanos      int64     `gorm:"not null;default:0"`
+	UsageField          string    `gorm:"size:255;not null;default:''"`
+	UsageAggregate      string    `gorm:"size:16;not null;default:''"`
 	CreatedAt           time.Time `gorm:"not null"`
 }
 
@@ -181,6 +199,55 @@ func validatePriceBase(p *AIModelPrice) error {
 	return nil
 }
 
+// ValidatePricePricing 校验价目快照的自定义计价字段与计价模式的一致性：
+// token 模式（PricingMode 为空）不得填自定义字段；per_call/field 模式不得填基础价、
+// 费率行或峰谷时段（peak_hours 仅允许空或 "{}"），field 模式还要求合法字段路径与聚合口径。
+func ValidatePricePricing(p *AIModelPrice, rates []AIModelPriceRate) error {
+	if p == nil {
+		return invalidInput("price must not be nil")
+	}
+	switch p.PricingMode {
+	case "":
+		if p.UnitPriceNanos != 0 || p.UsageField != "" || p.UsageAggregate != "" {
+			return invalidInput("custom pricing fields require pricing_mode")
+		}
+		return nil
+	case PricingModePerCall, PricingModeField:
+		if p.UnitPriceNanos < 0 {
+			return invalidInput("unit_price_nanos must not be negative")
+		}
+		if p.BaseInputNanos != 0 || p.BaseOutputNanos != 0 || p.BaseCacheReadNanos != 0 || p.BaseCacheWriteNanos != 0 {
+			return invalidInput("base prices must be zero for custom pricing")
+		}
+		if len(rates) > 0 {
+			return invalidInput("rates must be empty for custom pricing")
+		}
+		if p.PeakHours != "" && p.PeakHours != "{}" {
+			return invalidInput("peak_hours must be empty or {} for custom pricing")
+		}
+		if p.PricingMode == PricingModePerCall {
+			if p.UsageField != "" {
+				return invalidInput("usage_field must be empty for per_call pricing")
+			}
+			if p.UsageAggregate != "" {
+				return invalidInput("usage_aggregate must be empty for per_call pricing")
+			}
+			return nil
+		}
+		if err := customusage.ValidatePath(p.UsageField); err != nil {
+			return invalidInput("usage_field is invalid: %v", err)
+		}
+		switch p.UsageAggregate {
+		case "", UsageAggregateLast, UsageAggregateSum:
+		default:
+			return invalidInput("usage_aggregate is invalid")
+		}
+		return nil
+	default:
+		return invalidInput("pricing_mode is invalid")
+	}
+}
+
 // sortPriceRates 按（组件、时段、上下文最小 token）排序费率行。
 func sortPriceRates(rates []AIModelPriceRate) {
 	sort.Slice(rates, func(i, j int) bool {
@@ -203,6 +270,9 @@ func (s *Store) CreateProviderModelPrice(ctx context.Context, p *AIModelPrice, r
 		return err
 	}
 	if err := ValidatePriceRates(rates); err != nil {
+		return err
+	}
+	if err := ValidatePricePricing(p, rates); err != nil {
 		return err
 	}
 	if p.CreatedAt.IsZero() {

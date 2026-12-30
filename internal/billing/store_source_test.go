@@ -532,3 +532,32 @@ func TestStoreSource_MissingModelAndBrokenSchedule(t *testing.T) {
 		t.Fatal("zero schedule must be not evaluable so the engine bills peak")
 	}
 }
+
+// 自定义计价字段随快照映射到 DatedPrice：计价方式、单价、字段路径与聚合口径都要携带。
+func TestStoreSource_PricesCarryCustomPricingFields(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if err := store.CreateProviderModelPrice(ctx, &model.AIModelPrice{
+		ProviderModelID: 1,
+		Currency:        "CNY",
+		EffectiveAt:     at,
+		PeakHours:       "{}",
+		PricingMode:     model.PricingModeField,
+		UnitPriceNanos:  2_500,
+		UsageField:      "usage.total_tokens",
+		UsageAggregate:  model.UsageAggregateSum,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := billing.NewStoreSource(store).Prices(ctx, 1)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("prices = %+v err=%v", got, err)
+	}
+	dp := got[0]
+	if dp.PricingMode != model.PricingModeField || dp.UnitPriceNanos != 2_500 ||
+		dp.UsageField != "usage.total_tokens" || dp.UsageAggregate != model.UsageAggregateSum {
+		t.Fatalf("DatedPrice custom pricing = mode %q/unit %d/field %q/agg %q, want field/2500/usage.total_tokens/sum",
+			dp.PricingMode, dp.UnitPriceNanos, dp.UsageField, dp.UsageAggregate)
+	}
+}

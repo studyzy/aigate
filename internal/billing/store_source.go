@@ -182,9 +182,13 @@ func (s *StoreSource) Prices(ctx context.Context, modelID uint) ([]DatedPrice, e
 				CacheRead:  p.BaseCacheReadNanos,
 				CacheWrite: p.BaseCacheWriteNanos,
 			},
-			Rates:    convertRates(snap.Rates),
-			Schedule: sched,
-			Currency: p.Currency,
+			Rates:          convertRates(snap.Rates),
+			Schedule:       sched,
+			Currency:       p.Currency,
+			PricingMode:    p.PricingMode,
+			UnitPriceNanos: p.UnitPriceNanos,
+			UsageField:     p.UsageField,
+			UsageAggregate: p.UsageAggregate,
 		})
 	}
 
