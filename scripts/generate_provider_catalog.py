@@ -23,6 +23,9 @@
 允许的 mode）固定在下方 PROVIDERS 表中；脚本不写入任何外部来源标识。国产供应商的
 官方人民币价目由默认读取的 `provider_catalog_cny_prices.json` 覆盖表提供（可用
 --cny-prices 指定）。
+补充表默认读取同目录的 `provider_catalog_extra_models.json`（可用 --extra-models
+指定），用于外部清单未收录的供应商模型；同模型 ID 以补充表为准。供应商 modes 留空
+表示不从外部清单收录模型，只使用补充表。
 """
 
 from __future__ import annotations
@@ -110,6 +113,76 @@ PROVIDERS = [
         "modes": ["chat"],
     },
     {
+        "key": "baidu",
+        "name": "Baidu Qianfan",
+        "default_url": "https://qianfan.baidubce.com/v2",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "iflytek",
+        "name": "iFlytek Spark",
+        "default_url": "https://maas-api.cn-huabei-1.xf-yun.com/v2",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "stepfun",
+        "name": "StepFun",
+        "default_url": "https://api.stepfun.com/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "sensenova",
+        "name": "SenseNova",
+        "default_url": "https://token.sensenova.cn/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "siliconflow",
+        "name": "SiliconFlow",
+        "default_url": "https://api.siliconflow.cn/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "longcat",
+        "name": "LongCat",
+        "default_url": "https://api.longcat.chat/openai",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "xiaomi_mimo",
+        "name": "Xiaomi MiMo",
+        "default_url": "https://api.xiaomimimo.com/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "huawei_maas",
+        "name": "Huawei Cloud MaaS",
+        "default_url": "https://api.modelarts-maas.com/openai/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "streamlake",
+        "name": "StreamLake",
+        "default_url": "https://wanqing.streamlakeapi.com/api/gateway/v1/endpoints",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "modelscope",
+        "name": "ModelScope",
+        "default_url": "https://api-inference.modelscope.cn/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
         "key": "xai",
         "name": "xAI",
         "default_url": "https://api.x.ai/v1",
@@ -158,13 +231,88 @@ PROVIDERS = [
         "protocols": ["openai-completions"],
         "modes": ["chat", "rerank"],
     },
+    {
+        "key": "meta",
+        "name": "Meta",
+        "default_url": "https://api.meta.ai/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "perplexity",
+        "name": "Perplexity",
+        "default_url": "https://api.perplexity.ai",
+        "protocols": ["openai-completions"],
+        "modes": [],
+    },
+    {
+        "key": "nvidia_nim",
+        "name": "NVIDIA NIM",
+        "default_url": "https://integrate.api.nvidia.com/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat", "embedding"],
+    },
+    {
+        "key": "deepinfra",
+        "name": "DeepInfra",
+        "default_url": "https://api.deepinfra.com/v1/openai",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "novita",
+        "name": "Novita AI",
+        "default_url": "https://api.novita.ai/openai/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat", "embedding"],
+    },
+    {
+        "key": "cerebras",
+        "name": "Cerebras",
+        "default_url": "https://api.cerebras.ai/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "sambanova",
+        "name": "SambaNova",
+        "default_url": "https://api.sambanova.ai/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat"],
+    },
+    {
+        "key": "vercel_ai_gateway",
+        "name": "Vercel AI Gateway",
+        "default_url": "https://ai-gateway.vercel.sh/v1",
+        "protocols": ["openai-completions"],
+        "modes": ["chat", "embedding"],
+    },
+    {
+        "key": "huggingface",
+        "name": "Hugging Face",
+        "default_url": "https://router.huggingface.co/v1",
+        "protocols": ["openai-completions"],
+        "modes": [],
+    },
 ]
 
 PROVIDER_BY_KEY = {p["key"]: p for p in PROVIDERS}
 
 # 名字空间白名单：这些供应商的模型 ID 允许保留「组织/模型」的路径（如 org/model），
 # 其余供应商归一后仍含 `/` 的 ID 视为地域/变体路径，直接丢弃。
-NAMESPACED_PROVIDERS = {"groq", "together_ai", "fireworks_ai", "openrouter"}
+NAMESPACED_PROVIDERS = {
+    "groq",
+    "together_ai",
+    "fireworks_ai",
+    "openrouter",
+    "deepinfra",
+    "novita",
+    "nvidia_nim",
+    "vercel_ai_gateway",
+    "siliconflow",
+    "modelscope",
+    "huggingface",
+}
 
 # 非 chat 模式的协议映射；chat 模式使用供应商默认 protocols。
 MODE_PROTOCOLS = {
@@ -196,6 +344,7 @@ PERIOD_ORDER = {"": 0, "peak": 1}
 PRICE_DECIMAL = re.compile(r"^\d+(\.\d{1,9})?$")
 PEAK_CLOCK = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$")
 CNY_PRICES_FILENAME = "provider_catalog_cny_prices.json"
+EXTRA_MODELS_FILENAME = "provider_catalog_extra_models.json"
 
 
 def normalize_model_id(raw: str, provider_key: str) -> str:
@@ -488,8 +637,115 @@ def apply_cny_prices(catalog: dict, overlay: dict) -> dict:
     return catalog
 
 
+def _clean_extra_model(raw: Any, where: str) -> dict[str, Any]:
+    """校验补充表里的一条模型并重建规范字段顺序。"""
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: 模型必须是对象")
+    allowed = {
+        "id",
+        "name",
+        "protocols",
+        "context_window",
+        "max_output_tokens",
+        "supports_image",
+        "effort_levels",
+        "pricing",
+    }
+    required = {
+        "id",
+        "protocols",
+        "context_window",
+        "max_output_tokens",
+        "supports_image",
+        "effort_levels",
+    }
+    missing = sorted(required - set(raw))
+    if missing:
+        raise ValueError(f"{where}: 缺少字段 {', '.join(missing)}")
+    extra = sorted(set(raw) - allowed)
+    if extra:
+        raise ValueError(f"{where}: 未知字段 {', '.join(extra)}")
+    model_id = raw["id"]
+    if not isinstance(model_id, str) or model_id.strip() == "":
+        raise ValueError(f"{where}: id 必须是非空字符串")
+    name = raw.get("name", model_id)
+    if not isinstance(name, str) or name.strip() == "":
+        raise ValueError(f"{where}: name 必须是非空字符串")
+    protocols = raw["protocols"]
+    if (
+        not isinstance(protocols, list)
+        or not protocols
+        or any(not isinstance(item, str) or item == "" for item in protocols)
+    ):
+        raise ValueError(f"{where}: protocols 必须是非空字符串数组")
+    model: dict[str, Any] = {
+        "id": model_id,
+        "name": name,
+        "protocols": list(protocols),
+    }
+    for field in ("context_window", "max_output_tokens"):
+        value = raw[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{where}.{field}: 必须是非负整数")
+        model[field] = value
+    supports_image = raw["supports_image"]
+    if not isinstance(supports_image, bool):
+        raise ValueError(f"{where}.supports_image: 必须是布尔值")
+    model["supports_image"] = supports_image
+    effort_levels = raw["effort_levels"]
+    if not isinstance(effort_levels, list) or any(
+        not isinstance(level, str) or level == "" for level in effort_levels
+    ):
+        raise ValueError(f"{where}.effort_levels: 必须是字符串数组")
+    model["effort_levels"] = list(effort_levels)
+    if "pricing" in raw:
+        model["pricing"] = _clean_pricing(raw["pricing"], f"{where}.pricing")
+    return model
+
+
+def merge_extra_models(catalog: dict, extra: Any) -> dict:
+    """把补充表模型并入目录：同 ID 以补充表为准，合并后按 ID 排序。"""
+    if not isinstance(extra, dict):
+        raise ValueError("补充表必须是 JSON 对象")
+    unknown = sorted(set(extra) - {"providers"})
+    if unknown:
+        raise ValueError(f"补充表未知字段 {', '.join(unknown)}")
+    providers_spec = extra.get("providers")
+    if not isinstance(providers_spec, dict):
+        raise ValueError("补充表 providers 必须是对象")
+    catalog_providers = {provider["key"]: provider for provider in catalog["providers"]}
+    for provider_key, provider_spec in providers_spec.items():
+        provider = catalog_providers.get(provider_key)
+        if provider is None:
+            raise ValueError(f"补充表引用了未知供应商: {provider_key}")
+        if not isinstance(provider_spec, dict):
+            raise ValueError(f"{provider_key}: 补充表供应商配置必须是对象")
+        unknown_spec = sorted(set(provider_spec) - {"models"})
+        if unknown_spec:
+            raise ValueError(
+                f"{provider_key}: 补充表供应商未知字段 {', '.join(unknown_spec)}"
+            )
+        models_spec = provider_spec.get("models")
+        if not isinstance(models_spec, list) or not models_spec:
+            raise ValueError(f"{provider_key}: 补充表 models 必须是非空数组")
+        merged = {model["id"]: model for model in provider["models"]}
+        seen: set[str] = set()
+        for i, raw_model in enumerate(models_spec):
+            model = _clean_extra_model(raw_model, f"{provider_key}.models[{i}]")
+            if model["id"] in seen:
+                raise ValueError(f"{provider_key}/{model['id']}: 补充表模型重复")
+            seen.add(model["id"])
+            merged[model["id"]] = model
+        provider["models"] = [merged[key] for key in sorted(merged)]
+    return catalog
+
+
 def build_catalog(
-    source: dict, version: str, provider_field: str, cny_prices: dict | None = None
+    source: dict,
+    version: str,
+    provider_field: str,
+    cny_prices: dict | None = None,
+    extra_models: Any = None,
 ) -> dict:
     """按供应商元数据、过滤规则与可选覆盖表把来源清单转换成目录结构。"""
     try:
@@ -550,6 +806,8 @@ def build_catalog(
             }
         )
     catalog = {"version": version, "providers": providers}
+    if extra_models is not None:
+        merge_extra_models(catalog, extra_models)
     if cny_prices is not None:
         apply_cny_prices(catalog, cny_prices)
     # 统一校验；任何生成错误都在构建阶段暴露，而不是等到 UI 导入时才失败。
@@ -582,6 +840,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="供应商覆盖价目表路径或 URL；默认使用脚本同目录的覆盖表",
     )
     parser.add_argument(
+        "--extra-models",
+        default=str(Path(__file__).with_name(EXTRA_MODELS_FILENAME)),
+        help="补充模型表路径或 URL；默认使用脚本同目录的补充表",
+    )
+    parser.add_argument(
         "--version",
         default=date.today().isoformat(),
         help="目录版本号（YYYY-MM-DD），默认当天日期",
@@ -593,7 +856,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     source = load_source(args.source)
     cny_prices = load_source(args.cny_prices)
-    catalog = build_catalog(source, args.version, args.provider_field, cny_prices)
+    extra_models = load_source(args.extra_models)
+    catalog = build_catalog(
+        source, args.version, args.provider_field, cny_prices, extra_models
+    )
     output = Path(args.output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(

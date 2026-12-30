@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Built-in provider catalog expansion.** The embedded provider catalog grows from 17 to 36
+  providers: adds Baidu Qianfan, iFlytek Spark, StepFun, SenseNova, SiliconFlow, LongCat,
+  Xiaomi MiMo, Huawei Cloud MaaS, StreamLake and ModelScope, plus Meta, Perplexity, NVIDIA NIM,
+  DeepInfra, Novita AI, Cerebras, SambaNova, Vercel AI Gateway and Hugging Face. New domestic
+  providers carry official CNY reference prices (including peak and context-tier rates); models
+  absent from the external model listing come from a committed supplement table
+  (`provider_catalog_extra_models.json`, generator flag `--extra-models`). No API, CLI or
+  schema change.
 - **Gemini native downstream ingress.** Adds `POST /v1beta/models/{model}:generateContent`,
   `POST /v1beta/models/{model}:streamGenerateContent` (`?alt=sse` returns SSE; omitting `alt=sse`
   returns a JSON array stream), `GET /v1beta/models` and `GET /v1beta/models/{model}` for model

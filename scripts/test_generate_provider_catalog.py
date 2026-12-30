@@ -273,11 +273,92 @@ class TestBuildCatalog(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     mod.build_catalog(source, "2026-12-25", "litellm_provider", overlay)
 
+    def test_extra_models_merge_overrides_source_and_sorts(self):
+        source = {
+            "openai/gpt-5": _entry("openai", input_cost_per_token=1e-06),
+            "openai/extra-model": _entry("openai", input_cost_per_token=2e-06),
+        }
+        extra = {
+            "providers": {
+                "openai": {
+                    "models": [
+                        {
+                            "id": "gpt-5",
+                            "name": "gpt-5",
+                            "protocols": ["openai-completions"],
+                            "context_window": 111,
+                            "max_output_tokens": 22,
+                            "supports_image": False,
+                            "effort_levels": [],
+                        },
+                        {
+                            "id": "custom",
+                            "name": "custom",
+                            "protocols": ["openai-completions"],
+                            "context_window": 333,
+                            "max_output_tokens": 44,
+                            "supports_image": True,
+                            "effort_levels": [],
+                            "pricing": {
+                                "currency": "USD",
+                                "input_per_million": "1",
+                                "output_per_million": "2",
+                                "cache_read_per_million": "",
+                                "cache_write_per_million": "",
+                            },
+                        },
+                    ]
+                }
+            }
+        }
+        catalog = mod.build_catalog(
+            source, "2026-12-25", "litellm_provider", extra_models=extra
+        )
+        openai = next(p for p in catalog["providers"] if p["key"] == "openai")
+        self.assertEqual(
+            [m["id"] for m in openai["models"]],
+            ["custom", "extra-model", "gpt-5"],
+        )
+        self.assertEqual(_model(catalog, "openai", "gpt-5")["context_window"], 111)
+        self.assertNotIn("pricing", _model(catalog, "openai", "gpt-5"))
+        self.assertEqual(
+            _model(catalog, "openai", "custom")["pricing"]["currency"], "USD"
+        )
+
+    def test_extra_models_reject_unknown_provider_or_fields(self):
+        valid_model = {
+            "id": "custom",
+            "name": "custom",
+            "protocols": ["openai-completions"],
+            "context_window": 1,
+            "max_output_tokens": 1,
+            "supports_image": False,
+            "effort_levels": [],
+        }
+        bad_extras = [
+            {"providers": {"unknown": {"models": [valid_model]}}},
+            {"providers": {"openai": {"models": [{**valid_model, "unknown": 1}]}}},
+            {"providers": {"openai": {"models": [valid_model, valid_model]}}},
+            {"providers": {"openai": {"models": [{**valid_model, "context_window": -1}]}}},
+            {"providers": {"openai": {"models": []}}},
+        ]
+        for extra in bad_extras:
+            with self.subTest(extra=extra):
+                with self.assertRaises(ValueError):
+                    mod.build_catalog(
+                        {}, "2026-12-25", "litellm_provider", extra_models=extra
+                    )
+
 
 class TestEmbeddedSnapshot(unittest.TestCase):
     def test_pricing_fields_are_well_formed(self):
         overlay = json.loads(
             Path(__file__).with_name("provider_catalog_cny_prices.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        extra = json.loads(
+            Path(__file__).with_name("provider_catalog_extra_models.json").read_text(
                 encoding="utf-8"
             )
         )
@@ -287,6 +368,24 @@ class TestEmbeddedSnapshot(unittest.TestCase):
                 / "internal/providercatalog/data/providers.json"
             ).read_text(encoding="utf-8")
         )
+        snapshot_providers = {p["key"]: p for p in snapshot["providers"]}
+        for provider_key, spec in extra["providers"].items():
+            self.assertIn(provider_key, snapshot_providers)
+            models = {m["id"]: m for m in snapshot_providers[provider_key]["models"]}
+            overlay_models = overlay["providers"].get(provider_key, {}).get("models")
+            for raw in spec["models"]:
+                self.assertIn(raw["id"], models)
+                expected = mod._clean_extra_model(raw, f"{provider_key}/{raw['id']}")
+                if overlay_models is not None:
+                    raw_pricing = overlay_models.get(raw["id"])
+                    if raw_pricing is None:
+                        expected.pop("pricing", None)
+                    else:
+                        expected["pricing"] = mod._clean_pricing(
+                            {**raw_pricing, "currency": overlay["currency"]},
+                            f"{provider_key}/{raw['id']}",
+                        )
+                self.assertEqual(models[raw["id"]], expected)
         component_order = {name: i for i, name in enumerate(mod.COMPONENT_ORDER)}
         period_order = mod.PERIOD_ORDER
         for provider in snapshot["providers"]:
