@@ -17,9 +17,12 @@ package proxy_test
 // 协议守卫、请求体删键/忽略、批次 ID 转义、出站头与响应逐字透传。
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -703,5 +706,210 @@ func TestBatchRetrieveRequiresRouteInfo(t *testing.T) {
 				t.Fatalf("upstream calls = %d, want 0", got)
 			}
 		})
+	}
+}
+
+// batchUpdateUpstreamModel 改写夹具创建的上游模型行，供出站加固用例配置 URL 与自定义头。
+func batchUpdateUpstreamModel(t *testing.T, e *env, fields map[string]any) {
+	t.Helper()
+	rows, err := e.store.ListProviderModels(ctx())
+	if err != nil {
+		t.Fatalf("list provider models: %v", err)
+	}
+	for i := range rows {
+		if rows[i].ModelID != "up-batch" {
+			continue
+		}
+		if _, err := e.store.UpdateProviderModel(ctx(), rows[i].ID, fields); err != nil {
+			t.Fatalf("update up-batch provider model: %v", err)
+		}
+		return
+	}
+	t.Fatal("up-batch provider model not found")
+}
+
+// batchRespondWith 返回按指定状态码、Content-Type 与响应体应答的 mock 上游处理器。
+func batchRespondWith(status int, contentType, body string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if contentType != "" {
+			w.Header().Set("Content-Type", contentType)
+		}
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}
+}
+
+// batchJSONEqual 按 JSON 语义比较两段字节；UseNumber 解码避免断言侧的大整数丢精度。
+func batchJSONEqual(t *testing.T, got, want []byte) {
+	t.Helper()
+	decode := func(b []byte) any {
+		dec := json.NewDecoder(bytes.NewReader(b))
+		dec.UseNumber()
+		var v any
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("decode json %q: %v", b, err)
+		}
+		return v
+	}
+	if !reflect.DeepEqual(decode(got), decode(want)) {
+		t.Fatalf("upstream body = %s, want JSON-equivalent %s", got, want)
+	}
+}
+
+func TestBatchUpstreamErrorPassthrough(t *testing.T) {
+	// 上游 4xx/5xx、非 JSON 文本与空响应体必须逐字透传状态码、Content-Type 与 body，
+	// 网关不得套统一错误体（设计 §6.5、§6.6）。
+	for _, tc := range []struct {
+		name        string
+		status      int
+		contentType string
+		body        string
+	}{
+		{
+			name:        "429 non-json text",
+			status:      http.StatusTooManyRequests,
+			contentType: "text/plain; charset=utf-8",
+			body:        "rate limited, retry later",
+		},
+		{
+			name:        "429 upstream error body",
+			status:      http.StatusTooManyRequests,
+			contentType: "application/json",
+			body:        `{"error":{"message":"slow down","type":"rate_limit_error"}}`,
+		},
+		{
+			name:        "500 json error body",
+			status:      http.StatusInternalServerError,
+			contentType: "application/json",
+			body:        `{"error":{"message":"upstream exploded","type":"server_error","code":500}}`,
+		},
+		{
+			name:   "503 empty body",
+			status: http.StatusServiceUnavailable,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, token := newBatchIngressEnv(t, batchRespondWith(tc.status, tc.contentType, tc.body))
+			resp := postBatch(t, e, token, "/v1/batches", batchCreateBody)
+			assertStatus(t, resp, tc.status)
+			if got := resp.Header.Get("Content-Type"); got != tc.contentType {
+				t.Fatalf("response Content-Type = %q, want %q", got, tc.contentType)
+			}
+			out := readBody(t, resp)
+			if out != tc.body {
+				t.Fatalf("response must be byte-exact: got %s, want %s", out, tc.body)
+			}
+			if strings.Contains(out, `"type":"error"`) {
+				t.Fatalf("response must not be an httpx error body: %s", out)
+			}
+			if got := e.rec.Calls(); got != 1 {
+				t.Fatalf("upstream calls = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func TestBatchSSRFBlocked(t *testing.T) {
+	// 永久拒绝集（link-local / 云元数据）在任何 SSRF 配置下都必须在拨号前被拦下；
+	// TestMain 已放行私网/回环，127.0.0.1:1 只会是连接失败，不能作为拦截证据。
+	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
+	batchUpdateUpstreamModel(t, e, map[string]any{"url": "http://169.254.169.254/v1"})
+	for _, tc := range []struct {
+		name, method, path, body string
+	}{
+		{"create", http.MethodPost, "/v1/batches", batchCreateBody},
+		{"list", http.MethodGet, "/v1/batches?model=down-batch", ""},
+		{"retrieve", http.MethodGet, "/v1/batches/batch_1?model=down-batch", ""},
+		{"cancel", http.MethodPost, "/v1/batches/batch_1/cancel?model=down-batch", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := batchRequest(t, e, token, tc.method, tc.path, tc.body)
+			assertStatus(t, resp, http.StatusBadGateway)
+			assertBatchErrorMessage(t, readBody(t, resp), "failed to connect to LLM backend")
+			if got := e.rec.Calls(); got != 0 {
+				t.Fatalf("upstream calls = %d, want 0 (SSRF must block before dial)", got)
+			}
+		})
+	}
+}
+
+func TestBatchCustomHeadersApplied(t *testing.T) {
+	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
+	batchUpdateUpstreamModel(t, e, map[string]any{"custom_http_headers": `{"X-Trace":"v1"}`})
+
+	// 入站请求头一律不转发：客户端 token 与 X-Trace 的客户端取值都不能进入出站头。
+	req, err := http.NewRequest(http.MethodPost, e.server.URL+"/v1/batches", strings.NewReader(batchCreateBody))
+	if err != nil {
+		t.Fatalf("build batch request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Trace", "client-value")
+	req.Header.Set("X-Client-Only", "do-not-forward")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		t.Fatalf("do batch request: %v", err)
+	}
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	if got := e.rec.Header("X-Trace"); got != "v1" {
+		t.Fatalf("upstream X-Trace = %q, want v1", got)
+	}
+	if got := e.rec.Header("Authorization"); got != "Bearer upstream-secret" {
+		t.Fatalf("upstream Authorization = %q, want Bearer upstream-secret", got)
+	}
+	if got := e.rec.Header("X-Client-Only"); got != "" {
+		t.Fatalf("upstream X-Client-Only = %q, want empty (inbound headers not forwarded)", got)
+	}
+}
+
+func TestBatchCreateBodyLimits(t *testing.T) {
+	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
+
+	resp := postBatch(t, e, token, "/v1/batches", `{"model":"down-batch",`)
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertBatchErrorMessage(t, readBody(t, resp), "invalid json body")
+	if got := e.rec.Calls(); got != 0 {
+		t.Fatalf("upstream calls = %d, want 0", got)
+	}
+
+	// model 之外的未知字段与大整数 metadata 值经 map 解码 + json.Marshal 重编码后，
+	// 仍须与期望体按 JSON 语义等价（不要求字节相同）。
+	const body = `{"model":"down-batch","input_file_id":"file-1","unknown_field":{"a":[1,true,null]},"metadata":{"big":9007199254740992,"huge":123456789012345678901234567890},"custom_llm_provider":"mock-provider"}`
+	var expected map[string]any
+	if err := json.Unmarshal([]byte(body), &expected); err != nil {
+		t.Fatalf("decode expected body: %v", err)
+	}
+	delete(expected, "model")
+	delete(expected, "custom_llm_provider")
+	want, err := json.Marshal(expected)
+	if err != nil {
+		t.Fatalf("marshal expected body: %v", err)
+	}
+	resp = postBatch(t, e, token, "/v1/batches", body)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	batchJSONEqual(t, e.rec.RawBody(), want)
+	if got := e.rec.Calls(); got != 1 {
+		t.Fatalf("upstream calls = %d, want 1", got)
+	}
+}
+
+func TestBatchNoLocalState(t *testing.T) {
+	// 创建后仅凭批次 ID（不带 ?model= / provider 路径段）查询必须 400：
+	// 鉴权头仍要带，否则在选路前就先 401；批次 ID 不编码状态、不落本地表。
+	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
+	resp := postBatch(t, e, token, "/v1/batches", batchCreateBody)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	if got := e.rec.Calls(); got != 1 {
+		t.Fatalf("upstream calls after create = %d, want 1", got)
+	}
+
+	resp = getBatch(t, e, token, "/v1/batches/batch_1", "")
+	assertStatus(t, resp, http.StatusBadRequest)
+	assertBatchErrorMessage(t, readBody(t, resp), "model or provider is required")
+	if got := e.rec.Calls(); got != 1 {
+		t.Fatalf("upstream calls after stateless retrieve = %d, want 1", got)
 	}
 }
