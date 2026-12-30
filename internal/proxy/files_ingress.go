@@ -252,3 +252,53 @@ func (h *Handler) handleFilesList(w http.ResponseWriter, r *http.Request) {
 	}
 	h.forwardFiles(w, r, up, filesForwardSpec{method: http.MethodGet})
 }
+
+// handleFilesGetByID 处理查询与内容下载：GET /v1/files/{id...} 及其前缀镜像。
+// 单段 ID 的 /content 由更具体的 {id}/content 模式命中，PathValue 不含后缀，
+// 故按注册模式识别；多段 ID 由 {id...} 捕获后按 /content 后缀分派。
+func (h *Handler) handleFilesGetByID(w http.ResponseWriter, r *http.Request) {
+	if h.authKey(w, r) == nil {
+		return
+	}
+	raw := r.PathValue("id")
+	content := strings.HasSuffix(r.Pattern, "/{id}/content")
+	if strings.HasSuffix(raw, "/content") {
+		content = true
+		raw = strings.TrimSuffix(raw, "/content")
+	}
+	escapedID, ok := escapeFileID(raw)
+	if !ok {
+		httpx.WriteError(w, http.StatusBadRequest, msgFilesInvalidID)
+		return
+	}
+	up, ok := h.resolveFilesUpstream(w, r)
+	if !ok {
+		return
+	}
+	h.forwardFiles(w, r, up, filesForwardSpec{
+		method: http.MethodGet, escapedID: escapedID, content: content,
+	})
+}
+
+// handleFilesDelete 处理删除：DELETE /v1/files/{id...} 及其前缀镜像。
+// 带 /content 后缀的 ID 不是删除端点，按非法 file_id 拒绝。
+func (h *Handler) handleFilesDelete(w http.ResponseWriter, r *http.Request) {
+	if h.authKey(w, r) == nil {
+		return
+	}
+	raw := r.PathValue("id")
+	if strings.HasSuffix(raw, "/content") {
+		httpx.WriteError(w, http.StatusBadRequest, msgFilesInvalidID)
+		return
+	}
+	escapedID, ok := escapeFileID(raw)
+	if !ok {
+		httpx.WriteError(w, http.StatusBadRequest, msgFilesInvalidID)
+		return
+	}
+	up, ok := h.resolveFilesUpstream(w, r)
+	if !ok {
+		return
+	}
+	h.forwardFiles(w, r, up, filesForwardSpec{method: http.MethodDelete, escapedID: escapedID})
+}

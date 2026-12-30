@@ -374,6 +374,14 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /{provider}/v1/files", h.withGroupTreeCache(h.handleFilesUpload))
 	mux.HandleFunc("GET /v1/files", h.withGroupTreeCache(h.handleFilesList))
 	mux.HandleFunc("GET /{provider}/v1/files", h.withGroupTreeCache(h.handleFilesList))
+	// 单段 ID 的 /content 用更具体的 {id}/content 模式（多段通配只能位于模式末尾），
+	// ServeMux 会优先命中它；多段 ID 由 {id...} 捕获后在 handler 内按后缀分派。
+	mux.HandleFunc("GET /v1/files/{id}/content", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("GET /{provider}/v1/files/{id}/content", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("GET /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("GET /{provider}/v1/files/{id...}", h.withGroupTreeCache(h.handleFilesGetByID))
+	mux.HandleFunc("DELETE /v1/files/{id...}", h.withGroupTreeCache(h.handleFilesDelete))
+	mux.HandleFunc("DELETE /{provider}/v1/files/{id...}", h.withGroupTreeCache(h.handleFilesDelete))
 }
 
 // withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
