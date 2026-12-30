@@ -294,7 +294,16 @@ func (h *Handler) handleCreateBatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var reqBody map[string]any
-	if err := json.Unmarshal(body, &reqBody); err != nil || reqBody == nil {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	// UseNumber 保留数字字面量：重编码时不经 float64，避免大整数丢精度或 1e400 解析失败。
+	dec.UseNumber()
+	if err := dec.Decode(&reqBody); err != nil || reqBody == nil {
+		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
+		return
+	}
+	// 与 json.Unmarshal 口径一致：拒绝尾随内容。
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 		return
 	}
@@ -326,7 +335,11 @@ func (h *Handler) handleListBatches(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, msgBatchInvalidLimit)
+		return
+	}
 	values := make(url.Values)
 	// limit 必须单值且为正整数；缺失时不下发，重复或非正数一律拒绝。
 	if limits := query["limit"]; len(limits) > 0 {
@@ -339,7 +352,7 @@ func (h *Handler) handleListBatches(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusBadRequest, msgBatchInvalidLimit)
 			return
 		}
-		values.Set("limit", limits[0])
+		values.Set("limit", strconv.Itoa(n))
 	}
 	// after 允许特殊字符，取值后由 url.Values.Encode 统一编码。
 	if after := query["after"]; len(after) > 0 {

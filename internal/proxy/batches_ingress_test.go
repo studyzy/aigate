@@ -506,6 +506,42 @@ func TestBatchListRejectsInvalidLimit(t *testing.T) {
 	}
 }
 
+func TestBatchListRejectsMalformedQuery(t *testing.T) {
+	// url.ParseQuery 的解析错误必须显式拒绝，不得当成「无 limit」静默放行或只生效部分值。
+	for _, query := range []string{"model=down-batch&limit=%ZZ", "model=down-batch&after=a;limit=2"} {
+		t.Run(query, func(t *testing.T) {
+			e, token, _ := newBatchListEnv(t)
+			resp := getBatch(t, e, token, "/v1/batches?"+query, "")
+			assertStatus(t, resp, http.StatusBadRequest)
+			assertBatchErrorMessage(t, readBody(t, resp), "invalid limit")
+			if got := e.rec.Calls(); got != 0 {
+				t.Fatalf("upstream calls = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func TestBatchListNormalizesLimit(t *testing.T) {
+	// 校验后的 limit 必须以规范化十进制下发，避免上游与网关解析口径不一致。
+	for _, tc := range []struct {
+		path      string
+		wantQuery string
+	}{
+		{"/v1/batches?model=down-batch&limit=%2B2", "limit=2"},
+		{"/v1/batches?model=down-batch&limit=007", "limit=7"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			e, token, capture := newBatchListEnv(t)
+			resp := getBatch(t, e, token, tc.path, "")
+			assertStatus(t, resp, http.StatusOK)
+			_ = readBody(t, resp)
+			if got := capture.query(); got != tc.wantQuery {
+				t.Fatalf("upstream query = %q, want %q", got, tc.wantQuery)
+			}
+		})
+	}
+}
+
 func TestBatchListIgnoresClientBody(t *testing.T) {
 	e, token, _ := newBatchListEnv(t)
 
@@ -863,6 +899,19 @@ func TestBatchCustomHeadersApplied(t *testing.T) {
 	}
 }
 
+func TestBatchCreatePreservesBigIntegerLiteral(t *testing.T) {
+	// 大整数 ID 必须逐字转发，不得被 float64 重编码成 9007199254740992。
+	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
+	resp := postBatch(t, e, token, "/v1/batches",
+		`{"model":"down-batch","metadata":{"id":9007199254740993}}`)
+	assertStatus(t, resp, http.StatusOK)
+	_ = readBody(t, resp)
+	raw := string(e.rec.RawBody())
+	if !strings.Contains(raw, `"id":9007199254740993`) || strings.Contains(raw, "9007199254740992") {
+		t.Fatalf("upstream body = %s, want original big integer literal", raw)
+	}
+}
+
 func TestBatchCreateBodyLimits(t *testing.T) {
 	e, token := newBatchIngressEnv(t, respondConstantJSON(http.StatusOK, batchCreateReply))
 
@@ -873,23 +922,24 @@ func TestBatchCreateBodyLimits(t *testing.T) {
 		t.Fatalf("upstream calls = %d, want 0", got)
 	}
 
-	// model 之外的未知字段与大整数 metadata 值经 map 解码 + json.Marshal 重编码后，
-	// 仍须与期望体按 JSON 语义等价（不要求字节相同）。
-	const body = `{"model":"down-batch","input_file_id":"file-1","unknown_field":{"a":[1,true,null]},"metadata":{"big":9007199254740992,"huge":123456789012345678901234567890},"custom_llm_provider":"mock-provider"}`
-	var expected map[string]any
-	if err := json.Unmarshal([]byte(body), &expected); err != nil {
-		t.Fatalf("decode expected body: %v", err)
-	}
-	delete(expected, "model")
-	delete(expected, "custom_llm_provider")
-	want, err := json.Marshal(expected)
-	if err != nil {
-		t.Fatalf("marshal expected body: %v", err)
-	}
+	// 原始出站 body 必须保留数字字面量：不得经 float64 重编码丢精度，
+	// 也不得把合法 JSON 数字 1e400 误判为非法请求体。
+	const body = `{"model":"down-batch","input_file_id":"file-1","unknown_field":{"a":[1,true,null]},"metadata":{"big":9007199254740993,"huge":123456789012345678901234567890,"overflow":1e400},"custom_llm_provider":"mock-provider"}`
+	const wantBody = `{"input_file_id":"file-1","unknown_field":{"a":[1,true,null]},"metadata":{"big":9007199254740993,"huge":123456789012345678901234567890,"overflow":1e400}}`
 	resp = postBatch(t, e, token, "/v1/batches", body)
 	assertStatus(t, resp, http.StatusOK)
 	_ = readBody(t, resp)
-	batchJSONEqual(t, e.rec.RawBody(), want)
+	raw := e.rec.RawBody()
+	for _, literal := range []string{
+		`"big":9007199254740993`,
+		`"huge":123456789012345678901234567890`,
+		`"overflow":1e400`,
+	} {
+		if !strings.Contains(string(raw), literal) {
+			t.Fatalf("upstream body = %s, want original numeric literal %s", raw, literal)
+		}
+	}
+	batchJSONEqual(t, raw, []byte(wantBody))
 	if got := e.rec.Calls(); got != 1 {
 		t.Fatalf("upstream calls = %d, want 1", got)
 	}
