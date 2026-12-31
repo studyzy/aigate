@@ -14,10 +14,12 @@
 package model_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // InsertUsageLog 全字段落库。
@@ -467,6 +469,69 @@ func TestDailyUsageKeepsGroupDimension(t *testing.T) {
 		if summary[i].GroupID != want.groupID || summary[i].TotalTokens != want.total {
 			t.Errorf("group summary %d = %+v, want group=%d total=%d", i, summary[i], want.groupID, want.total)
 		}
+	}
+}
+
+// TestUpsertDailyUsage_LegacyUniqueIndexMigrated 钉住历史 SQLite 库的 uk_daily_usage 升级：
+// 旧 5 列唯一索引（不含 group_id）不会被 GORM AutoMigrate 自动改写，必须由迁移钩子重建为 6 列，
+// 否则 UpsertDailyUsage 的 ON CONFLICT (6 列) 全部失败（用量 outbox 重试至死信）。
+func TestUpsertDailyUsage_LegacyUniqueIndexMigrated(t *testing.T) {
+	t.Parallel()
+
+	store, dsn := newTestStoreAt(t)
+	rawDB := openReadDB(t, dsn)
+	for _, stmt := range []string{
+		"DROP INDEX IF EXISTS `uk_daily_usage`",
+		"CREATE UNIQUE INDEX `uk_daily_usage` ON `daily_usage_summaries` (`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`)",
+	} {
+		if err := rawDB.Exec(stmt).Error; err != nil {
+			t.Fatalf("prepare legacy index: %v", err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close old store: %v", err)
+	}
+
+	migrated, err := model.Open(model.DBTypeSQLite, testdb.DSN(dsn))
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	t.Cleanup(func() { _ = migrated.Close() })
+	for i := 0; i < 2; i++ { // 连续两次 AutoMigrate：验证幂等
+		if err := migrated.AutoMigrate(); err != nil {
+			t.Fatalf("AutoMigrate #%d legacy db: %v", i+1, err)
+		}
+	}
+
+	var cols []string
+	if err := migrated.UnscopedDB().Raw("SELECT name FROM pragma_index_info('uk_daily_usage') ORDER BY seqno").Scan(&cols).Error; err != nil {
+		t.Fatalf("read uk_daily_usage columns: %v", err)
+	}
+	wantCols := []string{"date", "user_id", "api_key_id", "provider_model_id", "service_model_id", "group_id"}
+	if !slices.Equal(cols, wantCols) {
+		t.Fatalf("uk_daily_usage columns = %v, want %v", cols, wantCols)
+	}
+
+	ctx := testCtx()
+	created := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	entry := func(groupID uint, total int) *model.LLMUsageLog {
+		return &model.LLMUsageLog{
+			UserID: 1, APIKeyID: 2, ProviderModelID: 3, ServiceModelID: 4,
+			GroupID: groupID, PromptTokens: total, TotalTokens: total, CreatedAt: created,
+		}
+	}
+	for _, e := range []*model.LLMUsageLog{entry(10, 30), entry(10, 12), entry(20, 45)} {
+		if err := migrated.UpsertDailyUsage(ctx, e); err != nil {
+			t.Fatalf("UpsertDailyUsage after migration: %v", err)
+		}
+	}
+
+	var rows []model.DailyUsageSummary
+	if err := migrated.UnscopedDB().Order("group_id ASC").Find(&rows).Error; err != nil {
+		t.Fatalf("read daily summaries: %v", err)
+	}
+	if len(rows) != 2 || rows[0].RequestCount != 2 || rows[0].TotalTokens != 42 || rows[1].RequestCount != 1 || rows[1].TotalTokens != 45 {
+		t.Fatalf("daily summaries = %+v, want group 10 (count 2, total 42) and group 20 (count 1, total 45)", rows)
 	}
 }
 

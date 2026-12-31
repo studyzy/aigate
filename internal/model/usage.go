@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -187,6 +188,51 @@ func (s *Store) InsertUsageLog(ctx context.Context, entry *LLMUsageLog) error {
 		}
 	}
 	return nil
+}
+
+// dailyUsageGroupKeyColumns 是 uk_daily_usage 的列顺序（与 DailyUsageSummary 标签及 sql/init.sql 一致）。
+var dailyUsageGroupKeyColumns = []string{
+	"date", "user_id", "api_key_id", "provider_model_id", "service_model_id", "group_id",
+}
+
+// ensureDailyUsageGroupKeyIndex 兼容历史 SQLite 库：把仍停留在旧 5 列（不含 group_id）的
+// uk_daily_usage 重建为 6 列唯一索引。GORM AutoMigrate 不会改写同名既有索引，缺这一步会让
+// UpsertDailyUsage 的 ON CONFLICT (6 列) 报「ON CONFLICT clause does not match any PRIMARY KEY
+// or UNIQUE constraint」，使计入配额的用量 outbox 全部重试至死信。
+// 仅 SQLite 执行（MySQL 走 sql/20261228-daily-usage-group-key.sql）。幂等，可重复执行。
+func ensureDailyUsageGroupKeyIndex(db *gorm.DB) error {
+	if db.Dialector.Name() != "sqlite" {
+		return nil
+	}
+	var cols []string
+	if err := db.Raw("SELECT name FROM pragma_index_info('uk_daily_usage') ORDER BY seqno").Scan(&cols).Error; err != nil {
+		return fmt.Errorf("inspect uk_daily_usage: %w", err)
+	}
+	if slices.Equal(cols, dailyUsageGroupKeyColumns) {
+		return nil
+	}
+	want := make(map[string]bool, len(dailyUsageGroupKeyColumns))
+	for _, c := range dailyUsageGroupKeyColumns {
+		want[c] = true
+	}
+	for _, c := range cols {
+		if !want[c] {
+			// 旧唯一键非新键子集时不盲目重建；仅子集情形加列必然保持唯一性，无需先去重。
+			return nil
+		}
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("DROP INDEX IF EXISTS `uk_daily_usage`").Error; err != nil {
+			return fmt.Errorf("drop uk_daily_usage: %w", err)
+		}
+		if err := tx.Exec(
+			"CREATE UNIQUE INDEX `uk_daily_usage` ON `daily_usage_summaries` " +
+				"(`date`, `user_id`, `api_key_id`, `provider_model_id`, `service_model_id`, `group_id`)",
+		).Error; err != nil {
+			return fmt.Errorf("create uk_daily_usage: %w", err)
+		}
+		return nil
+	})
 }
 
 // UpsertDailyUsage 按日聚合累计用量（token 与音频计量全为 0 时跳过）。
