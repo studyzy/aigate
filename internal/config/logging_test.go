@@ -55,14 +55,15 @@ func TestLoad_LoggingDefaults(t *testing.T) {
 func TestLoad_LoggingPrecedence(t *testing.T) {
 	clearLoggingEnv(t)
 	path := writeYAML(t, strings.Join([]string{
-		"log-level: debug",
-		"log-format: json",
-		"log-file: /yaml/aigate.log",
-		"log-console: false",
-		"log-add-source: false",
-		"log-max-size-mb: 10",
-		"log-max-backups: 2",
-		"log-max-age-days: 30",
+		"logging:",
+		"  level: debug",
+		"  format: json",
+		"  file: /yaml/aigate.log",
+		"  console: false",
+		"  add-source: false",
+		"  max-size-mb: 10",
+		"  max-backups: 2",
+		"  max-age-days: 30",
 		"",
 	}, "\n"))
 
@@ -187,23 +188,23 @@ func TestLoad_LoggingInvalidYAML(t *testing.T) {
 		content string
 		wantSub string
 	}{
-		{"uppercase level", "log-level: DEBUG\n", "log-level"},
-		{"unknown level", "log-level: warning\n", "log-level"},
-		{"empty level", "log-level: \"\"\n", "log-level"},
-		{"unknown format", "log-format: yaml\n", "log-format"},
-		{"blank file", "log-file: \"   \"\n", "log-file"},
-		{"console false without file", "log-console: false\n", "log-console"},
-		{"size above bound", "log-max-size-mb: 10241\n", "log-max-size-mb"},
-		{"size below bound", "log-max-size-mb: -1\n", "log-max-size-mb"},
-		{"backups above bound", "log-max-backups: 101\n", "log-max-backups"},
-		{"age above bound", "log-max-age-days: 3651\n", "log-max-age-days"},
-		{"size as string", "log-max-size-mb: \"100\"\n", "log-max-size-mb"},
-		{"size as float", "log-max-size-mb: 1.5\n", "log-max-size-mb"},
-		{"backups as bool", "log-max-backups: true\n", "log-max-backups"},
-		{"age as string", "log-max-age-days: \"7\"\n", "log-max-age-days"},
-		{"console as string", "log-console: \"false\"\n", "log-console"},
-		{"add source as int", "log-add-source: 1\n", "log-add-source"},
-		{"level as int", "log-level: 1\n", "log-level"},
+		{"uppercase level", "logging:\n  level: DEBUG\n", "log-level"},
+		{"unknown level", "logging:\n  level: warning\n", "log-level"},
+		{"empty level", "logging:\n  level: \"\"\n", "log-level"},
+		{"unknown format", "logging:\n  format: yaml\n", "log-format"},
+		{"blank file", "logging:\n  file: \"   \"\n", "log-file"},
+		{"console false without file", "logging:\n  console: false\n", "log-console"},
+		{"size above bound", "logging:\n  max-size-mb: 10241\n", "log-max-size-mb"},
+		{"size below bound", "logging:\n  max-size-mb: -1\n", "log-max-size-mb"},
+		{"backups above bound", "logging:\n  max-backups: 101\n", "log-max-backups"},
+		{"age above bound", "logging:\n  max-age-days: 3651\n", "log-max-age-days"},
+		{"size as string", "logging:\n  max-size-mb: \"100\"\n", "logging.max-size-mb"},
+		{"size as float", "logging:\n  max-size-mb: 1.5\n", "logging.max-size-mb"},
+		{"backups as bool", "logging:\n  max-backups: true\n", "logging.max-backups"},
+		{"age as string", "logging:\n  max-age-days: \"7\"\n", "logging.max-age-days"},
+		{"console as string", "logging:\n  console: \"false\"\n", "logging.console"},
+		{"add source as int", "logging:\n  add-source: 1\n", "logging.add-source"},
+		{"level as int", "logging:\n  level: 1\n", "logging.level"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

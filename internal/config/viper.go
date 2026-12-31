@@ -14,6 +14,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -78,33 +79,6 @@ func flagTypeName(fl *flag.Flag) string {
 	default:
 		return "string"
 	}
-}
-
-// validateYAMLKeys 严格检查 YAML 顶层键与值类型：
-// 只允许 flag 名集合（排除 config），未知键（包括值为 null 的未知键）与已知键的 null 值一律拒绝；
-// 已知键按对应 flag 的原始类型核对 YAML 值类型，避免 viper 的弱类型转换静默接受非法值。
-func validateYAMLKeys(path string, kinds map[string]string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fmt.Errorf("load config %s: %w", path, err)
-	}
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("load config %s: %w", path, err)
-	}
-	for key, value := range raw {
-		kind, ok := kinds[key]
-		if !ok {
-			return fmt.Errorf("load config %s: unknown config key %q", path, key)
-		}
-		if value == nil {
-			return fmt.Errorf("load config %s: config key %q must not be null", path, key)
-		}
-		if err := validateYAMLValue(kind, value); err != nil {
-			return fmt.Errorf("load config %s: config key %q %s", path, key, err)
-		}
-	}
-	return nil
 }
 
 // envName 返回 flag 键对应的 AIGATE_* 环境变量名（- 换 _，全大写）。
@@ -362,13 +336,17 @@ func Load(args []string) (*Config, error) {
 	v := viper.New()
 	configPath := parsed.ConfigFile
 	if configPath != "" {
-		v.SetConfigFile(configPath)
-		v.SetConfigType("yaml")
-		if err := v.ReadInConfig(); err != nil {
+		flat, err := flattenYAMLConfig(configPath)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := yaml.Marshal(flat)
+		if err != nil {
 			return nil, fmt.Errorf("load config %s: %w", configPath, err)
 		}
-		if err := validateYAMLKeys(configPath, kinds); err != nil {
-			return nil, err
+		v.SetConfigType("yaml")
+		if err := v.ReadConfig(bytes.NewReader(encoded)); err != nil {
+			return nil, fmt.Errorf("load config %s: %w", configPath, err)
 		}
 	}
 	v.SetEnvPrefix("AIGATE")

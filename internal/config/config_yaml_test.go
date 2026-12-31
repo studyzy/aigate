@@ -14,6 +14,7 @@
 package config_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,7 +35,7 @@ func writeYAML(t *testing.T, content string) string {
 	return path
 }
 
-// TestLoad_YAMLValues：YAML 顶层扁平 kebab-case 键直接映射为配置字段。
+// TestLoad_YAMLValues：嵌套 YAML 配置经映射表扁平化后写入对应配置字段。
 func TestLoad_YAMLValues(t *testing.T) {
 	t.Setenv("AIGATE_ADDR", "")
 	t.Setenv("AIGATE_DB_DSN", "")
@@ -42,7 +43,21 @@ func TestLoad_YAMLValues(t *testing.T) {
 	t.Setenv("AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "")
 	t.Setenv("AIGATE_CRYPTO_PROVIDER", "")
 	t.Setenv("AIGATE_USAGE_BUFFER", "")
-	path := writeYAML(t, "addr: \":9090\"\ndb-dsn: \"yaml.db\"\nusage-buffer: 128\nmetrics-public: true\nresponse-background-timeout: 45m\ncrypto-provider: gm\n")
+	path := writeYAML(t, strings.Join([]string{
+		"server:",
+		"  addr: \":9090\"",
+		"database:",
+		"  dsn: \"yaml.db\"",
+		"limits:",
+		"  usage-buffer: 128",
+		"  response-background-timeout: 45m",
+		"security:",
+		"  crypto:",
+		"    provider: gm",
+		"cluster:",
+		"  metrics-public: true",
+		"",
+	}, "\n"))
 	cfg, err := config.Load([]string{"-config", path})
 	if err != nil {
 		t.Fatalf("Load(-config %s) err = %v", path, err)
@@ -70,6 +85,170 @@ func TestLoad_YAMLValues(t *testing.T) {
 	}
 }
 
+// TestLoad_YAMLAllKeysMapped：覆盖映射表全部 48 键的嵌套 YAML，加载后每个 Config 字段都等于 YAML 值。
+func TestLoad_YAMLAllKeysMapped(t *testing.T) {
+	for _, env := range []string{
+		"AIGATE_ADDR", "AIGATE_PROXY_ADDR", "AIGATE_TIMEZONE", "AIGATE_DEV",
+		"AIGATE_DB_TYPE", "AIGATE_DB_DSN",
+		"AIGATE_LOG_LEVEL", "AIGATE_LOG_FORMAT", "AIGATE_LOG_FILE", "AIGATE_LOG_CONSOLE",
+		"AIGATE_LOG_ADD_SOURCE", "AIGATE_LOG_MAX_SIZE_MB", "AIGATE_LOG_MAX_BACKUPS", "AIGATE_LOG_MAX_AGE_DAYS",
+		"AIGATE_MAX_REQUEST_BODY_MB", "AIGATE_USAGE_BUFFER", "AIGATE_WEBHOOK_BUFFER",
+		"AIGATE_QUOTA_EXCEEDED_STATUS", "AIGATE_QUOTA_FAIL_OPEN", "AIGATE_ALLOW_RESPONSE_STORAGE",
+		"AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS",
+		"AIGATE_RESPONSE_RETENTION_DAYS", "AIGATE_MCP_CALL_RETENTION_DAYS",
+		"AIGATE_AGENT_CALL_RETENTION_DAYS", "AIGATE_GUARDRAIL_RUN_RETENTION_DAYS",
+		"AIGATE_NOTIFICATION_RETENTION_DAYS", "AIGATE_INIT_ADMIN_TOKEN", "AIGATE_ALLOW_PRIVATE_UPSTREAMS",
+		"AIGATE_CRYPTO_PROVIDER", "AIGATE_MASTER_KEY", "AIGATE_PREVIOUS_MASTER_KEY", "AIGATE_MIGRATE_ENCRYPT",
+		"AIGATE_REQUEST_LOG", "AIGATE_REQUEST_LOG_CONFIG", "AIGATE_REQUEST_LOG_CONFIG_FILE",
+		"AIGATE_CALLBACK", "AIGATE_CALLBACK_CONFIG", "AIGATE_CALLBACK_CONFIG_FILE",
+		"AIGATE_MEMORY", "AIGATE_MEMORY_CONFIG", "AIGATE_MEMORY_CONFIG_FILE",
+		"AIGATE_REDIS_URL", "AIGATE_METRICS_PUBLIC", "AIGATE_ALERT_CONFIG", "AIGATE_ALERT_CONFIG_FILE",
+		"AIGATE_MCP_OPENAPI_MANIFEST", "AIGATE_MCP_OPENAPI_SPEC_ROOT",
+	} {
+		t.Setenv(env, "")
+	}
+	specRoot := filepath.Join(t.TempDir(), "openapi")
+	if err := os.MkdirAll(specRoot, 0o755); err != nil {
+		t.Fatalf("mkdir spec root: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(specRoot)
+	if err != nil {
+		t.Fatalf("resolve spec root: %v", err)
+	}
+	specRoot = resolved
+
+	path := writeYAML(t, strings.Join([]string{
+		"server:",
+		"  addr: \":18080\"",
+		"  proxy-addr: \"127.0.0.1:18082\"",
+		"  timezone: UTC",
+		"  dev: true",
+		"database:",
+		"  type: postgres",
+		"  dsn: \"yaml-dsn\"",
+		"logging:",
+		"  level: debug",
+		"  format: json",
+		"  file: /yaml/aigate.log",
+		"  console: false",
+		"  add-source: false",
+		"  max-size-mb: 10",
+		"  max-backups: 2",
+		"  max-age-days: 30",
+		"limits:",
+		"  max-request-body-mb: 128",
+		"  usage-buffer: 128",
+		"  webhook-buffer: 64",
+		"  quota-exceeded-status: 403",
+		"  quota-fail-open: true",
+		"  allow-response-storage: false",
+		"  response-background-timeout: 45m",
+		"retention:",
+		"  webhook-delivery-days: 3",
+		"  response-days: 5",
+		"  mcp-call-days: 10",
+		"  agent-call-days: 20",
+		"  guardrail-run-days: 15",
+		"  notification-days: 60",
+		"security:",
+		"  init-admin-token: \"true\"",
+		"  allow-private-upstreams: true",
+		"  crypto:",
+		"    provider: gm",
+		"    master-key: \"yaml-master-key\"",
+		"    previous-master-key: \"yaml-previous-master-key\"",
+		"    migrate: true",
+		"integrations:",
+		"  request-log:",
+		"    type: yaml-request-log",
+		"    config: '{\"rules\":[]}'",
+		"    config-file: /yaml/request-log.json",
+		"  callback:",
+		"    type: yaml-callback",
+		"    config: '{\"host\":\"yaml\"}'",
+		"    config-file: /yaml/callback.json",
+		"  memory:",
+		"    type: core",
+		"    config: '{\"endpoint\":\"http://yaml\"}'",
+		"    config-file: /yaml/memory.json",
+		"cluster:",
+		"  redis-url: \"redis://127.0.0.1:6379/1\"",
+		"  metrics-public: true",
+		"  alerts:",
+		"    config: '{\"rules\":[]}'",
+		"    config-file: /yaml/alerts.json",
+		"mcp:",
+		"  openapi-manifest: /yaml/manifest.yaml",
+		fmt.Sprintf("  openapi-spec-root: %q", specRoot),
+		"",
+	}, "\n"))
+	cfg, err := config.Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("Load(-config %s) err = %v", path, err)
+	}
+	checks := []struct {
+		name string
+		got  any
+		want any
+	}{
+		{"ConfigFile", cfg.ConfigFile, path},
+		{"Addr", cfg.Addr, ":18080"},
+		{"ProxyAddr", cfg.ProxyAddr, "127.0.0.1:18082"},
+		{"Timezone", cfg.Timezone, "UTC"},
+		{"Dev", cfg.Dev, true},
+		{"DBType", cfg.DBType, "postgres"},
+		{"DBDSN", cfg.DBDSN, "yaml-dsn"},
+		{"LogLevel", cfg.LogLevel, "debug"},
+		{"LogFormat", cfg.LogFormat, "json"},
+		{"LogFile", cfg.LogFile, "/yaml/aigate.log"},
+		{"LogConsole", cfg.LogConsole, false},
+		{"LogAddSource", cfg.LogAddSource, false},
+		{"LogMaxSizeMB", cfg.LogMaxSizeMB, 10},
+		{"LogMaxBackups", cfg.LogMaxBackups, 2},
+		{"LogMaxAgeDays", cfg.LogMaxAgeDays, 30},
+		{"MaxRequestBodyMB", cfg.MaxRequestBodyMB, 128},
+		{"UsageBuffer", cfg.UsageBuffer, 128},
+		{"WebhookBuffer", cfg.WebhookBuffer, 64},
+		{"QuotaExceededStatus", cfg.QuotaExceededStatus, 403},
+		{"QuotaFailOpen", cfg.QuotaFailOpen, true},
+		{"AllowResponseStorage", cfg.AllowResponseStorage, false},
+		{"ResponseBackgroundTimeout", cfg.ResponseBackgroundTimeout, 45 * time.Minute},
+		{"WebhookDeliveryRetentionDays", cfg.WebhookDeliveryRetentionDays, 3},
+		{"ResponseRetentionDays", cfg.ResponseRetentionDays, 5},
+		{"MCPCallRetentionDays", cfg.MCPCallRetentionDays, 10},
+		{"AgentCallRetentionDays", cfg.AgentCallRetentionDays, 20},
+		{"GuardrailRunRetentionDays", cfg.GuardrailRunRetentionDays, 15},
+		{"NotificationRetentionDays", cfg.NotificationRetentionDays, 60},
+		{"InitAdminToken", cfg.InitAdminToken, "true"},
+		{"AllowPrivateUpstreams", cfg.AllowPrivateUpstreams, true},
+		{"AllowPrivateUpstreamsSource", cfg.AllowPrivateUpstreamsSource, config.AllowPrivateSourceConfig},
+		{"CryptoProvider", cfg.CryptoProvider, crypto.ProviderGM},
+		{"MasterKey", cfg.MasterKey, "yaml-master-key"},
+		{"PreviousMasterKey", cfg.PreviousMasterKey, "yaml-previous-master-key"},
+		{"MigrateEncrypt", cfg.MigrateEncrypt, true},
+		{"RequestLog", cfg.RequestLog, "yaml-request-log"},
+		{"RequestLogConfig", cfg.RequestLogConfig, `{"rules":[]}`},
+		{"RequestLogConfigFile", cfg.RequestLogConfigFile, "/yaml/request-log.json"},
+		{"Callback", cfg.Callback, "yaml-callback"},
+		{"CallbackConfig", cfg.CallbackConfig, `{"host":"yaml"}`},
+		{"CallbackConfigFile", cfg.CallbackConfigFile, "/yaml/callback.json"},
+		{"Memory", cfg.Memory, "core"},
+		{"MemoryConfig", cfg.MemoryConfig, `{"endpoint":"http://yaml"}`},
+		{"MemoryConfigFile", cfg.MemoryConfigFile, "/yaml/memory.json"},
+		{"RedisURL", cfg.RedisURL, "redis://127.0.0.1:6379/1"},
+		{"MetricsPublic", cfg.MetricsPublic, true},
+		{"AlertConfig", cfg.AlertConfig, `{"rules":[]}`},
+		{"AlertConfigFile", cfg.AlertConfigFile, "/yaml/alerts.json"},
+		{"MCPOpenAPIManifest", cfg.MCPOpenAPIManifest, "/yaml/manifest.yaml"},
+		{"MCPOpenAPISpecRoot", cfg.MCPOpenAPISpecRoot, specRoot},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Errorf("%s = %v, want %v", c.name, c.got, c.want)
+		}
+	}
+}
+
 // TestLoad_PrecedenceFlagEnvYAMLDefault：同一键按默认值 < YAML < 环境变量 < 命令行优先级覆盖。
 func TestLoad_PrecedenceFlagEnvYAMLDefault(t *testing.T) {
 	t.Setenv("AIGATE_ADDR", "")
@@ -82,7 +261,7 @@ func TestLoad_PrecedenceFlagEnvYAMLDefault(t *testing.T) {
 		t.Fatalf("defaults = addr:%q timeout:%v, want :8080/30m", cfg.Addr, cfg.ResponseBackgroundTimeout)
 	}
 
-	path := writeYAML(t, "addr: yaml-addr\nresponse-background-timeout: 45m\n")
+	path := writeYAML(t, "server:\n  addr: yaml-addr\nlimits:\n  response-background-timeout: 45m\n")
 	cfg, err = config.Load([]string{"-config", path})
 	if err != nil {
 		t.Fatalf("Load(yaml) err = %v", err)
@@ -122,8 +301,8 @@ func TestLoad_YAMLUnknownAndNullKeysRejected(t *testing.T) {
 	}{
 		{"unknown key", "bogus-key: 1\n"},
 		{"unknown null key", "bogus-null:\n"},
-		{"known null key", "addr:\n"},
-		{"invalid yaml syntax", "addr: [not, scalar\n"},
+		{"known null key", "logging:\n  level:\n"},
+		{"invalid yaml syntax", "logging: [not, scalar\n"},
 		{"config key is unknown", "config: /tmp/other.yaml\n"},
 	}
 	for _, tc := range cases {
@@ -143,6 +322,83 @@ func TestLoad_YAMLUnknownAndNullKeysRejected(t *testing.T) {
 	})
 }
 
+// TestLoad_YAMLStructuralErrorsRejected：未知节/嵌套键、节或叶子 null、节非映射、config 键与根非映射拒绝，
+// 错误文案用嵌套路径并带 load config 前缀；空节与空文件合法。
+func TestLoad_YAMLStructuralErrorsRejected(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		wantSub string
+	}{
+		{"unknown section", "bogus: {}\n", `unknown config key "bogus"`},
+		{"unknown nested key", "logging:\n  bogus: 1\n", `unknown config key "logging.bogus"`},
+		{"section given string", "logging: \"x\"\n", `config key "logging" must be a mapping`},
+		{"section given list", "logging: []\n", `config key "logging" must be a mapping`},
+		{"section given null", "logging:\n", `config key "logging" must not be null`},
+		{"leaf given null", "logging:\n  level:\n", `config key "logging.level" must not be null`},
+		{"config key rejected", "config: /tmp/other.yaml\n", `unknown config key "config"`},
+		{"root is list", "- a\n", "load config "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeYAML(t, tc.content)
+			_, err := config.Load([]string{"-config", path})
+			if err == nil {
+				t.Fatalf("Load(-config %s) with %q succeeded, want error", path, tc.content)
+			}
+			wantPrefix := "load config " + path + ": "
+			if !strings.HasPrefix(err.Error(), wantPrefix) {
+				t.Fatalf("Load(-config %s) with %q err = %q, want prefix %q", path, tc.content, err.Error(), wantPrefix)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(-config %s) with %q err = %v, want substring %q", path, tc.content, err, tc.wantSub)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"empty section", "logging: {}\n"},
+		{"empty file", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeYAML(t, tc.content)
+			if _, err := config.Load([]string{"-config", path}); err != nil {
+				t.Fatalf("Load(-config %s) with %q err = %v, want success", path, tc.content, err)
+			}
+		})
+	}
+}
+
+// TestLoad_OldFlatKeysRejected：旧扁平 YAML 键不再接受，错误文本提示对应的嵌套路径。
+func TestLoad_OldFlatKeysRejected(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		wantSub string
+	}{
+		{"top-level addr", "addr: \":9090\"\n", `use "server.addr"`},
+		{"top-level db-dsn", "db-dsn: x\n", `use "database.dsn"`},
+		{"top-level crypto-provider", "crypto-provider: gm\n", `use "security.crypto.provider"`},
+		{"top-level retention key", "webhook-delivery-retention-days: 7\n", `use "retention.webhook-delivery-days"`},
+		{"nested old logging key", "logging:\n  log-level: debug\n", `use "logging.level"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeYAML(t, tc.content)
+			_, err := config.Load([]string{"-config", path})
+			if err == nil {
+				t.Fatalf("Load(-config %s) with %q succeeded, want error", path, tc.content)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(-config %s) with %q err = %v, want substring %q", path, tc.content, err, tc.wantSub)
+			}
+		})
+	}
+}
+
 // TestLoad_YAMLInvalidValueTypesRejected：YAML 值类型必须与 flag 原始类型一致，
 // 避免 viper 弱类型解码把 30/403.9/true/1 静默转换（duration/int/bool/string）。
 func TestLoad_YAMLInvalidValueTypesRejected(t *testing.T) {
@@ -150,17 +406,17 @@ func TestLoad_YAMLInvalidValueTypesRejected(t *testing.T) {
 		name    string
 		content string
 	}{
-		{"duration given int", "response-background-timeout: 30\n"},
-		{"duration string without unit", "response-background-timeout: \"30\"\n"},
-		{"int given float", "quota-exceeded-status: 403.9\n"},
-		{"int given bool", "usage-buffer: true\n"},
-		{"bool given int", "dev: 1\n"},
-		{"bool given string", "allow-response-storage: \"true\"\n"},
-		{"string given int", "addr: 123\n"},
-		{"string given bool", "db-type: true\n"},
-		{"string given float", "addr: 1.5\n"},
-		{"string given list", "addr: [a, b]\n"},
-		{"string given map", "addr: {host: 127.0.0.1}\n"},
+		{"duration given int", "limits:\n  response-background-timeout: 30\n"},
+		{"duration string without unit", "limits:\n  response-background-timeout: \"30\"\n"},
+		{"int given float", "limits:\n  quota-exceeded-status: 403.9\n"},
+		{"int given bool", "logging:\n  max-size-mb: true\n"},
+		{"bool given int", "server:\n  dev: 1\n"},
+		{"bool given string", "limits:\n  allow-response-storage: \"true\"\n"},
+		{"string given int", "server:\n  addr: 123\n"},
+		{"string given bool", "database:\n  type: true\n"},
+		{"string given float", "server:\n  addr: 1.5\n"},
+		{"string given list", "server:\n  addr: [a, b]\n"},
+		{"string given map", "server:\n  addr: {host: 127.0.0.1}\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,7 +431,7 @@ func TestLoad_YAMLInvalidValueTypesRejected(t *testing.T) {
 // TestLoad_ConfigFlagNotTreatedAsUnknownKey：-config 不得进入 viper 键集合，回归 has invalid keys: config。
 func TestLoad_ConfigFlagNotTreatedAsUnknownKey(t *testing.T) {
 	t.Run("config flag", func(t *testing.T) {
-		path := writeYAML(t, "addr: \":9999\"\n")
+		path := writeYAML(t, "server:\n  addr: \":9999\"\n")
 		cfg, err := config.Load([]string{"-config", path})
 		if err != nil {
 			t.Fatalf("Load(-config %s) err = %v", path, err)
@@ -189,7 +445,7 @@ func TestLoad_ConfigFlagNotTreatedAsUnknownKey(t *testing.T) {
 	})
 
 	t.Run("AIGATE_CONFIG env", func(t *testing.T) {
-		path := writeYAML(t, "addr: \":9998\"\n")
+		path := writeYAML(t, "server:\n  addr: \":9998\"\n")
 		t.Setenv("AIGATE_CONFIG", path)
 		cfg, err := config.Load(nil)
 		if err != nil {
@@ -208,7 +464,7 @@ func TestLoad_ConfigFlagNotTreatedAsUnknownKey(t *testing.T) {
 func TestLoad_AllowPrivateUpstreamSourceConfig(t *testing.T) {
 	t.Run("yaml false", func(t *testing.T) {
 		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "")
-		path := writeYAML(t, "allow-private-upstreams: false\n")
+		path := writeYAML(t, "security:\n  allow-private-upstreams: false\n")
 		cfg, err := config.Load([]string{"-config", path})
 		if err != nil {
 			t.Fatalf("Load() err = %v", err)
@@ -218,8 +474,20 @@ func TestLoad_AllowPrivateUpstreamSourceConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("empty security section keeps default source", func(t *testing.T) {
+		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "")
+		path := writeYAML(t, "security: {}\n")
+		cfg, err := config.Load([]string{"-config", path})
+		if err != nil {
+			t.Fatalf("Load() err = %v", err)
+		}
+		if cfg.AllowPrivateUpstreams || cfg.AllowPrivateUpstreamsSource != config.AllowPrivateSourceDefault {
+			t.Fatalf("allow=%v source=%q, want false/default", cfg.AllowPrivateUpstreams, cfg.AllowPrivateUpstreamsSource)
+		}
+	})
+
 	t.Run("env overrides yaml", func(t *testing.T) {
-		path := writeYAML(t, "allow-private-upstreams: true\n")
+		path := writeYAML(t, "security:\n  allow-private-upstreams: true\n")
 		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "false")
 		cfg, err := config.Load([]string{"-config", path})
 		if err != nil {
@@ -231,7 +499,7 @@ func TestLoad_AllowPrivateUpstreamSourceConfig(t *testing.T) {
 	})
 
 	t.Run("flag overrides env and yaml", func(t *testing.T) {
-		path := writeYAML(t, "allow-private-upstreams: false\n")
+		path := writeYAML(t, "security:\n  allow-private-upstreams: false\n")
 		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "false")
 		cfg, err := config.Load([]string{"-config", path, "-allow-private-upstreams=true"})
 		if err != nil {
@@ -244,7 +512,7 @@ func TestLoad_AllowPrivateUpstreamSourceConfig(t *testing.T) {
 
 	t.Run("yaml false overrides dev default", func(t *testing.T) {
 		t.Setenv("AIGATE_ALLOW_PRIVATE_UPSTREAMS", "")
-		path := writeYAML(t, "allow-private-upstreams: false\n")
+		path := writeYAML(t, "security:\n  allow-private-upstreams: false\n")
 		cfg, err := config.Load([]string{"-config", path, "-dev"})
 		if err != nil {
 			t.Fatalf("Load(-config %s -dev) err = %v", path, err)
@@ -292,7 +560,7 @@ func TestLoad_CryptoProvider(t *testing.T) {
 
 	t.Run("yaml gm", func(t *testing.T) {
 		t.Setenv("AIGATE_CRYPTO_PROVIDER", "")
-		path := writeYAML(t, "crypto-provider: gm\n")
+		path := writeYAML(t, "security:\n  crypto:\n    provider: gm\n")
 		cfg, err := config.Load([]string{"-config", path})
 		if err != nil {
 			t.Fatalf("Load() err = %v", err)
@@ -303,7 +571,7 @@ func TestLoad_CryptoProvider(t *testing.T) {
 	})
 
 	t.Run("env overrides yaml", func(t *testing.T) {
-		path := writeYAML(t, "crypto-provider: gm\n")
+		path := writeYAML(t, "security:\n  crypto:\n    provider: gm\n")
 		t.Setenv("AIGATE_CRYPTO_PROVIDER", crypto.ProviderInternational)
 		cfg, err := config.Load([]string{"-config", path})
 		if err != nil {
@@ -341,7 +609,7 @@ func TestLoad_CryptoProvider(t *testing.T) {
 	})
 
 	t.Run("invalid yaml rejected", func(t *testing.T) {
-		path := writeYAML(t, "crypto-provider: fips\n")
+		path := writeYAML(t, "security:\n  crypto:\n    provider: fips\n")
 		_, err := config.Load([]string{"-config", path})
 		if err == nil || !strings.Contains(err.Error(), "crypto-provider") {
 			t.Fatalf("Load(fips yaml) err = %v, want error containing crypto-provider", err)

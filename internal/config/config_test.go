@@ -963,7 +963,7 @@ func TestLoad_ProxyAddr(t *testing.T) {
 	}
 
 	t.Setenv("AIGATE_PROXY_ADDR", "")
-	path := writeYAML(t, "addr: \":8080\"\nproxy-addr: \"127.0.0.1:18082\"\n")
+	path := writeYAML(t, "server:\n  addr: \":8080\"\n  proxy-addr: \"127.0.0.1:18082\"\n")
 	cfg, err = config.Load([]string{"-config", path})
 	if err != nil {
 		t.Fatalf("Load(yaml) err = %v", err)
