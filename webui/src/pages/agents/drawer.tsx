@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import type { AgentDiscoverResponse, AgentResponse, Credential } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
-import { Badge, Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { Badge, ErrorText } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -117,10 +119,10 @@ export function AgentDrawer({ agent, onClose }: { agent: AgentResponse | null; o
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={save.isPending} onClick={submit}>
+          <Button theme="primary" disabled={save.isPending} onClick={submit} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -128,42 +130,47 @@ export function AgentDrawer({ agent, onClose }: { agent: AgentResponse | null; o
     >
       <div className="space-y-3">
         <Field label={t("agent.name")} hint={agent ? t("agent.nameImmutable") : undefined}>
-          <Input value={form.name} disabled={agent !== null} onChange={(e) => set("name", e.target.value)} />
+          <Input value={form.name} disabled={agent !== null} onChange={(value) => set("name", value)} />
         </Field>
         <Field label={t("agent.cardUrl")}>
-          <Input value={form.card_url} onChange={(e) => set("card_url", e.target.value)} />
+          <Input value={form.card_url} onChange={(value) => set("card_url", value)} />
         </Field>
         <Field label={t("agent.authMode")}>
-          <Select value={form.auth_mode} onChange={(e) => set("auth_mode", e.target.value)}>
-            <option value="none">{t("agent.authNone")}</option>
-            <option value="credential">{t("agent.credential")}</option>
-          </Select>
+          <Select
+            value={form.auth_mode}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "none", label: t("agent.authNone") },
+              { value: "credential", label: t("agent.credential") },
+            ]}
+            onChange={(value) => set("auth_mode", String(value))}
+          />
         </Field>
         {form.auth_mode === "credential" ? (
           <Field label={t("agent.credential")}>
-            <Select value={form.credential_id} onChange={(e) => set("credential_id", Number(e.target.value))}>
-              <option value={0}>{t("agent.selectCredential")}</option>
-              {(credentials.data?.credentials ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={form.credential_id}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("agent.selectCredential") },
+                ...(credentials.data?.credentials ?? []).map((c) => ({ value: c.id, label: c.name })),
+              ]}
+              onChange={(value) => set("credential_id", Number(value))}
+            />
           </Field>
         ) : null}
         <Field label={t("agent.timeout")}>
           <Input
             type="number"
-            min={1}
-            value={form.timeout_seconds}
-            onChange={(e) => set("timeout_seconds", Number(e.target.value))}
+            value={String(form.timeout_seconds)}
+            onChange={(value) => set("timeout_seconds", Number(value))}
           />
         </Field>
         <Field label={t("agent.description")}>
-          <Input value={form.description} onChange={(e) => set("description", e.target.value)} />
+          <Input value={form.description} onChange={(value) => set("description", value)} />
         </Field>
         <div className="space-y-2">
-          <Button variant="secondary" onClick={() => void runDiscover()} disabled={discovering}>
+          <Button theme="default" variant="outline" onClick={() => void runDiscover()} disabled={discovering} tag="button">
             {t("agent.discover")}
           </Button>
           {preview ? (

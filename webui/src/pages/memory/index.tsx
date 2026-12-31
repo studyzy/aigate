@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Input, Select, Table, type TableProps } from "tdesign-react";
 
 import {
   memoryApi,
@@ -11,10 +12,12 @@ import {
   type MemoryBindingUpdateInput,
 } from "@/api/memory";
 import type { ApiKey } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { CheckboxField } from "@/components/td/CheckboxField";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { formatDateTime } from "@/lib/format";
@@ -63,40 +66,40 @@ export function MemoryPage() {
   const keyById = new Map<number, ApiKey>();
   (keys.data?.keys ?? []).forEach((k) => keyById.set(k.id, k));
 
-  const columns: Column<MemoryBinding>[] = [
+  const columns: TableProps<MemoryBinding>["columns"] = [
     {
-      key: "apiKey",
-      header: t("memory.apiKey"),
-      render: (b) => {
-        const key = keyById.get(b.api_key_id);
-        if (!key) return <span className="font-mono text-xs">#{b.api_key_id}</span>;
+      colKey: "apiKey",
+      title: t("memory.apiKey"),
+      cell: ({ row }) => {
+        const key = keyById.get(row.api_key_id);
+        if (!key) return <span className="font-mono text-xs">#{row.api_key_id}</span>;
         return <span className="font-medium">{key.name}</span>;
       },
     },
-    { key: "memoryUserId", header: t("memory.memoryUserId"), render: (b) => b.memory_user_id || "—" },
-    { key: "teamId", header: t("memory.teamId"), render: (b) => b.team_id || "—" },
-    { key: "agentId", header: t("memory.agentId"), render: (b) => b.agent_id || "—" },
-    { key: "taskId", header: t("memory.taskId"), render: (b) => b.task_id || "—" },
+    { colKey: "memoryUserId", title: t("memory.memoryUserId"), cell: ({ row }) => row.memory_user_id || "—" },
+    { colKey: "teamId", title: t("memory.teamId"), cell: ({ row }) => row.team_id || "—" },
+    { colKey: "agentId", title: t("memory.agentId"), cell: ({ row }) => row.agent_id || "—" },
+    { colKey: "taskId", title: t("memory.taskId"), cell: ({ row }) => row.task_id || "—" },
     {
-      key: "enabled",
-      header: t("common.enabled"),
-      render: (b) =>
-        b.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
+      colKey: "enabled",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
     },
     {
-      key: "updatedAt",
-      header: t("memory.updatedAt"),
-      render: (b) => formatDateTime(b.updated_at),
+      colKey: "updatedAt",
+      title: t("memory.updatedAt"),
+      cell: ({ row }) => formatDateTime(row.updated_at),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (b) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(b)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(b)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -108,7 +111,7 @@ export function MemoryPage() {
     <section>
       <PageHeader
         title={t("memory.title")}
-        actions={<Button onClick={() => setCreating(true)}>{t("memory.new")}</Button>}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("memory.new")}</Button>}
       />
       <p className="mb-3 text-xs text-slate-500">{t("memory.hint")}</p>
       {list.isError ? (
@@ -118,7 +121,9 @@ export function MemoryPage() {
       ) : items.length === 0 ? (
         <MemorySetupGuide />
       ) : (
-        <Table columns={columns} rows={items} rowKey={(b) => b.id} />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={items} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -229,18 +234,16 @@ function MemoryDrawer({
         ) : (
           <Select
             value={String(form.api_key_id)}
-            onChange={(e) => {
-              set("api_key_id", Number(e.target.value));
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              ...(binding ? [] : [{ value: "0", label: t("memory.apiKeyPlaceholder") }]),
+              ...options.map((o) => ({ value: String(o.id), label: o.label })),
+            ]}
+            onChange={(value) => {
+              set("api_key_id", Number(value));
               setError("");
             }}
-          >
-            {binding ? null : <option value="0">{t("memory.apiKeyPlaceholder")}</option>}
-            {options.map((o) => (
-              <option key={o.id} value={String(o.id)}>
-                {o.label}
-              </option>
-            ))}
-          </Select>
+          />
         )}
       </Field>
     );
@@ -253,10 +256,10 @@ function MemoryDrawer({
       onClose={close}
       footer={
         <>
-          <Button variant="secondary" onClick={close} disabled={save.isPending}>
+          <Button theme="default" variant="outline" onClick={close} disabled={save.isPending} tag="button">
             {t("common.cancel")}
           </Button>
-          <Button disabled={saveDisabled} onClick={submit}>
+          <Button theme="primary" disabled={saveDisabled} onClick={submit} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -265,28 +268,23 @@ function MemoryDrawer({
       <div className="space-y-3">
         {apiKeyField}
         <Field label={t("memory.memoryUserId")} hint={t("memory.memoryUserIdHint")}>
-          <Input value={form.memory_user_id} onChange={(e) => set("memory_user_id", e.target.value)} />
+          <Input value={form.memory_user_id} onChange={(value) => set("memory_user_id", value)} />
         </Field>
         <Field label={t("memory.teamId")} hint={t("memory.teamIdHint")}>
-          <Input value={form.team_id} onChange={(e) => set("team_id", e.target.value)} />
+          <Input value={form.team_id} onChange={(value) => set("team_id", value)} />
         </Field>
         <Field label={t("memory.agentId")} hint={t("memory.agentIdHint")}>
-          <Input value={form.agent_id} onChange={(e) => set("agent_id", e.target.value)} />
+          <Input value={form.agent_id} onChange={(value) => set("agent_id", value)} />
         </Field>
         <Field label={t("memory.taskId")} hint={t("memory.taskIdHint")}>
-          <Input value={form.task_id} onChange={(e) => set("task_id", e.target.value)} />
+          <Input value={form.task_id} onChange={(value) => set("task_id", value)} />
         </Field>
-        <div className="space-y-1">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
-            />
-            {t("common.enabled")}
-          </label>
-          <p className="text-xs text-slate-500">{t("memory.enabledHint")}</p>
-        </div>
+        <CheckboxField
+          label={t("common.enabled")}
+          hint={t("memory.enabledHint")}
+          checked={form.enabled}
+          onChange={(checked) => set("enabled", checked)}
+        />
       </div>
     </Drawer>
   );

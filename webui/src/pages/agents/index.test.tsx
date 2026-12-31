@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { AgentsPage } from "./index";
 
@@ -119,11 +120,9 @@ describe("AgentsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New agent" }));
     const drawer = await screen.findByRole("dialog", { name: "New agent" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
-    fireEvent.change(within(drawer).getByLabelText("Agent card URL"), {
-      target: { value: "https://draft.example.test/agent" },
-    });
-    fireEvent.change(within(drawer).getByLabelText("Description"), { target: { value: "Draft agent" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "draft");
+    await changeInput(within(drawer).getByLabelText("Agent card URL") as HTMLElement, "https://draft.example.test/agent");
+    await changeInput(within(drawer).getByLabelText("Description") as HTMLElement, "Draft agent");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -147,10 +146,11 @@ describe("AgentsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New agent" }));
     const drawer = await screen.findByRole("dialog", { name: "New agent" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "weather" } });
-    fireEvent.change(within(drawer).getByLabelText("Agent card URL"), {
-      target: { value: "https://agents.example.test/weather" },
-    });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "weather");
+    await changeInput(
+      within(drawer).getByLabelText("Agent card URL") as HTMLElement,
+      "https://agents.example.test/weather",
+    );
     fireEvent.click(within(drawer).getByRole("button", { name: "Discover card" }));
 
     expect(await within(drawer).findByText("Forecast · Weather forecast")).toBeTruthy();

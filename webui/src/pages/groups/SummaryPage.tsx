@@ -1,14 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Button, Input } from "tdesign-react";
 
 import type { GroupQuotaUsageResponse, Settings, UserGroup } from "@/api/types";
 import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { isConsoleRole } from "@/components/sidebarNav";
-import { Drawer } from "@/components/ui/Overlay";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
@@ -132,28 +134,24 @@ export function GroupSummaryPage(): JSX.Element {
           fallbackCurrency={currency}
           toolbar={
             <div className="flex gap-1" role="group" aria-label={t("scope.label")}>
-              <button
-                type="button"
+              <Button
+                theme={scope === "direct" ? "primary" : "default"}
+                variant={scope === "direct" ? "base" : "text"}
+                size="small"
                 aria-pressed={scope === "direct"}
-                className={
-                  "rounded-md px-2 py-1 text-xs font-medium " +
-                  (scope === "direct" ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
-                }
                 onClick={() => changeScope("direct")}
               >
                 {t("group.summary.scopeSelf")}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                theme={scope === "subtree" ? "primary" : "default"}
+                variant={scope === "subtree" ? "base" : "text"}
+                size="small"
                 aria-pressed={scope === "subtree"}
-                className={
-                  "rounded-md px-2 py-1 text-xs font-medium " +
-                  (scope === "subtree" ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
-                }
                 onClick={() => changeScope("subtree")}
               >
                 {t("group.summary.scopeSubtree")}
-              </button>
+              </Button>
             </div>
           }
         />
@@ -214,10 +212,10 @@ function GroupQuotaDrawer({ group, onClose }: { group: UserGroup; onClose: () =>
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button theme="primary" onClick={() => save.mutate()} disabled={save.isPending} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -234,18 +232,16 @@ function GroupQuotaDrawer({ group, onClose }: { group: UserGroup; onClose: () =>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={t("user.summary.rpm")}>
-            <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} />
+            <Input type="number" value={String(rpm)} onChange={(value) => setRpm(Number(value))} />
           </Field>
           <Field label={t("user.summary.tpm")}>
-            <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(Number(e.target.value))} />
+            <Input type="number" value={String(tpm)} onChange={(value) => setTpm(Number(value))} />
           </Field>
           <Field label={t("user.summary.maxParallel")}>
             <Input
               type="number"
-              min={0}
-              step={1}
-              value={maxParallel}
-              onChange={(e) => setMaxParallel(Number(e.target.value))}
+              value={String(maxParallel)}
+              onChange={(value) => setMaxParallel(Number(value))}
             />
           </Field>
         </div>

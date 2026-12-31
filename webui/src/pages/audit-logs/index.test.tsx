@@ -15,6 +15,7 @@ import type { AuditLogRow } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
+import { changeDateTime, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { AuditLogsPage } from "./index";
 
@@ -144,20 +145,21 @@ describe("AuditLogsPage", () => {
     expect(within(table).getByText("Invoke")).toBeTruthy();
     expect(within(table).getByText("Assistant tool invocation")).toBeTruthy();
 
-    const actionSelect = screen.getByLabelText("Action") as HTMLSelectElement;
-    expect(within(actionSelect).getByRole("option", { name: "Invoke" })).toBeTruthy();
-    const resourceSelect = screen.getByLabelText("Resource type") as HTMLSelectElement;
-    expect(within(resourceSelect).getByRole("option", { name: "Assistant tool invocation" })).toBeTruthy();
-    expect(within(resourceSelect).getByRole("option", { name: "Assistant configuration" })).toBeTruthy();
-    expect(within(resourceSelect).getByRole("option", { name: "Assistant conversation" })).toBeTruthy();
-    expect(within(resourceSelect).getByRole("option", { name: "Assistant approval" })).toBeTruthy();
+    const actionSelect = screen.getByLabelText("Action") as HTMLElement;
+    expect(await selectOptionTexts(actionSelect)).toContain("Invoke");
+    const resourceSelect = screen.getByLabelText("Resource type") as HTMLElement;
+    const resourceOptions = await selectOptionTexts(resourceSelect);
+    expect(resourceOptions).toContain("Assistant tool invocation");
+    expect(resourceOptions).toContain("Assistant configuration");
+    expect(resourceOptions).toContain("Assistant conversation");
+    expect(resourceOptions).toContain("Assistant approval");
   });
 
   it("writes a changed action filter into the URL and resets the page to 1", async () => {
     renderPage(["/audit-logs?page=3"]);
     await waitFor(() => expect(listCalls().length).toBeGreaterThan(0));
 
-    fireEvent.change(screen.getByLabelText("Action"), { target: { value: "update" } });
+    await selectOptionIn(screen.getByLabelText("Action") as HTMLElement, "Update");
 
     await waitFor(() => {
       expect(listCalls().some((path) => path.includes("action=update&page=1"))).toBe(true);
@@ -170,7 +172,7 @@ describe("AuditLogsPage", () => {
     renderPage(["/audit-logs?page=3"]);
     await waitFor(() => expect(listCalls().length).toBeGreaterThan(0));
 
-    fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-11-25T10:30" } });
+    await changeDateTime(screen.getByLabelText("Start") as HTMLElement, "2026-11-25 10:30");
 
     await waitFor(() => {
       const params = searchParamsOf(listCalls().at(-1) ?? "");
@@ -237,17 +239,17 @@ describe("AuditLogsPage", () => {
     renderPage(["/audit-logs?action=foo&resource_type=bar&actor_id=99"]);
     await waitFor(() => expect(listCalls().length).toBeGreaterThan(0));
 
-    const actionSelect = screen.getByLabelText("Action") as HTMLSelectElement;
-    expect(actionSelect.value).toBe("foo");
-    expect(within(actionSelect).getByRole("option", { name: "foo" })).toBeTruthy();
+    const actionSelect = screen.getByLabelText("Action") as HTMLElement;
+    expect((actionSelect as HTMLInputElement).value).toBe("foo");
+    expect(await selectOptionTexts(actionSelect)).toContain("foo");
 
-    const resourceSelect = screen.getByLabelText("Resource type") as HTMLSelectElement;
-    expect(resourceSelect.value).toBe("bar");
-    expect(within(resourceSelect).getByRole("option", { name: "bar" })).toBeTruthy();
+    const resourceSelect = screen.getByLabelText("Resource type") as HTMLElement;
+    expect((resourceSelect as HTMLInputElement).value).toBe("bar");
+    expect(await selectOptionTexts(resourceSelect)).toContain("bar");
 
-    const actorSelect = screen.getByLabelText("Actor") as HTMLSelectElement;
-    expect(actorSelect.value).toBe("99");
-    expect(within(actorSelect).getByRole("option", { name: "ID 99" })).toBeTruthy();
+    const actorSelect = screen.getByLabelText("Actor") as HTMLElement;
+    expect((actorSelect as HTMLInputElement).value).toBe("ID 99");
+    expect(await selectOptionTexts(actorSelect)).toContain("ID 99");
 
     const params = searchParamsOf(listCalls().at(-1) ?? "");
     expect(params.get("action")).toBe("foo");

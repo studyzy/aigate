@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RequestLogDetail, RequestLogRow } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeDateTime, changeInput } from "@/test/tdesign";
 
 import { redactHeaders, RequestLogsPage } from "./index";
 
@@ -113,7 +114,7 @@ describe("RequestLogsPage", () => {
   it("writes a changed filter into the URL and resets page to 1", async () => {
     renderPage(["/request-logs?page=3"]);
 
-    fireEvent.change(screen.getByLabelText("Model"), { target: { value: "gpt-4" } });
+    await changeInput(screen.getByLabelText("Model") as HTMLElement, "gpt-4");
 
     await waitFor(() => {
       expect(api).toHaveBeenCalledWith(expect.stringContaining("model=gpt-4&page=1"));
@@ -123,7 +124,7 @@ describe("RequestLogsPage", () => {
   it("converts a datetime-local bound to RFC3339 for the list API", async () => {
     renderPage();
 
-    fireEvent.change(screen.getByLabelText("Start"), { target: { value: "2026-11-25T10:30" } });
+    await changeDateTime(screen.getByLabelText("Start") as HTMLElement, "2026-11-25 10:30");
 
     await waitFor(() => {
       const listUrls = vi
@@ -164,7 +165,7 @@ describe("RequestLogsPage", () => {
     renderPage(["/request-logs?page=3"]);
 
     fireEvent.click(screen.getByRole("button", { name: "More filters" }));
-    fireEvent.change(screen.getByLabelText("Upstream model ID"), { target: { value: "42" } });
+    await changeInput(screen.getByLabelText("Upstream model ID") as HTMLElement, "42");
 
     await waitFor(() => {
       expect(api).toHaveBeenCalledWith(expect.stringContaining("provider_model_id=42&page=1"));

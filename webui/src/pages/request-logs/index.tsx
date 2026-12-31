@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import Markdown from "react-markdown";
 import { useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Input, Select, Table, type TableProps } from "tdesign-react";
 import remarkGfm from "remark-gfm";
 
 import type {
@@ -13,9 +14,10 @@ import type {
   RequestLogRow,
   RequestLogsResponse,
 } from "@/api/types";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
 import { CopyIconButton, JsonViewer } from "@/components/ui/JsonViewer";
-import { Badge, Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatLatency, formatNanos, formatNumber, toLocalInput } from "@/lib/format";
@@ -145,7 +147,8 @@ function CopyButton({
   useEffect(() => () => clearTimeout(timer.current), []);
   return (
     <Button
-      variant="secondary"
+      theme="default"
+      variant="outline"
       className={className}
       onClick={() => {
         void copyText(text).then((ok) => {
@@ -160,9 +163,6 @@ function CopyButton({
     </Button>
   );
 }
-
-const filterControlClass =
-  "h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20";
 
 function FilterField({
   label,
@@ -190,7 +190,7 @@ function SearchIcon() {
       stroke="currentColor"
       strokeWidth="1.5"
       strokeLinecap="round"
-      className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+      className="h-3.5 w-3.5 text-slate-400"
     >
       <circle cx="7" cy="7" r="4.5" />
       <path d="M10.5 10.5L14 14" />
@@ -402,7 +402,7 @@ function LogDetail({
               text={typeof window !== "undefined" ? window.location.href : ""}
             />
           ) : null}
-          <Button variant="ghost" size="xs" onClick={onClose}>
+          <Button theme="default" variant="text" size="small" onClick={onClose}>
             {t("common.close")}
           </Button>
         </div>
@@ -550,6 +550,17 @@ export function RequestLogsPage() {
     patch({ request_log_id: expanded === id ? "" : id });
   }
 
+  // 行级 Enter/Space 展开契约：TDesign Table 行通过 rowAttributes 带 aria-expanded，
+  // 键盘事件统一在表格容器上捕获，避免给每个 tr 单独挂监听。
+  function onTableKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const tr = (e.target as HTMLElement).closest<HTMLElement>("tr[aria-expanded]");
+    if (!tr) return;
+    e.preventDefault();
+    const id = tr.getAttribute("data-row-id");
+    if (id !== null) toggleLog(id);
+  }
+
   const rows = logs.data?.logs ?? [];
   const total = logs.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -559,58 +570,57 @@ export function RequestLogsPage() {
     return name ? `${name} (#${r.provider_model_id})` : `#${r.provider_model_id}`;
   };
 
-  const columns: {
-    key: string;
-    header: string;
-    render: (r: RequestLogRow) => ReactNode;
-    className?: string;
-  }[] = [
+  const columns: TableProps<RequestLogRow>["columns"] = [
     {
-      key: "time",
-      header: t("requestLogs.time"),
-      render: (r) => (
+      colKey: "time",
+      title: t("requestLogs.time"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => (
         <span className="flex items-center gap-1.5 font-mono text-xs text-slate-600">
-          <span className="text-slate-500">{expanded === r.id ? "▾" : "▸"}</span>
-          {formatDateTime(r.created_at)}
+          <span className="text-slate-500">{expanded === row.id ? "▾" : "▸"}</span>
+          {formatDateTime(row.created_at)}
         </span>
       ),
     },
     {
-      key: "model",
-      header: t("requestLogs.model"),
-      render: (r) => (
+      colKey: "model",
+      title: t("requestLogs.model"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => (
         <div className="flex min-w-0 flex-col">
-          <span className="max-w-[200px] truncate font-medium">{r.model || "—"}</span>
-          {r.provider ? <span className="text-xs text-slate-500">{r.provider}</span> : null}
+          <span className="max-w-[200px] truncate font-medium">{row.model || "—"}</span>
+          {row.provider ? <span className="text-xs text-slate-500">{row.provider}</span> : null}
         </div>
       ),
     },
     {
-      key: "upstreamModel",
-      header: t("requestLogs.upstreamModel"),
-      render: (r) => upstreamModelLabel(r),
+      colKey: "upstreamModel",
+      title: t("requestLogs.upstreamModel"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => upstreamModelLabel(row),
     },
     {
-      key: "username",
-      header: t("requestLogs.username"),
-      render: (r) => (
+      colKey: "username",
+      title: t("requestLogs.username"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => (
         <div className="flex min-w-0 flex-col">
-          <span className="truncate">{r.username || "—"}</span>
-          {r.key_name ? <span className="text-xs text-slate-500">{r.key_name}</span> : null}
+          <span className="truncate">{row.username || "—"}</span>
+          {row.key_name ? <span className="text-xs text-slate-500">{row.key_name}</span> : null}
         </div>
       ),
     },
     {
-      key: "tokens",
-      header: t("requestLogs.tokens"),
-      className: "tabular-nums",
-      render: (r) =>
-        r.provider ? (
+      colKey: "tokens",
+      title: t("requestLogs.tokens"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) =>
+        row.provider ? (
           <div className="flex items-center gap-2 text-xs">
-            <span title={t("requestLogs.promptTokens")}>↑{formatNumber(r.prompt_tokens)}</span>
-            <span title={t("requestLogs.completionTokens")}>↓{formatNumber(r.completion_tokens)}</span>
+            <span title={t("requestLogs.promptTokens")}>↑{formatNumber(row.prompt_tokens)}</span>
+            <span title={t("requestLogs.completionTokens")}>↓{formatNumber(row.completion_tokens)}</span>
             <span className="text-slate-500" title={t("requestLogs.cacheReadTokens")}>
-              ↺{formatNumber(r.prompt_cache_read_tokens)}
+              ↺{formatNumber(row.prompt_cache_read_tokens)}
             </span>
           </div>
         ) : (
@@ -618,36 +628,37 @@ export function RequestLogsPage() {
         ),
     },
     {
-      key: "latency",
-      header: t("requestLogs.totalLatency"),
-      className: "tabular-nums",
-      render: (r) => (
+      colKey: "latency",
+      title: t("requestLogs.totalLatency"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => (
         <div className="flex flex-col text-xs">
-          <span>{formatLatency(r.latency_ms)}</span>
-          {r.stream && r.ttft_ms > 0 ? (
-            <span className="text-slate-500">TTFT {formatLatency(r.ttft_ms)}</span>
+          <span>{formatLatency(row.latency_ms)}</span>
+          {row.stream && row.ttft_ms > 0 ? (
+            <span className="text-slate-500">TTFT {formatLatency(row.ttft_ms)}</span>
           ) : null}
         </div>
       ),
     },
     {
-      key: "cost",
-      header: t("requestLogs.cost"),
-      className: "tabular-nums",
-      render: (r) => (r.provider ? formatNanos(r.cost_platform_nanos, platformCurrency) : "—"),
+      colKey: "cost",
+      title: t("requestLogs.cost"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => (row.provider ? formatNanos(row.cost_platform_nanos, platformCurrency) : "—"),
     },
     {
-      key: "status",
-      header: t("requestLogs.status"),
-      render: (r) => {
-        const ok = r.status_code >= 200 && r.status_code < 300;
+      colKey: "status",
+      title: t("requestLogs.status"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => {
+        const ok = row.status_code >= 200 && row.status_code < 300;
         return (
           <div className="flex flex-col items-start gap-1">
-            <Badge tone={ok ? "green" : r.status_code >= 500 ? "red" : "amber"}>
-              {ok ? t("requestLogs.success") : (r.error || String(r.status_code))}
+            <Badge tone={ok ? "green" : row.status_code >= 500 ? "red" : "amber"}>
+              {ok ? t("requestLogs.success") : (row.error || String(row.status_code))}
             </Badge>
-            <Badge tone={r.stream ? "amber" : "slate"}>
-              {r.stream ? t("requestLogs.streaming") : t("requestLogs.nonStreaming")}
+            <Badge tone={row.stream ? "amber" : "slate"}>
+              {row.stream ? t("requestLogs.streaming") : t("requestLogs.nonStreaming")}
             </Badge>
           </div>
         );
@@ -666,20 +677,18 @@ export function RequestLogsPage() {
       <div className="mb-4 rounded-2xl border border-line bg-surface-muted/40 p-3 sm:p-4">
         <div className="flex flex-wrap items-end gap-2.5">
           <FilterField label={t("requestLogs.search")} className="min-w-[220px] flex-1">
-            <div className="relative">
-              <SearchIcon />
-              <input
-                className={filterControlClass + " pl-9"}
-                value={filter.q}
-                onChange={(e) => setFilter("q", e.target.value)}
-                placeholder={t("requestLogs.searchPlaceholder")}
-              />
-            </div>
+            <Input
+              value={filter.q}
+              onChange={(value) => setFilter("q", value)}
+              placeholder={t("requestLogs.searchPlaceholder")}
+              prefixIcon={<SearchIcon />}
+            />
           </FilterField>
           <div className="flex items-center gap-1.5 pb-0.5">
             <Button
-              variant="ghost"
-              size="sm"
+              theme="default"
+              variant="text"
+              size="small"
               className="h-9"
               aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
@@ -688,7 +697,7 @@ export function RequestLogsPage() {
               {advancedFilterCount > 0 ? ` (${advancedFilterCount})` : ""}
             </Button>
             {hasFilters ? (
-              <Button variant="ghost" size="sm" className="h-9" onClick={resetFilters}>
+              <Button theme="default" variant="text" size="small" className="h-9" onClick={resetFilters}>
                 {t("requestLogs.resetFilters")}
               </Button>
             ) : null}
@@ -696,96 +705,84 @@ export function RequestLogsPage() {
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
           <FilterField label={t("requestLogs.start")} className="col-span-2 sm:col-span-1">
-            <input
-              type="datetime-local"
-              className={filterControlClass}
-              value={filter.start}
-              onChange={(e) => setFilter("start", e.target.value)}
+            <DatePicker
+              enableTimePicker
+              allowInput
+              needConfirm={false}
+              clearable
+              format="YYYY-MM-DD HH:mm"
+              value={toPickerText("datetime-local", filter.start)}
+              onChange={(value) => setFilter("start", fromPickerValue("datetime-local", value))}
             />
           </FilterField>
           <FilterField label={t("requestLogs.end")} className="col-span-2 sm:col-span-1">
-            <input
-              type="datetime-local"
-              className={filterControlClass}
-              value={filter.end}
-              onChange={(e) => setFilter("end", e.target.value)}
+            <DatePicker
+              enableTimePicker
+              allowInput
+              needConfirm={false}
+              clearable
+              format="YYYY-MM-DD HH:mm"
+              value={toPickerText("datetime-local", filter.end)}
+              onChange={(value) => setFilter("end", fromPickerValue("datetime-local", value))}
             />
           </FilterField>
           <FilterField label={t("requestLogs.apiKey")}>
-            <select
-              className={filterControlClass}
+            <Select
               value={filter.api_key_id}
-              onChange={(e) => setFilter("api_key_id", e.target.value)}
-            >
-              <option value="">{t("requestLogs.allKeys")}</option>
-              {(keys.data?.keys ?? []).map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name} (#{k.id})
-                </option>
-              ))}
-            </select>
-          </FilterField>
-          <FilterField label={t("requestLogs.model")}>
-            <input
-              className={filterControlClass}
-              value={filter.model}
-              onChange={(e) => setFilter("model", e.target.value)}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("requestLogs.allKeys") },
+                ...(keys.data?.keys ?? []).map((k) => ({ value: String(k.id), label: `${k.name} (#${k.id})` })),
+              ]}
+              onChange={(value) => setFilter("api_key_id", String(value))}
             />
           </FilterField>
+          <FilterField label={t("requestLogs.model")}>
+            <Input value={filter.model} onChange={(value) => setFilter("model", value)} />
+          </FilterField>
           <FilterField label={t("requestLogs.stream")}>
-            <select
-              className={filterControlClass}
+            <Select
               value={filter.stream}
-              onChange={(e) => setFilter("stream", e.target.value)}
-            >
-              <option value="">{t("requestLogs.allStream")}</option>
-              <option value="true">{t("requestLogs.streaming")}</option>
-              <option value="false">{t("requestLogs.nonStreaming")}</option>
-            </select>
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("requestLogs.allStream") },
+                { value: "true", label: t("requestLogs.streaming") },
+                { value: "false", label: t("requestLogs.nonStreaming") },
+              ]}
+              onChange={(value) => setFilter("stream", String(value))}
+            />
           </FilterField>
         </div>
         {showAdvanced ? (
           <div className="mt-2.5 grid grid-cols-2 gap-2.5 border-t border-line pt-2.5 md:grid-cols-3 xl:grid-cols-5">
             <FilterField label={t("requestLogs.providerModelId")}>
-              <input
-                className={filterControlClass}
-                inputMode="numeric"
+              <Input
                 value={filter.provider_model_id}
-                onChange={(e) => setFilter("provider_model_id", e.target.value)}
+                onChange={(value) => setFilter("provider_model_id", value)}
               />
             </FilterField>
             <FilterField label={t("requestLogs.path")}>
-              <input
-                className={filterControlClass}
+              <Input
                 value={filter.path}
-                onChange={(e) => setFilter("path", e.target.value)}
+                onChange={(value) => setFilter("path", value)}
                 placeholder="/v1/chat/completions"
               />
             </FilterField>
             <FilterField label={t("requestLogs.statusCode")}>
-              <input
-                className={filterControlClass}
-                inputMode="numeric"
-                value={filter.status_code}
-                onChange={(e) => setFilter("status_code", e.target.value)}
-              />
+              <Input value={filter.status_code} onChange={(value) => setFilter("status_code", value)} />
             </FilterField>
             <FilterField label={t("requestLogs.minLatency")}>
-              <input
-                className={filterControlClass}
+              <Input
                 type="number"
-                min={0}
                 value={filter.min_latency_ms}
-                onChange={(e) => setFilter("min_latency_ms", e.target.value)}
+                onChange={(value) => setFilter("min_latency_ms", value)}
               />
             </FilterField>
             <FilterField label={t("requestLogs.maxLatency")}>
-              <input
-                className={filterControlClass}
+              <Input
                 type="number"
-                min={0}
                 value={filter.max_latency_ms}
-                onChange={(e) => setFilter("max_latency_ms", e.target.value)}
+                onChange={(value) => setFilter("max_latency_ms", value)}
               />
             </FilterField>
           </div>
@@ -807,9 +804,11 @@ export function RequestLogsPage() {
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <Button
-                variant="secondary"
-                size="xs"
+                theme="default"
+                variant="outline"
+                size="small"
                 disabled={page <= 1}
+                tag="button"
                 onClick={() => patch({ page: String(page - 1) })}
               >
                 {t("requestLogs.prev")}
@@ -818,77 +817,48 @@ export function RequestLogsPage() {
                 {page}/{totalPages}
               </span>
               <Button
-                variant="secondary"
-                size="xs"
+                theme="default"
+                variant="outline"
+                size="small"
                 disabled={page * PAGE_SIZE >= total}
+                tag="button"
                 onClick={() => patch({ page: String(page + 1) })}
               >
                 {t("requestLogs.next")}
               </Button>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
-                <tr>
-                  {columns.map((c) => (
-                    <th scope="col" key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>
-                      {c.header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {rows.map((row) => {
-                  const selected = expanded === row.id;
-                  return (
-                    <Fragment key={row.id}>
-                      <tr
-                        tabIndex={0}
-                        aria-expanded={selected}
-                        onClick={() => toggleLog(row.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            toggleLog(row.id);
-                          }
-                        }}
-                        className={
-                          "cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 " +
-                          (selected ? "bg-blue-50" : "hover:bg-surface-hover")
-                        }
-                      >
-                        {columns.map((c) => (
-                          <td
-                            key={c.key}
-                            className={"whitespace-nowrap px-3 py-2.5 align-middle " + (c.className ?? "")}
-                          >
-                            {c.render(row)}
-                          </td>
-                        ))}
-                      </tr>
-                      {selected ? (
-                        <tr>
-                          <td colSpan={columns.length} className="whitespace-normal bg-surface p-0">
-                            <LogDetail
-                              row={row}
-                              detail={detail.data}
-                              providerModelLabel={upstreamModelLabel(detail.data ?? row)}
-                              currency={platformCurrency}
-                              isLoading={detail.isLoading}
-                              isError={detail.isError}
-                              error={detail.error}
-                              onRetry={() => void detail.refetch()}
-                              onClose={() => toggleLog(row.id)}
-                            />
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="aigate-table overflow-x-auto" onKeyDown={onTableKeyDown}>
+            <Table
+              columns={columns}
+              data={rows}
+              rowKey="id"
+              expandedRowKeys={rows.filter((row) => row.id === expanded).map((row) => row.id)}
+              expandedRow={({ row }) => (
+                <LogDetail
+                  row={row}
+                  detail={detail.data}
+                  providerModelLabel={upstreamModelLabel(detail.data ?? row)}
+                  currency={platformCurrency}
+                  isLoading={detail.isLoading}
+                  isError={detail.isError}
+                  error={detail.error}
+                  onRetry={() => void detail.refetch()}
+                  onClose={() => toggleLog(row.id)}
+                />
+              )}
+              expandIcon={false}
+              rowAttributes={(params) => ({
+                "aria-expanded": String(expanded === params.row.id),
+                tabIndex: "0",
+                "data-row-id": params.row.id,
+              })}
+              rowClassName={(params) =>
+                "cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 " +
+                (expanded === params.row.id ? "bg-blue-50" : "hover:bg-surface-hover")
+              }
+              onRowClick={({ row }) => toggleLog(row.id)}
+            />
           </div>
         </div>
       )}

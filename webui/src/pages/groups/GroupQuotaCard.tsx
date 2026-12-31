@@ -1,3 +1,5 @@
+import { Button } from "tdesign-react";
+
 import type { QuotaRuleUsage, UserGroup } from "@/api/types";
 import { useI18n } from "@/i18n";
 import { parseQuotaRules } from "@/lib/quotaRules";
@@ -22,13 +24,9 @@ export function GroupQuotaCard({
     <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-medium text-slate-700">{t("group.summary.quotaTitle")}</h2>
-        <button
-          type="button"
-          className="rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-surface-hover"
-          onClick={onEdit}
-        >
+        <Button theme="default" variant="outline" onClick={onEdit}>
           {t("group.summary.editQuota")}
-        </button>
+        </Button>
       </div>
 
       {usages.length > 0 ? (

@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { QuotaRequestsPage } from "./index";
 
@@ -156,9 +157,7 @@ describe("QuotaRequestsPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reject" }));
 
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Note (optional)"), {
-      target: { value: "Too expensive" },
-    });
+    await changeInput(within(dialog).getByLabelText("Note (optional)") as HTMLElement, "Too expensive");
     fireEvent.click(within(dialog).getByRole("button", { name: "Reject" }));
 
     await waitFor(() =>

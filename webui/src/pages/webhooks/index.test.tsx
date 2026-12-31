@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { WebhooksPage } from "./index";
 
@@ -76,11 +77,11 @@ describe("WebhooksPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit webhook" });
-    const secretInput = within(dialog).getByTestId("webhook-secret") as HTMLInputElement;
+    const secretInput = within(dialog).getByTestId("webhook-secret").querySelector("input") as HTMLInputElement;
     expect(secretInput.value).toBe("");
     expect(within(dialog).getByText("Leave blank to keep the existing signing secret")).toBeTruthy();
 
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "renamed" } });
+    await changeInput(within(dialog).getByLabelText("Name") as HTMLElement, "renamed");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -106,7 +107,7 @@ describe("WebhooksPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit webhook" });
-    fireEvent.change(within(dialog).getByTestId("webhook-secret"), { target: { value: "whsec_new" } });
+    await changeInput(within(dialog).getByTestId("webhook-secret"), "whsec_new");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() =>

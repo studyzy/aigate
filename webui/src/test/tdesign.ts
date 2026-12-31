@@ -77,6 +77,26 @@ export async function selectOptionByLabel(
   return selectOptionIn(resolveInput(label), optionText);
 }
 
+/**
+ * selectOptionTexts 打开 Select 面板并读取全部选项文本，随后关闭面板。
+ * 用于断言选项集合（存在/不存在），不触发选中。
+ */
+export async function selectOptionTexts(container: HTMLElement): Promise<string[]> {
+  const input = resolveInput(container);
+  openSelectTrigger(input);
+  let texts: string[] = [];
+  await waitFor(() => {
+    const opts = findOpenOptions();
+    if (opts.length === 0) throw new Error("No TDesign options visible");
+    texts = opts.map((o) => (o.textContent ?? "").trim());
+  });
+  fireEvent.click(input);
+  await waitFor(() => {
+    if (findOpenOptions().length > 0) throw new Error("TDesign options did not close");
+  });
+  return texts;
+}
+
 export async function changeInput(
   target: string | RegExp | HTMLElement,
   value: string,

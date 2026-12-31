@@ -15,6 +15,7 @@ import type { ApiKey } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { MemoryPage } from "./index";
 
@@ -295,11 +296,11 @@ describe("MemoryPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New binding" }));
     const drawer = await screen.findByRole("dialog", { name: "New binding" });
-    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
-    fireEvent.change(apiKey, { target: { value: "7" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Memory user ID/), { target: { value: "alice" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Team ID/), { target: { value: "team-a" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Agent ID/), { target: { value: "agent-a" } });
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLElement;
+    await selectOptionIn(apiKey, "router-key (#7)");
+    await changeInput(within(drawer).getByLabelText(/^Memory user ID/) as HTMLElement, "alice");
+    await changeInput(within(drawer).getByLabelText(/^Team ID/) as HTMLElement, "team-a");
+    await changeInput(within(drawer).getByLabelText(/^Agent ID/) as HTMLElement, "agent-a");
     expect((within(drawer).getByLabelText(/^Task ID/) as HTMLInputElement).value).toBe("");
     const enabled = within(drawer).getByRole("checkbox", { name: "Enabled" }) as HTMLInputElement;
     expect(enabled.checked).toBe(true);
@@ -326,11 +327,11 @@ describe("MemoryPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New binding" }));
     const drawer = await screen.findByRole("dialog", { name: "New binding" });
-    await within(drawer).findByLabelText(/^API key/);
+    const apiKey = await within(drawer).findByLabelText(/^API key/);
+    await selectOptionIn(apiKey as HTMLElement, "Select an API key");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     expect(await within(drawer).findByText("API key is required")).toBeTruthy();
-    expect(within(drawer).getByText("Select an API key")).toBeTruthy();
     expect(postCalls()).toHaveLength(0);
     expect(screen.getByRole("dialog", { name: "New binding" })).toBeTruthy();
   });
@@ -356,7 +357,7 @@ describe("MemoryPage", () => {
 
     gate.resolve({ keys: keyRows });
     const apiKey = await within(drawer).findByLabelText(/^API key/);
-    expect(within(apiKey).getByRole("option", { name: "router-key (#7)" })).toBeTruthy();
+    await selectOptionIn(apiKey as HTMLElement, "router-key (#7)");
     expect((within(drawer).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -385,7 +386,7 @@ describe("MemoryPage", () => {
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Retry" }));
     const apiKey = await within(drawer).findByLabelText(/^API key/);
-    expect(within(apiKey).getByRole("option", { name: "router-key (#7)" })).toBeTruthy();
+    await selectOptionIn(apiKey as HTMLElement, "router-key (#7)");
     expect((within(drawer).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -395,8 +396,8 @@ describe("MemoryPage", () => {
     const row = await rowOf("alice");
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit binding" });
-    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
-    expect(apiKey.value).toBe("7");
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLInputElement;
+    expect(apiKey.value).toBe("router-key (#7)");
     expect((within(drawer).getByLabelText(/^Memory user ID/) as HTMLInputElement).value).toBe("alice");
     expect((within(drawer).getByLabelText(/^Team ID/) as HTMLInputElement).value).toBe("team-a");
     expect((within(drawer).getByLabelText(/^Agent ID/) as HTMLInputElement).value).toBe("agent-a");
@@ -405,7 +406,7 @@ describe("MemoryPage", () => {
       true,
     );
 
-    fireEvent.change(within(drawer).getByLabelText(/^Task ID/), { target: { value: "" } });
+    await changeInput(within(drawer).getByLabelText(/^Task ID/) as HTMLElement, "");
     fireEvent.click(within(drawer).getByRole("checkbox", { name: "Enabled" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -435,8 +436,8 @@ describe("MemoryPage", () => {
     const row = await rowOf("alice");
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit binding" });
-    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
-    fireEvent.change(apiKey, { target: { value: "8" } });
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLElement;
+    await selectOptionIn(apiKey, "second-key (#8)");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -461,14 +462,16 @@ describe("MemoryPage", () => {
     const aliceRow = await rowOf("alice");
     fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
     const firstDrawer = await screen.findByRole("dialog", { name: "Edit binding" });
-    expect((await within(firstDrawer).findByLabelText(/^API key/) as HTMLSelectElement).value).toBe("7");
+    expect((await within(firstDrawer).findByLabelText(/^API key/) as HTMLInputElement).value).toBe(
+      "router-key (#7)",
+    );
 
     const bobRow = await rowOf("bob");
     fireEvent.click(within(bobRow).getByRole("button", { name: "Edit" }));
 
     const drawer = await screen.findByRole("dialog", { name: "Edit binding" });
-    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
-    expect(apiKey.value).toBe("99");
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLInputElement;
+    expect(apiKey.value).toBe("#99");
     expect((within(drawer).getByLabelText(/^Memory user ID/) as HTMLInputElement).value).toBe("bob");
     expect((within(drawer).getByLabelText(/^Team ID/) as HTMLInputElement).value).toBe("team-b");
     expect((within(drawer).getByLabelText(/^Agent ID/) as HTMLInputElement).value).toBe("agent-b");
@@ -499,9 +502,9 @@ describe("MemoryPage", () => {
     const row = await rowOf("bob");
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit binding" });
-    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLSelectElement;
-    expect(apiKey.value).toBe("99");
-    expect(within(apiKey).getByRole("option", { name: "#99" })).toBeTruthy();
+    const apiKey = (await within(drawer).findByLabelText(/^API key/)) as HTMLInputElement;
+    expect(apiKey.value).toBe("#99");
+    await selectOptionIn(apiKey, "#99");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -527,10 +530,10 @@ describe("MemoryPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New binding" }));
     const drawer = await screen.findByRole("dialog", { name: "New binding" });
     const apiKey = await within(drawer).findByLabelText(/^API key/);
-    fireEvent.change(apiKey, { target: { value: "7" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Memory user ID/), { target: { value: "alice" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Team ID/), { target: { value: "bad team" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Agent ID/), { target: { value: "agent-a" } });
+    await selectOptionIn(apiKey as HTMLElement, "router-key (#7)");
+    await changeInput(within(drawer).getByLabelText(/^Memory user ID/) as HTMLElement, "alice");
+    await changeInput(within(drawer).getByLabelText(/^Team ID/) as HTMLElement, "bad team");
+    await changeInput(within(drawer).getByLabelText(/^Agent ID/) as HTMLElement, "agent-a");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -548,7 +551,7 @@ describe("MemoryPage", () => {
     const stillOpen = screen.getByRole("dialog", { name: "New binding" });
     expect((within(stillOpen).getByLabelText(/^Team ID/) as HTMLInputElement).value).toBe("bad team");
     expect((within(stillOpen).getByLabelText(/^Memory user ID/) as HTMLInputElement).value).toBe("alice");
-    expect((within(stillOpen).getByLabelText(/^API key/) as HTMLSelectElement).value).toBe("7");
+    expect((within(stillOpen).getByLabelText(/^API key/) as HTMLInputElement).value).toBe("router-key (#7)");
     expect(screen.getAllByRole("row")).toHaveLength(3);
     expect(screen.queryByText("bad team")).toBeNull();
   });
@@ -561,10 +564,10 @@ describe("MemoryPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New binding" }));
     const drawer = await screen.findByRole("dialog", { name: "New binding" });
     const apiKey = await within(drawer).findByLabelText(/^API key/);
-    fireEvent.change(apiKey, { target: { value: "7" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Memory user ID/), { target: { value: "carol" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Team ID/), { target: { value: "team-c" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Agent ID/), { target: { value: "agent-c" } });
+    await selectOptionIn(apiKey as HTMLElement, "router-key (#7)");
+    await changeInput(within(drawer).getByLabelText(/^Memory user ID/) as HTMLElement, "carol");
+    await changeInput(within(drawer).getByLabelText(/^Team ID/) as HTMLElement, "team-c");
+    await changeInput(within(drawer).getByLabelText(/^Agent ID/) as HTMLElement, "agent-c");
     const save = within(drawer).getByRole("button", { name: "Save" }) as HTMLButtonElement;
     fireEvent.click(save);
 

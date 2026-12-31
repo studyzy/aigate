@@ -32,7 +32,7 @@ describe("ImportPage", () => {
     const { container } = render(<ImportPage />);
     const initialRun = screen.getByTestId("import-run") as HTMLButtonElement;
     expect(initialRun.disabled).toBe(true);
-    expect(initialRun.className).not.toContain("bg-blue-600");
+    expect(initialRun.className).not.toContain("t-button--theme-primary");
     fireEvent.click(initialRun);
     expect(api).not.toHaveBeenCalled();
 
@@ -47,7 +47,7 @@ describe("ImportPage", () => {
     expect(screen.getByText("sample.json")).toBeTruthy();
     const readyRun = screen.getByTestId("import-run") as HTMLButtonElement;
     expect(readyRun.disabled).toBe(false);
-    expect(readyRun.className).toContain("bg-blue-600");
+    expect(readyRun.className).toContain("t-button--theme-primary");
 
     vi.mocked(api).mockResolvedValue({
       dry_run: false,

@@ -1,12 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, Table, type TableProps } from "tdesign-react";
 
 import type { AgentResponse } from "@/api/types";
-import { ConfirmDialog } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -33,48 +33,66 @@ export function AgentsPage() {
   const refresh = useApiMutation([["agents"]], (id: number) =>
     api("/admin/agents/" + id + "/refresh", { method: "POST" }));
 
-  const columns: Column<AgentResponse>[] = [
+  const columns: TableProps<AgentResponse>["columns"] = [
     {
-      key: "name",
-      header: t("agent.name"),
-      render: (a) => (
-        <Link to={"/agents/" + a.id} className="font-medium text-blue-600 hover:underline dark:text-blue-300">
-          {a.name}
+      colKey: "name",
+      title: t("agent.name"),
+      cell: ({ row }) => (
+        <Link to={"/agents/" + row.id} className="font-medium text-blue-600 hover:underline dark:text-blue-300">
+          {row.name}
         </Link>
       ),
     },
-    { key: "description", header: t("agent.description"), render: (a) => a.description || "—" },
-    { key: "cardUrl", header: t("agent.cardUrl"), render: (a) => <span className="font-mono text-xs">{a.card_url}</span> },
+    { colKey: "description", title: t("agent.description"), cell: ({ row }) => row.description || "—" },
     {
-      key: "protocol",
-      header: t("agent.protocolVersion"),
-      render: (a) => <Badge>{a.protocol_version || "—"}</Badge>,
+      colKey: "cardUrl",
+      title: t("agent.cardUrl"),
+      cell: ({ row }) => <span className="font-mono text-xs">{row.card_url}</span>,
     },
-    { key: "updated", header: t("agent.updatedAt"), render: (a) => formatDateTime(a.updated_at) },
     {
-      key: "status",
-      header: t("agent.status"),
-      render: (a) => (
+      colKey: "protocol",
+      title: t("agent.protocolVersion"),
+      cell: ({ row }) => <Badge>{row.protocol_version || "—"}</Badge>,
+    },
+    { colKey: "updated", title: t("agent.updatedAt"), cell: ({ row }) => formatDateTime(row.updated_at) },
+    {
+      colKey: "status",
+      title: t("agent.status"),
+      cell: ({ row }) => (
         <div className="flex items-center gap-2">
-          {a.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
-          <Button variant="ghost" onClick={() => toggle.mutate(a)} disabled={toggle.isPending}>
-            {a.enabled ? t("agent.disable") : t("agent.enable")}
+          {row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => toggle.mutate(row)}
+            disabled={toggle.isPending}
+            tag="button"
+          >
+            {row.enabled ? t("agent.disable") : t("agent.enable")}
           </Button>
         </div>
       ),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (a) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(a)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" onClick={() => refresh.mutate(a.id)} disabled={refresh.isPending}>
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => refresh.mutate(row.id)}
+            disabled={refresh.isPending}
+            tag="button"
+          >
             {t("agent.refreshCard")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(a)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -82,20 +100,25 @@ export function AgentsPage() {
     },
   ];
 
+  const rows = list.data?.agents ?? [];
+  const emptyNode = <EmptyState title={t("agent.emptyTitle")} description={t("agent.emptyHint")} />;
+
   return (
     <section>
-      <PageHeader title={t("agent.title")} actions={<Button onClick={() => setCreating(true)}>{t("agent.new")}</Button>} />
+      <PageHeader
+        title={t("agent.title")}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("agent.new")}</Button>}
+      />
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        emptyNode
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.agents ?? []}
-          rowKey={(a) => a.id}
-          empty={<EmptyState title={t("agent.emptyTitle")} description={t("agent.emptyHint")} />}
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (

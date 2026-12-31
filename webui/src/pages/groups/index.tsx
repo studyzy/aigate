@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { Button, Checkbox, Input, Select } from "tdesign-react";
 
 import type {
   GroupAdmin,
@@ -16,9 +17,11 @@ import type {
 import { useMe } from "@/components/MeContext";
 import { ModelScopeField } from "@/components/ModelScopeField";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -212,19 +215,19 @@ export function GroupsPage() {
           <td className="px-4 py-2.5 align-middle tabular-nums">{limits || "—"}</td>
           <td className="px-4 py-2.5 align-middle">
             <div className="flex flex-wrap gap-1">
-              <Button variant="ghost" onClick={() => setEditing(g)}>
+              <Button theme="default" variant="text" size="small" onClick={() => setEditing(g)}>
                 {t("common.edit")}
               </Button>
-              <Button variant="ghost" onClick={() => setMembersFor(g)}>
+              <Button theme="default" variant="text" size="small" onClick={() => setMembersFor(g)}>
                 {t("group.membersButton")}
               </Button>
               {isAdmin ? (
-                <Button variant="ghost" onClick={() => setAdminsFor(g)}>
+                <Button theme="default" variant="text" size="small" onClick={() => setAdminsFor(g)}>
                   {t("group.adminsButton")}
                 </Button>
               ) : null}
               {isAdmin ? (
-                <Button variant="danger-ghost" onClick={() => setDeleting(g)}>
+                <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(g)}>
                   {t("common.delete")}
                 </Button>
               ) : null}
@@ -258,7 +261,7 @@ export function GroupsPage() {
     <section>
       <PageHeader
         title={t("group.title")}
-        actions={isAdmin ? <Button onClick={() => setCreating(true)}>{t("group.new")}</Button> : undefined}
+        actions={isAdmin ? <Button theme="primary" onClick={() => setCreating(true)}>{t("group.new")}</Button> : undefined}
       />
       {usage.isError ? (
         <div className="mb-3">
@@ -450,10 +453,10 @@ function GroupDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={submit} disabled={save.isPending || name.trim() === ""}>
+          <Button theme="primary" onClick={submit} disabled={save.isPending || name.trim() === ""} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -461,37 +464,32 @@ function GroupDrawer({
     >
       <div className="space-y-4">
         <Field label={t("group.name")}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Input value={name} onChange={(value) => setName(value)} />
         </Field>
         {isAdmin ? (
           <Field label={t("group.parent")}>
-            <Select value={parentId} onChange={(e) => setParentId(Number(e.target.value))}>
-              <option value={0}>{t("group.parentNone")}</option>
-              {parentOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={parentId}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("group.parentNone") },
+                ...parentOptions.map((option) => ({ value: option.id, label: option.name })),
+              ]}
+              onChange={(value) => setParentId(Number(value))}
+            />
           </Field>
         ) : null}
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("group.limits")}</div>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label={t("key.rpm")}>
-              <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} />
+              <Input type="number" value={String(rpm)} onChange={(value) => setRpm(Number(value))} />
             </Field>
             <Field label={t("key.tpm")}>
-              <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(Number(e.target.value))} />
+              <Input type="number" value={String(tpm)} onChange={(value) => setTpm(Number(value))} />
             </Field>
             <Field label={t("project.maxParallel")}>
-              <Input
-                type="number"
-                min={0}
-                step={1}
-                value={maxParallel}
-                onChange={(e) => setMaxParallel(Number(e.target.value))}
-              />
+              <Input type="number" value={String(maxParallel)} onChange={(value) => setMaxParallel(Number(value))} />
             </Field>
           </div>
           <p className="mt-1 text-xs text-slate-500">{t("group.rateHint")}</p>
@@ -518,15 +516,9 @@ function GroupDrawer({
                     : undefined
                 }
               >
-                <Input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  step="any"
-                  value={costMultiplier}
-                  onChange={(e) => setCostMultiplier(e.target.value)}
-                  data-testid="group-cost-spike-multiplier"
-                />
+                <div data-testid="group-cost-spike-multiplier">
+                  <Input type="number" value={costMultiplier} onChange={(value) => setCostMultiplier(value)} />
+                </div>
               </Field>
               <Field
                 label={t("finops.overrideMinAmount")}
@@ -536,14 +528,9 @@ function GroupDrawer({
                     : undefined
                 }
               >
-                <Input
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={costMinAmount}
-                  onChange={(e) => setCostMinAmount(e.target.value)}
-                  data-testid="group-cost-spike-min-amount"
-                />
+                <div data-testid="group-cost-spike-min-amount">
+                  <Input type="number" value={costMinAmount} onChange={(value) => setCostMinAmount(value)} />
+                </div>
               </Field>
             </div>
             {costOverrideError ? (
@@ -567,18 +554,16 @@ function GroupDrawer({
               />
               <div className="grid gap-3 sm:grid-cols-3">
                 <Field label={t("group.rpmCap")}>
-                  <Input type="number" min={0} step={1} value={rpmCap} onChange={(e) => setRpmCap(Number(e.target.value))} />
+                  <Input type="number" value={String(rpmCap)} onChange={(value) => setRpmCap(Number(value))} />
                 </Field>
                 <Field label={t("group.tpmCap")}>
-                  <Input type="number" min={0} step={1} value={tpmCap} onChange={(e) => setTpmCap(Number(e.target.value))} />
+                  <Input type="number" value={String(tpmCap)} onChange={(value) => setTpmCap(Number(value))} />
                 </Field>
                 <Field label={t("group.maxParallelCap")}>
                   <Input
                     type="number"
-                    min={0}
-                    step={1}
-                    value={maxParallelCap}
-                    onChange={(e) => setMaxParallelCap(Number(e.target.value))}
+                    value={String(maxParallelCap)}
+                    onChange={(value) => setMaxParallelCap(Number(value))}
                   />
                 </Field>
               </div>
@@ -667,7 +652,13 @@ function GroupMembersDialog({
                   className="flex items-center justify-between gap-2 rounded-md border border-line px-2 py-1 text-sm"
                 >
                   <span>{u.username}</span>
-                  <Button variant="secondary" onClick={() => remove.mutate(u.id)} disabled={remove.isPending}>
+                  <Button
+                    theme="default"
+                    variant="outline"
+                    onClick={() => remove.mutate(u.id)}
+                    disabled={remove.isPending}
+                    tag="button"
+                  >
                     {t("group.memberRemove")}
                   </Button>
                 </li>
@@ -676,7 +667,7 @@ function GroupMembersDialog({
           )}
         </div>
         <Field label={t("group.memberSearch")}>
-          <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} />
+          <Input value={keyword} onChange={(value) => setKeyword(value)} />
         </Field>
         {candidatesQuery.isLoading ? (
           <Spinner label={t("common.loading")} />
@@ -690,7 +681,13 @@ function GroupMembersDialog({
                 className="flex items-center justify-between gap-2 rounded-md border border-line px-2 py-1 text-sm"
               >
                 <span>{u.username}</span>
-                <Button variant="secondary" onClick={() => add.mutate(u.id)} disabled={add.isPending}>
+                <Button
+                  theme="default"
+                  variant="outline"
+                  onClick={() => add.mutate(u.id)}
+                  disabled={add.isPending}
+                  tag="button"
+                >
                   {t("group.memberAdd")}
                 </Button>
               </li>
@@ -738,10 +735,15 @@ function GroupAdminsDialog({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={admins.isLoading || admins.isError || save.isPending}>
+          <Button
+            theme="primary"
+            onClick={() => save.mutate()}
+            disabled={admins.isLoading || admins.isError || save.isPending}
+            tag="button"
+          >
             {t("common.save")}
           </Button>
         </>
@@ -759,15 +761,12 @@ function GroupAdminsDialog({
           <p className="text-xs text-slate-500">{t("group.adminsEmpty")}</p>
         ) : (
           candidates.map((u) => (
-            <label key={u.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label={u.username}
-                checked={selected.includes(u.id)}
-                onChange={() => toggle(u.id)}
-              />
-              <span>{u.username}</span>
-            </label>
+            <Checkbox
+              key={u.id}
+              checked={selected.includes(u.id)}
+              label={u.username}
+              onChange={() => toggle(u.id)}
+            />
           ))
         )}
       </div>

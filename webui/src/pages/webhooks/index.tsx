@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Checkbox, Input, Table, type TableProps } from "tdesign-react";
 
 import type { Webhook, WebhookDelivery } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Table, type Column } from "@/components/ui/Table";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -37,27 +39,32 @@ export function WebhooksPage() {
     onSuccess: () => setDeleting(null),
   });
 
-  const columns: Column<Webhook>[] = [
-    { key: "name", header: t("webhook.name"), render: (w) => <span className="font-medium">{w.name}</span> },
-    { key: "url", header: t("webhook.url"), render: (w) => <span className="font-mono text-xs">{w.url}</span> },
-    { key: "events", header: t("webhook.events"), render: (w) => (w.event_types.length ? w.event_types.join(", ") : "all") },
+  const columns: TableProps<Webhook>["columns"] = [
+    { colKey: "name", title: t("webhook.name"), cell: ({ row }) => <span className="font-medium">{row.name}</span> },
+    { colKey: "url", title: t("webhook.url"), cell: ({ row }) => <span className="font-mono text-xs">{row.url}</span> },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (w) => (w.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "events",
+      title: t("webhook.events"),
+      cell: ({ row }) => (row.event_types.length ? row.event_types.join(", ") : "all"),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (w) => (
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
+    },
+    {
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setDeliveries(w)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setDeliveries(row)}>
             {t("webhook.deliveries")}
           </Button>
-          <Button variant="ghost" onClick={() => setEditing(w)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(w)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -65,20 +72,25 @@ export function WebhooksPage() {
     },
   ];
 
+  const rows = list.data?.webhooks ?? [];
+  const emptyNode = <EmptyState title={t("webhook.emptyTitle")} />;
+
   return (
     <section>
-      <PageHeader title={t("webhook.title")} actions={<Button onClick={() => setCreating(true)}>{t("webhook.new")}</Button>} />
+      <PageHeader
+        title={t("webhook.title")}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("webhook.new")}</Button>}
+      />
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        emptyNode
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.webhooks ?? []}
-          rowKey={(w) => w.id}
-          empty={<EmptyState title={t("webhook.emptyTitle")} />}
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -136,10 +148,15 @@ function WebhookDrawer({ webhook, onClose }: { webhook: Webhook | null; onClose:
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || name.trim() === "" || url.trim() === ""}>
+          <Button
+            theme="primary"
+            onClick={() => save.mutate()}
+            disabled={save.isPending || name.trim() === "" || url.trim() === ""}
+            tag="button"
+          >
             {t("common.save")}
           </Button>
         </>
@@ -147,43 +164,34 @@ function WebhookDrawer({ webhook, onClose }: { webhook: Webhook | null; onClose:
     >
       <div className="space-y-3">
         <Field label={t("webhook.name")}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Input value={name} onChange={(value) => setName(value)} />
         </Field>
         <Field label={t("webhook.url")}>
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} />
+          <Input value={url} onChange={(value) => setUrl(value)} />
         </Field>
         <Field
           label={t("webhook.secret")}
           hint={webhook ? t("webhook.secretEditHint") : undefined}
           hintId={webhook ? "webhook-secret-hint" : undefined}
         >
-          <Input
-            type="password"
-            value={secret}
-            onChange={(e) => setSecret(e.target.value)}
-            data-testid="webhook-secret"
-            aria-describedby={webhook ? "webhook-secret-hint" : undefined}
-          />
+          <div data-testid="webhook-secret">
+            <Input type="password" value={secret} onChange={(value) => setSecret(value)} />
+          </div>
         </Field>
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("webhook.events")}</div>
           {EVENT_TYPES.map((type) => (
-            <label key={type} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={events.includes(type)}
-                onChange={(e) =>
-                  setEvents(e.target.checked ? [...events, type] : events.filter((item) => item !== type))
-                }
-              />
-              {type}
-            </label>
+            <Checkbox
+              key={type}
+              checked={events.includes(type)}
+              label={type}
+              onChange={(checked) =>
+                setEvents(checked ? [...events, type] : events.filter((item) => item !== type))
+              }
+            />
           ))}
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          {t("common.enabled")}
-        </label>
+        <Checkbox checked={enabled} label={t("common.enabled")} onChange={(checked) => setEnabled(checked)} />
       </div>
     </Drawer>
   );
@@ -197,14 +205,16 @@ function DeliveriesDrawer({ webhook, onClose }: { webhook: Webhook; onClose: () 
       api<{ deliveries: WebhookDelivery[]; total: number }>("/admin/webhooks/" + webhook.id + "/deliveries?page=1&page_size=50"),
   });
 
-  const columns: Column<WebhookDelivery>[] = [
-    { key: "time", header: t("usage.time"), render: (d) => formatDateTime(d.created_at) },
-    { key: "event", header: t("webhook.events"), render: (d) => d.event_type },
-    { key: "status", header: t("webhook.deliveryStatus"), render: (d) => d.status },
-    { key: "attempts", header: t("webhook.deliveryAttempts"), render: (d) => String(d.attempts) },
-    { key: "http", header: t("webhook.deliveryHttp"), render: (d) => String(d.last_status) },
-    { key: "error", header: t("webhook.deliveryError"), render: (d) => d.last_error || "—" },
+  const columns: TableProps<WebhookDelivery>["columns"] = [
+    { colKey: "time", title: t("usage.time"), cell: ({ row }) => formatDateTime(row.created_at) },
+    { colKey: "event", title: t("webhook.events"), cell: ({ row }) => row.event_type },
+    { colKey: "status", title: t("webhook.deliveryStatus"), cell: ({ row }) => row.status },
+    { colKey: "attempts", title: t("webhook.deliveryAttempts"), cell: ({ row }) => String(row.attempts) },
+    { colKey: "http", title: t("webhook.deliveryHttp"), cell: ({ row }) => String(row.last_status) },
+    { colKey: "error", title: t("webhook.deliveryError"), cell: ({ row }) => row.last_error || "—" },
   ];
+  const rows = query.data?.deliveries ?? [];
+  const emptyNode = <EmptyState title={t("common.empty")} />;
 
   return (
     <Drawer open title={t("webhook.deliveries") + " · " + webhook.name} onClose={onClose}>
@@ -212,8 +222,12 @@ function DeliveriesDrawer({ webhook, onClose }: { webhook: Webhook; onClose: () 
         <QueryError error={query.error} onRetry={() => void query.refetch()} />
       ) : query.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        emptyNode
       ) : (
-        <Table columns={columns} rows={query.data?.deliveries ?? []} rowKey={(d) => d.id} empty={<EmptyState title={t("common.empty")} />} />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
     </Drawer>
   );

@@ -16,6 +16,7 @@ import { setLang } from "@/i18n";
 import { MeContext } from "@/components/MeContext";
 import { api } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { changeInput } from "@/test/tdesign";
 
 import { GroupSummaryPage } from "./SummaryPage";
 
@@ -217,7 +218,7 @@ describe("GroupSummaryPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit quota" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit quota" });
-    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "9" } });
+    await changeInput(within(drawer).getByLabelText("RPM") as HTMLElement, "9");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

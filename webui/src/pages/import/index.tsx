@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { Button, Table, type TableProps } from "tdesign-react";
 
 import type { ImportResult } from "@/api/types";
-import { Table, type Column } from "@/components/ui/Table";
-import { Button, Card, EmptyState, PageHeader } from "@/components/ui/primitives";
+import { Card, EmptyState, PageHeader } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -25,6 +25,7 @@ export function ImportPage() {
   const [error, setError] = useState("");
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function onPick(selected: File | null) {
     setResult(null);
@@ -54,12 +55,18 @@ export function ImportPage() {
     }
   }
 
-  const columns: Column<Detail>[] = [
-    { key: "kind", header: t("import.title"), render: (d) => d.kind },
-    { key: "ref", header: t("webhook.name"), render: (d) => d.ref },
-    { key: "action", header: t("common.actions"), render: (d) => d.action },
-    { key: "message", header: t("webhook.deliveryError"), render: (d) => d.message ?? "—" },
+  const columns: TableProps<Detail>["columns"] = [
+    { colKey: "kind", title: t("import.title"), cell: ({ row }) => row.kind },
+    { colKey: "ref", title: t("webhook.name"), cell: ({ row }) => row.ref },
+    { colKey: "action", title: t("common.actions"), cell: ({ row }) => row.action },
+    { colKey: "message", title: t("webhook.deliveryError"), cell: ({ row }) => row.message ?? "—" },
   ];
+
+  const rows = useMemo(
+    () => (result?.details ?? []).map((d) => ({ ...d, __rowKey: d.kind + d.ref })),
+    [result],
+  );
+  const emptyNode = <EmptyState title={t("common.empty")} />;
 
   return (
     <section className="max-w-4xl">
@@ -68,10 +75,16 @@ export function ImportPage() {
 
       <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
         <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm">
-            <input type="file" accept="application/json,.json" className="hidden" onChange={(e) => onPick(e.target.files?.[0] ?? null)} />
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => onPick(e.target.files?.[0] ?? null)}
+          />
+          <Button theme="default" variant="outline" onClick={() => fileInputRef.current?.click()}>
             {t("import.select")}
-          </label>
+          </Button>
           {fileName ? <span className="text-sm text-slate-600">{fileName}</span> : null}
         </div>
         {error ? <p className="mt-2 text-sm text-red-600 dark:text-red-400">{error}</p> : null}
@@ -103,7 +116,9 @@ export function ImportPage() {
             data-testid="import-run"
             onClick={run}
             disabled={!file || busy}
-            variant={file && !busy ? "primary" : "secondary"}
+            tag="button"
+            theme={file && !busy ? "primary" : "default"}
+            variant={file && !busy ? "base" : "outline"}
             className="disabled:cursor-not-allowed"
           >
             {t("import.run")}
@@ -120,7 +135,13 @@ export function ImportPage() {
               errors: result.summary.errors,
             })}
           </p>
-          <Table columns={columns} rows={result.details} rowKey={(d) => d.kind + d.ref} empty={<EmptyState title={t("common.empty")} />} />
+          {rows.length === 0 ? (
+            emptyNode
+          ) : (
+            <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+              <Table columns={columns} data={rows} rowKey="__rowKey" />
+            </div>
+          )}
         </div>
       ) : null}
     </section>

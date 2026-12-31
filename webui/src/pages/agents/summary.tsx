@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Table, type TableProps } from "tdesign-react";
 
 import type {
   AgentErrorKindStat,
@@ -12,9 +13,10 @@ import type {
   Credential,
 } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, Card, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, Card, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -193,6 +195,28 @@ export function AgentSummaryPage(): JSX.Element {
     },
   );
 
+  const summaryData = summaryQuery.data;
+  const methodRows = useMemo(
+    () => (summaryData?.calls.by_method ?? []).map((row) => ({ ...row, __rowKey: row.method || "(unknown)" })),
+    [summaryData],
+  );
+  const errorRows = useMemo(
+    () =>
+      (summaryData?.calls.by_error_kind ?? []).map((row) => ({
+        ...row,
+        __rowKey: row.error_kind || "(empty)",
+      })),
+    [summaryData],
+  );
+  const failureRows = useMemo(
+    () =>
+      (summaryData?.calls.recent_failures ?? []).map((row) => ({
+        ...row,
+        __rowKey: `${row.created_at}-${row.request_id}-${row.method}-${row.api_key_id}`,
+      })),
+    [summaryData],
+  );
+
   const notFound = {
     title: t("agent.summary.notFound"),
     hint: t("agent.summary.notFoundHint"),
@@ -269,60 +293,60 @@ export function AgentSummaryPage(): JSX.Element {
     ? rawSkills.filter((skill) => skill !== null && typeof skill === "object")
     : [];
 
-  const methodColumns: Column<AgentMethodStat>[] = [
-    { key: "method", header: t("agent.summary.col.method"), render: (row) => row.method || "—" },
-    { key: "calls", header: t("agent.summary.col.calls"), render: (row) => formatNumber(row.calls) },
-    { key: "errors", header: t("agent.summary.col.errors"), render: (row) => formatNumber(row.errors) },
+  const methodColumns: TableProps<AgentMethodStat>["columns"] = [
+    { colKey: "method", title: t("agent.summary.col.method"), cell: ({ row }) => row.method || "—" },
+    { colKey: "calls", title: t("agent.summary.col.calls"), cell: ({ row }) => formatNumber(row.calls) },
+    { colKey: "errors", title: t("agent.summary.col.errors"), cell: ({ row }) => formatNumber(row.errors) },
     {
-      key: "avgLatency",
-      header: t("agent.summary.col.avgLatency"),
-      render: (row) => formatLatency(row.avg_latency_ms),
+      colKey: "avgLatency",
+      title: t("agent.summary.col.avgLatency"),
+      cell: ({ row }) => formatLatency(row.avg_latency_ms),
     },
   ];
-  const errorKindColumns: Column<AgentErrorKindStat>[] = [
+  const errorKindColumns: TableProps<AgentErrorKindStat>["columns"] = [
     {
-      key: "errorType",
-      header: t("agent.summary.col.errorType"),
-      render: (row) => callErrorLabel(row.error_kind),
+      colKey: "errorType",
+      title: t("agent.summary.col.errorType"),
+      cell: ({ row }) => callErrorLabel(row.error_kind),
     },
-    { key: "calls", header: t("agent.summary.col.count"), render: (row) => formatNumber(row.calls) },
+    { colKey: "calls", title: t("agent.summary.col.count"), cell: ({ row }) => formatNumber(row.calls) },
   ];
-  const failureColumns: Column<AgentRecentFailure>[] = [
-    { key: "time", header: t("agent.summary.col.time"), render: (row) => formatDateTime(row.created_at) },
-    { key: "method", header: t("agent.summary.col.method"), render: (row) => row.method || "—" },
+  const failureColumns: TableProps<AgentRecentFailure>["columns"] = [
+    { colKey: "time", title: t("agent.summary.col.time"), cell: ({ row }) => formatDateTime(row.created_at) },
+    { colKey: "method", title: t("agent.summary.col.method"), cell: ({ row }) => row.method || "—" },
     {
-      key: "key",
-      header: t("agent.summary.col.key"),
-      render: (row) => row.api_key_name || "#" + row.api_key_id,
+      colKey: "key",
+      title: t("agent.summary.col.key"),
+      cell: ({ row }) => row.api_key_name || "#" + row.api_key_id,
     },
     {
-      key: "owner",
-      header: t("agent.summary.col.owner"),
-      render: (row) => (
+      colKey: "owner",
+      title: t("agent.summary.col.owner"),
+      cell: ({ row }) => (
         <OwnerCell name={row.user_name} id={row.user_id} type={row.user_type} projectLabel={t("project.tag")} />
       ),
     },
     {
-      key: "errorType",
-      header: t("agent.summary.col.errorType"),
-      render: (row) => callErrorLabel(row.error_kind),
+      colKey: "errorType",
+      title: t("agent.summary.col.errorType"),
+      cell: ({ row }) => callErrorLabel(row.error_kind),
     },
     {
-      key: "statusCode",
-      header: t("agent.summary.col.statusCode"),
-      render: (row) => (row.status_code === 0 ? "—" : String(row.status_code)),
+      colKey: "statusCode",
+      title: t("agent.summary.col.statusCode"),
+      cell: ({ row }) => (row.status_code === 0 ? "—" : String(row.status_code)),
     },
     {
-      key: "latency",
-      header: t("agent.summary.col.latency"),
-      render: (row) => formatLatency(row.latency_ms),
+      colKey: "latency",
+      title: t("agent.summary.col.latency"),
+      cell: ({ row }) => formatLatency(row.latency_ms),
     },
   ];
-  const authColumns: Column<AgentKeyAuthorization>[] = [
+  const authColumns: TableProps<AgentKeyAuthorization>["columns"] = [
     {
-      key: "key",
-      header: t("agent.summary.col.key"),
-      render: (row) => (
+      colKey: "key",
+      title: t("agent.summary.col.key"),
+      cell: ({ row }) => (
         <span className="flex flex-wrap items-center gap-2">
           <span className="font-medium">{row.api_key_name || "#" + row.api_key_id}</span>
           {row.api_key_prefix ? (
@@ -332,16 +356,16 @@ export function AgentSummaryPage(): JSX.Element {
       ),
     },
     {
-      key: "owner",
-      header: t("agent.summary.col.owner"),
-      render: (row) => (
+      colKey: "owner",
+      title: t("agent.summary.col.owner"),
+      cell: ({ row }) => (
         <OwnerCell name={row.user_name} id={row.user_id} type={row.user_type} projectLabel={t("project.tag")} />
       ),
     },
     {
-      key: "status",
-      header: t("agent.summary.col.keyStatus"),
-      render: (row) =>
+      colKey: "status",
+      title: t("agent.summary.col.keyStatus"),
+      cell: ({ row }) =>
         row.api_key_enabled ? (
           <Badge tone="green">{t("common.enabled")}</Badge>
         ) : (
@@ -418,11 +442,14 @@ export function AgentSummaryPage(): JSX.Element {
                   </Badge>
                 )}
                 <Button
-                  variant="ghost"
+                  theme="default"
+                  variant="text"
+                  size="small"
                   aria-label={t("agent.summary.probeAgain")}
                   title={t("agent.summary.probeAgain")}
                   onClick={() => probe.mutate(agent.id)}
                   disabled={probe.isPending}
+                  tag="button"
                 >
                   <RefreshGlyph spinning={probe.isPending} />
                 </Button>
@@ -455,17 +482,25 @@ export function AgentSummaryPage(): JSX.Element {
               <h2 className="text-sm font-medium text-slate-700">{t("agent.summary.callsTitle")}</h2>
               <div className="flex flex-wrap items-end gap-2">
                 <Field label={t("usage.start")}>
-                  <Input
-                    type="date"
-                    value={draftStart}
-                    onChange={(event) => changeDate(event.target.value, draftEnd)}
+                  <DatePicker
+                    mode="date"
+                    allowInput
+                    needConfirm={false}
+                    clearable
+                    format="YYYY-MM-DD"
+                    value={toPickerText("date", draftStart)}
+                    onChange={(value) => changeDate(fromPickerValue("date", value), draftEnd)}
                   />
                 </Field>
                 <Field label={t("usage.end")}>
-                  <Input
-                    type="date"
-                    value={draftEnd}
-                    onChange={(event) => changeDate(draftStart, event.target.value)}
+                  <DatePicker
+                    mode="date"
+                    allowInput
+                    needConfirm={false}
+                    clearable
+                    format="YYYY-MM-DD"
+                    value={toPickerText("date", draftEnd)}
+                    onChange={(value) => changeDate(draftStart, fromPickerValue("date", value))}
                   />
                 </Field>
               </div>
@@ -523,26 +558,27 @@ export function AgentSummaryPage(): JSX.Element {
             </div>
             <div role="tabpanel" id="agent-summary-tabpanel" aria-labelledby={`agent-summary-tab-${tab}`}>
               {tab === "method" ? (
-                <Table
-                  columns={methodColumns}
-                  rows={summary.calls.by_method}
-                  rowKey={(row) => row.method || "(unknown)"}
-                  empty={<p className="text-sm text-slate-500">{t("agent.summary.emptyByMethod")}</p>}
-                />
+                methodRows.length === 0 ? (
+                  <p className="text-sm text-slate-500">{t("agent.summary.emptyByMethod")}</p>
+                ) : (
+                  <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                    <Table columns={methodColumns} data={methodRows} rowKey="__rowKey" />
+                  </div>
+                )
               ) : tab === "error" ? (
-                <Table
-                  columns={errorKindColumns}
-                  rows={summary.calls.by_error_kind}
-                  rowKey={(row) => row.error_kind || "(empty)"}
-                  empty={<p className="text-sm text-slate-500">{t("agent.summary.emptyByError")}</p>}
-                />
+                errorRows.length === 0 ? (
+                  <p className="text-sm text-slate-500">{t("agent.summary.emptyByError")}</p>
+                ) : (
+                  <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                    <Table columns={errorKindColumns} data={errorRows} rowKey="__rowKey" />
+                  </div>
+                )
+              ) : failureRows.length === 0 ? (
+                <p className="text-sm text-slate-500">{t("agent.summary.emptyFailures")}</p>
               ) : (
-                <Table
-                  columns={failureColumns}
-                  rows={summary.calls.recent_failures}
-                  rowKey={(row) => `${row.created_at}-${row.request_id}-${row.method}-${row.api_key_id}`}
-                  empty={<p className="text-sm text-slate-500">{t("agent.summary.emptyFailures")}</p>}
-                />
+                <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                  <Table columns={failureColumns} data={failureRows} rowKey="__rowKey" />
+                </div>
               )}
             </div>
           </div>
@@ -554,7 +590,9 @@ export function AgentSummaryPage(): JSX.Element {
               <p className="mt-3 text-sm text-slate-500">{t("agent.summary.authEmpty")}</p>
             ) : (
               <div className="mt-3">
-                <Table columns={authColumns} rows={summary.authorizations} rowKey={(row) => row.api_key_id} />
+                <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                  <Table columns={authColumns} data={summary.authorizations} rowKey="api_key_id" />
+                </div>
               </div>
             )}
           </div>

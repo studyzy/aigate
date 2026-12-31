@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
-import type { ReactNode } from "react";
+import { useMemo, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Input, Select, Table, type TableProps } from "tdesign-react";
 
-import type { AuditLogFilter, AuditLogRow, AuditLogsResponse, User } from "@/api/types";
+import type { AuditLogChange, AuditLogFilter, AuditLogRow, AuditLogsResponse, User } from "@/api/types";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
 import { CopyIconButton, JsonViewer } from "@/components/ui/JsonViewer";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api, downloadFile } from "@/lib/api";
@@ -69,9 +71,6 @@ function timeBound(value: string): string {
   return Number.isNaN(d.getTime()) ? value : d.toISOString();
 }
 
-const filterControlClass =
-  "h-9 w-full min-w-0 rounded-lg border border-line bg-surface px-3 text-sm outline-none transition placeholder:text-slate-500 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20";
-
 function FilterField({
   label,
   children,
@@ -112,6 +111,34 @@ function AuditLogDetail({ row }: { row: AuditLogRow }) {
   const { t } = useI18n();
   const changes = row.changes ?? [];
   const changesJson = JSON.stringify(changes, null, 2);
+  const changeRows = useMemo(
+    () => (row.changes ?? []).map((change, index) => ({ ...change, __rowKey: change.field + "-" + index })),
+    [row.changes],
+  );
+  const changeColumns: TableProps<AuditLogChange>["columns"] = [
+    {
+      colKey: "field",
+      title: t("auditLogs.field"),
+      className: "whitespace-nowrap align-top font-mono",
+      cell: ({ row: change }) => change.field || "—",
+    },
+    {
+      colKey: "before",
+      title: t("auditLogs.before"),
+      className: "align-top",
+      cell: ({ row: change }) => (
+        <pre className="whitespace-pre-wrap break-all font-mono">{changeValue(change.before)}</pre>
+      ),
+    },
+    {
+      colKey: "after",
+      title: t("auditLogs.after"),
+      className: "align-top",
+      cell: ({ row: change }) => (
+        <pre className="whitespace-pre-wrap break-all font-mono">{changeValue(change.after)}</pre>
+      ),
+    },
+  ];
   return (
     <div className="space-y-3 bg-surface p-3">
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -120,38 +147,11 @@ function AuditLogDetail({ row }: { row: AuditLogRow }) {
         <MetaCell label={t("auditLogs.clientIp")} value={row.client_ip || "—"} />
         <MetaCell label={t("auditLogs.statusCode")} value={String(row.status_code)} />
       </div>
-      {changes.length === 0 ? (
+      {changeRows.length === 0 ? (
         <p className="text-sm text-slate-500">{t("auditLogs.emptyChanges")}</p>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-line">
-          <table className="min-w-full text-left text-xs">
-            <thead className="bg-surface-muted text-slate-500">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  {t("auditLogs.field")}
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  {t("auditLogs.before")}
-                </th>
-                <th scope="col" className="px-3 py-2 font-medium">
-                  {t("auditLogs.after")}
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {changes.map((change, index) => (
-                <tr key={change.field + "-" + index}>
-                  <td className="whitespace-nowrap px-3 py-2 align-top font-mono">{change.field || "—"}</td>
-                  <td className="px-3 py-2 align-top">
-                    <pre className="whitespace-pre-wrap break-all font-mono">{changeValue(change.before)}</pre>
-                  </td>
-                  <td className="px-3 py-2 align-top">
-                    <pre className="whitespace-pre-wrap break-all font-mono">{changeValue(change.after)}</pre>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="aigate-table overflow-x-auto rounded-lg border border-line">
+          <Table columns={changeColumns} data={changeRows} rowKey="__rowKey" />
         </div>
       )}
       <div>
@@ -234,6 +234,17 @@ export function AuditLogsPage() {
     patch({ audit_log_id: expanded === String(id) ? "" : String(id) });
   }
 
+  // 行级 Enter/Space 展开契约：TDesign Table 行通过 rowAttributes 带 aria-expanded，
+  // 键盘事件统一在表格容器上捕获，避免给每个 tr 单独挂监听。
+  function onTableKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const tr = (e.target as HTMLElement).closest<HTMLElement>("tr[aria-expanded]");
+    if (!tr) return;
+    e.preventDefault();
+    const id = tr.getAttribute("data-row-id");
+    if (id !== null) toggleRow(Number(id));
+  }
+
   function labelOf(map: Record<string, MessageKey>, value: string): string {
     if (!value) return "";
     if (!Object.hasOwn(map, value)) return value;
@@ -262,67 +273,67 @@ export function AuditLogsPage() {
   const unknownResourceType =
     filter.resource_type !== "" && !Object.hasOwn(RESOURCE_LABELS, filter.resource_type);
 
-  const columns: {
-    key: string;
-    header: string;
-    render: (r: AuditLogRow) => ReactNode;
-    className?: string;
-  }[] = [
+  const columns: TableProps<AuditLogRow>["columns"] = [
     {
-      key: "time",
-      header: t("auditLogs.time"),
-      render: (r) => (
+      colKey: "time",
+      title: t("auditLogs.time"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => (
         <span className="flex items-center gap-1.5 font-mono text-xs text-slate-600">
-          <span className="text-slate-500">{expanded === String(r.id) ? "▾" : "▸"}</span>
-          {formatDateTime(r.created_at)}
+          <span className="text-slate-500">{expanded === String(row.id) ? "▾" : "▸"}</span>
+          {formatDateTime(row.created_at)}
         </span>
       ),
     },
     {
-      key: "actor",
-      header: t("auditLogs.actor"),
-      render: (r) => <span className="truncate">{r.actor_username || "—"}</span>,
+      colKey: "actor",
+      title: t("auditLogs.actor"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => <span className="truncate">{row.actor_username || "—"}</span>,
     },
     {
-      key: "action",
-      header: t("auditLogs.action"),
-      render: (r) => {
-        const label = labelOf(ACTION_LABELS, r.action);
+      colKey: "action",
+      title: t("auditLogs.action"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => {
+        const label = labelOf(ACTION_LABELS, row.action);
         return label ? <Badge>{label}</Badge> : "—";
       },
     },
     {
-      key: "resource",
-      header: t("auditLogs.resource"),
-      render: (r) => (
+      colKey: "resource",
+      title: t("auditLogs.resource"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => (
         <div className="flex min-w-0 flex-col">
           <span className="truncate font-medium">
-            {labelOf(RESOURCE_LABELS, r.resource_type) || "—"}{" "}
-            <span className="font-mono text-xs text-slate-500">#{r.resource_id}</span>
+            {labelOf(RESOURCE_LABELS, row.resource_type) || "—"}{" "}
+            <span className="font-mono text-xs text-slate-500">#{row.resource_id}</span>
           </span>
-          {r.resource_name ? (
-            <span className="truncate text-xs text-slate-500">{r.resource_name}</span>
+          {row.resource_name ? (
+            <span className="truncate text-xs text-slate-500">{row.resource_name}</span>
           ) : null}
         </div>
       ),
     },
     {
-      key: "status",
-      header: t("auditLogs.statusCode"),
-      render: (r) => {
-        const ok = r.status_code >= 200 && r.status_code < 300;
+      colKey: "status",
+      title: t("auditLogs.statusCode"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => {
+        const ok = row.status_code >= 200 && row.status_code < 300;
         return (
-          <Badge tone={ok ? "green" : r.status_code >= 500 ? "red" : "amber"}>
-            {String(r.status_code)}
+          <Badge tone={ok ? "green" : row.status_code >= 500 ? "red" : "amber"}>
+            {String(row.status_code)}
           </Badge>
         );
       },
     },
     {
-      key: "changes",
-      header: t("auditLogs.changes"),
-      className: "tabular-nums",
-      render: (r) => <span>{(r.changes ?? []).length}</span>,
+      colKey: "changes",
+      title: t("auditLogs.changes"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => <span>{(row.changes ?? []).length}</span>,
     },
   ];
 
@@ -333,13 +344,15 @@ export function AuditLogsPage() {
         actions={
           <>
             <Button
-              variant="secondary"
+              theme="default"
+              variant="outline"
               disabled={exporting}
+              tag="button"
               onClick={() => void exportCsv()}
             >
               {t("auditLogs.export")}
             </Button>
-            <Button variant="secondary" onClick={() => void logs.refetch()}>
+            <Button theme="default" variant="outline" onClick={() => void logs.refetch()}>
               {t("auditLogs.refresh")}
             </Button>
           </>
@@ -349,83 +362,71 @@ export function AuditLogsPage() {
       <div className="mb-4 rounded-2xl border border-line bg-surface-muted/40 p-3 sm:p-4">
         <div className="grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
           <FilterField label={t("auditLogs.actor")}>
-            <select
-              className={filterControlClass}
+            <Select
               value={filter.actor_id}
-              onChange={(e) => setFilter("actor_id", e.target.value)}
-            >
-              <option value="">{t("auditLogs.allActors")}</option>
-              {userList.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.username} (#{u.id})
-                </option>
-              ))}
-              {unknownActor ? (
-                <option value={filter.actor_id}>
-                  {t("auditLogs.actorIdOption", { id: filter.actor_id })}
-                </option>
-              ) : null}
-            </select>
-          </FilterField>
-          <FilterField label={t("auditLogs.action")}>
-            <select
-              className={filterControlClass}
-              value={filter.action}
-              onChange={(e) => setFilter("action", e.target.value)}
-            >
-              <option value="">{t("auditLogs.allActions")}</option>
-              {Object.entries(ACTION_LABELS).map(([value, key]) => (
-                <option key={value} value={value}>
-                  {t(key)}
-                </option>
-              ))}
-              {unknownAction ? <option value={filter.action}>{filter.action}</option> : null}
-            </select>
-          </FilterField>
-          <FilterField label={t("auditLogs.resourceType")}>
-            <select
-              className={filterControlClass}
-              value={filter.resource_type}
-              onChange={(e) => setFilter("resource_type", e.target.value)}
-            >
-              <option value="">{t("auditLogs.allResourceTypes")}</option>
-              {Object.entries(RESOURCE_LABELS).map(([value, key]) => (
-                <option key={value} value={value}>
-                  {t(key)}
-                </option>
-              ))}
-              {unknownResourceType ? (
-                <option value={filter.resource_type}>{filter.resource_type}</option>
-              ) : null}
-            </select>
-          </FilterField>
-          <FilterField label={t("auditLogs.resourceId")}>
-            <input
-              inputMode="numeric"
-              className={filterControlClass}
-              value={filter.resource_id}
-              onChange={(e) => setFilter("resource_id", e.target.value)}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("auditLogs.allActors") },
+                ...userList.map((u) => ({ value: String(u.id), label: `${u.username} (#${u.id})` })),
+                ...(unknownActor
+                  ? [{ value: filter.actor_id, label: t("auditLogs.actorIdOption", { id: filter.actor_id }) }]
+                  : []),
+              ]}
+              onChange={(value) => setFilter("actor_id", String(value))}
             />
           </FilterField>
+          <FilterField label={t("auditLogs.action")}>
+            <Select
+              value={filter.action}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("auditLogs.allActions") },
+                ...Object.entries(ACTION_LABELS).map(([value, key]) => ({ value, label: t(key) })),
+                ...(unknownAction ? [{ value: filter.action, label: filter.action }] : []),
+              ]}
+              onChange={(value) => setFilter("action", String(value))}
+            />
+          </FilterField>
+          <FilterField label={t("auditLogs.resourceType")}>
+            <Select
+              value={filter.resource_type}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("auditLogs.allResourceTypes") },
+                ...Object.entries(RESOURCE_LABELS).map(([value, key]) => ({ value, label: t(key) })),
+                ...(unknownResourceType ? [{ value: filter.resource_type, label: filter.resource_type }] : []),
+              ]}
+              onChange={(value) => setFilter("resource_type", String(value))}
+            />
+          </FilterField>
+          <FilterField label={t("auditLogs.resourceId")}>
+            <Input value={filter.resource_id} onChange={(value) => setFilter("resource_id", value)} />
+          </FilterField>
           <FilterField label={t("auditLogs.start")}>
-            <input
-              type="datetime-local"
-              className={filterControlClass}
-              value={filter.start}
-              onChange={(e) => setFilter("start", e.target.value)}
+            <DatePicker
+              enableTimePicker
+              allowInput
+              needConfirm={false}
+              clearable
+              format="YYYY-MM-DD HH:mm"
+              value={toPickerText("datetime-local", filter.start)}
+              onChange={(value) => setFilter("start", fromPickerValue("datetime-local", value))}
             />
           </FilterField>
           <FilterField label={t("auditLogs.end")}>
-            <input
-              type="datetime-local"
-              className={filterControlClass}
-              value={filter.end}
-              onChange={(e) => setFilter("end", e.target.value)}
+            <DatePicker
+              enableTimePicker
+              allowInput
+              needConfirm={false}
+              clearable
+              format="YYYY-MM-DD HH:mm"
+              value={toPickerText("datetime-local", filter.end)}
+              onChange={(value) => setFilter("end", fromPickerValue("datetime-local", value))}
             />
           </FilterField>
         </div>
         <div className="mt-2.5 flex justify-end">
-          <Button variant="secondary" size="sm" className="h-9" onClick={resetFilters}>
+          <Button theme="default" variant="outline" size="small" className="h-9" onClick={resetFilters}>
             {t("auditLogs.resetFilters")}
           </Button>
         </div>
@@ -446,9 +447,11 @@ export function AuditLogsPage() {
             </div>
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <Button
-                variant="secondary"
-                size="xs"
+                theme="default"
+                variant="outline"
+                size="small"
                 disabled={page <= 1}
+                tag="button"
                 onClick={() => patch({ page: String(page - 1) })}
               >
                 {t("auditLogs.prev")}
@@ -457,67 +460,36 @@ export function AuditLogsPage() {
                 {page}/{totalPages}
               </span>
               <Button
-                variant="secondary"
-                size="xs"
+                theme="default"
+                variant="outline"
+                size="small"
                 disabled={page * PAGE_SIZE >= total}
+                tag="button"
                 onClick={() => patch({ page: String(page + 1) })}
               >
                 {t("auditLogs.next")}
               </Button>
             </div>
           </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
-                <tr>
-                  {columns.map((c) => (
-                    <th scope="col" key={c.key} className={"whitespace-nowrap px-3 py-2.5 " + (c.className ?? "")}>
-                      {c.header}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {rows.map((row) => {
-                  const selected = expanded === String(row.id);
-                  return (
-                    <Fragment key={row.id}>
-                      <tr
-                        tabIndex={0}
-                        aria-expanded={selected}
-                        onClick={() => toggleRow(row.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            toggleRow(row.id);
-                          }
-                        }}
-                        className={
-                          "cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 " +
-                          (selected ? "bg-blue-50" : "hover:bg-surface-hover")
-                        }
-                      >
-                        {columns.map((c) => (
-                          <td
-                            key={c.key}
-                            className={"whitespace-nowrap px-3 py-2.5 align-middle " + (c.className ?? "")}
-                          >
-                            {c.render(row)}
-                          </td>
-                        ))}
-                      </tr>
-                      {selected ? (
-                        <tr>
-                          <td colSpan={columns.length} className="whitespace-normal bg-surface p-0">
-                            <AuditLogDetail row={row} />
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="aigate-table overflow-x-auto" onKeyDown={onTableKeyDown}>
+            <Table
+              columns={columns}
+              data={rows}
+              rowKey="id"
+              expandedRowKeys={rows.filter((row) => String(row.id) === expanded).map((row) => row.id)}
+              expandedRow={({ row }) => <AuditLogDetail row={row} />}
+              expandIcon={false}
+              rowAttributes={(params) => ({
+                "aria-expanded": String(expanded === String(params.row.id)),
+                tabIndex: "0",
+                "data-row-id": String(params.row.id),
+              })}
+              rowClassName={(params) =>
+                "cursor-pointer transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500 " +
+                (expanded === String(params.row.id) ? "bg-blue-50" : "hover:bg-surface-hover")
+              }
+              onRowClick={({ row }) => toggleRow(row.id)}
+            />
           </div>
         </div>
       )}

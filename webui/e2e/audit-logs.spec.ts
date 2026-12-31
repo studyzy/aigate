@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, login } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, fillDateTime, login } from "./helpers";
 
 const auth = { Authorization: "Bearer " + ADMIN_TOKEN };
 
@@ -49,22 +49,22 @@ test("filters audit logs, expands the diff and exports csv", async ({ page, requ
       const fmt = (ms: number) => {
         const d = new Date(ms);
         const p = (n: number) => String(n).padStart(2, "0");
-        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
       };
       return { start: fmt(from - 5 * 60_000), end: fmt(to + 5 * 60_000) };
     },
     { from: startedAt, to: endedAt },
   );
   // 筛选项的 label 包着控件：getByLabel 默认按子串匹配，End 会撞上 Resource type 选项里的
-  // "Billing calendar"，而 select 的 label 文本含全部 option，exact 又匹配不上；统一按角色取。
-  await page.getByRole("textbox", { name: "Start", exact: true }).fill(window.start);
+  // "Billing calendar"，统一用精确正则匹配 label。日期控件显示格式为 YYYY-MM-DD HH:mm。
+  await fillDateTime(page, /^Start$/, window.start);
   await expect(page).toHaveURL(/[?&]start=/);
-  await page.getByRole("textbox", { name: "End", exact: true }).fill(window.end);
+  await fillDateTime(page, /^End$/, window.end);
   await expect(page).toHaveURL(/[?&]end=/);
 
-  await page.getByRole("combobox", { name: "Action", exact: true }).selectOption("update");
+  await chooseSelect(page, { label: /^Action$/ }, "Update");
   await expect(page).toHaveURL(/[?&]action=update/);
-  await page.getByRole("combobox", { name: "Resource type", exact: true }).selectOption("user");
+  await chooseSelect(page, { label: /^Resource type$/ }, "User");
   await expect(page).toHaveURL(/[?&]resource_type=user/);
   await page.getByRole("textbox", { name: "Resource ID", exact: true }).fill(String(id));
   await expect(page).toHaveURL(new RegExp("[?&]resource_id=" + id + "(?:&|$)"));

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
+import { Button } from "tdesign-react";
+import {
+  CheckIcon as TdCheckIcon,
+  CloseIcon as TdCloseIcon,
+  CopyIcon as TdCopyIcon,
+  FullscreenIcon as TdFullscreenIcon,
+} from "tdesign-icons-react";
 
 import { useI18n } from "@/i18n";
 
@@ -37,23 +44,6 @@ function collectContainerPaths(value: unknown, path: string, out: Set<string>): 
   }
 }
 
-function CopyIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
-      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-      <path d="M3 10.5V4a1 1 0 0 1 1-1h6.5" />
-    </svg>
-  );
-}
-
-function CheckIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
-      <path d="M3 8.5l3.2 3.2L13 4.8" />
-    </svg>
-  );
-}
-
 function UnfoldIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
@@ -70,22 +60,6 @@ function FoldIcon() {
   );
 }
 
-function FullscreenIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
-      <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="h-3.5 w-3.5" aria-hidden="true">
-      <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
-    </svg>
-  );
-}
-
 function IconButton({
   label,
   onClick,
@@ -98,18 +72,18 @@ function IconButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      theme="default"
+      variant="text"
+      shape="square"
+      size="small"
       title={label}
       aria-label={label}
       onClick={onClick}
-      className={
-        "inline-flex h-6 w-6 items-center justify-center rounded hover:bg-surface hover:text-slate-800 " +
-        (active ? "bg-surface text-slate-800" : "text-slate-500")
-      }
+      className={active ? "bg-surface text-slate-800" : "text-slate-500"}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -157,7 +131,7 @@ export function CopyIconButton({ text }: { text: string }) {
         });
       }}
     >
-      {copied ? <CheckIcon /> : <CopyIcon />}
+      {copied ? <TdCheckIcon /> : <TdCopyIcon />}
     </IconButton>
   );
 }
@@ -323,7 +297,7 @@ export function JsonViewer({ text, className = "h-80" }: { text: string; classNa
         <FoldIcon />
       </IconButton>
       <IconButton label={t("json.fullscreen")} onClick={() => setFullscreen(true)}>
-        <FullscreenIcon />
+        <TdFullscreenIcon />
       </IconButton>
       <CopyIconButton text={text} />
     </>
@@ -373,7 +347,7 @@ export function JsonViewer({ text, className = "h-80" }: { text: string; classNa
                   <span className="text-sm font-semibold text-slate-800">JSON</span>
                   <div className="ml-auto flex items-center gap-0.5">{actions}</div>
                   <IconButton label={t("common.close")} onClick={() => setFullscreen(false)}>
-                    <CloseIcon />
+                    <TdCloseIcon />
                   </IconButton>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-slate-800">

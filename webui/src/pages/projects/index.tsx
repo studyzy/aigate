@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, Checkbox, Input, Select, Table, type TableProps } from "tdesign-react";
 
 import type {
   ApiKey,
@@ -15,10 +16,11 @@ import type {
 import { ModelScopeField } from "@/components/ModelScopeField";
 import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Table, type Column } from "@/components/ui/Table";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -67,41 +69,42 @@ export function ProjectsPage() {
   const keyCount = new Map<number, number>();
   (keys.data?.keys ?? []).forEach((k) => keyCount.set(k.user_id, (keyCount.get(k.user_id) ?? 0) + 1));
 
-  const columns: Column<Project>[] = [
+  const columns: TableProps<Project>["columns"] = [
     {
-      key: "name",
-      header: t("project.name"),
-      render: (p) => (
-        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/projects/" + p.id}>
-          {p.name}
+      colKey: "name",
+      title: t("project.name"),
+      cell: ({ row }) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/projects/" + row.id}>
+          {row.name}
         </Link>
       ),
     },
-    { key: "group", header: t("project.group"), render: (p) => groupName.get(p.group_id) ?? "—" },
-    { key: "quota", header: t("key.quota"), render: (p) => p.token_quota_rules || "—" },
-    { key: "rpm", header: t("key.rpm"), render: (p) => p.rpm_limit },
-    { key: "tpm", header: t("key.tpm"), render: (p) => p.tpm_limit },
-    { key: "maxParallel", header: t("project.maxParallel"), render: (p) => p.max_parallel_requests },
-    { key: "keys", header: t("project.keys"), render: (p) => keyCount.get(p.id) ?? 0 },
+    { colKey: "group", title: t("project.group"), cell: ({ row }) => groupName.get(row.group_id) ?? "—" },
+    { colKey: "quota", title: t("key.quota"), cell: ({ row }) => row.token_quota_rules || "—" },
+    { colKey: "rpm", title: t("key.rpm"), cell: ({ row }) => row.rpm_limit },
+    { colKey: "tpm", title: t("key.tpm"), cell: ({ row }) => row.tpm_limit },
+    { colKey: "maxParallel", title: t("project.maxParallel"), cell: ({ row }) => row.max_parallel_requests },
+    { colKey: "keys", title: t("project.keys"), cell: ({ row }) => keyCount.get(row.id) ?? 0 },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (p) => (p.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (p) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(p)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
           {isAdmin ? (
-            <Button variant="ghost" onClick={() => setAdminsFor(p)}>
+            <Button theme="default" variant="text" size="small" onClick={() => setAdminsFor(row)}>
               {t("project.adminsButton")}
             </Button>
           ) : null}
-          <Button variant="danger-ghost" onClick={() => setDeleting(p)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -109,25 +112,30 @@ export function ProjectsPage() {
     },
   ];
 
+  const rows = list.data?.projects ?? [];
+  const emptyNode = (
+    <EmptyState
+      title={t("project.emptyTitle")}
+      action={<Button theme="primary" onClick={() => setCreating(true)}>{t("project.new")}</Button>}
+    />
+  );
+
   return (
     <section>
-      <PageHeader title={t("project.title")} actions={<Button onClick={() => setCreating(true)}>{t("project.new")}</Button>} />
+      <PageHeader
+        title={t("project.title")}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("project.new")}</Button>}
+      />
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        emptyNode
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.projects ?? []}
-          rowKey={(p) => p.id}
-          empty={
-            <EmptyState
-              title={t("project.emptyTitle")}
-              action={<Button onClick={() => setCreating(true)}>{t("project.new")}</Button>}
-            />
-          }
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -207,10 +215,15 @@ function ProjectAdminsDialog({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={admins.isLoading || admins.isError || save.isPending}>
+          <Button
+            theme="primary"
+            onClick={() => save.mutate()}
+            disabled={admins.isLoading || admins.isError || save.isPending}
+            tag="button"
+          >
             {t("common.save")}
           </Button>
         </>
@@ -228,16 +241,10 @@ function ProjectAdminsDialog({
           <p className="text-xs text-slate-500">{t("project.adminsEmpty")}</p>
         ) : (
           rows.map((u) => (
-            <label key={u.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label={u.username}
-                checked={selected.includes(u.id)}
-                onChange={() => toggle(u.id)}
-              />
-              <span>{u.username}</span>
+            <div key={u.id} className="flex items-center gap-2 text-sm">
+              <Checkbox checked={selected.includes(u.id)} onChange={() => toggle(u.id)} label={u.username} />
               {u.role !== "project_admin" ? <Badge>{u.role}</Badge> : null}
-            </label>
+            </div>
           ))
         )}
       </div>
@@ -315,10 +322,15 @@ function ProjectDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || form.name.trim() === ""}>
+          <Button
+            theme="primary"
+            onClick={() => save.mutate()}
+            disabled={save.isPending || form.name.trim() === ""}
+            tag="button"
+          >
             {t("common.save")}
           </Button>
         </>
@@ -326,22 +338,24 @@ function ProjectDrawer({
     >
       <div className="space-y-3">
         <Field label={t("project.name")}>
-          <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <Input value={form.name} onChange={(value) => set("name", value)} />
         </Field>
         <Field label={t("project.group")}>
-          <Select value={form.group_id} onChange={(e) => set("group_id", Number(e.target.value))}>
-            <option value={0}>{t("common.select")}</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={form.group_id}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: 0, label: t("common.select") },
+              ...groups.map((g) => ({ value: g.id, label: g.name })),
+            ]}
+            onChange={(value) => set("group_id", Number(value))}
+          />
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={form.enabled} onChange={(e) => set("enabled", e.target.checked)} />
-          <span>{t("common.enabled")}</span>
-        </label>
+        <Checkbox
+          checked={form.enabled}
+          label={t("common.enabled")}
+          onChange={(checked) => set("enabled", checked)}
+        />
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("key.quota")}</div>
           <QuotaRuleEditor value={form.token_quota_rules} onChange={(next) => set("token_quota_rules", next)} />
@@ -349,21 +363,28 @@ function ProjectDrawer({
         <div className="flex items-end gap-3">
           <div className="flex-1">
             <Field label={t("key.rpm")}>
-              <Input type="number" min={0} value={form.rpm_limit} onChange={(e) => set("rpm_limit", Number(e.target.value))} />
+              <Input
+                type="number"
+                value={String(form.rpm_limit)}
+                onChange={(value) => set("rpm_limit", Number(value))}
+              />
             </Field>
           </div>
           <div className="flex-1">
             <Field label={t("key.tpm")}>
-              <Input type="number" min={0} value={form.tpm_limit} onChange={(e) => set("tpm_limit", Number(e.target.value))} />
+              <Input
+                type="number"
+                value={String(form.tpm_limit)}
+                onChange={(value) => set("tpm_limit", Number(value))}
+              />
             </Field>
           </div>
           <div className="flex-1">
             <Field label={t("project.maxParallel")}>
               <Input
                 type="number"
-                min={0}
-                value={form.max_parallel_requests}
-                onChange={(e) => set("max_parallel_requests", Number(e.target.value))}
+                value={String(form.max_parallel_requests)}
+                onChange={(value) => set("max_parallel_requests", Number(value))}
               />
             </Field>
           </div>
@@ -382,15 +403,9 @@ function ProjectDrawer({
                     : undefined
                 }
               >
-                <Input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  step="any"
-                  value={costMultiplier}
-                  onChange={(e) => setCostMultiplier(e.target.value)}
-                  data-testid="project-cost-spike-multiplier"
-                />
+                <div data-testid="project-cost-spike-multiplier">
+                  <Input type="number" value={costMultiplier} onChange={(value) => setCostMultiplier(value)} />
+                </div>
               </Field>
               <Field
                 label={t("finops.overrideMinAmount")}
@@ -400,14 +415,9 @@ function ProjectDrawer({
                     : undefined
                 }
               >
-                <Input
-                  type="number"
-                  min={0}
-                  step={1}
-                  value={costMinAmount}
-                  onChange={(e) => setCostMinAmount(e.target.value)}
-                  data-testid="project-cost-spike-min-amount"
-                />
+                <div data-testid="project-cost-spike-min-amount">
+                  <Input type="number" value={costMinAmount} onChange={(value) => setCostMinAmount(value)} />
+                </div>
               </Field>
             </div>
           </div>

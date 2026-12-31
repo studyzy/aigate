@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, login, seed } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, fillDateTime, login, seed } from "./helpers";
 
 const auth = { Authorization: "Bearer " + ADMIN_TOKEN };
 
@@ -59,18 +59,20 @@ test("filters request logs by api key and time, then shows request body", async 
       const fmt = (ms: number) => {
         const d = new Date(ms);
         const p = (n: number) => String(n).padStart(2, "0");
-        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
       };
       return { start: fmt(from - 5 * 60_000), end: fmt(to + 5 * 60_000) };
     },
     { from: startedAt, to: endedAt },
   );
-  await page.getByLabel("Start").fill(window.start);
+  await fillDateTime(page, /^Start$/, window.start);
   await expect(page).toHaveURL(/[?&]start=/);
-  await page.getByLabel("End").fill(window.end);
+  await fillDateTime(page, /^End$/, window.end);
   await expect(page).toHaveURL(/[?&]end=/);
 
-  await page.getByLabel("API key").selectOption(String(targetID));
+  const targetKey = keysBody.keys.find((k) => k.id === targetID);
+  expect(targetKey, "target key name must exist").toBeTruthy();
+  await chooseSelect(page, { label: /^API key$/ }, `${targetKey!.name} (#${targetID})`);
   await expect(page).toHaveURL(/[?&]api_key_id=/);
   await expect(page.getByRole("table").locator("tbody tr")).toHaveCount(1);
 

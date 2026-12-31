@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Table, Textarea, type TableProps } from "tdesign-react";
 
 import type {
   AdminQuotaRequestListResponse,
@@ -7,17 +8,10 @@ import type {
   QuotaRequestStatus,
   QuotaUnit,
 } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  Field,
-  PageHeader,
-  Spinner,
-} from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
@@ -79,59 +73,63 @@ export function QuotaRequestsPage() {
     { onSuccess: () => setDeciding(null) },
   );
 
-  const baseColumns: Column<QuotaRequest>[] = [
+  const baseColumns: TableProps<QuotaRequest>["columns"] = [
     {
-      key: "month",
-      header: t("quotaRequest.month"),
-      render: (r) => <span className="tabular-nums">{r.month}</span>,
+      colKey: "month",
+      title: t("quotaRequest.month"),
+      cell: ({ row }) => <span className="tabular-nums">{row.month}</span>,
     },
     {
-      key: "target",
-      header: t("quotaRequest.target"),
-      render: (r) => r.target_name || "—",
+      colKey: "target",
+      title: t("quotaRequest.target"),
+      cell: ({ row }) => row.target_name || "—",
     },
     {
-      key: "applicant",
-      header: t("quotaRequest.applicant"),
-      render: (r) => r.requester_name || "—",
+      colKey: "applicant",
+      title: t("quotaRequest.applicant"),
+      cell: ({ row }) => row.requester_name || "—",
     },
     {
-      key: "amount",
-      header: t("quotaRequest.addAmount"),
-      render: (r) => (
-        <span className="tabular-nums">{formatRequestAmount(r.amount, r.unit, currency)}</span>
+      colKey: "amount",
+      title: t("quotaRequest.addAmount"),
+      cell: ({ row }) => (
+        <span className="tabular-nums">{formatRequestAmount(row.amount, row.unit, currency)}</span>
       ),
     },
     {
-      key: "reason",
-      header: t("quotaRequest.reason"),
-      render: (r) => <span className="text-slate-700">{r.reason}</span>,
+      colKey: "reason",
+      title: t("quotaRequest.reason"),
+      cell: ({ row }) => <span className="text-slate-700">{row.reason}</span>,
     },
   ];
 
-  const columns: Column<QuotaRequest>[] =
+  const columns: TableProps<QuotaRequest>["columns"] =
     tab === "pending"
       ? [
           ...baseColumns,
           {
-            key: "submittedAt",
-            header: t("quotaRequest.submittedAt"),
-            render: (r) => formatDateTime(r.created_at),
+            colKey: "submittedAt",
+            title: t("quotaRequest.submittedAt"),
+            cell: ({ row }) => formatDateTime(row.created_at),
           },
           {
-            key: "actions",
-            header: t("common.actions"),
-            render: (r) => (
+            colKey: "actions",
+            title: t("common.actions"),
+            cell: ({ row }) => (
               <div className="flex gap-1">
                 <Button
-                  variant="ghost"
-                  onClick={() => setDeciding({ request: r, decision: "approve" })}
+                  theme="default"
+                  variant="text"
+                  size="small"
+                  onClick={() => setDeciding({ request: row, decision: "approve" })}
                 >
                   {t("quotaRequest.approve")}
                 </Button>
                 <Button
-                  variant="danger-ghost"
-                  onClick={() => setDeciding({ request: r, decision: "reject" })}
+                  theme="danger"
+                  variant="text"
+                  size="small"
+                  onClick={() => setDeciding({ request: row, decision: "reject" })}
                 >
                   {t("quotaRequest.reject")}
                 </Button>
@@ -142,24 +140,24 @@ export function QuotaRequestsPage() {
       : [
           ...baseColumns,
           {
-            key: "status",
-            header: t("quotaRequest.status"),
-            render: (r) => <Badge tone={STATUS_TONES[r.status]}>{t(STATUS_KEYS[r.status])}</Badge>,
+            colKey: "status",
+            title: t("quotaRequest.status"),
+            cell: ({ row }) => <Badge tone={STATUS_TONES[row.status]}>{t(STATUS_KEYS[row.status])}</Badge>,
           },
           {
-            key: "approver",
-            header: t("quotaRequest.approver"),
-            render: (r) => r.approver_name || "—",
+            colKey: "approver",
+            title: t("quotaRequest.approver"),
+            cell: ({ row }) => row.approver_name || "—",
           },
           {
-            key: "approverNote",
-            header: t("quotaRequest.approverNote"),
-            render: (r) => r.approver_note || "—",
+            colKey: "approverNote",
+            title: t("quotaRequest.approverNote"),
+            cell: ({ row }) => row.approver_note || "—",
           },
           {
-            key: "decidedAt",
-            header: t("quotaRequest.decidedAt"),
-            render: (r) => formatDateTime(r.decided_at),
+            colKey: "decidedAt",
+            title: t("quotaRequest.decidedAt"),
+            cell: ({ row }) => formatDateTime(row.decided_at),
           },
         ];
 
@@ -169,6 +167,7 @@ export function QuotaRequestsPage() {
     ) : (
       <EmptyState title={t("quotaRequest.emptyProcessed")} />
     );
+  const rows = tab === "pending" ? pending : processed;
 
   return (
     <section>
@@ -208,13 +207,12 @@ export function QuotaRequestsPage() {
           <QueryError error={list.error} onRetry={() => void list.refetch()} />
         ) : list.isLoading ? (
           <Spinner label={t("common.loading")} />
+        ) : rows.length === 0 ? (
+          empty
         ) : (
-          <Table
-            columns={columns}
-            rows={tab === "pending" ? pending : processed}
-            rowKey={(r) => r.id}
-            empty={empty}
-          />
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={columns} data={rows} rowKey="id" />
+          </div>
         )}
       </div>
 
@@ -260,12 +258,13 @@ function DecisionDrawer({
       onClose={onCancel}
       footer={
         <>
-          <Button variant="secondary" onClick={onCancel}>
+          <Button theme="default" variant="outline" onClick={onCancel}>
             {t("common.cancel")}
           </Button>
           <Button
-            variant={decision === "reject" ? "danger" : "primary"}
+            theme={decision === "reject" ? "danger" : "primary"}
             disabled={busy}
+            tag="button"
             onClick={() => onConfirm(note.trim())}
           >
             {t(labelKey)}
@@ -288,11 +287,7 @@ function DecisionDrawer({
           {t("quotaRequest.reason")}: {request.reason}
         </p>
         <Field label={t("quotaRequest.decisionNote")}>
-          <textarea
-            className="min-h-24 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm outline-none placeholder:text-slate-500 hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
+          <Textarea value={note} onChange={(value) => setNote(String(value))} />
         </Field>
       </div>
     </Drawer>

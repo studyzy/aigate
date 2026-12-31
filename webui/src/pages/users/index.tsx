@@ -1,15 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, Checkbox, Input, Select, Table, type TableProps } from "tdesign-react";
 
 import type { ServiceModel, User, UserGroup } from "@/api/types";
 import { useMe } from "@/components/MeContext";
 import { ModelScopeField } from "@/components/ModelScopeField";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Table, type Column } from "@/components/ui/Table";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -42,49 +44,53 @@ export function UsersPage() {
     onSuccess: () => setDeleting(null),
   });
 
-  const columns: Column<User>[] = [
+  const columns: TableProps<User>["columns"] = [
     {
-      key: "username",
-      header: t("user.username"),
-      render: (u) => (
-        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/users/" + u.id}>
-          {u.username}
+      colKey: "username",
+      title: t("user.username"),
+      cell: ({ row }) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/users/" + row.id}>
+          {row.username}
         </Link>
       ),
     },
-    { key: "display_name", header: t("user.displayName"), render: (u) => u.display_name || "—" },
-    { key: "email", header: t("user.email"), render: (u) => u.email || "—" },
-    { key: "role", header: t("user.role"), render: (u) => t(("user.role." + u.role) as "user.role.admin") },
-    { key: "group", header: t("user.group"), render: (u) => groupName.get(u.group_id) ?? "—" },
+    { colKey: "display_name", title: t("user.displayName"), cell: ({ row }) => row.display_name || "—" },
+    { colKey: "email", title: t("user.email"), cell: ({ row }) => row.email || "—" },
+    { colKey: "role", title: t("user.role"), cell: ({ row }) => t(("user.role." + row.role) as "user.role.admin") },
+    { colKey: "group", title: t("user.group"), cell: ({ row }) => groupName.get(row.group_id) ?? "—" },
     {
-      key: "password",
-      header: t("user.password"),
-      render: (u) =>
-        u.has_password ? (
+      colKey: "password",
+      title: t("user.password"),
+      cell: ({ row }) =>
+        row.has_password ? (
           <Badge tone="green">{t("user.passwordSet")}</Badge>
         ) : (
           <Badge>{t("user.passwordNotSet")}</Badge>
         ),
     },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (u) => (u.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (u) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(u)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
           {isAdmin ? (
             <Button
-              variant="danger-ghost"
-              onClick={() => setDeleting(u)}
-              disabled={u.id === lastEnabledAdminId}
-              title={u.id === lastEnabledAdminId ? t("user.lastAdminHint") : undefined}
+              theme="danger"
+              variant="text"
+              size="small"
+              onClick={() => setDeleting(row)}
+              disabled={row.id === lastEnabledAdminId}
+              tag="button"
+              title={row.id === lastEnabledAdminId ? t("user.lastAdminHint") : undefined}
             >
               {t("common.delete")}
             </Button>
@@ -94,28 +100,29 @@ export function UsersPage() {
     },
   ];
 
+  const emptyNode = (
+    <EmptyState
+      title={t("user.emptyTitle")}
+      action={isAdmin ? <Button theme="primary" onClick={() => setCreating(true)}>{t("user.new")}</Button> : undefined}
+    />
+  );
+
   return (
     <section>
       <PageHeader
         title={t("user.title")}
-        actions={isAdmin ? <Button onClick={() => setCreating(true)}>{t("user.new")}</Button> : undefined}
+        actions={isAdmin ? <Button theme="primary" onClick={() => setCreating(true)}>{t("user.new")}</Button> : undefined}
       />
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : users.length === 0 ? (
+        emptyNode
       ) : (
-        <Table
-          columns={columns}
-          rows={users}
-          rowKey={(u) => u.id}
-          empty={
-            <EmptyState
-              title={t("user.emptyTitle")}
-              action={isAdmin ? <Button onClick={() => setCreating(true)}>{t("user.new")}</Button> : undefined}
-            />
-          }
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={users} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -209,10 +216,10 @@ function UserDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || !canSave}>
+          <Button theme="primary" onClick={() => save.mutate()} disabled={save.isPending || !canSave} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -220,48 +227,51 @@ function UserDrawer({
     >
       <div className="space-y-3">
         <Field label={t("user.username")}>
-          <Input value={username} onChange={(e) => setUsername(e.target.value)} disabled={!!user} />
+          <Input value={username} onChange={(value) => setUsername(value)} disabled={!!user} />
         </Field>
         <Field label={t("user.displayName")}>
-          <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          <Input value={displayName} onChange={(value) => setDisplayName(value)} />
         </Field>
         <Field label={t("user.email")}>
-          <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Input autocomplete="email" value={email} onChange={(value) => setEmail(value)} />
         </Field>
         <Field label={t("user.password")} hint={user ? t("user.passwordKeepHint") : t("user.passwordHint")}>
           <Input
             type="password"
-            autoComplete="new-password"
+            autocomplete="new-password"
             value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(value) => setPassword(value)}
           />
         </Field>
         {isAdmin ? (
           <Field label={t("user.role")}>
-            <Select value={role} onChange={(e) => setRole(e.target.value)}>
-              <option value="user">{t("user.role.user")}</option>
-              <option value="group_admin">{t("user.role.group_admin")}</option>
-              <option value="project_admin">{t("user.role.project_admin")}</option>
-              <option value="admin">{t("user.role.admin")}</option>
-            </Select>
+            <Select
+              value={role}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "user", label: t("user.role.user") },
+                { value: "group_admin", label: t("user.role.group_admin") },
+                { value: "project_admin", label: t("user.role.project_admin") },
+                { value: "admin", label: t("user.role.admin") },
+              ]}
+              onChange={(value) => setRole(String(value))}
+            />
           </Field>
         ) : null}
         {isAdmin ? (
           <Field label={t("user.group")}>
-            <Select value={groupId} onChange={(e) => setGroupId(Number(e.target.value))}>
-              <option value={0}>{t("common.select")}</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={groupId}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("common.select") },
+                ...groups.map((g) => ({ value: g.id, label: g.name })),
+              ]}
+              onChange={(value) => setGroupId(Number(value))}
+            />
           </Field>
         ) : null}
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          {t("common.enabled")}
-        </label>
+        <Checkbox checked={enabled} label={t("common.enabled")} onChange={(checked) => setEnabled(checked)} />
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("user.quotaRules")}</div>
           <QuotaRuleEditor value={quota} onChange={setQuota} />
@@ -269,22 +279,17 @@ function UserDrawer({
         <div className="flex items-end gap-3">
           <div className="flex-1">
             <Field label={t("user.rpm")}>
-              <Input type="number" min={0} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} />
+              <Input type="number" value={String(rpm)} onChange={(value) => setRpm(Number(value))} />
             </Field>
           </div>
           <div className="flex-1">
             <Field label={t("user.tpm")}>
-              <Input type="number" min={0} value={tpm} onChange={(e) => setTpm(Number(e.target.value))} />
+              <Input type="number" value={String(tpm)} onChange={(value) => setTpm(Number(value))} />
             </Field>
           </div>
           <div className="flex-1">
             <Field label={t("user.maxParallel")}>
-              <Input
-                type="number"
-                min={0}
-                value={maxParallel}
-                onChange={(e) => setMaxParallel(Number(e.target.value))}
-              />
+              <Input type="number" value={String(maxParallel)} onChange={(value) => setMaxParallel(Number(value))} />
             </Field>
           </div>
         </div>

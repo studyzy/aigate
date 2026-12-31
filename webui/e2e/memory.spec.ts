@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-import { ADMIN_TOKEN, login, seed } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, clickCheckbox, login, seed } from "./helpers";
 
 const auth = { Authorization: "Bearer " + ADMIN_TOKEN };
 
@@ -46,7 +46,7 @@ test("create, edit and delete a memory binding from the menu", async ({ page, re
   // 新建：默认启用，Task ID 留空。
   await page.getByRole("button", { name: "New binding" }).click();
   const createDialog = page.getByRole("dialog", { name: "New binding" });
-  await createDialog.getByLabel(/^API key/).selectOption(String(keyID));
+  await chooseSelect(page, { label: /^API key/ }, `key-${suffix} (#${keyID})`);
   await createDialog.getByLabel(/^Memory user ID/).fill("mu-" + suffix);
   await createDialog.getByLabel(/^Team ID/).fill("team-" + suffix);
   await createDialog.getByLabel(/^Agent ID/).fill("agent-" + suffix);
@@ -76,7 +76,7 @@ test("create, edit and delete a memory binding from the menu", async ({ page, re
   await row().getByRole("button", { name: "Edit", exact: true }).click();
   const editDialog = page.getByRole("dialog", { name: "Edit binding" });
   await editDialog.getByLabel(/^Task ID/).fill("task-" + suffix);
-  await editDialog.getByRole("checkbox", { name: "Enabled" }).uncheck();
+  await clickCheckbox(editDialog, "Enabled");
   await editDialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 

@@ -16,6 +16,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatLatency, formatNumber, todayISO } from "@/lib/format";
+import { changeDateTime } from "@/test/tdesign";
 
 import { AgentSummaryPage } from "./summary";
 
@@ -590,7 +591,7 @@ describe("AgentSummaryPage", () => {
     await screen.findByTestId("agent-health-section");
     await waitFor(() => expect(summaryPaths()).toHaveLength(1));
 
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-08" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-12-08");
 
     expect(screen.getByRole("alert").textContent).toContain("Start date must not be after the end date.");
     expect(summaryPaths()).toHaveLength(1);
@@ -602,7 +603,7 @@ describe("AgentSummaryPage", () => {
     await screen.findByTestId("agent-health-section");
     await waitFor(() => expect(summaryPaths()).toHaveLength(1));
 
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-02" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-12-02");
 
     await waitFor(() => {
       expect(screen.getByTestId("location-search").textContent).toContain("start=2026-12-02&end=2026-12-07");

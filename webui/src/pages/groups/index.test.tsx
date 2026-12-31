@@ -15,6 +15,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { GroupsPage } from "./index";
 
@@ -288,11 +289,12 @@ describe("GroupsPage", () => {
     await screen.findByText("platform");
     fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit group" });
-    const select = within(drawer).getByLabelText("Parent group");
-    expect(within(select).queryByRole("option", { name: "platform" })).toBeNull();
-    expect(within(select).queryByRole("option", { name: "team-a" })).toBeNull();
-    expect(within(select).queryByRole("option", { name: "team-a1" })).toBeNull();
-    expect(within(select).getByRole("option", { name: "solo" })).toBeTruthy();
+    const select = within(drawer).getByLabelText("Parent group") as HTMLElement;
+    const options = await selectOptionTexts(select);
+    expect(options).not.toContain("platform");
+    expect(options).not.toContain("team-a");
+    expect(options).not.toContain("team-a1");
+    expect(options).toContain("solo");
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Cancel" }));
     fireEvent.click(within(rowOf("platform")).getByRole("button", { name: "Expand" }));
@@ -301,11 +303,12 @@ describe("GroupsPage", () => {
     await screen.findByText("team-a1");
     fireEvent.click(within(rowOf("team-a")).getByRole("button", { name: "Edit" }));
     const second = await screen.findByRole("dialog", { name: "Edit group" });
-    const secondSelect = within(second).getByLabelText("Parent group");
-    expect(within(secondSelect).getByRole("option", { name: "platform" })).toBeTruthy();
-    expect(within(secondSelect).queryByRole("option", { name: "team-a" })).toBeNull();
-    expect(within(secondSelect).queryByRole("option", { name: "team-a1" })).toBeNull();
-    expect(within(secondSelect).getByRole("option", { name: "solo" })).toBeTruthy();
+    const secondSelect = within(second).getByLabelText("Parent group") as HTMLElement;
+    const secondOptions = await selectOptionTexts(secondSelect);
+    expect(secondOptions).toContain("platform");
+    expect(secondOptions).not.toContain("team-a");
+    expect(secondOptions).not.toContain("team-a1");
+    expect(secondOptions).toContain("solo");
   });
 
   it("saves the parent and rate limit fields when editing", async () => {
@@ -315,10 +318,10 @@ describe("GroupsPage", () => {
     await screen.findByText("team-a");
     fireEvent.click(within(rowOf("team-a")).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit group" });
-    fireEvent.change(within(drawer).getByLabelText("Parent group"), { target: { value: "4" } });
-    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "9" } });
-    fireEvent.change(within(drawer).getByLabelText("TPM"), { target: { value: "20" } });
-    fireEvent.change(within(drawer).getByLabelText("Max parallel requests"), { target: { value: "3" } });
+    await selectOptionIn(within(drawer).getByLabelText("Parent group") as HTMLElement, "solo");
+    await changeInput(within(drawer).getByLabelText("RPM") as HTMLElement, "9");
+    await changeInput(within(drawer).getByLabelText("TPM") as HTMLElement, "20");
+    await changeInput(within(drawer).getByLabelText("Max parallel requests") as HTMLElement, "3");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
@@ -364,13 +367,13 @@ describe("GroupsPage", () => {
     await screen.findByText("team-a");
     fireEvent.click(within(rowOf("team-a")).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit group" });
-    const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier") as HTMLInputElement;
-    const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount") as HTMLInputElement;
-    expect(multiplier.value).toBe("4");
-    expect(minAmount.value).toBe("25");
+    const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier");
+    const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount");
+    expect((multiplier.querySelector("input") as HTMLInputElement).value).toBe("4");
+    expect((minAmount.querySelector("input") as HTMLInputElement).value).toBe("25");
 
-    fireEvent.change(multiplier, { target: { value: "6.5" } });
-    fireEvent.change(minAmount, { target: { value: "100" } });
+    await changeInput(multiplier, "6.5");
+    await changeInput(minAmount, "100");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
@@ -390,7 +393,7 @@ describe("GroupsPage", () => {
     expect(within(drawer).getByText("Blank inherits global minimum amount: 1")).toBeTruthy();
     expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/settings")).toBe(true);
 
-    fireEvent.change(within(drawer).getByTestId("group-cost-spike-multiplier"), { target: { value: "5" } });
+    await changeInput(within(drawer).getByTestId("group-cost-spike-multiplier"), "5");
     expect(within(drawer).queryByText("Blank inherits global multiplier: 2")).toBeNull();
     expect(within(drawer).getByText("Blank inherits global minimum amount: 1")).toBeTruthy();
   });
@@ -405,11 +408,11 @@ describe("GroupsPage", () => {
     await screen.findByText("team-a");
     fireEvent.click(within(rowOf("team-a")).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit group" });
-    const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier") as HTMLInputElement;
-    const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount") as HTMLInputElement;
+    const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier");
+    const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount");
 
-    fireEvent.change(multiplier, { target: { value: "" } });
-    fireEvent.change(minAmount, { target: { value: "" } });
+    await changeInput(multiplier, "");
+    await changeInput(minAmount, "");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
@@ -430,36 +433,36 @@ describe("GroupsPage", () => {
     const multiplier = within(drawer).getByTestId("group-cost-spike-multiplier");
     const minAmount = within(drawer).getByTestId("group-cost-spike-min-amount");
 
-    fireEvent.change(multiplier, { target: { value: "0.5" } });
+    await changeInput(multiplier, "0.5");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     expect((await within(drawer).findByTestId("group-cost-override-error")).textContent).toContain(
       "Spike multiplier override",
     );
     expect(groupCall("PUT")).toBeUndefined();
 
-    fireEvent.change(multiplier, { target: { value: "1001" } });
+    await changeInput(multiplier, "1001");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
       "Spike multiplier override",
     );
     expect(groupCall("PUT")).toBeUndefined();
 
-    fireEvent.change(multiplier, { target: { value: "2" } });
-    fireEvent.change(minAmount, { target: { value: "0.5" } });
+    await changeInput(multiplier, "2");
+    await changeInput(minAmount, "0.5");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
       "Minimum spike amount override",
     );
     expect(groupCall("PUT")).toBeUndefined();
 
-    fireEvent.change(minAmount, { target: { value: "-1" } });
+    await changeInput(minAmount, "-1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     expect(within(drawer).getByTestId("group-cost-override-error").textContent).toContain(
       "Minimum spike amount override",
     );
     expect(groupCall("PUT")).toBeUndefined();
 
-    fireEvent.change(minAmount, { target: { value: "0" } });
+    await changeInput(minAmount, "0");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(groupCall("PUT")).toBeTruthy());
     expect(within(drawer).queryByTestId("group-cost-override-error")).toBeNull();
@@ -483,11 +486,11 @@ describe("GroupsPage", () => {
     await screen.findByText("platform");
     fireEvent.click(screen.getByRole("button", { name: "New group" }));
     const drawer = await screen.findByRole("dialog", { name: "New group" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "child-new" } });
-    fireEvent.change(within(drawer).getByLabelText("Parent group"), { target: { value: "1" } });
-    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "4" } });
-    fireEvent.change(within(drawer).getByLabelText("TPM"), { target: { value: "8" } });
-    fireEvent.change(within(drawer).getByLabelText("Max parallel requests"), { target: { value: "1" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "child-new");
+    await selectOptionIn(within(drawer).getByLabelText("Parent group") as HTMLElement, "platform");
+    await changeInput(within(drawer).getByLabelText("RPM") as HTMLElement, "4");
+    await changeInput(within(drawer).getByLabelText("TPM") as HTMLElement, "8");
+    await changeInput(within(drawer).getByLabelText("Max parallel requests") as HTMLElement, "1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(groupCall("POST")).toBeTruthy());

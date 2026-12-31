@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { MeContext } from "@/components/MeContext";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { ProjectsPage } from "./index";
 
@@ -133,7 +134,7 @@ describe("ProjectsPage", () => {
     await findProjectRow();
     fireEvent.click(screen.getByRole("button", { name: "New project" }));
     const drawer = await screen.findByRole("dialog", { name: "New project" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "proj-new" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "proj-new");
     fireEvent.click(await within(drawer).findByTestId("model-scope-" + serviceModels[0].id));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -169,9 +170,9 @@ describe("ProjectsPage", () => {
     expect(within(row).getByRole("button", { name: "Delete" })).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
-    const groupSelect = within(drawer).getByLabelText("Group");
-    expect(within(groupSelect).getByRole("option", { name: "team-b" })).toBeTruthy();
-    expect(within(groupSelect).getAllByRole("option")).toHaveLength(2);
+    const groupSelect = within(drawer).getByLabelText("Group") as HTMLElement;
+    await selectOptionIn(groupSelect, "team-b");
+    await expect(selectOptionIn(groupSelect, "another-team")).rejects.toThrow("TDesign option not found");
     expect(within(drawer).queryByTestId("project-cost-spike-multiplier")).toBeNull();
     expect(within(drawer).queryByTestId("project-cost-spike-min-amount")).toBeNull();
   });
@@ -197,8 +198,12 @@ describe("ProjectsPage", () => {
     const row = await findProjectRow();
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
-    expect((within(drawer).getByTestId("project-cost-spike-multiplier") as HTMLInputElement).value).toBe("2.5");
-    expect((within(drawer).getByTestId("project-cost-spike-min-amount") as HTMLInputElement).value).toBe("40");
+    expect(
+      (within(drawer).getByTestId("project-cost-spike-multiplier").querySelector("input") as HTMLInputElement).value,
+    ).toBe("2.5");
+    expect(
+      (within(drawer).getByTestId("project-cost-spike-min-amount").querySelector("input") as HTMLInputElement).value,
+    ).toBe("40");
   });
 
   it("updates an existing project", async () => {
@@ -207,7 +212,7 @@ describe("ProjectsPage", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
     const nameInput = within(drawer).getByLabelText("Name");
-    fireEvent.change(nameInput, { target: { value: "proj-b" } });
+    await changeInput(nameInput as HTMLElement, "proj-b");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -223,10 +228,10 @@ describe("ProjectsPage", () => {
     const row = await findProjectRow();
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
-    const multiplier = within(drawer).getByTestId("project-cost-spike-multiplier") as HTMLInputElement;
-    const minAmount = within(drawer).getByTestId("project-cost-spike-min-amount") as HTMLInputElement;
-    fireEvent.change(multiplier, { target: { value: "6.5" } });
-    fireEvent.change(minAmount, { target: { value: "120" } });
+    const multiplier = within(drawer).getByTestId("project-cost-spike-multiplier");
+    const minAmount = within(drawer).getByTestId("project-cost-spike-min-amount");
+    await changeInput(multiplier, "6.5");
+    await changeInput(minAmount, "120");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(projectCall("PUT")).toBeTruthy());
@@ -241,10 +246,10 @@ describe("ProjectsPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
     expect(within(drawer).queryByText("Blank inherits global multiplier: 3")).toBeNull();
 
-    fireEvent.change(within(drawer).getByTestId("project-cost-spike-multiplier"), { target: { value: "" } });
+    await changeInput(within(drawer).getByTestId("project-cost-spike-multiplier"), "");
     expect(await within(drawer).findByText("Blank inherits global multiplier: 3")).toBeTruthy();
     expect(within(drawer).queryByText("Blank inherits global minimum amount: 50")).toBeNull();
-    fireEvent.change(within(drawer).getByTestId("project-cost-spike-min-amount"), { target: { value: "" } });
+    await changeInput(within(drawer).getByTestId("project-cost-spike-min-amount"), "");
     expect(await within(drawer).findByText("Blank inherits global minimum amount: 50")).toBeTruthy();
     expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/settings")).toBe(true);
   });
@@ -254,10 +259,10 @@ describe("ProjectsPage", () => {
     const row = await findProjectRow();
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit project" });
-    const multiplier = within(drawer).getByTestId("project-cost-spike-multiplier") as HTMLInputElement;
-    const minAmount = within(drawer).getByTestId("project-cost-spike-min-amount") as HTMLInputElement;
-    fireEvent.change(multiplier, { target: { value: "" } });
-    fireEvent.change(minAmount, { target: { value: "" } });
+    const multiplier = within(drawer).getByTestId("project-cost-spike-multiplier");
+    const minAmount = within(drawer).getByTestId("project-cost-spike-min-amount");
+    await changeInput(multiplier, "");
+    await changeInput(minAmount, "");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(projectCall("PUT")).toBeTruthy());

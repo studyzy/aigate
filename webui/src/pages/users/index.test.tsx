@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/i18n";
 import { MeContext } from "@/components/MeContext";
 import { api } from "@/lib/api";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { UsersPage } from "./index";
 
@@ -171,7 +172,7 @@ describe("UsersPage", () => {
     fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit user" });
     fireEvent.click(await within(drawer).findByTestId("model-scope-2"));
-    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "12" } });
+    await changeInput(within(drawer).getByLabelText("RPM") as HTMLElement, "12");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(vi.mocked(api).mock.calls.some(([path, init]) => path === "/admin/users/7" && init?.method === "PUT")).toBe(true));
@@ -203,12 +204,12 @@ describe("UsersPage", () => {
     const save = within(drawer).getByRole("button", { name: "Save" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
 
-    fireEvent.change(within(drawer).getByLabelText("Username"), { target: { value: "dave" } });
-    fireEvent.change(within(drawer).getByLabelText("Login email"), { target: { value: "dave@example.com" } });
+    await changeInput(within(drawer).getByLabelText("Username") as HTMLElement, "dave");
+    await changeInput(within(drawer).getByLabelText("Login email") as HTMLElement, "dave@example.com");
     await waitFor(() => expect(save.disabled).toBe(true));
-    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "short" } });
+    await changeInput(within(drawer).getByLabelText(/^Password/) as HTMLElement, "short");
     await waitFor(() => expect(save.disabled).toBe(true));
-    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "secret123" } });
+    await changeInput(within(drawer).getByLabelText(/^Password/) as HTMLElement, "secret123");
     await waitFor(() => expect(save.disabled).toBe(false));
   });
 
@@ -217,9 +218,9 @@ describe("UsersPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "New user" }));
     const drawer = await screen.findByRole("dialog", { name: "New user" });
-    fireEvent.change(within(drawer).getByLabelText("Username"), { target: { value: "dave" } });
-    fireEvent.change(within(drawer).getByLabelText("Login email"), { target: { value: "dave@example.com" } });
-    fireEvent.change(within(drawer).getByLabelText(/^Password/), { target: { value: "secret123" } });
+    await changeInput(within(drawer).getByLabelText("Username") as HTMLElement, "dave");
+    await changeInput(within(drawer).getByLabelText("Login email") as HTMLElement, "dave@example.com");
+    await changeInput(within(drawer).getByLabelText(/^Password/) as HTMLElement, "secret123");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -256,9 +257,7 @@ describe("UsersPage", () => {
     const aliceRow = (await screen.findByRole("link", { name: "alice" })).closest("tr")!;
     fireEvent.click(within(aliceRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit user" });
-    expect(within(drawer).getByRole("option", { name: "Project admin" })).toBeTruthy();
-
-    fireEvent.change(within(drawer).getByLabelText("Role"), { target: { value: "project_admin" } });
+    await selectOptionIn(within(drawer).getByLabelText("Role") as HTMLElement, "Project admin");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
