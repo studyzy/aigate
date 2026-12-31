@@ -17,6 +17,7 @@ import type { AgentProfile, Settings } from "@/api/types";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, clickCheckbox, selectOptionIn } from "@/test/tdesign";
 
 import { AgentIdentificationTab } from "./AgentIdentificationTab";
 import { SettingsPage } from "./index";
@@ -141,6 +142,22 @@ async function openTab(name: string) {
   fireEvent.click(await screen.findByRole("tab", { name }));
 }
 
+// TDesign Input 的 data-testid 落在外层 wrapper 上，断言/取值需取内部真实 input。
+function inputOf(testId: string): HTMLInputElement {
+  const root = screen.getByTestId(testId);
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found: " + testId);
+  return input as HTMLInputElement;
+}
+
+// CheckboxField 的 testId 落在容器 div 上，真实 checkbox 在其内部。
+function checkboxOf(testId: string): HTMLInputElement {
+  const root = screen.getByTestId(testId);
+  const input = root.matches('input[type="checkbox"]') ? root : root.querySelector('input[type="checkbox"]');
+  if (!input) throw new Error("checkbox not found: " + testId);
+  return input as HTMLInputElement;
+}
+
 describe("SettingsPage", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -260,8 +277,7 @@ describe("SettingsPage", () => {
 
   it("saves only general fields from the general tab", async () => {
     renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "USD");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -278,13 +294,13 @@ describe("SettingsPage", () => {
 
   it("saves a changed quota unit with the hint and keeps other general fields", async () => {
     renderPage();
-    const unit = (await screen.findByTestId("settings-quota-unit")) as HTMLSelectElement;
-    expect(unit.value).toBe("token");
+    const unit = await screen.findByTestId("settings-quota-unit");
+    expect(inputOf("settings-quota-unit")).toHaveValue("Tokens");
     expect(
       screen.getByText("All budget rules must use this unit; clear all budget rules before switching"),
     ).toBeTruthy();
 
-    fireEvent.change(unit, { target: { value: "cost" } });
+    await selectOptionIn(unit, "Amount");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -294,20 +310,17 @@ describe("SettingsPage", () => {
 
   it("saves cost alert settings from the general tab subset", async () => {
     renderPage();
-    const enabled = (await screen.findByTestId("settings-cost-alert-enabled")) as HTMLInputElement;
-    expect(enabled.checked).toBe(true);
-    const threshold = screen.getByTestId("settings-cost-burn-threshold-percent") as HTMLInputElement;
-    const multiplier = screen.getByTestId("settings-cost-spike-multiplier") as HTMLInputElement;
-    const minAmount = screen.getByTestId("settings-cost-spike-min-amount") as HTMLInputElement;
-    expect(threshold.value).toBe("90");
-    expect(multiplier.value).toBe("2");
-    expect(minAmount.value).toBe("1");
+    await screen.findByTestId("settings-cost-alert-enabled");
+    expect(checkboxOf("settings-cost-alert-enabled").checked).toBe(true);
+    expect(inputOf("settings-cost-burn-threshold-percent").value).toBe("90");
+    expect(inputOf("settings-cost-spike-multiplier").value).toBe("2");
+    expect(inputOf("settings-cost-spike-min-amount").value).toBe("1");
     expect(screen.getByText("Cost alerts")).toBeTruthy();
 
-    fireEvent.click(enabled);
-    fireEvent.change(threshold, { target: { value: "80" } });
-    fireEvent.change(multiplier, { target: { value: "3.5" } });
-    fireEvent.change(minAmount, { target: { value: "500" } });
+    await clickCheckbox("Enable cost alerts");
+    await changeInput(screen.getByTestId("settings-cost-burn-threshold-percent"), "80");
+    await changeInput(screen.getByTestId("settings-cost-spike-multiplier"), "3.5");
+    await changeInput(screen.getByTestId("settings-cost-spike-min-amount"), "500");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -329,15 +342,17 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-smtp-username")).toBeTruthy();
     expect(screen.getByTestId("settings-smtp-from")).toBeTruthy();
     expect(screen.getByTestId("settings-public-base-url")).toBeTruthy();
-    expect(screen.getByTestId("settings-smtp-password")).toHaveAttribute(
+    expect(inputOf("settings-smtp-password")).toHaveAttribute(
       "placeholder",
       "Leave blank to keep the current password",
     );
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("");
-    expect((screen.getByTestId("settings-smtp-port") as HTMLInputElement).value).toBe("587");
-    const security = screen.getByTestId("settings-smtp-security") as HTMLSelectElement;
-    expect(security.value).toBe("starttls");
-    expect([...security.options].map((option) => option.value)).toEqual(["starttls", "tls", "none"]);
+    expect(inputOf("settings-smtp-password")).toHaveValue("");
+    expect(inputOf("settings-smtp-port").value).toBe("587");
+    expect(inputOf("settings-smtp-security")).toHaveValue("starttls");
+    for (const option of ["tls", "none", "starttls"]) {
+      await selectOptionIn(screen.getByTestId("settings-smtp-security"), option);
+      expect(inputOf("settings-smtp-security")).toHaveValue(option);
+    }
     expect(screen.getByText("Leave blank to keep the current password")).toBeTruthy();
   });
 
@@ -362,16 +377,17 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-oidc-issuer-url")).toBeTruthy();
     expect(screen.getByTestId("settings-oidc-client-id")).toBeTruthy();
     expect(screen.getByTestId("settings-oidc-display-name")).toBeTruthy();
-    const callback = screen.getByTestId("settings-oidc-callback-url") as HTMLInputElement;
-    expect(callback.value).toBe("https://aigate.example.com/api/auth/oidc/callback");
+    expect(inputOf("settings-oidc-callback-url")).toHaveValue(
+      "https://aigate.example.com/api/auth/oidc/callback",
+    );
     expect(
       screen.getByText("A secret is already saved; leave blank to keep it unchanged"),
     ).toBeTruthy();
 
-    const secret = screen.getByTestId("settings-oidc-client-secret") as HTMLInputElement;
+    const secret = inputOf("settings-oidc-client-secret");
     expect(secret).toHaveAttribute("type", "password");
     expect(secret).toHaveAttribute("autocomplete", "off");
-    fireEvent.change(secret, { target: { value: "new-secret" } });
+    await changeInput(secret, "new-secret");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -390,17 +406,16 @@ describe("SettingsPage", () => {
 
   it("leaves the OIDC callback URL empty when public_base_url is unset", async () => {
     renderPage("/settings?tab=oidc");
-    const callback = (await screen.findByTestId("settings-oidc-callback-url")) as HTMLInputElement;
-    expect(callback.value).toBe("");
+    await screen.findByTestId("settings-oidc-callback-url");
+    expect(inputOf("settings-oidc-callback-url")).toHaveValue("");
   });
 
   it("saves only email fields and a typed smtp password on the email tab", async () => {
     renderPage();
     await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    const host = screen.getByTestId("settings-smtp-host") as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "smtp.example.com" } });
-    fireEvent.change(password, { target: { value: "s3cret" } });
+    await screen.findByTestId("settings-smtp-password");
+    await changeInput(screen.getByTestId("settings-smtp-host"), "smtp.example.com");
+    await changeInput(screen.getByTestId("settings-smtp-password"), "s3cret");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -412,7 +427,7 @@ describe("SettingsPage", () => {
     expect(sent).not.toHaveProperty("platform_currency");
     expect(sent).not.toHaveProperty("agent_ua_rules");
     expect(sent).not.toHaveProperty("agent_identify_rules");
-    await waitFor(() => expect(password.value).toBe(""));
+    await waitFor(() => expect(inputOf("settings-smtp-password")).toHaveValue(""));
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
   });
 
@@ -430,8 +445,8 @@ describe("SettingsPage", () => {
   it("sends a test email to the given address and reports success", async () => {
     renderPage();
     await openTab("Email & Notifications");
-    const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
-    fireEvent.change(to, { target: { value: "admin@example.com" } });
+    const to = await screen.findByTestId("settings-test-email-to");
+    await changeInput(to, "admin@example.com");
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
 
     await waitFor(() => {
@@ -446,8 +461,8 @@ describe("SettingsPage", () => {
   it("reports a failed test email", async () => {
     testEmailFailure = "smtp is not configured";
     renderPage("/settings?tab=email");
-    const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
-    fireEvent.change(to, { target: { value: "admin@example.com" } });
+    const to = await screen.findByTestId("settings-test-email-to");
+    await changeInput(to, "admin@example.com");
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
 
     const alert = await screen.findByRole("alert");
@@ -457,35 +472,33 @@ describe("SettingsPage", () => {
 
   it("keeps unsaved drafts per tab when switching and only resets the active tab on cancel", async () => {
     renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "USD");
 
     await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "smtp-draft.example.com" } });
+    await changeInput(await screen.findByTestId("settings-smtp-host"), "smtp-draft.example.com");
 
     await openTab("General & Quota");
     await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
+      expect(inputOf("settings-platform-currency")).toHaveValue("USD"),
     );
 
     // 切到 email 再取消只还原 email 草稿，general 的 USD 草稿仍保留。
     await openTab("Email & Notifications");
     await waitFor(() =>
-      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe("smtp-draft.example.com"),
+      expect(inputOf("settings-smtp-host")).toHaveValue("smtp-draft.example.com"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe(""),
+      expect(inputOf("settings-smtp-host")).toHaveValue(""),
     );
 
     await openTab("General & Quota");
     await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
+      expect(inputOf("settings-platform-currency")).toHaveValue("USD"),
     );
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
+      expect(inputOf("settings-platform-currency")).toHaveValue("CNY"),
     );
     expect(putBodies).toHaveLength(0);
   });
@@ -495,49 +508,45 @@ describe("SettingsPage", () => {
     await screen.findByTestId("settings-platform-currency");
 
     await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    fireEvent.change(password, { target: { value: "keep-across-tabs" } });
+    await changeInput(await screen.findByTestId("settings-smtp-password"), "keep-across-tabs");
 
     await openTab("General & Quota");
     await screen.findByTestId("settings-platform-currency");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("keep-across-tabs");
+    await screen.findByTestId("settings-smtp-password");
+    expect(inputOf("settings-smtp-password")).toHaveValue("keep-across-tabs");
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.getByTestId("settings-smtp-password")).toHaveValue(""));
+    await waitFor(() => expect(inputOf("settings-smtp-password")).toHaveValue(""));
     expect(putBodies).toHaveLength(0);
   });
 
   it("keeps unsaved edits when the settings query refetches a fresh object", async () => {
     const client = renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
-    expect(currency.value).toBe("USD");
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "USD");
+    expect(inputOf("settings-platform-currency")).toHaveValue("USD");
 
     client.setQueryData(["settings"], { ...storedSettings, platform_currency: "CNY" });
     await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
+      expect(inputOf("settings-platform-currency")).toHaveValue("USD"),
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
+      expect(inputOf("settings-platform-currency")).toHaveValue("CNY"),
     );
   });
 
   it("preserves unsaved email drafts and password when saving general tab", async () => {
     renderPage();
     await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    const password = screen.getByTestId("settings-smtp-password") as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "draft.example.com" } });
-    fireEvent.change(password, { target: { value: "draft-secret" } });
+    await changeInput(await screen.findByTestId("settings-smtp-host"), "draft.example.com");
+    await changeInput(await screen.findByTestId("settings-smtp-password"), "draft-secret");
 
     await openTab("General & Quota");
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "USD");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -545,19 +554,18 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
 
     await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-host")).toHaveValue("draft.example.com");
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("draft-secret");
+    await screen.findByTestId("settings-smtp-host");
+    expect(inputOf("settings-smtp-host")).toHaveValue("draft.example.com");
+    expect(inputOf("settings-smtp-password")).toHaveValue("draft-secret");
   });
 
   it("preserves unsaved general draft when saving email tab", async () => {
     renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "HKD" } });
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "HKD");
 
     await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "saved-mail.example.com" } });
-    fireEvent.change(screen.getByTestId("settings-smtp-password"), { target: { value: "new-secret" } });
+    await changeInput(await screen.findByTestId("settings-smtp-host"), "saved-mail.example.com");
+    await changeInput(await screen.findByTestId("settings-smtp-password"), "new-secret");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -565,11 +573,13 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
 
     await openTab("General & Quota");
-    expect(await screen.findByTestId("settings-platform-currency")).toHaveValue("HKD");
+    await screen.findByTestId("settings-platform-currency");
+    expect(inputOf("settings-platform-currency")).toHaveValue("HKD");
 
     await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("");
-    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("saved-mail.example.com");
+    await screen.findByTestId("settings-smtp-password");
+    expect(inputOf("settings-smtp-password")).toHaveValue("");
+    expect(inputOf("settings-smtp-host")).toHaveValue("saved-mail.example.com");
   });
 
   it("uses mutation variables tab when switching tabs before save completes", async () => {
@@ -584,14 +594,16 @@ describe("SettingsPage", () => {
     });
 
     renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
+    await selectOptionIn(await screen.findByTestId("settings-platform-currency"), "USD");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(resolvePut).toBeDefined());
 
+    const saveButton = screen.getByRole("button", { name: "Save" });
+    expect(saveButton.tagName).toBe("BUTTON");
+    expect(saveButton).toBeDisabled();
+
     await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    fireEvent.change(password, { target: { value: "in-flight-secret" } });
+    await changeInput(await screen.findByTestId("settings-smtp-password"), "in-flight-secret");
 
     const response: Settings = {
       ...storedSettings,
@@ -603,8 +615,8 @@ describe("SettingsPage", () => {
     });
 
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("");
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("in-flight-secret");
+    expect(inputOf("settings-smtp-host")).toHaveValue("");
+    expect(inputOf("settings-smtp-password")).toHaveValue("in-flight-secret");
   });
 
   it("renders rules, inline icon controls, tester and samples on agent-identification without the global save bar", async () => {

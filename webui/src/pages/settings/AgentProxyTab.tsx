@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import type { AgentProxyConfig, AgentProxyHostRule } from "@/api/types";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, Field, Input, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
@@ -202,31 +204,36 @@ export function AgentProxyTab() {
               <Field label={t("settings.agentProxy.host")}>
                 <Input
                   value={rule.host}
-                  onChange={(event) => updateHost(index, { ...rule, host: event.target.value })}
-                  className="font-mono"
+                  onChange={(value) => updateHost(index, { ...rule, host: value })}
+                  inputClass="font-mono"
                   data-testid="agent-proxy-host"
                 />
               </Field>
             </div>
             <div className="min-w-[10rem] flex-1">
               <Field label={t("settings.agentProxy.action")}>
-                <Select
-                  value={rule.action}
-                  onChange={(event) =>
-                    updateHost(index, {
-                      ...rule,
-                      action: event.target.value as AgentProxyHostRule["action"],
-                    })
-                  }
-                  data-testid="agent-proxy-action"
-                >
-                  <option value="inspect">{t("settings.agentProxy.actionInspect")}</option>
-                  <option value="tunnel">{t("settings.agentProxy.actionTunnel")}</option>
-                </Select>
+                <div data-testid="agent-proxy-action">
+                  <Select
+                    value={rule.action}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "inspect", label: t("settings.agentProxy.actionInspect") },
+                      { value: "tunnel", label: t("settings.agentProxy.actionTunnel") },
+                    ]}
+                    onChange={(value) =>
+                      updateHost(index, {
+                        ...rule,
+                        action: value as AgentProxyHostRule["action"],
+                      })
+                    }
+                  />
+                </div>
               </Field>
             </div>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
+              size="small"
               aria-label={t("common.delete")}
               onClick={() =>
                 setHosts((prev) => (prev ? prev.filter((_, i) => i !== index) : prev))
@@ -239,13 +246,16 @@ export function AgentProxyTab() {
         ))}
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
             onClick={() => setHosts((prev) => [...(prev ?? []), { host: "", action: "inspect" }])}
             data-testid="agent-proxy-add"
           >
             {t("settings.agentProxy.addHost")}
           </Button>
           <Button
+            theme="primary"
+            tag="button"
             className="ml-auto"
             onClick={() => save.mutate(hosts)}
             disabled={save.isPending}
@@ -278,7 +288,9 @@ export function AgentProxyTab() {
           )
         ) : null}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
+          tag="button"
           onClick={() => void downloadCa()}
           disabled={!query.data.proxy_enabled || downloadingCa}
           data-testid="agent-proxy-download-ca"

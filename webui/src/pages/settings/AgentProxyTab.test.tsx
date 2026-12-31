@@ -9,7 +9,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 import "@testing-library/jest-dom/vitest";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -18,6 +18,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api, downloadFile, fetchAuthenticatedFile } from "@/lib/api";
 import { ApiError } from "@/lib/errors";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { AgentProxyTab } from "./AgentProxyTab";
 import { SettingsPage } from "./index";
@@ -93,6 +94,13 @@ function renderTab() {
   );
 }
 
+// TDesign Input 的 data-testid 落在外层容器，断言/取值需取内部真实 input。
+function inputOf(root: HTMLElement): HTMLInputElement {
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found");
+  return input as HTMLInputElement;
+}
+
 describe("AgentProxyTab", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -137,11 +145,13 @@ describe("AgentProxyTab", () => {
 
     expect(await screen.findByTestId("agent-proxy-status")).toHaveTextContent("Enabled");
     expect(api).toHaveBeenCalledWith("/admin/proxy/config");
-    const hosts = screen.getAllByTestId("agent-proxy-host") as HTMLInputElement[];
+    const hosts = screen.getAllByTestId("agent-proxy-host").map(inputOf);
     expect(hosts.map((input) => input.value)).toEqual(["api.anthropic.com", "registry.npmjs.org"]);
-    const actions = screen.getAllByTestId("agent-proxy-action") as HTMLSelectElement[];
-    expect(actions.map((select) => select.value)).toEqual(["inspect", "tunnel"]);
-    expect([...actions[0].options].map((option) => option.value)).toEqual(["inspect", "tunnel"]);
+    const actions = screen.getAllByTestId("agent-proxy-action").map(inputOf);
+    expect(actions.map((input) => input.value)).toEqual(["Inspect", "Tunnel"]);
+    // TDesign Select 的选项在弹层中，按标签选择验证 inspect/tunnel 两个选项均可用。
+    await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[0], "Tunnel");
+    await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[0], "Inspect");
 
     fireEvent.click(screen.getByTestId("agent-proxy-download-ca"));
     await waitFor(() =>
@@ -161,16 +171,13 @@ describe("AgentProxyTab", () => {
     renderTab();
     await screen.findAllByTestId("agent-proxy-row");
 
-    const actions = screen.getAllByTestId("agent-proxy-action") as HTMLSelectElement[];
-    fireEvent.change(actions[0], { target: { value: "tunnel" } });
-    fireEvent.click(screen.getAllByTestId("agent-proxy-remove")[1]);
+    await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[0], "Tunnel");
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1]);
     expect(screen.getAllByTestId("agent-proxy-row")).toHaveLength(1);
     fireEvent.click(screen.getByTestId("agent-proxy-add"));
     expect(screen.getAllByTestId("agent-proxy-row")).toHaveLength(2);
-    const hostInputs = screen.getAllByTestId("agent-proxy-host") as HTMLInputElement[];
-    fireEvent.change(hostInputs[1], { target: { value: "registry.npmjs.org" } });
-    const newActions = screen.getAllByTestId("agent-proxy-action") as HTMLSelectElement[];
-    fireEvent.change(newActions[1], { target: { value: "tunnel" } });
+    await changeInput(screen.getAllByTestId("agent-proxy-host")[1], "registry.npmjs.org");
+    await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[1], "Tunnel");
 
     fireEvent.click(screen.getByTestId("agent-proxy-save"));
 
@@ -202,11 +209,40 @@ describe("AgentProxyTab", () => {
     renderTab();
     await screen.findAllByTestId("agent-proxy-row");
 
-    fireEvent.change(screen.getAllByTestId("agent-proxy-host")[0], { target: { value: "127.0.0.1" } });
+    await changeInput(screen.getAllByTestId("agent-proxy-host")[0], "127.0.0.1");
     fireEvent.click(screen.getByTestId("agent-proxy-save"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("invalid proxy host: IP literal is not allowed");
-    expect((screen.getAllByTestId("agent-proxy-host")[0] as HTMLInputElement).value).toBe("127.0.0.1");
+    expect(inputOf(screen.getAllByTestId("agent-proxy-host")[0]).value).toBe("127.0.0.1");
+  });
+
+  it("keeps the save button as a disabled button while saving", async () => {
+    let resolvePut: ((value: AgentProxyConfig) => void) | undefined;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/proxy/config" && init?.method === "PUT") {
+        return new Promise<AgentProxyConfig>((resolve) => {
+          resolvePut = resolve;
+        });
+      }
+      if (path === "/admin/proxy/config") {
+        return Promise.resolve({ ...storedConfig, hosts: [...storedConfig.hosts] });
+      }
+      return Promise.resolve({ ...baseSettings });
+    });
+    renderTab();
+    await screen.findAllByTestId("agent-proxy-row");
+
+    fireEvent.click(screen.getByTestId("agent-proxy-save"));
+    await waitFor(() => expect(resolvePut).toBeDefined());
+
+    const save = screen.getByTestId("agent-proxy-save");
+    expect(save.tagName).toBe("BUTTON");
+    expect(save).toBeDisabled();
+
+    await act(async () => {
+      resolvePut?.({ ...storedConfig, hosts: [...storedConfig.hosts] });
+    });
+    await waitFor(() => expect(screen.getByTestId("agent-proxy-save")).toBeEnabled());
   });
 
   it("disables the CA download button and reports disabled status when the proxy is disabled", async () => {
@@ -214,7 +250,9 @@ describe("AgentProxyTab", () => {
     renderTab();
 
     expect(await screen.findByTestId("agent-proxy-status")).toHaveTextContent("Disabled");
-    expect(screen.getByTestId("agent-proxy-download-ca")).toBeDisabled();
+    const download = screen.getByTestId("agent-proxy-download-ca");
+    expect(download.tagName).toBe("BUTTON");
+    expect(download).toBeDisabled();
     expect(screen.getByText("No hosts")).toBeTruthy();
     expect(fetchAuthenticatedFile).not.toHaveBeenCalled();
     expect(screen.queryByTestId("agent-proxy-ca-fingerprint")).toBeNull();

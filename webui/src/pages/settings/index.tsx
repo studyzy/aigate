@@ -1,12 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Button, Input, Select } from "tdesign-react";
 
 import type { QuotaUnit, Settings } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
+import { CheckboxField } from "@/components/td/CheckboxField";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Button, Field, Input, PageHeader, Select, Spinner, Switch } from "@/components/ui/primitives";
+import { PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -211,22 +214,31 @@ export function SettingsPage() {
       {tab === "general" ? (
         <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general">
           <div className="rounded-2xl border border-line bg-surface p-5 shadow-card">
-            <div className="mb-2 text-sm font-medium text-slate-700">{t("settings.scope")}</div>
-            <Select value={form.global_quota_scope} onChange={(e) => set("global_quota_scope", e.target.value)}>
-              <option value="site">{t("settings.scope.site")}</option>
-              <option value="group">{t("settings.scope.group")}</option>
-            </Select>
+            <Field label={t("settings.scope")}>
+              <Select
+                value={form.global_quota_scope}
+                popupProps={{ destroyOnClose: true }}
+                options={[
+                  { value: "site", label: t("settings.scope.site") },
+                  { value: "group", label: t("settings.scope.group") },
+                ]}
+                onChange={(value) => set("global_quota_scope", String(value))}
+              />
+            </Field>
           </div>
           <div className="mt-4 space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
             <Field label={t("settings.quotaUnit")} hint={t("settings.quotaUnitHint")}>
-              <Select
-                value={form.quota_unit}
-                onChange={(e) => set("quota_unit", e.target.value as QuotaUnit)}
-                data-testid="settings-quota-unit"
-              >
-                <option value="token">{t("quota.unit.token")}</option>
-                <option value="cost">{t("quota.unit.cost")}</option>
-              </Select>
+              <div data-testid="settings-quota-unit">
+                <Select
+                  value={form.quota_unit}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: "token", label: t("quota.unit.token") },
+                    { value: "cost", label: t("quota.unit.cost") },
+                  ]}
+                  onChange={(value) => set("quota_unit", value as QuotaUnit)}
+                />
+              </div>
             </Field>
             <div>
               <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.defaultQuota")}</div>
@@ -245,28 +257,26 @@ export function SettingsPage() {
               />
             </div>
             <Field label={t("settings.platformCurrency")} hint={t("settings.platformCurrencyHint")}>
-              <Select
-                value={form.platform_currency}
-                onChange={(e) => set("platform_currency", e.target.value)}
-                data-testid="settings-platform-currency"
-              >
-                {CURRENCY_OPTIONS.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-                {/* 已配置但不常见的币种也要能显示并保存回去，否则一改别处就被压成默认值。 */}
-                {CURRENCY_OPTIONS.includes(form.platform_currency) ? null : (
-                  <option value={form.platform_currency}>{form.platform_currency}</option>
-                )}
-              </Select>
+              <div data-testid="settings-platform-currency">
+                <Select
+                  value={form.platform_currency}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    ...CURRENCY_OPTIONS.map((code) => ({ value: code, label: code })),
+                    // 已配置但不常见的币种也要能显示并保存回去，否则一改别处就被压成默认值。
+                    ...(CURRENCY_OPTIONS.includes(form.platform_currency)
+                      ? []
+                      : [{ value: form.platform_currency, label: form.platform_currency }]),
+                  ]}
+                  onChange={(value) => set("platform_currency", String(value))}
+                />
+              </div>
             </Field>
             <Field label={t("settings.userKeyLimit")}>
               <Input
                 type="number"
-                min={0}
-                value={form.user_key_limit}
-                onChange={(e) => set("user_key_limit", Number(e.target.value))}
+                value={String(form.user_key_limit)}
+                onChange={(value) => set("user_key_limit", Number(value))}
               />
             </Field>
           </div>
@@ -275,43 +285,34 @@ export function SettingsPage() {
               <div className="mb-1 text-sm font-medium text-slate-700">{t("settings.costAlert")}</div>
               <p className="text-xs leading-relaxed text-slate-500">{t("settings.costAlertHint")}</p>
             </div>
-            <Field label={t("settings.costAlertEnabled")}>
-              <Switch
-                checked={form.cost_alert_enabled}
-                onChange={(e) => set("cost_alert_enabled", e.target.checked)}
-                data-testid="settings-cost-alert-enabled"
-              />
-            </Field>
+            <CheckboxField
+              label={t("settings.costAlertEnabled")}
+              checked={form.cost_alert_enabled}
+              onChange={(checked) => set("cost_alert_enabled", checked)}
+              testId="settings-cost-alert-enabled"
+            />
             <div className="grid gap-4 sm:grid-cols-3">
               <Field label={t("settings.costBurnThreshold")}>
                 <Input
                   type="number"
-                  min={1}
-                  max={100}
-                  step={1}
-                  value={form.cost_burn_threshold_percent}
-                  onChange={(e) => set("cost_burn_threshold_percent", Number(e.target.value))}
+                  value={String(form.cost_burn_threshold_percent)}
+                  onChange={(value) => set("cost_burn_threshold_percent", Number(value))}
                   data-testid="settings-cost-burn-threshold-percent"
                 />
               </Field>
               <Field label={t("settings.costSpikeMultiplier")}>
                 <Input
                   type="number"
-                  min={1}
-                  max={1000}
-                  step="any"
-                  value={form.cost_spike_multiplier}
-                  onChange={(e) => set("cost_spike_multiplier", Number(e.target.value))}
+                  value={String(form.cost_spike_multiplier)}
+                  onChange={(value) => set("cost_spike_multiplier", Number(value))}
                   data-testid="settings-cost-spike-multiplier"
                 />
               </Field>
               <Field label={t("settings.costSpikeMinAmount")}>
                 <Input
                   type="number"
-                  min={0}
-                  step={1}
-                  value={form.cost_spike_min_amount}
-                  onChange={(e) => set("cost_spike_min_amount", Number(e.target.value))}
+                  value={String(form.cost_spike_min_amount)}
+                  onChange={(value) => set("cost_spike_min_amount", Number(value))}
                   data-testid="settings-cost-spike-min-amount"
                 />
               </Field>
@@ -349,7 +350,7 @@ export function SettingsPage() {
             <Field label={t("settings.smtpHost")}>
               <Input
                 value={form.smtp_host}
-                onChange={(e) => set("smtp_host", e.target.value)}
+                onChange={(value) => set("smtp_host", value)}
                 data-testid="settings-smtp-host"
               />
             </Field>
@@ -357,28 +358,30 @@ export function SettingsPage() {
               <Field label={t("settings.smtpPort")}>
                 <Input
                   type="number"
-                  min={0}
-                  value={form.smtp_port}
-                  onChange={(e) => set("smtp_port", Number(e.target.value))}
+                  value={String(form.smtp_port)}
+                  onChange={(value) => set("smtp_port", Number(value))}
                   data-testid="settings-smtp-port"
                 />
               </Field>
               <Field label={t("settings.smtpSecurity")}>
-                <Select
-                  value={form.smtp_security}
-                  onChange={(e) => set("smtp_security", e.target.value)}
-                  data-testid="settings-smtp-security"
-                >
-                  <option value="starttls">starttls</option>
-                  <option value="tls">tls</option>
-                  <option value="none">none</option>
-                </Select>
+                <div data-testid="settings-smtp-security">
+                  <Select
+                    value={form.smtp_security}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "starttls", label: "starttls" },
+                      { value: "tls", label: "tls" },
+                      { value: "none", label: "none" },
+                    ]}
+                    onChange={(value) => set("smtp_security", String(value))}
+                  />
+                </div>
               </Field>
             </div>
             <Field label={t("settings.smtpUsername")}>
               <Input
                 value={form.smtp_username}
-                onChange={(e) => set("smtp_username", e.target.value)}
+                onChange={(value) => set("smtp_username", value)}
                 data-testid="settings-smtp-username"
               />
             </Field>
@@ -390,22 +393,22 @@ export function SettingsPage() {
                 type="password"
                 value={smtpPassword}
                 placeholder={t("settings.smtpPasswordHint")}
-                onChange={(e) => setSmtpPassword(e.target.value)}
+                onChange={(value) => setSmtpPassword(value)}
                 data-testid="settings-smtp-password"
               />
             </Field>
             <Field label={t("settings.smtpFrom")}>
               <Input
-                type="email"
+                autocomplete="email"
                 value={form.smtp_from}
-                onChange={(e) => set("smtp_from", e.target.value)}
+                onChange={(value) => set("smtp_from", value)}
                 data-testid="settings-smtp-from"
               />
             </Field>
             <Field label={t("settings.publicBaseUrl")} hint={t("settings.publicBaseUrlHint")}>
               <Input
                 value={form.public_base_url}
-                onChange={(e) => set("public_base_url", e.target.value)}
+                onChange={(value) => set("public_base_url", value)}
                 data-testid="settings-public-base-url"
               />
             </Field>
@@ -413,16 +416,18 @@ export function SettingsPage() {
               <div className="min-w-[220px] flex-1">
                 <Field label={t("settings.testEmailTo")}>
                   <Input
-                    type="email"
+                    autocomplete="email"
                     value={testEmailTo}
                     placeholder={me?.email ?? ""}
-                    onChange={(e) => setTestEmailTo(e.target.value)}
+                    onChange={(value) => setTestEmailTo(value)}
                     data-testid="settings-test-email-to"
                   />
                 </Field>
               </div>
               <Button
-                variant="secondary"
+                theme="default"
+                variant="outline"
+                tag="button"
                 onClick={() => void sendTestEmail()}
                 disabled={sendingTestEmail}
                 data-testid="settings-send-test-email"
@@ -438,31 +443,30 @@ export function SettingsPage() {
         <div role="tabpanel" id="settings-panel-oidc" aria-labelledby="settings-tab-oidc">
           <div className="space-y-4 rounded-2xl border border-line bg-surface p-5 shadow-card">
             <div className="text-sm font-medium text-slate-700">{t("settings.oidcSection")}</div>
-            <Field label={t("settings.oidcEnabled")}>
-              <Switch
-                checked={form.oidc_enabled}
-                onChange={(e) => set("oidc_enabled", e.target.checked)}
-                data-testid="settings-oidc-enabled"
-              />
-            </Field>
+            <CheckboxField
+              label={t("settings.oidcEnabled")}
+              checked={form.oidc_enabled}
+              onChange={(checked) => set("oidc_enabled", checked)}
+              testId="settings-oidc-enabled"
+            />
             <Field label={t("settings.oidcDisplayName")}>
               <Input
                 value={form.oidc_display_name}
-                onChange={(e) => set("oidc_display_name", e.target.value)}
+                onChange={(value) => set("oidc_display_name", value)}
                 data-testid="settings-oidc-display-name"
               />
             </Field>
             <Field label={t("settings.oidcIssuerUrl")}>
               <Input
                 value={form.oidc_issuer_url}
-                onChange={(e) => set("oidc_issuer_url", e.target.value)}
+                onChange={(value) => set("oidc_issuer_url", value)}
                 data-testid="settings-oidc-issuer-url"
               />
             </Field>
             <Field label={t("settings.oidcClientId")}>
               <Input
                 value={form.oidc_client_id}
-                onChange={(e) => set("oidc_client_id", e.target.value)}
+                onChange={(value) => set("oidc_client_id", value)}
                 data-testid="settings-oidc-client-id"
               />
             </Field>
@@ -472,9 +476,9 @@ export function SettingsPage() {
             >
               <Input
                 type="password"
-                autoComplete="off"
+                autocomplete="off"
                 value={oidcClientSecret}
-                onChange={(e) => setOidcClientSecret(e.target.value)}
+                onChange={(value) => setOidcClientSecret(value)}
                 data-testid="settings-oidc-client-secret"
               />
             </Field>
@@ -491,7 +495,9 @@ export function SettingsPage() {
           data-testid="settings-actions"
         >
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
+            tag="button"
             onClick={() => {
               setForm((prev) => (prev ? restoreTabFields(formTab, prev, query.data) : prev));
               if (formTab === "email") setSmtpPassword("");
@@ -502,6 +508,8 @@ export function SettingsPage() {
             {t("common.cancel")}
           </Button>
           <Button
+            theme="primary"
+            tag="button"
             onClick={() =>
               save.mutate({
                 tab: formTab,
