@@ -206,18 +206,17 @@ func (s *Store) GetAPIKeyByID(ctx context.Context, id uint) (*APIKey, error) {
 }
 
 // GetAPIKeyByTokenHash 按 token 哈希查询密钥（数据面鉴权入口）。
-// 仅返回属主用户存在且启用的密钥；属主被禁用、删除或不存在的密钥按不存在处理。
+// 单条 JOIN 过滤属主未软删且已启用；属主被禁用、删除或不存在的密钥按不存在处理。
+// 不检查密钥自身 enabled，仍由上层 authKey 检查，保持原职责分工。
 func (s *Store) GetAPIKeyByTokenHash(ctx context.Context, hash string) (*APIKey, error) {
 	var k APIKey
-	if err := s.db.WithContext(ctx).Where("proxy_token_hash = ?", hash).First(&k).Error; err != nil {
-		return nil, err
-	}
-	owner, err := s.GetUserByID(ctx, k.UserID)
+	err := s.db.WithContext(ctx).Model(&APIKey{}).
+		Select("api_keys.*").
+		Joins("JOIN users ON users.id = api_keys.user_id AND users.deleted_at = ? AND users.enabled = ?", "1970-01-01 00:00:00", true).
+		Where("api_keys.proxy_token_hash = ?", hash).
+		First(&k).Error
 	if err != nil {
 		return nil, err
-	}
-	if !owner.Enabled {
-		return nil, gorm.ErrRecordNotFound
 	}
 	return &k, nil
 }
@@ -441,9 +440,22 @@ func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtoco
 	return s.resolvedFromProviderModel(ctx, *m, desiredProtocol)
 }
 
+// HasServiceModelBindingOrAll 用一条查询判断密钥是否持有指定下游模型的精确绑定
+// 或 service_model_id = 0 的通配绑定（自动过滤软删绑定）。
+func (s *Store) HasServiceModelBindingOrAll(ctx context.Context, keyID, serviceModelID uint) (bool, error) {
+	var ids []uint
+	if err := s.db.WithContext(ctx).Model(&APIKeyServiceModel{}).
+		Where("api_key_id = ? AND model_id IN ?", keyID, []uint{0, serviceModelID}).
+		Limit(1).
+		Pluck("id", &ids).Error; err != nil {
+		return false, fmt.Errorf("check service model binding for key %d: %w", keyID, err)
+	}
+	return len(ids) > 0, nil
+}
+
 // LookupServiceModel 按「归一化名 → name_key（未命中再按别名）→ 权限 → 有效模型集合 → 候选集」
-// 取出下游模型与候选集。持有 service_model_id = 0 通配绑定的密钥可解析任意已启用的下游名，
-// 跳过逐条绑定计数，但仍受分组 / 成员的有效允许模型集合约束。
+// 取出下游模型与候选集。绑定权限通过一次合并查询同时检查通配（model_id = 0）与精确绑定，
+// 绑定命中后仍受分组 / 成员的有效允许模型集合约束。
 //
 // 模型层只取数：策略选择与 Resolved 装配在 proxy 层完成（model 不 import proxy）。
 func (s *Store) LookupServiceModel(
@@ -469,20 +481,12 @@ func (s *Store) LookupServiceModel(
 	if !svc.Enabled {
 		return nil, nil, ErrUnknownModel
 	}
-	all, err := s.HasAllModelsBinding(ctx, key.ID)
+	bound, err := s.HasServiceModelBindingOrAll(ctx, key.ID, svc.ID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("check all models binding: %w", err)
+		return nil, nil, fmt.Errorf("check service model permission: %w", err)
 	}
-	if !all {
-		var n int64
-		if err := s.db.WithContext(ctx).Model(&APIKeyServiceModel{}).
-			Where("api_key_id = ? AND model_id = ?", key.ID, svc.ID).
-			Count(&n).Error; err != nil {
-			return nil, nil, fmt.Errorf("check service model permission: %w", err)
-		}
-		if n == 0 {
-			return nil, nil, ErrModelNotAllowed
-		}
+	if !bound {
+		return nil, nil, ErrModelNotAllowed
 	}
 	// 绑定只是最后一层收紧：Key 所在分组与成员的白名单同时生效，受限且不在集合内即拒绝。
 	allowed, restricted, err := s.EffectiveAllowedModelIDs(ctx, key.UserID, key.GroupID)
