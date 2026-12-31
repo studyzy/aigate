@@ -28,7 +28,7 @@ import (
 // 本文件覆盖高可用三层（L1 重试 / L2 熔断 / L3 fallback）以及它们必须遵守的三条硬约束：
 //
 //  1. 只在首字节写出之前换模型；
-//  2. fallback 目标必须放得下同一份历史（按 context_window 过滤）；
+//  2. fallback 目标不按模型声明的 context_window 过滤；
 //  3. 4xx 永不 fallback。
 //
 // 夹具说明：每个用例用两个独立的 mock 上游（primary / backup），靠 URL 区分，
@@ -352,9 +352,9 @@ func TestResilience_L3_NeverFallsBackOnClientError(t *testing.T) {
 	}
 }
 
-// TestResilience_L3_RespectsContextWindow 断言 fallback 目标放不下同一份历史时被跳过：
-// 切到小窗口模型只会立刻再失败一次。
-func TestResilience_L3_RespectsContextWindow(t *testing.T) {
+// TestResilience_L3_FallsBackDespiteSmallContextWindow 断言模型声明的 context_window
+// 只是对外元数据，不参与 fallback 过滤：备用模型声明的小窗口不应阻止落级尝试。
+func TestResilience_L3_FallsBackDespiteSmallContextWindow(t *testing.T) {
 	t.Parallel()
 
 	e, upA, upB := newResilienceEnv(t,
@@ -367,7 +367,7 @@ func TestResilience_L3_RespectsContextWindow(t *testing.T) {
 	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
 		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
 	backupModel := newProviderModel("mock-b", upB.URL())
-	backupModel.ContextWindow = 8 // 远小于本次输入估算，必然放不下
+	backupModel.ContextWindow = 8 // 远小于本次输入估算：声明不应阻止落级
 	bm := mustCreateProviderModel(t, e.store, backupModel)
 	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
 	seedCandidateChain(t, e.store, key, "mock-a", pm, bm)
@@ -376,11 +376,13 @@ func TestResilience_L3_RespectsContextWindow(t *testing.T) {
 	long := strings.Repeat("hello world ", 400)
 	body := `{"model":"mock-a","messages":[{"role":"user","content":"` + long + `"}]}`
 	resp := e.postChat(t, token, body, nil)
-	// 链用尽：回写最后一次失败。
-	assertStatus(t, resp, http.StatusBadGateway)
+	assertStatus(t, resp, http.StatusOK)
+	if got := resp.Header.Get("X-AIGate-Fallback-Model"); got != "mock-b" {
+		t.Fatalf("X-AIGate-Fallback-Model = %q, want mock-b", got)
+	}
 	_ = readBody(t, resp)
-	if upB.Calls() != 0 {
-		t.Fatalf("backup calls = %d, want 0 (context window too small)", upB.Calls())
+	if upB.Calls() != 1 {
+		t.Fatalf("backup calls = %d, want 1 (context_window declaration must not filter fallback)", upB.Calls())
 	}
 }
 
@@ -962,35 +964,6 @@ func TestFallbackStableOrder(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("attempted models = %v, want %v (order must be (priority, provider_model_id))", got, want)
 		}
-	}
-}
-
-// TestFallbackFiltersByContextWindow 断言兜底目标放不下同一份历史时被跳过：
-// 过滤用的是候选集自带的 ContextWindow（转换 Resolved 之前就要判定）。
-func TestFallbackFiltersByContextWindow(t *testing.T) {
-	t.Parallel()
-
-	e, upA, upB := newResilienceEnv(t, failAll(http.StatusServiceUnavailable, "primary down"),
-		failThenSucceed(0, 0))
-	pm := mustCreateProviderModel(t, e.store, withCompat(newProviderModel("mock-a", upA.URL()),
-		compatJSON(t, model.CompatOptions{Fallback: model.FallbackOn})))
-	small := newProviderModel("mock-small", upB.URL())
-	small.ContextWindow = 8
-	bs := mustCreateProviderModel(t, e.store, small)
-
-	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
-	seedCandidateChain(t, e.store, key, "mock-a", pm, bs)
-
-	long := strings.Repeat("hello world ", 400)
-	body := `{"model":"mock-a","messages":[{"role":"user","content":"` + long + `"}]}`
-	resp := e.postChat(t, token, body, nil)
-	assertStatus(t, resp, http.StatusServiceUnavailable)
-	_ = readBody(t, resp)
-	if got := resp.Header.Get("X-AIGate-Fallback-Model"); got != "" {
-		t.Fatalf("X-AIGate-Fallback-Model = %q, want empty (a too-small window is never a fallback target)", got)
-	}
-	if upB.Calls() != 0 {
-		t.Fatalf("small-window candidate calls = %d, want 0", upB.Calls())
 	}
 }
 

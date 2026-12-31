@@ -253,7 +253,6 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 		m.Provider = "openai"
 		m.Protocols = []string{model.ModelTypeAnthropic}
 		m.Currency = "USD"
-		m.ContextWindow = 128000
 	})
 	mustCreateRouteTarget(t, f.store, f.svc.ID, up.ID, 3, true)
 
@@ -272,8 +271,6 @@ func TestMatchTargetsJoinsUpstreamFields(t *testing.T) {
 		t.Errorf("upstream names = %q/%q/%q", c.ModelID, c.ModelName, c.Provider)
 	case len(c.Protocols) != 1 || c.Protocols[0] != model.ModelTypeAnthropic || c.Currency != "USD":
 		t.Errorf("protocols = %v, currency = %q", c.Protocols, c.Currency)
-	case c.ContextWindow != 128000:
-		t.Errorf("context_window = %d, want 128000", c.ContextWindow)
 	case c.Priority != 3:
 		t.Errorf("priority = %d, want 3", c.Priority)
 	}

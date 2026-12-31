@@ -132,7 +132,7 @@ func TestBuildFallbackChainKeepsImageFamily(t *testing.T) {
 	primary := &model.Resolved{ProviderModelID: 1, ModelType: model.ModelTypeImages}
 	sameFamily := &model.Resolved{ProviderModelID: 2, ModelType: model.ModelTypeImages}
 	otherFamily := &model.Resolved{ProviderModelID: 3, ModelType: model.ModelTypeOpenAI}
-	chain := buildFallbackChain(primary, []*model.Resolved{sameFamily, otherFamily}, 0)
+	chain := buildFallbackChain(primary, []*model.Resolved{sameFamily, otherFamily})
 	got := make([]uint, 0, len(chain.targets))
 	for _, target := range chain.targets {
 		got = append(got, target.ProviderModelID)

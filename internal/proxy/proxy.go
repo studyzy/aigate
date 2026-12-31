@@ -807,7 +807,7 @@ func (h *Handler) fallbackChainFor(
 	if err != nil {
 		return fallbackChain{}, err
 	}
-	chain := buildFallbackChain(primary, targets, estimateInputTokens(reqBody))
+	chain := buildFallbackChain(primary, targets)
 	for _, skipped := range chain.skipped {
 		logger.Info("fallback candidate skipped",
 			"model", skipped.resolved.ModelID, "reason", skipped.reason)

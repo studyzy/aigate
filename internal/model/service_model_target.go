@@ -374,7 +374,7 @@ const matchTargetsSelect = "ai_model_targets.priority AS priority," +
 	" ai_model.model_name AS model_name, ai_model.provider AS provider," +
 	" CASE WHEN ai_model.model_type = 'up' THEN ai_model.protocol_type ELSE '' END AS protocol_type," +
 	" CASE WHEN ai_model.model_type = 'down' THEN 1 ELSE 0 END AS is_downstream," +
-	" ai_model.currency AS currency, ai_model.context_window AS context_window," +
+	" ai_model.currency AS currency," +
 	" ai_model.rpm_limit AS rpm_limit, ai_model.tpm_limit AS tpm_limit"
 
 // MatchTargets 返回某路由的全部可用候选边（ai_model_targets.enabled 与上游行
