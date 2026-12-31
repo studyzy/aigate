@@ -31,6 +31,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"trpc.group/trpc-go/trpc-agent-go/tool"
+
 	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
@@ -125,6 +127,18 @@ func ApprovalGrantFrom(ctx context.Context) (string, bool) {
 		return "", false
 	}
 	return approvalID, true
+}
+
+// toolCallIDFromContext 读取框架注入的工具调用 ID 并去除首尾空白；无上下文时返回空串。
+func toolCallIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	toolCallID, ok := tool.ToolCallIDFromContext(ctx)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(toolCallID)
 }
 
 // GrantChecker 是一次性执行授权检查器：Task 10 的 ApprovalService 实现该接口。
@@ -688,7 +702,10 @@ func (e *Executor) jsonSuccessResult(ctx context.Context, info RunInfo, status i
 	res := ExecResult{StatusCode: status, Body: sanitized, Redacted: redacted, Truncated: truncated}
 	if len(secrets) > 0 {
 		res.SecretOnce = secrets
-		e.publish(ctx, info.RunID, Event{Type: EventTypeSecretOnce, Payload: mustMarshalJSON(SecretOnce{Values: secrets})})
+		e.publish(ctx, info.RunID, Event{
+			Type:    EventTypeSecretOnce,
+			Payload: mustMarshalJSON(SecretOnce{Values: secrets, ToolCallID: toolCallIDFromContext(ctx)}),
+		})
 		if !e.hasSecretSubscriber(info.RunID) {
 			res.Body = secretOnceUndeliveredBody(sanitized, truncated)
 		}
@@ -1086,6 +1103,7 @@ func (e *Executor) fileReadyResult(ctx context.Context, info RunInfo, inv *Invoc
 		Method:       inv.Req.Method,
 		Path:         inv.Req.Path,
 		Query:        inv.Req.RawQuery,
+		ToolCallID:   toolCallIDFromContext(ctx),
 		FilenameHint: fileReadyFilenameHint(inv.Req.Path),
 	}
 	e.publish(ctx, info.RunID, Event{Type: EventTypeFileReady, Payload: mustMarshalJSON(ready)})
@@ -1095,6 +1113,7 @@ func (e *Executor) fileReadyResult(ctx context.Context, info RunInfo, inv *Invoc
 		Operation    string `json:"operation"`
 		Method       string `json:"method"`
 		Path         string `json:"path"`
+		Query        string `json:"query"`
 		FilenameHint string `json:"filename_hint,omitempty"`
 		Message      string `json:"message"`
 	}{
@@ -1103,6 +1122,7 @@ func (e *Executor) fileReadyResult(ctx context.Context, info RunInfo, inv *Invoc
 		Operation:    inv.Op.ID,
 		Method:       inv.Req.Method,
 		Path:         inv.Req.Path,
+		Query:        inv.Req.RawQuery,
 		FilenameHint: ready.FilenameHint,
 		Message:      "The file export is ready. The administrator can download it from the file card; the file content is not shown in the conversation.",
 	})

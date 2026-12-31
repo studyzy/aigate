@@ -67,12 +67,14 @@ type FileReady struct {
 	Method       string `json:"method"`
 	Path         string `json:"path"`
 	Query        string `json:"query,omitempty"`
+	ToolCallID   string `json:"tool_call_id,omitempty"`
 	FilenameHint string `json:"filename_hint,omitempty"`
 }
 
 // SecretOnce 是 secret_once 事件的载荷：明文只经内存 SSE 交付，绝不落库/进模型上下文。
 type SecretOnce struct {
-	Values map[string]string `json:"values"`
+	Values     map[string]string `json:"values"`
+	ToolCallID string            `json:"tool_call_id,omitempty"`
 }
 
 // EventSink 是事件发布入口；Task 9（执行器）等消费方只依赖该接口。

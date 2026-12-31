@@ -26,6 +26,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"trpc.group/trpc-go/trpc-agent-go/tool"
+
 	"github.com/tencentcloud/aigate/internal/assistant"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/openapispec"
@@ -1044,7 +1046,8 @@ func TestExecutorJSONSecretOnceAndRedaction(t *testing.T) {
 	mux := &execStubMux{handler: execJSONSuccessHandler(responseBody)}
 	events := &execFakeEvents{}
 	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
-	res := ex.Execute(execCtx(execRunInfo()), inv)
+	ctx := context.WithValue(execCtx(execRunInfo()), tool.ContextKeyToolCallID{}, "call-secret-1")
+	res := ex.Execute(ctx, inv)
 	if res.StatusCode != 200 || !res.Redacted || res.Truncated {
 		t.Fatalf("结果标志不符: %+v", res)
 	}
@@ -1101,6 +1104,9 @@ func TestExecutorJSONSecretOnceAndRedaction(t *testing.T) {
 	var payload assistant.SecretOnce
 	if err := json.Unmarshal(published[0].ev.Payload, &payload); err != nil {
 		t.Fatalf("secret_once 载荷非法: %v", err)
+	}
+	if payload.ToolCallID != "call-secret-1" {
+		t.Fatalf("secret_once 载荷 tool_call_id 不符: %q", payload.ToolCallID)
 	}
 	for k, v := range wantSecrets {
 		if payload.Values[k] != v {
@@ -1304,7 +1310,8 @@ func TestExecutorFileReady(t *testing.T) {
 	}}
 	events := &execFakeEvents{}
 	ex := assistant.NewExecutor(assistant.ExecDeps{Mux: mux, Store: store, Events: events, Catalog: cat})
-	res := ex.Execute(execCtx(execRunInfo()), inv)
+	ctx := context.WithValue(execCtx(execRunInfo()), tool.ContextKeyToolCallID{}, "call-export-1")
+	res := ex.Execute(ctx, inv)
 	if mux.count() != 0 {
 		t.Fatalf("文件输出不应调用 mux, hits=%d", mux.count())
 	}
@@ -1316,6 +1323,7 @@ func TestExecutorFileReady(t *testing.T) {
 		Method:       "GET",
 		Path:         "/admin/usage/export",
 		Query:        "format=csv&user_id=42",
+		ToolCallID:   "call-export-1",
 		FilenameHint: "usage-export.csv",
 	}
 	if *res.FileReady != want {
@@ -1343,8 +1351,11 @@ func TestExecutorFileReady(t *testing.T) {
 	if !strings.Contains(msg, "file card") {
 		t.Fatalf("模型结果体消息不符: %q", msg)
 	}
-	if strings.Contains(string(res.Body), "should-not-be-read") || strings.Contains(string(res.Body), "format=csv") {
-		t.Fatalf("模型结果体不应含文件内容或查询: %s", res.Body)
+	if body["query"] != "format=csv&user_id=42" {
+		t.Fatalf("模型结果体 query 不符: %s", res.Body)
+	}
+	if strings.Contains(string(res.Body), "should-not-be-read") || strings.Contains(string(res.Body), "id,name") {
+		t.Fatalf("模型结果体不应含文件内容: %s", res.Body)
 	}
 	rows := execAuditRows(t, store)
 	if len(rows) != 1 {
@@ -1364,6 +1375,28 @@ func TestExecutorFileReady(t *testing.T) {
 	}
 	if res.AuditID != row.ID {
 		t.Fatalf("AuditID 不一致: res=%d row=%d", res.AuditID, row.ID)
+	}
+}
+
+func TestExecutorFileReadyWithoutToolCallID(t *testing.T) {
+	cat := execTestCatalog()
+	inv := execBuildInvocation(t, cat, `{"operation":"export_usage","arguments":{"query":{"format":"csv","user_id":"42"}}}`)
+	store := newSessionTestStore(t)
+	events := &execFakeEvents{}
+	ex := assistant.NewExecutor(assistant.ExecDeps{Store: store, Events: events, Catalog: cat})
+	res := ex.Execute(execCtx(execRunInfo()), inv)
+	if res.StatusCode != http.StatusOK || res.FileReady == nil {
+		t.Fatalf("文件输出结果不符: %+v", res)
+	}
+	if res.FileReady.ToolCallID != "" {
+		t.Fatalf("无 tool_call_id 上下文时 FileReady.ToolCallID 应为空: %q", res.FileReady.ToolCallID)
+	}
+	published := events.snapshot()
+	if len(published) != 1 {
+		t.Fatalf("应发布一条 file_ready 事件, got %d", len(published))
+	}
+	if strings.Contains(string(published[0].ev.Payload), `"tool_call_id"`) {
+		t.Fatalf("无 tool_call_id 时发布载荷不应含 tool_call_id: %s", published[0].ev.Payload)
 	}
 }
 
