@@ -157,7 +157,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	h.agentContext.ApplyPrompt(agent, agentcontext.RouteResponses, reqBody)
 	// Memory 读侧注入：top-level instructions，在 prepareResponsesState 历史合并之前写入；
 	// 注入只发往上游，响应/SSE/落库由 newResponsesMeta 经 memory.StripContext 剔除。
-	h.applyMemoryInjection(r, string(agentcontext.RouteResponses), reqBody, key.ID)
+	h.applyMemoryInjection(r, string(agentcontext.RouteResponses), reqBody, key.ID, key.UserID)
 
 	// 3. 有状态前置：站点开关取舍 → 两者互斥 → 取父行/会话并校验归属 → 历史前置于 input。
 	//    必须早于第 4 步（见 responses_state.go 顶部注释）：拼接只动 input，不动

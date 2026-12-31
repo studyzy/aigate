@@ -217,13 +217,13 @@ func (h *Handler) SetMemoryInjector(inj *memory.Injector) {
 
 // applyMemoryInjection 从原始请求头与已解析 body 解析会话标识（与 callback 共用完整来源链），
 // 按入口路由执行读侧注入；未装配、未绑定、无内容或 Core 失败时返回 false 且不改写 body。
-func (h *Handler) applyMemoryInjection(r *http.Request, route string, body map[string]any, apiKeyID uint) bool {
+func (h *Handler) applyMemoryInjection(r *http.Request, route string, body map[string]any, apiKeyID, ownerUserID uint) bool {
 	if h.memoryInjector == nil {
 		return false
 	}
 	metadataSessionID, promptCacheKey := httpx.SessionIDFields(body)
 	sessionID := httpx.SessionID(r.Header, metadataSessionID, promptCacheKey, true)
-	return h.memoryInjector.Apply(route, body, apiKeyID, sessionID)
+	return h.memoryInjector.ApplyForUser(route, body, apiKeyID, ownerUserID, sessionID)
 }
 
 // SetMaxRequestBodyBytes 设置数据面请求体上限（字节）；n <= 0 时恢复默认 httpx.MaxBodyBytes。
@@ -482,7 +482,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Memory 读侧注入：Agent 上下文之后、prepareForward 之前；不注入则 body 保持原样。
-	h.applyMemoryInjection(r, string(agentcontext.RouteChat), reqBody, key.ID)
+	h.applyMemoryInjection(r, string(agentcontext.RouteChat), reqBody, key.ID, key.UserID)
 
 	// 3. 模型解析 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
 	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)
