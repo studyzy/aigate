@@ -62,6 +62,7 @@ const (
 	msgNotEmbeddingModel     = "model type %s does not support embeddings"
 	msgNotImageModel         = "model type %s does not support image generations"
 	msgNotRerankModel        = "model type %s does not support rerank"
+	msgNotSpeechModel        = "model type %s does not support speech synthesis"
 	msgInvalidDecisionInput  = "invalid decisions request: %s"
 	msgInvalidSystemOneInput = "invalid system one request: %s"
 )

@@ -371,6 +371,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/images/edits", h.withGroupTreeCache(h.withRequestAgent(h.handleImageEdits)))
 	// 重排入口：只接受 cohere-rerank 协议模型。
 	mux.HandleFunc("POST /v1/rerank", h.withGroupTreeCache(h.withRequestAgent(h.handleRerank)))
+	// 语音合成入口：只接受 openai-speech 协议模型；规范路径与无版本别名共用同一 handler。
+	mux.HandleFunc("POST /v1/audio/speech", h.withGroupTreeCache(h.withRequestAgent(h.handleSpeech)))
+	mux.HandleFunc("POST /audio/speech", h.withGroupTreeCache(h.withRequestAgent(h.handleSpeech)))
 	// 实时语音入口：两条 OpenAI 实时路由共用同一 handler，别名与规范路径使用同一端点标识；
 	// Gemini 原生路径超过用量行 Endpoint 列宽，注册时统一挂短标识。
 	mux.HandleFunc("GET /v1/realtime", h.withGroupTreeCache(h.withRequestAgent(
@@ -1598,6 +1601,10 @@ func (h *Handler) logUsageWithGate(
 		entry.TotalTokens = usage.TotalTokens
 		entry.PromptCacheReadTokens = usage.PromptCacheReadTokens
 		entry.PromptCacheWriteTokens = usage.PromptCacheWriteTokens
+		entry.InputCharacters = usage.InputCharacters
+		entry.PromptAudioTokens = usage.PromptAudioTokens
+		entry.CompletionAudioTokens = usage.CompletionAudioTokens
+		entry.InputAudioSeconds = usage.InputAudioSeconds
 		// 上游自报成本只做传输：由记账入口按 use_upstream_cost 决定是否采信，不落库。
 		entry.ReportedCost = usage.ReportedCost
 	}

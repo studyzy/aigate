@@ -228,6 +228,12 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 		return billing.Tokens{Input: int64(estimateImageInputTokens(reqBody))}
 	case KindRerank:
 		return billing.Tokens{Input: int64(estimateRerankInputTokens(reqBody))}
+	case KindSpeech:
+		// 语音合成只估算输入 token 与输入字符数（字符价模型用于成本预占），无输出预留。
+		return billing.Tokens{
+			Input:           int64(estimateSpeechInputTokens(reqBody)),
+			InputCharacters: int64(estimateSpeechInputCharacters(reqBody)),
+		}
 	case KindRealtime, KindGeminiLive, KindCustom:
 		return billing.Tokens{}
 	default:
