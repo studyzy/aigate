@@ -138,3 +138,21 @@ func (s *Store) ListActiveMemoryUserMappings(ctx context.Context) ([]MemoryUserM
 	}
 	return rows, nil
 }
+
+// ListDueMemoryUserMappingUserIDs 列出未软删且到达重试时间（status 为 pending/failed、next_retry_at 非空且 <= now）的用户 ID，
+// 按 next_retry_at 升序排列，最多返回 limit 条；now 由调用方传入 UTC 时间。
+func (s *Store) ListDueMemoryUserMappingUserIDs(ctx context.Context, now time.Time, limit int) ([]uint, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	ids := make([]uint, 0)
+	if err := s.db.WithContext(ctx).Model(&MemoryUserMapping{}).
+		Where("deleted_at = ? AND status IN ? AND next_retry_at IS NOT NULL AND next_retry_at <= ?",
+			deletedAtSentinel, []string{MemoryUserMappingPending, MemoryUserMappingFailed}, now).
+		Order("next_retry_at ASC").
+		Limit(limit).
+		Pluck("user_id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("list due memory user mapping user IDs: %w", err)
+	}
+	return ids, nil
+}

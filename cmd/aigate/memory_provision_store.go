@@ -141,6 +141,11 @@ func (r memoryUserMappingRepo) Update(ctx context.Context, userID uint, leaseTok
 	return r.store.UpdateMemoryUserMappingByLease(ctx, userID, leaseToken, cols)
 }
 
+// ListDueUserIDs 返回当前时刻已到期、需要重试开通的用户 ID 列表。
+func (r memoryUserMappingRepo) ListDueUserIDs(ctx context.Context, now time.Time, limit int) ([]uint, error) {
+	return r.store.ListDueMemoryUserMappingUserIDs(ctx, now, limit)
+}
+
 // memoryUserMappingStore 适配 memory.UserMappingStore，只加载可用于注入的活跃映射。
 type memoryUserMappingStore struct{ store *model.Store }
 

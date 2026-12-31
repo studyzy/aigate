@@ -399,6 +399,19 @@ func (r *provRepo) Update(ctx context.Context, userID uint, leaseToken string, f
 	return true, nil
 }
 
+func (r *provRepo) ListDueUserIDs(ctx context.Context, now time.Time, limit int) ([]uint, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]uint, 0)
+	for id, row := range r.rows {
+		if row.rec.Status == "active" || row.nextRetryAt == nil || row.nextRetryAt.After(now) {
+			continue
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
 func (r *provRepo) getRow(userID uint) *provRow {
 	r.mu.Lock()
 	defer r.mu.Unlock()

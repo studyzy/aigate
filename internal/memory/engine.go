@@ -57,6 +57,10 @@ type BindingEngine struct {
 	stopMu    sync.Mutex
 	stopped   bool
 	cancel    context.CancelFunc
+
+	unmappedOwnerHook func(ownerUserID uint)
+	hookDedupeMu      sync.Mutex
+	hookDedupe        map[uint]time.Time
 }
 
 // EngineOption 用于可选地配置 BindingEngine 的用户映射来源与内部专用 key 排除来源。
@@ -73,6 +77,17 @@ func WithUserMappingStore(s UserMappingStore) EngineOption {
 func WithInternalKeyResolver(fn func(ctx context.Context) ([]uint, error)) EngineOption {
 	return func(e *BindingEngine) {
 		e.internalKeyResolver = fn
+	}
+}
+
+// unmappedOwnerHookTTL 是未命中映射时后台开通 hook 的进程内去重窗口。
+const unmappedOwnerHookTTL = 30 * time.Second
+
+// WithUnmappedOwnerHook 配置 owner 无活跃自动映射且落入兜底时触发的非阻塞回调（用于后台开通投递）。
+// 同一 owner 在 30 秒去重窗口内只回调一次；内部 key、显式绑定（含禁用）或 ownerUserID=0 不回调。
+func WithUnmappedOwnerHook(fn func(ownerUserID uint)) EngineOption {
+	return func(e *BindingEngine) {
+		e.unmappedOwnerHook = fn
 	}
 }
 
@@ -201,7 +216,7 @@ func (e *BindingEngine) Resolve(apiKeyID uint) (Binding, bool) {
 //  1. 内部专用 LLM key 排除（最高优先，覆盖手工绑定）；
 //  2. 手工绑定行：Enabled 为 true 返回该行（含 TaskID），Enabled 为 false 显式关闭、直接返回 false；
 //  3. ownerUserID != 0 且存在用户映射时返回自动映射绑定（TaskID 为空、Enabled 为 true）；
-//  4. 其余情况返回 false。
+//  4. ownerUserID 无映射时返回 false（fail-open），并在配置 hook 时按 30 秒去重触发后台开通。
 func (e *BindingEngine) ResolveFor(apiKeyID, ownerUserID uint) (Binding, bool) {
 	if e == nil {
 		return Binding{}, false
@@ -229,8 +244,36 @@ func (e *BindingEngine) ResolveFor(apiKeyID, ownerUserID uint) (Binding, bool) {
 				Enabled:      true,
 			}, true
 		}
+		// 无显式绑定且无活跃自动映射：本次请求仍 fail-open 返回 false，同时通知后台开通。
+		e.notifyUnmappedOwner(ownerUserID)
 	}
 	return Binding{}, false
+}
+
+// notifyUnmappedOwner 在锁外触发 unmappedOwnerHook；用进程内 map 做 30 秒去重并顺手清理过期项。
+// ResolveFor 请求路径不持有任何锁，这里仅在短暂持有 hookDedupeMu 后释放再执行外部回调。
+func (e *BindingEngine) notifyUnmappedOwner(ownerUserID uint) {
+	if e.unmappedOwnerHook == nil || ownerUserID == 0 {
+		return
+	}
+	now := time.Now()
+	e.hookDedupeMu.Lock()
+	if e.hookDedupe == nil {
+		e.hookDedupe = make(map[uint]time.Time)
+	}
+	for id, until := range e.hookDedupe {
+		if !now.Before(until) {
+			delete(e.hookDedupe, id)
+		}
+	}
+	if until, ok := e.hookDedupe[ownerUserID]; ok && now.Before(until) {
+		e.hookDedupeMu.Unlock()
+		return
+	}
+	e.hookDedupe[ownerUserID] = now.Add(unmappedOwnerHookTTL)
+	e.hookDedupeMu.Unlock()
+
+	e.unmappedOwnerHook(ownerUserID)
 }
 
 // Identity 由快照绑定与调用方提供的会话构造 Core 身份（按 ownerUserID=0 解析）。

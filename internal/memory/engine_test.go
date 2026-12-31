@@ -568,3 +568,81 @@ func TestEngineReloadFailureKeepsOldUserSnapshot(t *testing.T) {
 		t.Fatal("removed manual binding still visible after successful Reload")
 	}
 }
+
+// TestEngineUnmappedOwnerHook 覆盖未命中映射时触发后台开通 hook 的条件与去重：
+// 仅当 ownerUserID!=0、非内部 key、无显式绑定（含 enabled=false）且无活跃映射时触发，返回 false 不影响本次请求。
+func TestEngineUnmappedOwnerHook(t *testing.T) {
+	store := &fakeBindingStore{bindings: []memory.Binding{
+		{APIKeyID: 10, MemoryUserID: "manual-user-10", TeamID: "manual-team-10", Enabled: true},
+		{APIKeyID: 11, MemoryUserID: "manual-user-11", TeamID: "manual-team-11", Enabled: false},
+	}}
+	userStore := &engineTestUserMappingStore{mappings: []memory.UserMapping{
+		{OwnerUserID: 5, MemoryUserID: "auto-user-5", TeamID: "auto-team-5"},
+	}}
+	var mu sync.Mutex
+	var fired []uint
+	engine := memory.NewBindingEngine(store, time.Hour,
+		memory.WithUserMappingStore(userStore),
+		memory.WithInternalKeyResolver(func(context.Context) ([]uint, error) { return []uint{13}, nil }),
+		memory.WithUnmappedOwnerHook(func(id uint) {
+			mu.Lock()
+			fired = append(fired, id)
+			mu.Unlock()
+		}),
+	)
+	if err := engine.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer engine.Stop()
+
+	countFired := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(fired)
+	}
+
+	// 不触发的场景：内部 key、显式启用绑定（返回 true）、显式禁用绑定、ownerUserID=0。
+	for _, tc := range []struct {
+		keyID, owner uint
+		wantOK       bool
+	}{{13, 101, false}, {10, 101, true}, {11, 101, false}, {12, 0, false}} {
+		if _, ok := engine.ResolveFor(tc.keyID, tc.owner); ok != tc.wantOK {
+			t.Fatalf("ResolveFor(%d, %d) = %v, want %v", tc.keyID, tc.owner, ok, tc.wantOK)
+		}
+	}
+	// 已有映射的 owner 正常返回 true 且不触发 hook。
+	if _, ok := engine.ResolveFor(12, 5); !ok {
+		t.Fatal("ResolveFor(12, 5) with existing user mapping = false, want true")
+	}
+	if got := countFired(); got != 0 {
+		t.Fatalf("hook fired %d times on excluded cases, want 0", got)
+	}
+
+	// 未命中自动映射：IdentityFor 返回 false 并触发 hook；30 秒内重复请求去重，不同 owner 分别触发。
+	if _, ok := engine.IdentityFor(14, 102, "s1"); ok {
+		t.Fatal("IdentityFor for unmapped owner = true, want false")
+	}
+	engine.ResolveFor(14, 102)
+	engine.IdentityFor(14, 102, "s2")
+	engine.ResolveFor(15, 103)
+	if got := countFired(); got != 2 {
+		t.Fatalf("hook fired %d times after dedup, want 2", got)
+	}
+	mu.Lock()
+	gotOwners := append([]uint(nil), fired...)
+	mu.Unlock()
+	if len(gotOwners) != 2 || gotOwners[0] != 102 || gotOwners[1] != 103 {
+		t.Fatalf("hook owners = %v, want [102 103]", gotOwners)
+	}
+}
+
+// TestEngineUnmappedOwnerHookNilSnapshot 快照未加载时保守不触发 hook。
+func TestEngineUnmappedOwnerHookNilSnapshot(t *testing.T) {
+	called := 0
+	engine := memory.NewBindingEngine(&fakeBindingStore{}, time.Hour,
+		memory.WithUnmappedOwnerHook(func(uint) { called++ }),
+	)
+	if _, ok := engine.ResolveFor(14, 102); ok || called != 0 {
+		t.Fatalf("ResolveFor before load = (%v, called=%d), want (false, 0)", ok, called)
+	}
+}

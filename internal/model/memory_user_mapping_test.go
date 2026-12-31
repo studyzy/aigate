@@ -22,6 +22,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/glebarez/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -270,5 +274,78 @@ func TestListActiveMemoryUserMappingsFiltersOwner(t *testing.T) {
 	// 不存在的 user_id 查询返回 IsNotFound。
 	if _, err := store.GetMemoryUserMappingByUserID(ctx, 999999); !model.IsNotFound(err) {
 		t.Fatalf("不存在的 user_id 应返回 IsNotFound，实得 %v", err)
+	}
+}
+
+// TestMemoryUserMappingListDueUserIDs 验证到期扫描只返回未软删的 pending/failed 且 next_retry_at<=now 的用户，按到期时间升序并受 limit 约束。
+func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
+	t.Parallel()
+
+	store, dsn := newTestStoreAt(t)
+	ctx := testCtx()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	past1 := now.Add(-5 * time.Minute)
+	past2 := now.Add(-2 * time.Minute)
+	past3 := now.Add(-time.Minute)
+	future := now.Add(5 * time.Minute)
+
+	specs := []struct {
+		userID uint
+		status string
+		retry  *time.Time
+	}{
+		{101, model.MemoryUserMappingPending, &past2},
+		{102, model.MemoryUserMappingFailed, &past3},
+		{103, model.MemoryUserMappingPending, &past1},
+		{104, model.MemoryUserMappingPending, &future},
+		{105, model.MemoryUserMappingPending, nil},
+		{106, model.MemoryUserMappingActive, &past1},
+		{107, model.MemoryUserMappingPending, &past1},
+		{108, model.MemoryUserMappingFailed, &now},
+	}
+	for _, sp := range specs {
+		token := fmt.Sprintf("tok-%d", sp.userID)
+		ok, err := store.AcquireMemoryUserMappingLease(ctx, sp.userID, token, now.Add(time.Hour), sp.retry)
+		if err != nil || !ok {
+			t.Fatalf("AcquireMemoryUserMappingLease(%d) = (%v, %v)", sp.userID, ok, err)
+		}
+		fields := map[string]any{"next_retry_at": sp.retry, "lease_until": (*time.Time)(nil)}
+		if sp.status != model.MemoryUserMappingPending {
+			fields["status"] = sp.status
+		}
+		if ok, err := store.UpdateMemoryUserMappingByLease(ctx, sp.userID, token, fields); err != nil || !ok {
+			t.Fatalf("UpdateMemoryUserMappingByLease(%d) = (%v, %v)", sp.userID, ok, err)
+		}
+	}
+
+	// 软删 107 号映射行，必须被过滤。
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	if err := db.Model(&model.MemoryUserMapping{}).Where("user_id = ?", 107).UpdateColumn("deleted_at", now).Error; err != nil {
+		t.Fatalf("soft delete mapping 107: %v", err)
+	}
+	if _, err := store.GetMemoryUserMappingByUserID(ctx, 107); !model.IsNotFound(err) {
+		t.Fatalf("GetMemoryUserMappingByUserID(107) err = %v, want not found after soft delete", err)
+	}
+
+	got, err := store.ListDueMemoryUserMappingUserIDs(ctx, now, 200)
+	if err != nil {
+		t.Fatalf("ListDueMemoryUserMappingUserIDs: %v", err)
+	}
+	want := []uint{103, 101, 102, 108}
+	if len(got) != len(want) {
+		t.Fatalf("due user IDs = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("due user IDs = %v, want %v", got, want)
+		}
+	}
+
+	limited, err := store.ListDueMemoryUserMappingUserIDs(ctx, now, 2)
+	if err != nil || len(limited) != 2 || limited[0] != 103 || limited[1] != 101 {
+		t.Fatalf("limit=2 result = %v, err=%v, want [103 101]", limited, err)
 	}
 }

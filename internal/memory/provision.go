@@ -38,14 +38,15 @@ const (
 	provisionStatusPending = "pending"
 	provisionStatusFailed  = "failed"
 
-	provisionQueueCap    = 1024
-	provisionWorkers     = 2
-	provisionLeaseTTL    = 60 * time.Second
-	provisionTaskTimeout = 45 * time.Second
-	provisionTmpKeyName  = "aigate-provision-tmp"
-	provisionTmpKeyTTL   = 15 * time.Minute
-	provisionMaxLastErr  = 500
-	provisionMaxCandLen  = 55
+	provisionQueueCap      = 1024
+	provisionWorkers       = 2
+	provisionLeaseTTL      = 60 * time.Second
+	provisionRetryInterval = 30 * time.Second
+	provisionTaskTimeout   = 45 * time.Second
+	provisionTmpKeyName    = "aigate-provision-tmp"
+	provisionTmpKeyTTL     = 15 * time.Minute
+	provisionMaxLastErr    = 500
+	provisionMaxCandLen    = 55
 )
 
 // ErrUserNotFound 表示用户不存在或已被软删除。
@@ -89,6 +90,7 @@ type MappingRepo interface {
 	GetByUserID(ctx context.Context, userID uint) (*MappingRecord, error)
 	Acquire(ctx context.Context, userID uint, token string, leaseUntil time.Time) (bool, error)
 	Update(ctx context.Context, userID uint, leaseToken string, fields map[string]any) (bool, error)
+	ListDueUserIDs(ctx context.Context, now time.Time, limit int) ([]uint, error)
 }
 
 // ProvisionerDeps 是 Provisioner 的外部依赖；敏感加解密与服务凭据解析均由回调注入。
@@ -151,7 +153,7 @@ func (p *Provisioner) Enqueue(userID uint) {
 	}
 }
 
-// Start 启动 2 个 worker 与 1 个仅执行一次的启动存量扫描 goroutine。
+// Start 启动 2 个 worker、1 个仅执行一次的启动存量扫描 goroutine 与 1 个周期到期重试扫描 goroutine。
 func (p *Provisioner) Start() {
 	if p == nil {
 		return
@@ -163,11 +165,12 @@ func (p *Provisioner) Start() {
 		if p.stopped {
 			return
 		}
-		p.wg.Add(provisionWorkers + 1)
+		p.wg.Add(provisionWorkers + 2)
 		for i := 0; i < provisionWorkers; i++ {
 			go p.runWorker()
 		}
 		go p.runInitialScan()
+		go p.runRetryLoop()
 	})
 }
 
@@ -205,7 +208,45 @@ func (p *Provisioner) runInitialScan() {
 		return
 	}
 	for _, u := range users {
-		p.Enqueue(u.ID)
+		// 存量扫描使用阻塞式投递避免队列满时静默丢用户；stopCh 关闭时立即退出。
+		select {
+		case p.queue <- u.ID:
+		case <-p.stopCh:
+			return
+		}
+	}
+}
+
+// runRetryLoop 每 30 秒扫描一次已到期的 pending/failed 映射并入队重试。
+func (p *Provisioner) runRetryLoop() {
+	defer p.wg.Done()
+	ticker := time.NewTicker(provisionRetryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			p.enqueueDueRetries(p.baseCtx)
+		case <-p.stopCh:
+			return
+		case <-p.baseCtx.Done():
+			return
+		}
+	}
+}
+
+// enqueueDueRetries 拉取一批到期需要重试的用户（最多 200 个）并逐个非阻塞投递到队列；查询失败只记告警。
+func (p *Provisioner) enqueueDueRetries(ctx context.Context) {
+	if p.deps.Repo == nil {
+		return
+	}
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	ids, err := p.deps.Repo.ListDueUserIDs(ctx, now, 200)
+	if err != nil {
+		logger.WarnContext(ctx, "memory provision list due retries failed", "error", err)
+		return
+	}
+	for _, id := range ids {
+		p.Enqueue(id)
 	}
 }
 

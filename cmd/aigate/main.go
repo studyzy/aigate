@@ -314,6 +314,12 @@ func run() error {
 				return verifyErr
 			}
 			engineOpts = append(engineOpts, memory.WithUserMappingStore(memoryUserMappingStore{store: store}))
+			// memoryProvisioner 在下方构造；闭包内延迟读取局部变量，未初始化完成前安全跳过。
+			engineOpts = append(engineOpts, memory.WithUnmappedOwnerHook(func(id uint) {
+				if memoryProvisioner != nil {
+					memoryProvisioner.Enqueue(id)
+				}
+			}))
 		}
 		// 内部专用 LLM key 排除与 AutoProvision 解耦：仅 core 模式即排除 memory-core-llm 与显式配置的 key。
 		internalAPIKeyIDs := append([]uint(nil), memCfg.InternalAPIKeyIDs...)
