@@ -107,51 +107,6 @@ func validateYAMLKeys(path string, kinds map[string]string) error {
 	return nil
 }
 
-// validateYAMLValue 按 flag 的原始类型校验 YAML 顶层值：
-// duration 必须是 YAML string 且 time.ParseDuration 成功；int 必须是 YAML 整数；
-// bool 必须是 YAML bool；string 必须是 YAML string（拒绝 map/list/bool/int/float）。
-func validateYAMLValue(kind string, value any) error {
-	switch kind {
-	case "int":
-		if !isYAMLInt(value) {
-			return errors.New("must be an integer")
-		}
-	case "bool":
-		if _, ok := value.(bool); !ok {
-			return errors.New("must be a boolean")
-		}
-	case "duration":
-		s, ok := value.(string)
-		if !ok {
-			return errors.New("must be a duration string")
-		}
-		if _, err := time.ParseDuration(s); err != nil {
-			return fmt.Errorf("must be a valid duration: %w", err)
-		}
-	default:
-		if _, ok := value.(string); !ok {
-			return errors.New("must be a string")
-		}
-	}
-	return nil
-}
-
-// isYAMLInt 判断 YAML 原始值是否为可放入 int 的整数（yaml/v3 按范围给出 int/int64/uint64）。
-func isYAMLInt(value any) bool {
-	maxInt := int64(^uint(0) >> 1)
-	minInt := -maxInt - 1
-	switch v := value.(type) {
-	case int:
-		return true
-	case int64:
-		return v >= minInt && v <= maxInt
-	case uint64:
-		return v <= uint64(maxInt)
-	default:
-		return false
-	}
-}
-
 // envName 返回 flag 键对应的 AIGATE_* 环境变量名（- 换 _，全大写）。
 func envName(key string) string {
 	return "AIGATE_" + strings.ToUpper(strings.ReplaceAll(key, "-", "_"))

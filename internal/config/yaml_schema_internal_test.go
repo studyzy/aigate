@@ -1,0 +1,240 @@
+//
+//
+// Tencent is pleased to support the open source community by making Tencent Cloud AIGate available.
+//
+// Copyright (C) 2026 Tencent.
+// All rights reserved.
+//
+// If you have downloaded a copy of the Tencent Cloud AIGate source code from Tencent,
+// please note that Tencent Cloud AIGate source code is licensed under the Apache 2.0 License,
+// A copy of the Apache 2.0 License is included in this file.
+//
+//
+
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// writeSchemaYAML 把临时 YAML 内容写入独立临时目录，返回文件路径。
+func writeSchemaYAML(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "aigate.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write yaml: %v", err)
+	}
+	return path
+}
+
+// TestYAMLSchemaBuild：叶子表 48 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
+func TestYAMLSchemaBuild(t *testing.T) {
+	if got := len(yamlLeaves); got != 48 {
+		t.Fatalf("len(yamlLeaves) = %d, want 48", got)
+	}
+	schema := defaultYAMLSchema
+	if got := len(schema.leaves); got != 48 {
+		t.Fatalf("len(schema.leaves) = %d, want 48", got)
+	}
+	if got := len(schema.leafByPath); got != 48 {
+		t.Fatalf("len(schema.leafByPath) = %d, want 48", got)
+	}
+	if got := len(schema.pathByKey); got != 48 {
+		t.Fatalf("len(schema.pathByKey) = %d, want 48", got)
+	}
+	for _, leaf := range yamlLeaves {
+		if schema.sections[leaf.path] {
+			t.Errorf("leaf path %q must not also be a section", leaf.path)
+		}
+		if got, ok := schema.leafByPath[leaf.path]; !ok || got != leaf {
+			t.Errorf("leafByPath[%q] = %+v (ok=%v), want %+v", leaf.path, got, ok, leaf)
+		}
+		if got := schema.pathByKey[leaf.key]; got != leaf.path {
+			t.Errorf("pathByKey[%q] = %q, want %q", leaf.key, got, leaf.path)
+		}
+	}
+	for _, section := range []string{"server", "security.crypto", "integrations.request-log", "cluster.alerts"} {
+		if !schema.sections[section] {
+			t.Errorf("sections[%q] = false, want true", section)
+		}
+	}
+	if schema.sections["security.crypto.provider"] {
+		t.Error("sections[\"security.crypto.provider\"] = true, want false")
+	}
+	if got := schema.pathByKey["db-type"]; got != "database.type" {
+		t.Errorf("pathByKey[\"db-type\"] = %q, want %q", got, "database.type")
+	}
+	if got := schema.pathByKey["db-dsn"]; got != "database.dsn" {
+		t.Errorf("pathByKey[\"db-dsn\"] = %q, want %q", got, "database.dsn")
+	}
+	if _, ok := schema.pathByKey["config"]; ok {
+		t.Error("pathByKey[\"config\"] should not exist")
+	}
+}
+
+// TestYAMLSchemaMatchesConfig：映射表与 Config 字段的 mapstructure tag 一一对应，且 kind 与字段 Go 类型一致。
+func TestYAMLSchemaMatchesConfig(t *testing.T) {
+	fieldKinds := map[string]string{}
+	typ := reflect.TypeOf(Config{})
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		tag := field.Tag.Get("mapstructure")
+		switch tag {
+		case "-":
+			continue
+		case "":
+			t.Errorf("Config field %s has no mapstructure tag", field.Name)
+			continue
+		}
+		if _, dup := fieldKinds[tag]; dup {
+			t.Errorf("Config has duplicate mapstructure tag %q", tag)
+		}
+		fieldKinds[tag] = configFieldKind(t, field)
+	}
+	if got := len(fieldKinds); got != 48 {
+		t.Errorf("Config mapstructure tag count = %d, want 48", got)
+	}
+	leafKinds := map[string]string{}
+	for _, leaf := range yamlLeaves {
+		if _, dup := leafKinds[leaf.key]; dup {
+			t.Errorf("yamlLeaves has duplicate key %q", leaf.key)
+		}
+		leafKinds[leaf.key] = leaf.kind
+	}
+	for key, kind := range fieldKinds {
+		leafKind, ok := leafKinds[key]
+		if !ok {
+			t.Errorf("Config tag %q missing from yamlLeaves", key)
+			continue
+		}
+		if leafKind != kind {
+			t.Errorf("leaf %q kind = %q, Config field type kind = %q", key, leafKind, kind)
+		}
+	}
+	for key := range leafKinds {
+		if _, ok := fieldKinds[key]; !ok {
+			t.Errorf("yamlLeaves key %q missing from Config mapstructure tags", key)
+		}
+	}
+}
+
+// configFieldKind 把 Config 字段的 Go 类型映射为 yamlLeaf.kind 口径。
+func configFieldKind(t *testing.T, field reflect.StructField) string {
+	t.Helper()
+	switch field.Type {
+	case reflect.TypeOf(0):
+		return "int"
+	case reflect.TypeOf(false):
+		return "bool"
+	case reflect.TypeOf(time.Duration(0)):
+		return "duration"
+	case reflect.TypeOf(""):
+		return "string"
+	default:
+		t.Fatalf("Config field %s has unsupported Go type %v", field.Name, field.Type)
+		return ""
+	}
+}
+
+// TestFlattenYAMLConfig：嵌套 YAML 扁平化为 flag 键 map，结构/类型/旧扁平键错误文本稳定且带 load config 前缀。
+func TestFlattenYAMLConfig(t *testing.T) {
+	t.Run("valid", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			content string
+			want    map[string]any
+		}{
+			{
+				name:    "nested document flattens to flag keys",
+				content: "server:\n  addr: \":9090\"\nlogging:\n  level: debug\n  max-size-mb: 10\nsecurity:\n  allow-private-upstreams: true\n  crypto:\n    provider: gm\n",
+				want: map[string]any{
+					"addr":                    ":9090",
+					"log-level":               "debug",
+					"log-max-size-mb":         int(10),
+					"allow-private-upstreams": true,
+					"crypto-provider":         "gm",
+				},
+			},
+			{
+				name:    "empty section",
+				content: "logging: {}\n",
+				want:    map[string]any{},
+			},
+			{
+				name:    "comments only",
+				content: "\n# only comments\n",
+				want:    map[string]any{},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				path := writeSchemaYAML(t, tc.content)
+				got, err := flattenYAMLConfig(path)
+				if err != nil {
+					t.Fatalf("flattenYAMLConfig(%s) err = %v", path, err)
+				}
+				if !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("flattenYAMLConfig(%s) = %#v, want %#v", path, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("errors", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			content string
+			wantSub string
+		}{
+			{"unknown top-level key", "bogus: {}\n", "unknown config key \"bogus\""},
+			{"unknown nested key", "logging:\n  bogus: 1\n", "unknown config key \"logging.bogus\""},
+			{"section given string", "logging: \"x\"\n", "config key \"logging\" must be a mapping"},
+			{"section given list", "logging: []\n", "config key \"logging\" must be a mapping"},
+			{"section given null", "logging:\n", "config key \"logging\" must not be null"},
+			{"leaf given null", "logging:\n  level:\n", "config key \"logging.level\" must not be null"},
+			{"int given string", "logging:\n  max-size-mb: \"10\"\n", "config key \"logging.max-size-mb\" must be an integer"},
+			{"bool given string", "server:\n  dev: \"true\"\n", "config key \"server.dev\" must be a boolean"},
+			{"duration without unit", "limits:\n  response-background-timeout: \"30\"\n", "config key \"limits.response-background-timeout\" must be a valid duration"},
+			{"string given int", "database:\n  dsn: 123\n", "config key \"database.dsn\" must be a string"},
+			{"old flat key", "addr: \":9090\"\n", "unknown config key \"addr\": old flat key is no longer supported; use \"server.addr\""},
+			{"old flat key nested", "logging:\n  log-level: debug\n", "use \"logging.level\""},
+			{"config key rejected", "config: /tmp/x.yaml\n", "unknown config key \"config\""},
+			{"multiple unknown keys sorted", "bogus-b: 1\nbogus-a: 1\n", "\"bogus-a\""},
+			{"root is list", "- a\n", "load config "},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				path := writeSchemaYAML(t, tc.content)
+				_, err := flattenYAMLConfig(path)
+				if err == nil {
+					t.Fatalf("flattenYAMLConfig(%s) with %q succeeded, want error", path, tc.content)
+				}
+				wantPrefix := fmt.Sprintf("load config %s: ", path)
+				if !strings.HasPrefix(err.Error(), wantPrefix) {
+					t.Fatalf("error = %q, want prefix %q", err.Error(), wantPrefix)
+				}
+				if !strings.Contains(err.Error(), tc.wantSub) {
+					t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantSub)
+				}
+			})
+		}
+	})
+
+	t.Run("missing file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "missing.yaml")
+		_, err := flattenYAMLConfig(path)
+		if err == nil {
+			t.Fatalf("flattenYAMLConfig(%s) succeeded, want error", path)
+		}
+		wantPrefix := fmt.Sprintf("load config %s: ", path)
+		if !strings.HasPrefix(err.Error(), wantPrefix) {
+			t.Fatalf("error = %q, want prefix %q", err.Error(), wantPrefix)
+		}
+	})
+}
