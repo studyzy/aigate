@@ -5,7 +5,8 @@ import { AppLayout, GatewayFeaturesProvider, useSidebarFeatures } from "./compon
 import { AuthGuard } from "./components/AuthGuard";
 import { RequireConsoleAccess, RequirePersonalAccess } from "./components/RequireRole";
 import { RouteFallback } from "./components/RouteFallback";
-import { Button, EmptyState, PageHeader } from "./components/ui/primitives";
+import { Button } from "tdesign-react";
+import { EmptyState, PageHeader } from "./components/ui/primitives";
 import { useDocumentTitle } from "./hooks/useDocumentTitle";
 import { useI18n } from "./i18n";
 import { AgentIconsProvider } from "./lib/agentIcons";
@@ -148,7 +149,7 @@ function RequestLogsUnavailable({ onRetry }: { onRetry: () => void }) {
         title={t("requestLogs.disabledTitle")}
         description={t("requestLogs.disabledHint")}
         action={
-          <Button variant="secondary" onClick={onRetry}>
+          <Button theme="default" variant="outline" onClick={onRetry}>
             {t("common.retry")}
           </Button>
         }

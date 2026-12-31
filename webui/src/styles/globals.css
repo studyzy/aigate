@@ -470,3 +470,8 @@ html:root.dark .t-button--variant-dashed.t-button--theme-primary.t-button--ghost
   background-color: rgb(var(--surface));
   color: rgb(var(--slate-900));
 }
+
+.aigate-nav-icon svg {
+  width: 100%;
+  height: 100%;
+}

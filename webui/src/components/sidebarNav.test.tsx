@@ -206,12 +206,11 @@ describe("sidebarNav", () => {
   it("renders a decorative inline svg for every icon name", () => {
     for (const name of VALID_ICON_NAMES) {
       const { container, unmount } = render(<NavIcon name={name} />);
-      const svg = container.querySelector("svg");
-      expect(svg).not.toBeNull();
-      expect(svg?.getAttribute("aria-hidden")).toBe("true");
-      expect(svg?.getAttribute("data-nav-icon")).toBe(name);
-      expect(svg?.getAttribute("stroke")).toBe("currentColor");
-      expect(svg?.getAttribute("viewBox")).toBe("0 0 20 20");
+      const wrapper = container.querySelector("[data-nav-icon]");
+      expect(wrapper).not.toBeNull();
+      expect(wrapper?.getAttribute("aria-hidden")).toBe("true");
+      expect(wrapper?.getAttribute("data-nav-icon")).toBe(name);
+      expect(wrapper?.querySelector("svg")).not.toBeNull();
       unmount();
     }
   });
