@@ -301,3 +301,99 @@ func TestParseConfigCacheTTLBounds(t *testing.T) {
 		}
 	}
 }
+
+func TestParseConfigMetaProvisioning(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		cfg, err := memory.ParseConfig(json.RawMessage(`{"endpoint":"http://127.0.0.1:8420"}`))
+		if err != nil {
+			t.Fatalf("ParseConfig error = %v", err)
+		}
+		if cfg.MetaTimeoutMS != 5000 {
+			t.Errorf("MetaTimeoutMS = %d, want 5000", cfg.MetaTimeoutMS)
+		}
+		if cfg.AutoProvision {
+			t.Error("AutoProvision = true, want normalized false when auto_provision omitted and admin_user_key_credential_id=0")
+		}
+	})
+
+	t.Run("explicit auto_provision true without credential rejected", func(t *testing.T) {
+		_, err := memory.ParseConfig(json.RawMessage(`{"auto_provision":true}`))
+		if err == nil {
+			t.Fatal("ParseConfig should reject auto_provision=true without admin_user_key_credential_id")
+		}
+		if !strings.Contains(err.Error(), "memory admin_user_key_credential_id is required when auto_provision is enabled") {
+			t.Errorf("error = %v, want required admin_user_key_credential_id message", err)
+		}
+	})
+
+	t.Run("explicit auto_provision true with credential allowed", func(t *testing.T) {
+		cfg, err := memory.ParseConfig(json.RawMessage(`{"auto_provision":true,"admin_user_key_credential_id":9}`))
+		if err != nil {
+			t.Fatalf("ParseConfig error = %v", err)
+		}
+		if !cfg.AutoProvision || cfg.AdminUserKeyCredentialID != 9 {
+			t.Errorf("AutoProvision = %v, AdminUserKeyCredentialID = %d", cfg.AutoProvision, cfg.AdminUserKeyCredentialID)
+		}
+	})
+
+	t.Run("explicit auto_provision false without credential allowed", func(t *testing.T) {
+		cfg, err := memory.ParseConfig(json.RawMessage(`{"auto_provision":false}`))
+		if err != nil {
+			t.Fatalf("ParseConfig error = %v", err)
+		}
+		if cfg.AutoProvision || cfg.AdminUserKeyCredentialID != 0 {
+			t.Errorf("AutoProvision = %v, AdminUserKeyCredentialID = %d", cfg.AutoProvision, cfg.AdminUserKeyCredentialID)
+		}
+	})
+
+	t.Run("omitted auto_provision with credential normalizes true", func(t *testing.T) {
+		cfg, err := memory.ParseConfig(json.RawMessage(`{"admin_user_key_credential_id":5}`))
+		if err != nil {
+			t.Fatalf("ParseConfig error = %v", err)
+		}
+		if !cfg.AutoProvision {
+			t.Error("AutoProvision = false, want true when admin_user_key_credential_id is set")
+		}
+	})
+
+	t.Run("rejects unknown meta field", func(t *testing.T) {
+		if _, err := memory.ParseConfig(json.RawMessage(`{"meta_timeout_ms":1000,"unknown_meta":1}`)); err == nil {
+			t.Error("ParseConfig with unknown field should fail")
+		}
+	})
+
+	t.Run("meta_timeout_ms bounds", func(t *testing.T) {
+		for _, tc := range []struct {
+			raw     string
+			want    int
+			wantErr bool
+		}{
+			{raw: `{"meta_timeout_ms":500}`, want: 500},
+			{raw: `{"meta_timeout_ms":30000}`, want: 30000},
+			{raw: `{"meta_timeout_ms":499}`, wantErr: true},
+			{raw: `{"meta_timeout_ms":30001}`, wantErr: true},
+			{raw: `{"meta_timeout_ms":0}`, wantErr: true},
+		} {
+			cfg, err := memory.ParseConfig(json.RawMessage(tc.raw))
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("ParseConfig(%s) should fail", tc.raw)
+				}
+				continue
+			}
+			if err != nil || cfg.MetaTimeoutMS != tc.want {
+				t.Errorf("ParseConfig(%s) = (%d, %v), want (%d, nil)", tc.raw, cfg.MetaTimeoutMS, err, tc.want)
+			}
+		}
+	})
+
+	t.Run("internal_api_key_ids must be positive", func(t *testing.T) {
+		cfg, err := memory.ParseConfig(json.RawMessage(`{"internal_api_key_ids":[1,2,3]}`))
+		if err != nil || len(cfg.InternalAPIKeyIDs) != 3 {
+			t.Fatalf("ParseConfig internal_api_key_ids = (%v, %v)", cfg.InternalAPIKeyIDs, err)
+		}
+		if _, err := memory.ParseConfig(json.RawMessage(`{"internal_api_key_ids":[1,0]}`)); err == nil {
+			t.Error("ParseConfig with 0 internal_api_key_ids element should fail")
+		}
+	})
+}
