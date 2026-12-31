@@ -33,6 +33,10 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("openclaw").key).toBe("openclaw");
     expect(resolveAgentIcon("Hermes").key).toBe("hermes");
     expect(resolveAgentIcon("antigravity").key).toBe("antigravity");
+    expect(resolveAgentIcon("qwencode").key).toBe("qwen");
+    expect(resolveAgentIcon("qwen-code").key).toBe("qwen");
+    expect(resolveAgentIcon("charm-crush").key).toBe("charm-crush");
+    expect(resolveAgentIcon("crush").key).toBe("charm-crush");
   });
 
   it("maps Pi agent variants to the Pi icon", () => {
@@ -125,6 +129,7 @@ describe("listBuiltinIcons", () => {
     expect(keys).toContain("hermes");
     expect(keys).toContain("antigravity");
     expect(keys).toContain("aigate");
+    expect(keys).toContain("charm-crush");
     expect(keys).toEqual([...keys].sort());
     expect(list.find((item) => item.key === "codex")?.src).toBe(resolveAgentIcon("codex").src);
     expect(listBuiltinIcons()).not.toBe(list);

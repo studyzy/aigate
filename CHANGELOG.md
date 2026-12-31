@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- WebUI: default agent icons for `qwencode` (Qwen Code, reusing the Qwen mark) and `charm-crush` (Charm Crush official pixel heart mark, also selectable as built-in icon `builtin:charm-crush`).
 - **Speech synthesis and transcription endpoints (OpenAI-compatible passthrough only).** Adds two upstream
   protocol families `openai-speech` and `openai-transcriptions` (model `mode` values `speech` /
   `transcription`) and four data-plane routes: `POST /v1/audio/speech`, `POST /audio/speech`,
