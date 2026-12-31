@@ -6884,7 +6884,10 @@ Org 档与组共享预算不在此视图内。
   表示不限制；所有层都为空时可绑定任意未删除的下游服务模型（无论是否启用）。新建密钥使用用户当前分组，
   更新密钥使用密钥自身的 `group_id` 快照。超出范围返回 `400 model not available for this user`；
   白名单存在但交集为空时返回 `400 no available models, please contact an administrator`。
-  通配绑定（`service_model_id: 0`）在用户面被拒绝（`403 model not available for this user`），也不扩大范围。
+  通配绑定（`service_model_id: 0`，即「所有模型」）在用户面可自助选择：Key 可调用的模型即属主的
+  有效允许模型集合（成员未设置则落在所在组；组未设置则沿活跃祖先链回退到 Parent 组；均未设置时为
+  全局全量已启用下游模型，含以后新增的模型），运行时仍按该集合收窄，不扩大范围。`0` 必须独占，
+  混用正 ID 或重复返回 `400`；绑定项必须显式提供 `service_model_id`，缺失返回 `400 service_model_id is required`。
 - **MCP 授权范围** —— 用户面可读 `mcp_servers`（§3.3），新建或更新时也只能选「该用户名下
   已有密钥已授予的服务器与工具并集」（用户级并集，不是全站级）。超出返回
   `403 mcp server not available for this user` 或 `403 mcp tool not available for this user`；
@@ -6912,7 +6915,7 @@ Org 档与组共享预算不在此视图内。
 |------|------|------|--------|------|
 | `name` | string | 否 | `""` | |
 | `max_tokens` | integer | 否 | `0` | `<= 0` 表示不封顶。 |
-| `bindings` | array | 否 | 无 | `[{service_model_id}]`；每一项都必须在成员有效白名单内（成员白名单 ∩ 分组白名单）。不接受通配 `service_model_id: 0`，返回 `403 model not available for this user`。 |
+| `bindings` | array | 否 | 无 | `[{service_model_id}]`；正 ID 必须在成员有效白名单内（成员白名单 ∩ 分组白名单）；`[{service_model_id: 0}]` 单独表示「所有模型」（运行时按属主有效允许集合收窄）。每项必须显式提供 `service_model_id`，缺失返回 `400 service_model_id is required`；`0` 与正 ID 混用或重复返回 `400`。 |
 | `mcp_servers` | array | 否 | 无 | `[{server_id, allowed_tools}]`；必须在已有密钥的授权并集内，`allowed_tools` 为空表示「该服务器全部工具」，但不得绕开已收窄的工具上限。 |
 | `agents` | array | 否 | 无 | `[{agent_id}]`；必须在已有密钥已授予的 Agent 并集内。 |
 
@@ -6932,7 +6935,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 |--------|------|
 | 201 | 已创建。 |
 | 400 | JSON 非法；已达数量上限；模型超出允许范围；无可绑定模型；绑定集合非法。 |
-| 403 | `mcp_servers` / `agents` 超出用户级授权并集；`bindings` 含 `service_model_id: 0`（`model not available for this user`）。 |
+| 403 | `mcp_servers` / `agents` 超出用户级授权并集。 |
 | 404 | 目标用户不存在。 |
 
 #### GET /api/user/keys
@@ -6954,7 +6957,7 @@ curl -X POST http://127.0.0.1:8080/api/user/keys \
 | `name` | string | |
 | `max_tokens` | integer | |
 | `enabled` | bool | |
-| `bindings` | array | 出现时整体替换绑定，并重新按模型范围校验；不接受通配 `service_model_id: 0`（`403 model not available for this user`）。 |
+| `bindings` | array | 出现时整体替换绑定，并重新按模型范围校验；支持 `[{service_model_id: 0}]` 单独表示「所有模型」，规则同 POST。 |
 | `mcp_servers` | array | 出现时整体替换 MCP 服务器授权，并重新按用户级并集校验；`[]` 清空。 |
 | `agents` | array | 出现时整体替换 Agent 授权，并重新按用户级并集校验；`[]` 清空。 |
 
