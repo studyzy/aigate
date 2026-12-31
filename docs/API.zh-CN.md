@@ -3911,8 +3911,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
 后重启不会重新写入，恒为数组。
 `settings.session_identify_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认会话识别
-种子规则（既有客户端会话头、opencode 会话头与父会话头，以及 `X-Parent-Session-Id` 通用兜底，见下文
-「会话识别规则」）；显式保存 `[]` 后重启不会重新写入，恒为数组。
+种子规则（17 条：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude `X-Claude-Code-Session-Id`；
+Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；OpenCode 会话/父会话；
+kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规则」）；显式保存 `[]` 后重启不会重新
+写入，恒为数组。启动时若已存规则与旧 41 条默认种子语义等价，会自动替换为新 17 条默认；管理员自定义
+规则或显式 `[]` 不动。
 
 除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认 `oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
@@ -3965,47 +3968,23 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
   "session_identify_rules": [
+    {"header": "X-Aigate-Session-Id"},
     {"header": "X-Conversation-Id"},
-    {"header": "X-Deepseek-Harness-Session-Id"},
-    {"agent": "codex", "header": "Thread-Id"},
-    {"agent": "codex", "header": "Session-Id"},
-    {"agent": "codex", "header": "Session_id"},
-    {"agent": "codex", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Litellm-Session-Id"},
-    {"agent": "omp", "header": "X-Session-Id"},
-    {"agent": "omp", "header": "Session-Id"},
-    {"agent": "omp", "header": "Session_id"},
-    {"agent": "omp", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "omp", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "header": "Session-Id"},
-    {"agent": "dsh", "header": "Session_id"},
-    {"agent": "dsh", "header": "X-Client-Request-Id"},
-    {"agent": "dsh", "header": "X-Session-Id"},
-    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
     {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "pi", "header": "X-Session-Id"},
-    {"agent": "pi", "header": "Session-Id"},
-    {"agent": "pi", "header": "Session_id"},
-    {"agent": "pi", "header": "X-Client-Request-Id"},
-    {"agent": "pi", "header": "X-Session-Affinity"},
-    {"agent": "pi", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Session-Id"},
-    {"agent": "kilo-code", "header": "X-Session-Affinity"},
-    {"agent": "kilo-code", "header": "Session-Id"},
-    {"agent": "kilo-code", "header": "Session_id"},
-    {"agent": "kilo-code", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
-    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "dsh", "header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
     {"agent": "opencode", "header": "X-Opencode-Session-Id"},
     {"agent": "opencode", "header": "X-Session-Affinity"},
-    {"agent": "opencode", "header": "X-Session-Id"},
-    {"agent": "opencode", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
     {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
-    {"parent_header": "X-Parent-Session-Id"}
+    {"header": "X-Session-Id"},
+    {"header": "Session-Id"},
+    {"header": "Session_id"},
+    {"header": "X-Client-Request-Id"},
+    {"header": "X-Session-Affinity"},
+    {"header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -4285,7 +4264,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **Agent 识别先行**：chat / Anthropic / Responses 入口在写入会话与轮次前完成完整 Agent 识别（含系统提示词惰性匹配），会话规则按该 Agent 作用域筛选；`agent` 为空的规则对所有 Agent 生效。
 - **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
 - **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
-- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
+- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 17 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。17 条默认依次为：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude 仅 `X-Claude-Code-Session-Id`；Codex `Thread-Id`；DSH 会话头 `X-Deepseek-Harness-Session-Id` 与父会话头 `X-Deepseek-Harness-Subagent-Parent-Session-Id`；omp `X-Litellm-Session-Id`；OpenCode 会话头 `X-Opencode-Session-Id`、`X-Session-Affinity` 与父会话头 `X-Opencode-Parent-Session-Id`；底部通用兜底 `X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`；以及 kilo-code `X-Kilocode-Taskid`。启动时若已存规则与旧 41 条默认种子解析后语义等价（`DecodeSessionRules` 规范化比较，含顺序/Agent/头名，忽略头名大小写、字段顺序与空白），会自动替换为新 17 条默认；管理员自定义规则或显式 `[]` 不动。
 - **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。显式会话缺失时，chat 轮次推断成功会派生 `aigate-auto:` 会话并写入 `sessions`（见 `/admin/usage/turns`）。
 
 `sessions` 表与合并迁移：

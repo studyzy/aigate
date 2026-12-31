@@ -4106,10 +4106,13 @@ the **3 default workdir rules** (`codex`, `kilo-code`, `dsh`; see "Workdir rules
 legacy column to migrate from, an explicit `[]` saved by an administrator is never re-seeded on restart, and
 the field is always an array.
 When the `settings.session_identify_rules` column is the empty string (not yet initialized), startup writes
-the default session identification rules once (existing client session headers, opencode session
-headers, DSH/OpenCode/Claude Code parent headers, and the generic `X-Parent-Session-Id` fallback; see
-"Session identification rules" below); an explicit `[]` saved by an administrator is never re-seeded on
-restart, and the field is always an array.
+the default session identification rules once (17 rules: global `X-Aigate-Session-Id` and
+`X-Conversation-Id`; Claude `X-Claude-Code-Session-Id`; Codex `Thread-Id`; DSH session/parent session;
+omp `X-Litellm-Session-Id`; OpenCode session/parent session; kilo-code `X-Kilocode-Taskid`; and the
+generic fallbacks at the bottom; see "Session identification rules" below); an explicit `[]` saved by an
+administrator is never re-seeded on restart, and the field is always an array. On startup, stored rules
+that are semantically equivalent to the legacy 41-rule default seed are automatically replaced with the
+new 17-rule default; administrator-customized rules and an explicit `[]` are left unchanged.
 
 Aside from the rule fields, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `0`, `0`, `5`, `CNY`; SMTP fields default to
 `smtp_security = "starttls"` and empty/`0` otherwise (so `smtp_password_set` is `false`); OIDC fields default to `oidc_enabled = false` and empty strings (so `oidc_client_secret_set` is `false`); the cost-alert fields default to
@@ -4163,47 +4166,23 @@ that same rule list as its `User-Agent` header rule subset (only `pattern` and n
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
   "session_identify_rules": [
+    {"header": "X-Aigate-Session-Id"},
     {"header": "X-Conversation-Id"},
-    {"header": "X-Deepseek-Harness-Session-Id"},
-    {"agent": "codex", "header": "Thread-Id"},
-    {"agent": "codex", "header": "Session-Id"},
-    {"agent": "codex", "header": "Session_id"},
-    {"agent": "codex", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Litellm-Session-Id"},
-    {"agent": "omp", "header": "X-Session-Id"},
-    {"agent": "omp", "header": "Session-Id"},
-    {"agent": "omp", "header": "Session_id"},
-    {"agent": "omp", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "omp", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "header": "Session-Id"},
-    {"agent": "dsh", "header": "Session_id"},
-    {"agent": "dsh", "header": "X-Client-Request-Id"},
-    {"agent": "dsh", "header": "X-Session-Id"},
-    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
     {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "pi", "header": "X-Session-Id"},
-    {"agent": "pi", "header": "Session-Id"},
-    {"agent": "pi", "header": "Session_id"},
-    {"agent": "pi", "header": "X-Client-Request-Id"},
-    {"agent": "pi", "header": "X-Session-Affinity"},
-    {"agent": "pi", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Session-Id"},
-    {"agent": "kilo-code", "header": "X-Session-Affinity"},
-    {"agent": "kilo-code", "header": "Session-Id"},
-    {"agent": "kilo-code", "header": "Session_id"},
-    {"agent": "kilo-code", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
-    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "dsh", "header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
     {"agent": "opencode", "header": "X-Opencode-Session-Id"},
     {"agent": "opencode", "header": "X-Session-Affinity"},
-    {"agent": "opencode", "header": "X-Session-Id"},
-    {"agent": "opencode", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
     {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
-    {"parent_header": "X-Parent-Session-Id"}
+    {"header": "X-Session-Id"},
+    {"header": "Session-Id"},
+    {"header": "Session_id"},
+    {"header": "X-Client-Request-Id"},
+    {"header": "X-Session-Affinity"},
+    {"header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -4505,7 +4484,7 @@ Matching and resolution semantics:
 - **Agent resolved first**: chat / Anthropic / Responses ingresses finish full Agent identification (including lazy system-prompt matching) before session and turn recording; session rules are filtered by that Agent. Rules with empty `agent` apply to all Agents.
 - **Session identifier**: scan `header` in array order, skipping Agent mismatches and rules without `header`, and take the first request-header value that is non-empty after trimming, sanitized by `sanitizeSessionID` (trim; longer than 128 bytes, invalid UTF-8, or any C0/DEL control byte is treated as missing without body fallback). If no configured rule matched and this is a chat ingress, fall back to the existing client request-body sources: Codex `client_metadata`/`x-codex-turn-metadata` `thread_id` then `session_id`, Claude metadata `session_id`, then each existing client's `prompt_cache_key`; non-chat ingresses only read configured headers. A valid identifier is written to `llm_usage_logs.session_key`/`session_id`; the session key is the 64-hex SHA-256 of `JSON [api_key_id, session_id]`.
 - **Parent session identifier**: scan `parent_header` in array order with the same rules as `header`; a matched value that fails sanitization is treated as missing without body fallback. If no configured rule matched and this is a chat ingress, Codex uses metadata `parent_thread_id`, then `parent_session_id`, and when `thread_source=subagent` has no parent field falls back to `session_id` (a top-level subagent's parent is the root session); other clients have no body parent fallback. A parent identifier is stored in `sessions.parent_session_id` only when the session identifier is non-empty and the parent differs from it (self-references are ignored).
-- **Default seed**: when `settings.session_identify_rules` is the empty string (not yet initialized), startup writes the 41 rules shown in the GET example above once, in that order; an explicit `[]` is never re-seeded on restart. The defaults cover global `X-Conversation-ID` and `x-deepseek-harness-session-id`; the existing codex / omp / dsh / claude-cli / pi / kilo-code session-header order; OpenCode's `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`; Claude Code subagents preferring `x-claude-code-agent-id` (main sessions still use `x-claude-code-session-id`); and parent headers for DSH, Claude Code (`x-claude-code-parent-agent-id`, `x-claude-code-session-id`), OpenCode, plus the generic `X-Parent-Session-Id` fallback.
+- **Default seed**: when `settings.session_identify_rules` is the empty string (not yet initialized), startup writes the 17 rules shown in the GET example above once, in that order; an explicit `[]` is never re-seeded on restart. In order, the 17 defaults are: global `X-Aigate-Session-Id` and `X-Conversation-Id`; Claude's `X-Claude-Code-Session-Id` only; Codex `Thread-Id`; DSH session header `X-Deepseek-Harness-Session-Id` and parent header `X-Deepseek-Harness-Subagent-Parent-Session-Id`; omp `X-Litellm-Session-Id`; OpenCode session headers `X-Opencode-Session-Id` and `X-Session-Affinity` plus parent header `X-Opencode-Parent-Session-Id`; the generic fallbacks `X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`, `X-Session-Affinity`, `X-Opencode-Session`; and kilo-code `X-Kilocode-Taskid`. On startup, stored rules that are semantically equivalent to the legacy 41-rule default seed after decoding (`DecodeSessionRules` canonical comparison including order/Agent/header names, ignoring header-name case, field order and whitespace) are automatically replaced with the new 17-rule default; administrator-customized rules and an explicit `[]` are left unchanged.
 - **Independent of turns**: only session and parent-session identification are performed; turn classification is unchanged. Auxiliary requests, stateful Responses continuations, and internal routing calls record their session whenever an identifier resolves. When no explicit session identifier resolves, successful chat turn inference derives an `aigate-auto:` session and writes it to `sessions` (see `/admin/usage/turns`).
 
 `sessions` table and merge migration:

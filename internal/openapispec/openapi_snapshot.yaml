@@ -6044,8 +6044,11 @@ paths:
         服务启动会写入默认 3 条种子规则（`codex`、`kilo-code`、`dsh`；该字段没有旧列可迁移）；
         响应返回已存储的规则，显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`（恒为数组）。
         会话识别规则字段 `session_identify_rules`：`settings.session_identify_rules` 列尚未初始化（空串）时，
-        服务启动会写入默认种子（既有客户端会话头、opencode 会话头与 DSH/OpenCode/Claude Code 父会话头，
-        以及 `X-Parent-Session-Id` 通用兜底）；显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`。
+        服务启动会写入默认 17 条种子规则（全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude
+        `X-Claude-Code-Session-Id`；Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；
+        OpenCode 会话/父会话；kilo-code `X-Kilocode-Taskid`；底部通用兜底）；显式清空（`[]`）后重启不会
+        重新写入，未初始化时返回 `[]`。启动时若已存规则与旧 41 条默认种子语义等价，会自动替换为新 17 条
+        默认；管理员自定义规则或显式 `[]` 不动。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
@@ -13534,8 +13537,10 @@ components:
             $ref: '#/components/schemas/AgentSessionRule'
           description: |
             会话与父会话识别规则（按 Agent 作用域绑定 HTTP 请求头）。服务启动时若列尚未初始化会写入默认
-            种子（覆盖既有客户端会话头与 opencode 会话头，并含 DSH/OpenCode/Claude Code 父会话头与通用
-            `X-Parent-Session-Id` 兜底）；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
+            17 条种子（全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude `X-Claude-Code-Session-Id`；
+            Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；OpenCode 会话/父会话；kilo-code
+            `X-Kilocode-Taskid`；底部通用兜底）；启动时若已存规则与旧 41 条默认语义等价会自动替换为新默认，
+            管理员自定义规则或显式 `[]` 不动；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
             null 数组。会话标识与父会话标识写入 `sessions` 表，会话页归属与元数据以该表为准。
         smtp_host:
           type: string

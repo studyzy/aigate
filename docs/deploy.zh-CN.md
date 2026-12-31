@@ -1621,4 +1621,5 @@ mysql -u... -p dbname < sql/20261230-session-identify.sql # settings.session_ide
 AutoMigrate 建 `sessions` 表，`store.BackfillSessions` 在启动时执行同样的数据迁移（幂等，失败仅告警、
 下次启动重试）；用更新后的 `sql/init.sql` 全新安装的实例已包含全部结构，不得执行本脚本。新二进制启动时
 若 `settings.session_identify_rules` 仍为空串，会写入默认会话识别规则种子（与 Agent 识别规则相同的
-一次性 CAS 种子语义）；显式保存 `[]` 后重启不会重新写入。
+一次性 CAS 种子语义）；显式保存 `[]` 后重启不会重新写入。若 `session_identify_rules` 已存且与旧 41 条
+默认种子等价，启动时自动替换为新 17 条默认；管理员自定义规则或显式 `[]` 不变。

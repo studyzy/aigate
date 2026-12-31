@@ -316,6 +316,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Session identification settings tab and cleaned default rules.** The WebUI settings page gains a
+  dedicated "Session Identification" / 「会话识别」 tab right after "Agent Identification": it edits the
+  ordered `session_identify_rules` entries (`agent` optional and empty matching every Agent, `header` for
+  the session identifier and `parent_header` for the parent session identifier, at least one header per
+  rule, add/remove and move up/down) and saves only `session_identify_rules` via `PUT /admin/settings`,
+  refreshing the draft from the response and keeping it on error; the Agent Identification tab keeps the
+  identification rules and icons, workdir rules, tester and UA samples. The default session
+  identification seed is trimmed from 41 to 17 rules: it adds the highest-priority `X-Aigate-Session-Id`
+  global header, keeps only `X-Claude-Code-Session-Id` for Claude (dropping the `X-Claude-Code-Agent-Id`
+  and `X-Claude-Code-Parent-Agent-Id` session/parent rules), scopes DSH headers to `dsh`, deduplicates
+  the generic fallbacks, and removes the generic `X-Parent-Session-Id` fallback. On startup, stored rules
+  that are still semantically equivalent to the legacy 41-rule default are automatically replaced by the
+  new 17-rule default; administrator-customized rules and an explicit `[]` are left unchanged (compared
+  canonically by `DecodeSessionRules`; order/Agent/header names count, header-name case, whitespace and
+  field order do not). No new route, field or CLI command and no version bump.
+
 - **Unified configuration precedence and help text.** Configuration is resolved as command-line
   flag > environment variable > YAML file > built-in default (previously flag > env > default),
   and `-config` is the only way to point at a configuration file (no implicit discovery). An
