@@ -337,3 +337,94 @@ body {
 .md-body img {
   @apply max-w-full;
 }
+
+/* ===== TDesign 视觉令牌桥接：映射到 AIGate 现有 CSS 变量，保留 AIGate 观感 ===== */
+html:root {
+  --td-brand-color: rgb(var(--blue-600));
+  --td-brand-color-hover: rgb(var(--blue-700));
+  --td-brand-color-active: rgb(var(--blue-800));
+  --td-brand-color-light: rgb(var(--blue-600) / 0.10);
+  --td-brand-color-light-hover: rgb(var(--blue-600) / 0.16);
+  --td-brand-color-focus: rgb(var(--blue-600) / 0.20);
+  --td-text-color-brand: rgb(var(--blue-600));
+
+  --td-bg-color-page: rgb(var(--page-bg));
+  --td-bg-color-container: rgb(var(--surface));
+  --td-bg-color-container-hover: rgb(var(--surface-hover));
+  --td-bg-color-container-active: rgb(var(--surface-hover));
+  --td-bg-color-secondarycontainer: rgb(var(--surface-muted));
+  --td-bg-color-secondarycontainer-hover: rgb(var(--surface-hover));
+  --td-bg-color-specialcomponent: rgb(var(--surface));
+
+  --td-component-border: rgb(var(--border));
+  --td-component-stroke: rgb(var(--border-subtle));
+
+  --td-text-color-primary: rgb(var(--slate-900));
+  --td-text-color-secondary: rgb(var(--slate-600));
+  --td-text-color-placeholder: rgb(var(--slate-500));
+  --td-text-color-disabled: rgb(var(--slate-400));
+
+  --td-success-color: rgb(var(--emerald-600));
+  --td-warning-color: rgb(var(--amber-600));
+  --td-error-color: rgb(var(--red-600));
+  --td-error-color-light: rgb(var(--red-600) / 0.10);
+
+  --td-mask-active: rgb(var(--scrim) / 0.35);
+  --td-comp-size-m: 36px;
+  --td-comp-size-s: 28px;
+  --td-radius-default: 8px;
+}
+
+html:root.dark {
+  --td-brand-color: rgb(var(--blue-600)); /* 白字对比度 5.17:1 */
+  --td-brand-color-hover: rgb(var(--blue-600)); /* 暗色 --blue-500 仅 4.23:1 不达标；--blue-700 在暗色是浅蓝 96 165 250（白字会失效），沿用旧暗色按钮 hover=base 的做法 */
+  --td-brand-color-active: rgb(var(--blue-800)); /* 暗色 --blue-800=44 46 52 深灰，白字可读；--blue-700 同上是浅蓝，不可用作白字底 */
+  --td-brand-color-light: rgb(var(--blue-500) / 0.16);
+  --td-brand-color-light-hover: rgb(var(--blue-500) / 0.24);
+  --td-brand-color-focus: rgb(var(--blue-500) / 0.32);
+  --td-text-color-brand: rgb(var(--blue-400));
+
+  --td-bg-color-page: rgb(var(--page-bg));
+  --td-bg-color-container: rgb(var(--surface));
+  --td-bg-color-container-hover: rgb(var(--surface-hover));
+  --td-bg-color-container-active: rgb(var(--surface-hover));
+  --td-bg-color-secondarycontainer: rgb(var(--surface-muted));
+  --td-bg-color-secondarycontainer-hover: rgb(var(--surface-hover));
+  --td-bg-color-specialcomponent: rgb(var(--surface-raised));
+
+  --td-component-border: rgb(var(--border));
+  --td-component-stroke: rgb(var(--border-subtle));
+
+  --td-text-color-primary: rgb(var(--slate-900));
+  --td-text-color-secondary: rgb(var(--slate-600));
+  --td-text-color-placeholder: rgb(var(--slate-500));
+  --td-text-color-disabled: rgb(var(--slate-400));
+
+  --td-success-color: rgb(var(--emerald-500));
+  --td-warning-color: rgb(var(--amber-500));
+  --td-error-color: rgb(var(--red-500));
+  --td-error-color-light: rgb(var(--red-500) / 0.18);
+
+  --td-mask-active: rgb(var(--scrim) / 0.6);
+}
+
+/* 薄适配抽屉/表格的作用域样式：不污染页面上其他 TDesign 组件 */
+.aigate-drawer .t-drawer__body {
+  padding: 0;
+  overflow: hidden;
+}
+
+.aigate-drawer .t-drawer__content-wrapper--right {
+  border-left: 1px solid rgb(var(--border-subtle));
+}
+
+.aigate-drawer .t-drawer__content-wrapper--left {
+  border-right: 1px solid rgb(var(--border-subtle));
+}
+
+.aigate-table .t-table,
+.aigate-table .t-table__content,
+.aigate-table table {
+  background-color: rgb(var(--surface));
+  color: rgb(var(--slate-900));
+}
