@@ -3569,18 +3569,21 @@ Claude Code CLI, pi, Kilo Code, Codex) keep their injection and auxiliary-reques
 requests, stateful Responses, non-chat ingresses and requests with no counted user message stay
 `single` and derive no session.
 
-DSH requests resolve the session from `X-Conversation-ID` /
-`x-deepseek-harness-session-id`, then `session-id` / `session_id` / `x-client-request-id` /
-`x-session-id`, then the request body `prompt_cache_key`. Inference ignores DSH-injected context
+DSH requests resolve the session identifier with `settings.session_identify_rules` (default order:
+global `X-Aigate-Session-Id`, `X-Conversation-Id`; DSH `X-Deepseek-Harness-Session-Id`; generic
+`X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`, `X-Session-Affinity`,
+`X-Opencode-Session`), then the request body `prompt_cache_key`; the DSH parent session header is
+`X-Deepseek-Harness-Subagent-Parent-Session-Id`. Inference ignores DSH-injected context
 messages (including auxiliary instructions) and groups by the counted user-message sequence: a new
 human ask or a counted DSH notice / agent message changes the sequence, while tool continuations
 keep it (DSH notices following an assistant tool call are ignored); DSH auxiliary requests such as
 session titles, summary repairs and compaction summaries are treated as `single`.
 
-omp requests (the `User-Agent` product token is `omp`) resolve the session from
-`x-litellm-session-id`, then `x-session-id` / `session-id` / `session_id` /
-`x-client-request-id` / `x-claude-code-session-id` / `x-opencode-session`, then the request body
-`prompt_cache_key` (`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence).
+omp requests (the `User-Agent` product token is `omp`) resolve the session identifier with
+`settings.session_identify_rules` (default order: global `X-Aigate-Session-Id`, `X-Conversation-Id`;
+omp `X-Litellm-Session-Id`; generic `X-Session-Id`, `Session-Id`, `Session_id`,
+`X-Client-Request-Id`, `X-Session-Affinity`, `X-Opencode-Session`), then the request body
+`prompt_cache_key`.
 Inference ignores omp's in-band tool outputs, tool-call failure feedback and injected or auxiliary
 messages rendered in the `user` role (`<system-injection>`, `<title-request>`, `<recap>`,
 `<composer-prediction>`, and `<system-notice>` except a user interruption), and groups by the
@@ -3588,18 +3591,21 @@ counted user-message sequence (a new human ask — including a user interjection
 the sequence; tool continuations keep it); a request with only injected or auxiliary messages is
 treated as `single`.
 
-pi requests (the `User-Agent` product token is `pi`) resolve the session from `x-session-id`,
-`session-id` / `session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`,
-then the request body `prompt_cache_key` (`X-Conversation-ID` /
-`x-deepseek-harness-session-id` still take precedence). Inference ignores injected `user` context
+pi requests (the `User-Agent` product token is `pi`) resolve the session identifier with
+`settings.session_identify_rules` (default order: global `X-Aigate-Session-Id`, `X-Conversation-Id`,
+then the generic `X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`,
+`X-Session-Affinity`, `X-Opencode-Session`; no pi-specific default rule), then the request body
+`prompt_cache_key`. Inference ignores injected `user` context
 messages such as `<hindsight_*>` pages, extracts the actual user ask after the `[End of prior
 conversation context. ...]` marker of a carried-over conversation message, and groups by the counted
 user-message sequence (a new human ask changes the sequence; tool continuations keep it).
 Next-instruction prediction and context-summarization auxiliary requests are treated as `single`.
 
 Claude Code CLI requests (the `User-Agent` product token is `claude-cli`) resolve their session
-identifier by `settings.session_identify_rules` (the default `claude-cli` rules prefer
-`x-claude-code-agent-id` in subagent scenarios, then `x-claude-code-session-id`), then the request
+identifier with `settings.session_identify_rules` (default order: global `X-Aigate-Session-Id`,
+`X-Conversation-Id`; Claude `X-Claude-Code-Session-Id` only, with no default Claude parent session
+rules; generic `X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`,
+`X-Session-Affinity`, `X-Opencode-Session`), then the request
 body `metadata.user_id` JSON-string `session_id` (also accepting an object or a direct
 `metadata.session_id`), then `prompt_cache_key`; the turn key is built from that session identifier
 and the counted message sequence. Inference ignores Claude Code's local slash commands and their
@@ -3607,10 +3613,11 @@ outputs, `Tool loaded.`, transcript wrappers and injected `user` messages, and g
 user-message sequence (a new human ask changes the sequence; tool continuations keep it). Auxiliary
 title-generation, security-monitor and conversation-summarization requests are treated as `single`.
 
-Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the session from
-`x-session-id`, then `x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
-`x-client-request-id` / `x-kilocode-taskid`, then the request body `prompt_cache_key`
-(`X-Conversation-ID` / `x-deepseek-harness-session-id` still take precedence). Inference ignores
+Kilo Code requests (the `User-Agent` product token is `kilo-code`) resolve the session identifier
+with `settings.session_identify_rules` (default order: global `X-Aigate-Session-Id`,
+`X-Conversation-Id`; generic `X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`,
+`X-Session-Affinity`, `X-Opencode-Session`; then kilo-code `X-Kilocode-Taskid`), then the request
+body `prompt_cache_key`. Inference ignores
 the synthetic `<environment_details>` block, `<system-reminder>` blocks and internal `user`
 messages such as the maximum-steps prompt or background-task continuation, and groups by the
 counted user-message sequence (a new human ask changes the sequence; tool continuations keep it).
@@ -5518,9 +5525,11 @@ from the rules for newly created `keyword` routes as well; explicit `targets` en
 **Routing decision frequency.** `classification_frequency` decides how often the routing
 strategy runs for one conversation. Session and turn identification reuse the same per-request
 turn determination as usage accounting (see "Session identification rules" and the turns API
-above): the session identifier is resolved from `settings.session_identify_rules` with the
-documented body fallbacks (`X-Conversation-ID`, `x-deepseek-harness-session-id`, each client's
-session headers or `prompt_cache_key`), and for `per_message` the turn key is
+above): the session identifier is resolved from `settings.session_identify_rules` (default seed:
+global `X-Aigate-Session-Id` / `X-Conversation-Id`, each client's session headers, then the generic
+header fallbacks `X-Session-Id`, `Session-Id`, `Session_id`, `X-Client-Request-Id`,
+`X-Session-Affinity`, `X-Opencode-Session`) plus the documented request-body fallbacks (Claude
+metadata `session_id`, Codex metadata or `prompt_cache_key`), and for `per_message` the turn key is
 `X-Conversation-Request-ID`, a client turn ID (such as Codex `turn_id`), or the inferred
 counted-user-message sequence (the same `inferred` grouping as `/admin/usage/turns`: tool
 continuations stay in the same turn and a new human message starts a new turn). `every_request`
