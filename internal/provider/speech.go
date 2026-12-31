@@ -16,7 +16,7 @@ package provider
 // 本文件实现 OpenAI 兼容语音合成协议（openai-speech）的上游调用：
 // 请求 POST {base}/audio/speech；按 opts 决定是否注入 stream_format=sse 以解析用量，
 // 响应支持 SSE 音频事件解码（向客户端输出裸音频）与音频二进制流透传，
-// 并按音频时长与语速折算输出音频 token。转写方法当前为 stub（Task 8 实现）。
+// 并按音频时长与语速折算输出音频 token。转写上游调用见 transcriptions.go。
 
 import (
 	"bufio"
@@ -88,30 +88,6 @@ func (p *OpenAIProvider) Speech(
 		return passThroughSpeechSSE(resp.Body, w, flusher)
 	}
 	return streamSpeechAudio(resp.Body, resp.Header.Get("Content-Type"), opts, w, flusher)
-}
-
-// Transcriptions 当前为占位实现：转写上游调用由后续任务实现。
-func (p *OpenAIProvider) Transcriptions(
-	ctx context.Context,
-	apiKey, apiBase, model string,
-	reqBody []byte,
-	contentType string,
-	customHeaders map[string]string,
-) (*TranscriptionResult, int, error) {
-	return nil, 0, ErrTranscriptionsNotSupported
-}
-
-// TranscriptionsStream 当前为占位实现：流式转写上游调用由后续任务实现。
-func (p *OpenAIProvider) TranscriptionsStream(
-	ctx context.Context,
-	apiKey, apiBase, model string,
-	reqBody []byte,
-	contentType string,
-	w http.ResponseWriter,
-	flusher http.Flusher,
-	customHeaders map[string]string,
-) (*TranscriptionResult, int, error) {
-	return nil, 0, ErrTranscriptionsNotSupported
 }
 
 // buildSpeechRequest 在入站请求体上替换顶层 model 字段（缺失时补写），
