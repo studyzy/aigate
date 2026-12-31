@@ -38,7 +38,7 @@ export type CompileResult =
   | { ok: true; tiers: ResolvedTier[]; base: PriceBase; rates: PriceRate[] }
   | { ok: false; errors: TierCompileError[] };
 
-const BASE_FIELD: Record<PriceComponent, keyof PriceBase> = {
+const BASE_FIELD: Record<PriceComponent, "input_nanos" | "output_nanos" | "cache_read_nanos" | "cache_write_nanos"> = {
   input: "input_nanos",
   output: "output_nanos",
   cache_read: "cache_read_nanos",

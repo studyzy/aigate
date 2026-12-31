@@ -548,4 +548,77 @@ describe("PriceEditor", () => {
     expect(await screen.findByText(translate("en", "price.custom.fieldRequired"))).toBeInTheDocument();
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
   });
+
+  it("renders five audio base inputs and submits them as nanos strings", async () => {
+    renderEditor(makeModel());
+    await screen.findByTestId("price-base-input");
+
+    const audioValues: Record<string, string> = {
+      input_character_nanos: "10000",
+      input_audio_nanos: "6000000",
+      output_audio_nanos: "12000000",
+      input_second_nanos: "30000",
+      output_second_nanos: "40000",
+    };
+    for (const [key, value] of Object.entries(audioValues)) {
+      fireEvent.change(screen.getByTestId("price-base-" + key), { target: { value } });
+    }
+    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "0" } });
+    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "4" } });
+    fireEvent.change(screen.getByTestId("price-base-cache_read"), { target: { value: "0" } });
+    fireEvent.change(screen.getByTestId("price-base-cache_write"), { target: { value: "0" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+
+    await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices$/);
+    expect(body.base).toEqual({
+      input_nanos: "0",
+      output_nanos: "4000000000",
+      cache_read_nanos: "0",
+      cache_write_nanos: "0",
+      ...audioValues,
+    });
+    for (const value of Object.values(body.base as Record<string, unknown>)) {
+      expect(typeof value).toBe("string");
+    }
+  });
+
+  it("prefills saved audio base prices and includes them in correction payloads", async () => {
+    const base = makePrice().base;
+    const original = makePrice({
+      base: { ...base, input_character_nanos: "10000", output_audio_nanos: "12000000" },
+    });
+    STATE.prices = [original];
+    STATE.correctionPrice = {
+      ...original,
+      base: { ...original.base, output_audio_nanos: "24000000" },
+    };
+    renderEditor(makeModel());
+    const correctButton = await screen.findByTestId("price-row-correct-7");
+    expect(screen.getByTestId("price-row-audio")).toHaveTextContent("0.00001");
+    fireEvent.click(correctButton);
+    expect((screen.getByTestId("price-base-input_character_nanos") as HTMLInputElement).value).toBe("10000");
+    expect((screen.getByTestId("price-base-output_audio_nanos") as HTMLInputElement).value).toBe("12000000");
+    fireEvent.change(screen.getByTestId("price-base-output_audio_nanos"), { target: { value: "24000000" } });
+    fireEvent.click(screen.getByTestId("price-submit-correct"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/)).toHaveLength(1),
+    );
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/);
+    expect(body.base).toMatchObject({
+      input_character_nanos: "10000",
+      output_audio_nanos: "24000000",
+    });
+  });
+
+  it("rejects an invalid audio base price without posting", async () => {
+    renderEditor(makeModel());
+    await screen.findByTestId("price-base-input");
+    fireEvent.change(screen.getByTestId("price-base-input_character_nanos"), { target: { value: "1.5" } });
+    fireEvent.click(screen.getByTestId("price-submit-append"));
+    expect(await screen.findByText(translate("en", "price.audio.invalid"))).toBeInTheDocument();
+    expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
+  });
 });

@@ -75,20 +75,32 @@ func currentPrice(r *http.Request, store *model.Store, modelID uint) (*priceResp
 // 价目
 // ---------------------------------------------------------------------------
 
-// priceBase 是价目快照的 4 个基础单价（每百万 token 的纳元，JSON 十进制字符串）。
+// priceBase 是价目快照的基础单价：原 4 个 token 价（每百万 token 的纳元）与音频 5 个基础价
+// （每字符/每百万输入音频 token/每百万输出音频 token/每秒，纳元，JSON 十进制字符串）。
 type priceBase struct {
-	InputNanos      int64 `json:"input_nanos,string"`
-	OutputNanos     int64 `json:"output_nanos,string"`
-	CacheReadNanos  int64 `json:"cache_read_nanos,string"`
-	CacheWriteNanos int64 `json:"cache_write_nanos,string"`
+	InputNanos          int64 `json:"input_nanos,string"`
+	OutputNanos         int64 `json:"output_nanos,string"`
+	CacheReadNanos      int64 `json:"cache_read_nanos,string"`
+	CacheWriteNanos     int64 `json:"cache_write_nanos,string"`
+	InputCharacterNanos int64 `json:"input_character_nanos,string"`
+	InputAudioNanos     int64 `json:"input_audio_nanos,string"`
+	OutputAudioNanos    int64 `json:"output_audio_nanos,string"`
+	InputSecondNanos    int64 `json:"input_second_nanos,string"`
+	OutputSecondNanos   int64 `json:"output_second_nanos,string"`
 }
 
-// priceBaseRequest 是写入口的基础价：指针区分「未传/显式 null」与合法值 0，四项必须全部给出。
+// priceBaseRequest 是写入口的基础价：指针区分「未传/显式 null」与合法值 0，
+// 原 4 项必须全部给出；新增音频 5 项可选（创建省略按 0，纠错省略沿用当前值）。
 type priceBaseRequest struct {
-	InputNanos      *int64 `json:"input_nanos,string"`
-	OutputNanos     *int64 `json:"output_nanos,string"`
-	CacheReadNanos  *int64 `json:"cache_read_nanos,string"`
-	CacheWriteNanos *int64 `json:"cache_write_nanos,string"`
+	InputNanos          *int64 `json:"input_nanos,string"`
+	OutputNanos         *int64 `json:"output_nanos,string"`
+	CacheReadNanos      *int64 `json:"cache_read_nanos,string"`
+	CacheWriteNanos     *int64 `json:"cache_write_nanos,string"`
+	InputCharacterNanos *int64 `json:"input_character_nanos,string"`
+	InputAudioNanos     *int64 `json:"input_audio_nanos,string"`
+	OutputAudioNanos    *int64 `json:"output_audio_nanos,string"`
+	InputSecondNanos    *int64 `json:"input_second_nanos,string"`
+	OutputSecondNanos   *int64 `json:"output_second_nanos,string"`
 }
 
 // priceRateRequest 是写入口的扩展费率行：按（组件、时段、上下文最小 token 档位）覆盖基础价。
@@ -167,10 +179,81 @@ func priceBaseFromRequest(req *priceBaseRequest) (priceBase, string) {
 		CacheReadNanos:  *req.CacheReadNanos,
 		CacheWriteNanos: *req.CacheWriteNanos,
 	}
+	if req.InputCharacterNanos != nil {
+		b.InputCharacterNanos = *req.InputCharacterNanos
+	}
+	if req.InputAudioNanos != nil {
+		b.InputAudioNanos = *req.InputAudioNanos
+	}
+	if req.OutputAudioNanos != nil {
+		b.OutputAudioNanos = *req.OutputAudioNanos
+	}
+	if req.InputSecondNanos != nil {
+		b.InputSecondNanos = *req.InputSecondNanos
+	}
+	if req.OutputSecondNanos != nil {
+		b.OutputSecondNanos = *req.OutputSecondNanos
+	}
 	if msg := validatePriceBase(b); msg != "" {
 		return priceBase{}, msg
 	}
 	return b, ""
+}
+
+// priceBaseFromCorrection 把纠错请求的基础价转为完整基础价：原 4 项必填，
+// 新增 5 项省略或显式 null 时沿用当前快照对应值，显式提供时替换；全部非负校验。
+func priceBaseFromCorrection(req *priceBaseRequest, current priceBase) (priceBase, string) {
+	if req == nil {
+		return priceBase{}, "base is required"
+	}
+	if req.InputNanos == nil || req.OutputNanos == nil || req.CacheReadNanos == nil || req.CacheWriteNanos == nil {
+		return priceBase{}, "base.input_nanos, base.output_nanos, base.cache_read_nanos and base.cache_write_nanos are required"
+	}
+	b := priceBase{
+		InputNanos:          *req.InputNanos,
+		OutputNanos:         *req.OutputNanos,
+		CacheReadNanos:      *req.CacheReadNanos,
+		CacheWriteNanos:     *req.CacheWriteNanos,
+		InputCharacterNanos: current.InputCharacterNanos,
+		InputAudioNanos:     current.InputAudioNanos,
+		OutputAudioNanos:    current.OutputAudioNanos,
+		InputSecondNanos:    current.InputSecondNanos,
+		OutputSecondNanos:   current.OutputSecondNanos,
+	}
+	if req.InputCharacterNanos != nil {
+		b.InputCharacterNanos = *req.InputCharacterNanos
+	}
+	if req.InputAudioNanos != nil {
+		b.InputAudioNanos = *req.InputAudioNanos
+	}
+	if req.OutputAudioNanos != nil {
+		b.OutputAudioNanos = *req.OutputAudioNanos
+	}
+	if req.InputSecondNanos != nil {
+		b.InputSecondNanos = *req.InputSecondNanos
+	}
+	if req.OutputSecondNanos != nil {
+		b.OutputSecondNanos = *req.OutputSecondNanos
+	}
+	if msg := validatePriceBase(b); msg != "" {
+		return priceBase{}, msg
+	}
+	return b, ""
+}
+
+// priceBaseFromModelPrice 把存储模型的 9 个基础价列转为价目基础价结构。
+func priceBaseFromModelPrice(p model.AIModelPrice) priceBase {
+	return priceBase{
+		InputNanos:          p.BaseInputNanos,
+		OutputNanos:         p.BaseOutputNanos,
+		CacheReadNanos:      p.BaseCacheReadNanos,
+		CacheWriteNanos:     p.BaseCacheWriteNanos,
+		InputCharacterNanos: p.BaseInputCharacterNanos,
+		InputAudioNanos:     p.BaseInputAudioNanos,
+		OutputAudioNanos:    p.BaseOutputAudioNanos,
+		InputSecondNanos:    p.BaseInputSecondNanos,
+		OutputSecondNanos:   p.BaseOutputSecondNanos,
+	}
 }
 
 // priceRatesFromRequest 把请求费率行转为存储层结构；amount_nanos 缺失或显式 null 返回英文错误。
@@ -209,7 +292,9 @@ func billingRatesFromRequest(req []priceRateRequest) ([]billing.Rate, string) {
 
 // validatePriceBase 校验基础价非负；合法时返回空串。
 func validatePriceBase(b priceBase) string {
-	if b.InputNanos < 0 || b.OutputNanos < 0 || b.CacheReadNanos < 0 || b.CacheWriteNanos < 0 {
+	if b.InputNanos < 0 || b.OutputNanos < 0 || b.CacheReadNanos < 0 || b.CacheWriteNanos < 0 ||
+		b.InputCharacterNanos < 0 || b.InputAudioNanos < 0 || b.OutputAudioNanos < 0 ||
+		b.InputSecondNanos < 0 || b.OutputSecondNanos < 0 {
 		return "base prices must not be negative"
 	}
 	return ""
@@ -338,13 +423,18 @@ func parsePriceCreateRequest(req priceCreateRequest, m *model.AIModel) (*model.A
 		return nil, nil, err.Error()
 	}
 	return &model.AIModelPrice{
-		Currency:            currency,
-		EffectiveAt:         effectiveAt,
-		PeakHours:           peakHours,
-		BaseInputNanos:      base.InputNanos,
-		BaseOutputNanos:     base.OutputNanos,
-		BaseCacheReadNanos:  base.CacheReadNanos,
-		BaseCacheWriteNanos: base.CacheWriteNanos,
+		Currency:                currency,
+		EffectiveAt:             effectiveAt,
+		PeakHours:               peakHours,
+		BaseInputNanos:          base.InputNanos,
+		BaseOutputNanos:         base.OutputNanos,
+		BaseCacheReadNanos:      base.CacheReadNanos,
+		BaseCacheWriteNanos:     base.CacheWriteNanos,
+		BaseInputCharacterNanos: base.InputCharacterNanos,
+		BaseInputAudioNanos:     base.InputAudioNanos,
+		BaseOutputAudioNanos:    base.OutputAudioNanos,
+		BaseInputSecondNanos:    base.InputSecondNanos,
+		BaseOutputSecondNanos:   base.OutputSecondNanos,
 	}, rates, ""
 }
 
@@ -352,6 +442,13 @@ func parsePriceCreateRequest(req priceCreateRequest, m *model.AIModel) (*model.A
 // 非空峰谷时段一律拒绝；最终 PeakHours 固定为 "{}" 并复用 model.ValidatePricePricing 做完整校验。
 func parseCustomPriceCreateRequest(req priceCreateRequest, currency string, effectiveAt time.Time) (*model.AIModelPrice, []model.AIModelPriceRate, string) {
 	if req.Base != nil {
+		base, msg := priceBaseFromRequest(req.Base)
+		if msg != "" {
+			return nil, nil, msg
+		}
+		if base != (priceBase{}) {
+			return nil, nil, "base prices must be zero for custom pricing"
+		}
 		return nil, nil, "base is not supported for custom pricing"
 	}
 	if len(req.Rates) > 0 {
@@ -456,7 +553,13 @@ func handleCorrectModelPrice(store *model.Store, src *billing.StoreSource) http.
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
-		base, msg := priceBaseFromRequest(req.Base)
+		ownerSnap, err := store.GetProviderModelPriceSnapshot(r.Context(), id)
+		if err != nil {
+			writeLookupError(w, err, "price")
+			return
+		}
+		owner := ownerSnap.Price
+		base, msg := priceBaseFromCorrection(req.Base, priceBaseFromModelPrice(owner))
 		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
@@ -480,19 +583,18 @@ func handleCorrectModelPrice(store *model.Store, src *billing.StoreSource) http.
 			writeInternalError(w, err)
 			return
 		}
-		ownerSnap, err := store.GetProviderModelPriceSnapshot(r.Context(), id)
-		if err != nil {
-			writeLookupError(w, err, "price")
-			return
-		}
-		owner := ownerSnap.Price
 		res, err := billing.CorrectPrice(r.Context(), store, id, billing.PriceCorrection{
 			PeakHours: peakHours,
 			Base: billing.BasePrice{
-				Input:      base.InputNanos,
-				Output:     base.OutputNanos,
-				CacheRead:  base.CacheReadNanos,
-				CacheWrite: base.CacheWriteNanos,
+				Input:          base.InputNanos,
+				Output:         base.OutputNanos,
+				CacheRead:      base.CacheReadNanos,
+				CacheWrite:     base.CacheWriteNanos,
+				InputCharacter: base.InputCharacterNanos,
+				InputAudio:     base.InputAudioNanos,
+				OutputAudio:    base.OutputAudioNanos,
+				InputSecond:    base.InputSecondNanos,
+				OutputSecond:   base.OutputSecondNanos,
 			},
 			Rates: billingRates,
 		})
@@ -552,6 +654,11 @@ func fallbackCorrectionSnapshot(owner model.AIModelPrice, id uint, peakHours str
 	price.BaseOutputNanos = base.OutputNanos
 	price.BaseCacheReadNanos = base.CacheReadNanos
 	price.BaseCacheWriteNanos = base.CacheWriteNanos
+	price.BaseInputCharacterNanos = base.InputCharacterNanos
+	price.BaseInputAudioNanos = base.InputAudioNanos
+	price.BaseOutputAudioNanos = base.OutputAudioNanos
+	price.BaseInputSecondNanos = base.InputSecondNanos
+	price.BaseOutputSecondNanos = base.OutputSecondNanos
 	return model.PriceSnapshot{Price: price, Rates: rates}
 }
 
@@ -587,19 +694,14 @@ func toPriceResponse(snap model.PriceSnapshot, usageCount int64) priceResponse {
 		Currency:        p.Currency,
 		EffectiveAt:     p.EffectiveAt.UTC().Format(time.RFC3339),
 		PeakHours:       peakHours,
-		Base: priceBase{
-			InputNanos:      p.BaseInputNanos,
-			OutputNanos:     p.BaseOutputNanos,
-			CacheReadNanos:  p.BaseCacheReadNanos,
-			CacheWriteNanos: p.BaseCacheWriteNanos,
-		},
-		Rates:          rates,
-		PricingMode:    p.PricingMode,
-		UnitPriceNanos: p.UnitPriceNanos,
-		UsageField:     p.UsageField,
-		UsageAggregate: p.UsageAggregate,
-		UsageCount:     usageCount,
-		CreatedAt:      p.CreatedAt.UTC().Format(time.RFC3339),
+		Base:            priceBaseFromModelPrice(p),
+		Rates:           rates,
+		PricingMode:     p.PricingMode,
+		UnitPriceNanos:  p.UnitPriceNanos,
+		UsageField:      p.UsageField,
+		UsageAggregate:  p.UsageAggregate,
+		UsageCount:      usageCount,
+		CreatedAt:       p.CreatedAt.UTC().Format(time.RFC3339),
 	}
 }
 
@@ -977,10 +1079,15 @@ func priceAuditNameForModel(ctx context.Context, store *model.Store, providerMod
 // priceBaseAuditValue 把基础价转为可读的 JSON 原生数值对象。
 func priceBaseAuditValue(base priceBase) map[string]any {
 	return map[string]any{
-		"input_nanos":       base.InputNanos,
-		"output_nanos":      base.OutputNanos,
-		"cache_read_nanos":  base.CacheReadNanos,
-		"cache_write_nanos": base.CacheWriteNanos,
+		"input_nanos":           base.InputNanos,
+		"output_nanos":          base.OutputNanos,
+		"cache_read_nanos":      base.CacheReadNanos,
+		"cache_write_nanos":     base.CacheWriteNanos,
+		"input_character_nanos": base.InputCharacterNanos,
+		"input_audio_nanos":     base.InputAudioNanos,
+		"output_audio_nanos":    base.OutputAudioNanos,
+		"input_second_nanos":    base.InputSecondNanos,
+		"output_second_nanos":   base.OutputSecondNanos,
 	}
 }
 
@@ -1042,12 +1149,7 @@ func priceCreateAuditChanges(p *model.AIModelPrice, rates []model.AIModelPriceRa
 		auditChange{Field: "effective_at", Before: nil, After: p.EffectiveAt.UTC().Format(time.RFC3339)},
 		auditChange{Field: "currency", Before: nil, After: p.Currency},
 		auditChange{Field: "peak_hours", Before: nil, After: p.PeakHours},
-		auditChange{Field: "base", Before: nil, After: priceBaseAuditValue(priceBase{
-			InputNanos:      p.BaseInputNanos,
-			OutputNanos:     p.BaseOutputNanos,
-			CacheReadNanos:  p.BaseCacheReadNanos,
-			CacheWriteNanos: p.BaseCacheWriteNanos,
-		})},
+		auditChange{Field: "base", Before: nil, After: priceBaseAuditValue(priceBaseFromModelPrice(*p))},
 		auditChange{Field: "rates", Before: nil, After: priceRatesAuditValue(rates)},
 	)
 	if p.PricingMode != "" {
@@ -1072,12 +1174,7 @@ func priceCorrectionAuditChanges(
 	if before.Price.PeakHours != peakHours {
 		changes = append(changes, auditChange{Field: "peak_hours", Before: before.Price.PeakHours, After: peakHours})
 	}
-	beforeBase := priceBase{
-		InputNanos:      before.Price.BaseInputNanos,
-		OutputNanos:     before.Price.BaseOutputNanos,
-		CacheReadNanos:  before.Price.BaseCacheReadNanos,
-		CacheWriteNanos: before.Price.BaseCacheWriteNanos,
-	}
+	beforeBase := priceBaseFromModelPrice(before.Price)
 	if beforeBase != base {
 		changes = append(changes, auditChange{
 			Field: "base", Before: priceBaseAuditValue(beforeBase), After: priceBaseAuditValue(base),
