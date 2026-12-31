@@ -1456,3 +1456,41 @@ func TestAssistantStoreListRecentSessionEventsBySession(t *testing.T) {
 		t.Fatalf("empty batch = %#v, %v; want empty map, nil", empty, err)
 	}
 }
+
+// TestAssistantListSessionRunsOrderAndOwner 校验会话运行列表按 started_at、id 正序返回，
+// 无运行返回非 nil 空切片，非本人与不存在会话均返回 ErrAssistantNotFound。
+func TestAssistantListSessionRunsOrderAndOwner(t *testing.T) {
+	t.Parallel()
+
+	store := newTestStore(t)
+	ctx := testCtx()
+	t0 := assistantStoreT0
+
+	assistantStoreNewSession(t, store, 7, "sess-runs")
+	assistantStoreClaim(t, store, 7, "sess-runs", "run-a", t0)
+	if err := store.FinishAssistantRun(ctx, "run-a", model.AssistantRunStatusCompleted, "", ""); err != nil {
+		t.Fatalf("finish run-a: %v", err)
+	}
+	assistantStoreClaim(t, store, 7, "sess-runs", "run-b", t0.Add(time.Minute))
+
+	runs, err := store.ListAssistantSessionRuns(ctx, 7, "sess-runs")
+	if err != nil {
+		t.Fatalf("list session runs: %v", err)
+	}
+	if len(runs) != 2 || runs[0].ID != "run-a" || runs[1].ID != "run-b" {
+		t.Fatalf("unexpected session runs: %+v", runs)
+	}
+
+	assistantStoreNewSession(t, store, 7, "sess-empty")
+	empty, err := store.ListAssistantSessionRuns(ctx, 7, "sess-empty")
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty session runs = (%#v, %v), want empty non-nil", empty, err)
+	}
+
+	if _, err := store.ListAssistantSessionRuns(ctx, 8, "sess-runs"); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("other admin list session runs error = %v, want ErrAssistantNotFound", err)
+	}
+	if _, err := store.ListAssistantSessionRuns(ctx, 7, "sess-missing"); !errors.Is(err, model.ErrAssistantNotFound) {
+		t.Fatalf("missing session runs error = %v, want ErrAssistantNotFound", err)
+	}
+}
