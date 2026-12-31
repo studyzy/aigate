@@ -202,12 +202,13 @@ export function AgentProxyTab() {
           >
             <div className="min-w-[16rem] flex-[2]">
               <Field label={t("settings.agentProxy.host")}>
-                <Input
-                  value={rule.host}
-                  onChange={(value) => updateHost(index, { ...rule, host: value })}
-                  inputClass="font-mono"
-                  data-testid="agent-proxy-host"
-                />
+                <div className="[&_.t-input]:font-mono">
+                  <Input
+                    value={rule.host}
+                    onChange={(value) => updateHost(index, { ...rule, host: value })}
+                    data-testid="agent-proxy-host"
+                  />
+                </div>
               </Field>
             </div>
             <div className="min-w-[10rem] flex-1">

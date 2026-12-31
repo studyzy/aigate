@@ -306,6 +306,15 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(putBodies).toHaveLength(1));
     expect(Object.keys(putBodies[0]).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
     expect(putBodies[0].quota_unit).toBe("cost");
+
+    // 再切回 Tokens：验证 canonical 值 token 往返（TDesign Select 显示的是 label）。
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    await selectOptionIn(screen.getByTestId("settings-quota-unit"), "Tokens");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(putBodies).toHaveLength(2));
+    expect(Object.keys(putBodies[1]).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
+    expect(putBodies[1].quota_unit).toBe("token");
   });
 
   it("saves cost alert settings from the general tab subset", async () => {

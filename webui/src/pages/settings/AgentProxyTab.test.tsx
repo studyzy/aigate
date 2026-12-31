@@ -159,6 +159,25 @@ describe("AgentProxyTab", () => {
     );
   });
 
+  it("saves the loaded proxy actions with their canonical values without editing", async () => {
+    renderTab();
+    await screen.findAllByTestId("agent-proxy-row");
+
+    fireEvent.click(screen.getByTestId("agent-proxy-save"));
+
+    const expectedHosts = [
+      { host: "api.anthropic.com", action: "inspect" },
+      { host: "registry.npmjs.org", action: "tunnel" },
+    ];
+    await waitFor(() =>
+      expect(api).toHaveBeenCalledWith("/admin/proxy/config", {
+        method: "PUT",
+        body: JSON.stringify({ hosts: expectedHosts }),
+      }),
+    );
+    expect(putBodies).toEqual([{ hosts: expectedHosts }]);
+  });
+
   it("shows the CA SHA-256 fingerprint computed from the downloaded PEM", async () => {
     renderTab();
 
