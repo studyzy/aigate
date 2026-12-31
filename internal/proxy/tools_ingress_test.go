@@ -14,7 +14,7 @@
 package proxy_test
 
 // 本文件钉住 Tools API 入口（/v1/tools/search 与 /v1/tools/fetch）的路由分派、代表行与
-// 按次价目预检、凭据注入、流式透传骨架与按次计费记账；配额与限流准入不在本文件覆盖范围内。
+// 按次价目预检、凭据注入、流式透传骨架、按次计费记账以及配额与密钥限流准入。
 
 import (
 	"io"
@@ -24,7 +24,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 const (
@@ -668,4 +670,126 @@ func TestToolsIngress_ClientCancelStillAccountsOnce(t *testing.T) {
 	if row.CostVendorNanos != unitPrice || row.CostPlatformNanos != unitPrice {
 		t.Fatalf("costs = %d/%d, want %d/%d", row.CostVendorNanos, row.CostPlatformNanos, unitPrice, unitPrice)
 	}
+}
+
+// TestToolsIngress_Admission 覆盖 Tools 入口的配额与密钥限流准入：金额配额超限 429 且不转发、
+// 配额通过后随记账结算、密钥 rpm 超限 429 带 Retry-After、上游失败退回配额预占与限流租约。
+func TestToolsIngress_Admission(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(5_000_000)
+
+	// setupQuotaEnv 装配带按次价目、金额配额规则与真实计价估计器的 Tools 夹具。
+	setupQuotaEnv := func(t *testing.T) (*env, *model.APIKey, string) {
+		t.Helper()
+		e := newCustomBillingEnv(t, respondConstantJSON(http.StatusOK, toolsSearchReply))
+		e.handler.SetQuotaCostEstimator(billing.NewEngine(billing.NewStoreSource(e.store), time.UTC))
+		up := mustCreateToolsUpstream(t, e.store, "deepseek", e.upstream.URL)
+		mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+		if _, err := e.store.UpdateAPIKey(ctx(), key.ID, map[string]any{
+			"token_quota_rules": `[{"mode":"day","limit":1,"unit":"cost"}]`,
+		}); err != nil {
+			t.Fatalf("update key quota rules: %v", err)
+		}
+		return e, key, token
+	}
+
+	t.Run("cost quota rejected", func(t *testing.T) {
+		t.Parallel()
+		e, key, token := setupQuotaEnv(t)
+		// 已用 995_000_001 纳元 + 本次估算 5_000_000 纳元 > 1 元的日限额。
+		if err := e.store.InsertUsageLog(ctx(), &model.LLMUsageLog{
+			APIKeyID:          key.ID,
+			UserID:            e.user.ID,
+			CostPlatformNanos: 995_000_001,
+			CreatedAt:         time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("insert usage: %v", err)
+		}
+		resp := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertQuotaExceededUnit(t, resp, "cost", model.DefaultPlatformCurrency)
+		if got := e.rec.Calls(); got != 0 {
+			t.Fatalf("quota-exceeded request must not reach upstream, got %d calls", got)
+		}
+	})
+
+	t.Run("quota allowed and settled", func(t *testing.T) {
+		t.Parallel()
+		e, _, token := setupQuotaEnv(t)
+		resp := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertStatus(t, resp, http.StatusOK)
+		if got := readBody(t, resp); got != toolsSearchReply {
+			t.Fatalf("response body = %q, want %q", got, toolsSearchReply)
+		}
+		waitUsageLogRows(t, e.dsn, 1)
+		row := latestUsageLog(t, openReadDB(t, e.dsn))
+		if row.UsageQuantity != 1 {
+			t.Fatalf("usage quantity = %d, want 1", row.UsageQuantity)
+		}
+		if row.CostPlatformNanos != unitPrice {
+			t.Fatalf("cost platform nanos = %d, want %d", row.CostPlatformNanos, unitPrice)
+		}
+		rows := waitNoActiveQuotaReservations(t, e)
+		if len(rows) != 1 || rows[0].Status != model.QuotaReservationSettled {
+			t.Fatalf("quota reservations = %+v, want exactly one settled row", rows)
+		}
+	})
+
+	t.Run("key rate limit rejected", func(t *testing.T) {
+		t.Parallel()
+		e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, toolsSearchReply), ratelimit.NewMemory())
+		up := mustCreateToolsUpstream(t, e.store, "deepseek", e.upstream.URL)
+		mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+		mustSetKeyRateLimits(t, e.store, key.ID, 1, 0)
+
+		first := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertStatus(t, first, http.StatusOK)
+		_ = readBody(t, first)
+
+		second := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertStatus(t, second, http.StatusTooManyRequests)
+		if got := second.Header.Get("Retry-After"); got == "" {
+			t.Fatal("Retry-After header missing on rate limit rejection")
+		}
+		_ = readBody(t, second)
+		if got := e.rec.Calls(); got != 1 {
+			t.Fatalf("upstream calls = %d, want 1 (rate-limited request must not reach upstream)", got)
+		}
+	})
+
+	t.Run("upstream failure refunds reservations", func(t *testing.T) {
+		t.Parallel()
+		dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		deadURL := dead.URL
+		dead.Close()
+		e := newEnvWithLimiter(t, respondConstantJSON(http.StatusOK, toolsSearchReply), ratelimit.NewMemory())
+		up := mustCreateToolsUpstream(t, e.store, "deepseek", deadURL)
+		mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+		key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+		if _, err := e.store.UpdateAPIKey(ctx(), key.ID, map[string]any{
+			"max_parallel_requests": 1,
+			"token_quota_rules":     `[{"mode":"day","limit":1000}]`,
+		}); err != nil {
+			t.Fatalf("configure key leases: %v", err)
+		}
+
+		first := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertFilesErrorEnvelope(t, first, http.StatusBadGateway, "upstream request failed")
+		rows := waitNoActiveQuotaReservations(t, e)
+		if len(rows) != 1 || rows[0].Status != model.QuotaReservationReleased {
+			t.Fatalf("quota reservations = %+v, want exactly one released row", rows)
+		}
+
+		if _, err := e.store.UpdateProviderModel(ctx(), up.ID, map[string]any{"url": e.upstream.URL}); err != nil {
+			t.Fatalf("point model at working upstream: %v", err)
+		}
+		second := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+		assertStatus(t, second, http.StatusOK)
+		_ = readBody(t, second)
+		if got := e.rec.Calls(); got != 1 {
+			t.Fatalf("upstream calls = %d, want 1", got)
+		}
+	})
 }

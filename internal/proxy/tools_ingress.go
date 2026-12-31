@@ -15,8 +15,8 @@ package proxy
 
 // 本文件实现 Tools API 代理（/v1/tools/search 与 /v1/tools/fetch）的公共骨架：
 // 鉴权 → 按供应商名取首条启用且支持 custom-passthrough 的代表行 → 按次价目预检 →
-// 实时解析凭据 → 构造出站请求 → 流式原样透传响应，并按流式判定结果按次记账。
-// 不解析请求体；不做准入判断（配额与限流由入口调用方注入状态）。
+// 配额与密钥限流准入 → 实时解析凭据 → 构造出站请求 → 流式原样透传响应，并按流式判定
+// 结果按次记账。不解析请求体。
 
 import (
 	"context"
@@ -140,7 +140,7 @@ func (h *Handler) handleToolsFetch(w http.ResponseWriter, r *http.Request) {
 	h.handleTools(w, r, toolsFetchEndpoint)
 }
 
-// handleTools 串起 Tools 请求的鉴权、代表行与价目预检、凭据注入与流式透传。
+// handleTools 串起 Tools 请求的鉴权、代表行与价目预检、配额与密钥限流准入、凭据注入与流式透传。
 // 出站走 SSRF 防护且不跟随重定向；请求体直接流式使用 r.Body、不读入内存、不套
 // -max-request-body-mb 限制；响应体原样流式转发，仅旁路投递判定器做有结果判定、不改写。
 func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEndpoint) {
@@ -166,6 +166,18 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 		RPMLimit:        up.row.RPMLimit,
 		TPMLimit:        up.row.TPMLimit,
 	}
+	qs, ok := h.admitQuota(w, r, key, resolved, map[string]any{}, KindCustom)
+	if !ok {
+		return
+	}
+	r = r.WithContext(withQuotaState(r.Context(), qs))
+	defer qs.refundUnsettled()
+	rst, ok := h.admitKeyRateLimit(w, r, key, resolved, map[string]any{}, KindCustom)
+	if !ok {
+		return
+	}
+	r = r.WithContext(withRateLimitState(r.Context(), rst))
+	defer rst.refundUnsettled()
 	credHeaders, ok := h.customCredentialHeaders(r.Context(), up.row.CredentialID)
 	if !ok {
 		logger.Warn("tools upstream credential unavailable",
