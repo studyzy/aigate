@@ -23,8 +23,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // imageUpstreamRequest 记录 mock 上游收到的一次请求，供断言出站形状。

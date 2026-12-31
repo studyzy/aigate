@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/requestlog"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 纯配置与不可达地址单测不依赖真实 PostgreSQL，保证默认 go test ./... 在无数据库环境下通过。

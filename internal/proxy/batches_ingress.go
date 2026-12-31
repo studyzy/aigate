@@ -30,10 +30,10 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // batchUpstreamTimeout 是批次出站请求的固定超时：控制类调用沿用非流式口径，不做流式长连接。

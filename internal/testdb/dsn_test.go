@@ -16,7 +16,7 @@ package testdb_test
 import (
 	"testing"
 
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func TestDSN(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"testing"
 
-	"aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/dto"
 )
 
 // TestNormalizeProxyHosts 覆盖主机规则归一化：大小写与空白、空输入、非法主机、

@@ -33,7 +33,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 const (

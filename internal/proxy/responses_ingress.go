@@ -52,15 +52,15 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/agentcontext"
-	"aigate/internal/callback"
-	"aigate/internal/event"
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 const (

@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // EnsureBuiltinMCPServer 在启动时确保内置 MCP 服务器存在。

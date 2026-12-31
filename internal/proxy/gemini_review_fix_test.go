@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // gemClosedUpstreamURL 返回一个刚释放监听的本地端口地址，连接它会立即被拒绝。

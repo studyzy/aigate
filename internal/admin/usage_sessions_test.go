@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageSessionModelResp 是测试侧解析的会话模型摘要。

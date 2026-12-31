@@ -33,7 +33,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // agentUASnapshotTTL 是后台快照刷新周期，让多实例部署在 30 秒内收敛。

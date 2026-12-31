@@ -25,8 +25,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newBindingTestStore 建一个临时 SQLite 库并完成建表。

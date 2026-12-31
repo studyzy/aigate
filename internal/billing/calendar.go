@@ -16,7 +16,7 @@ package billing
 import (
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // calendarDateLayout 是日历覆盖表的键格式（业务时区日期）。

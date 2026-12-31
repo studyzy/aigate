@@ -31,9 +31,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newTestStore 创建一个隔离的 SQLite Store（已建表，测试结束自动关闭）。

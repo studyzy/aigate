@@ -28,7 +28,7 @@ import (
 	"strings"
 	"sync"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 运行期 UI 事件类型（SSE 的 event 字段与持久化 Event.Type 共用同一组取值）。

@@ -33,8 +33,8 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 生命周期端点的错误文案（恒英文）。

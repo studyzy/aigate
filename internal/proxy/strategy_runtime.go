@@ -21,7 +21,7 @@ import (
 	"errors"
 	"fmt"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // errNoCandidateWithinLimits 表示过滤后没有任何候选仍在限额内；

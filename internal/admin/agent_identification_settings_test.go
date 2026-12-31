@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentua"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestSettingsIdentifyRulesRoundTripAndUASubsetShape(t *testing.T) {

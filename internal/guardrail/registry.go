@@ -23,8 +23,8 @@ import (
 	"strings"
 	"sync"
 
-	"aigate/internal/model"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 // Deps 是构造护栏实现时注入的进程级依赖。

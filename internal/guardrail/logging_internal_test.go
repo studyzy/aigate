@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newLoggingFixture 装配一条只在 logging_only 生效的站点级护栏与一个独立投递器。

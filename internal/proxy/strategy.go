@@ -30,8 +30,8 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // RequestShape 是策略可见的请求形态。

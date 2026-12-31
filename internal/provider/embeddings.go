@@ -26,7 +26,7 @@ import (
 	"strconv"
 	"time"
 
-	"aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/jsonx"
 )
 
 // ErrEmbeddingNotSupported 表示该 provider 协议不支持嵌入请求。

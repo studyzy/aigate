@@ -26,7 +26,7 @@ import (
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // stdFlagValue 把标准库 flag 适配为 viper.FlagValue：

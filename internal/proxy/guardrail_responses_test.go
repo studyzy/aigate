@@ -26,8 +26,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // bindResponsesPassthrough 入库一个 openai-responses 模型并绑定到新密钥。

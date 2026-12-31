@@ -28,9 +28,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // realtimeSession 是一次实时会话的上下文与状态；UsageID 预先固定以保证记账幂等。

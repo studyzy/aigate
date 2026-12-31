@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const decisionSystemOneReply = `{"model":"jev-1.14.0","answers":{` +

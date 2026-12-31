@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestDispatcher_PrunesExpiredDeliveries 覆盖投递器启动即清一次的行为：

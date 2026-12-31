@@ -25,9 +25,9 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // memoryBindingItem 是绑定响应项的测试侧结构。

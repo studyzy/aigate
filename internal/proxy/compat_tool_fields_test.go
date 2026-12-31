@@ -16,7 +16,7 @@ package proxy_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestCompatOptions_DropToolFieldsValidation 断言 drop_tool_fields 的写错配置在管理面被拒绝。

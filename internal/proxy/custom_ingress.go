@@ -30,12 +30,12 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/customusage"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // 自定义透传入口的对外错误文案（恒英文，不做 i18n）。

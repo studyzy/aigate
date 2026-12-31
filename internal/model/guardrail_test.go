@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newTestGuardrail 构造一条字段齐全的护栏（未入库）。

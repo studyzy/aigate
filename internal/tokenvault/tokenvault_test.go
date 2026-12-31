@@ -28,8 +28,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/tjfoc/gmsm/sm3"
 
-	"aigate/internal/crypto"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 // testKey 是 64 位 hex 主密钥。

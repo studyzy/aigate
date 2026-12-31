@@ -18,9 +18,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // echoUser 是挂在中间件后的桩 handler：把 context 中的当前用户回显为 JSON。

@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"strings"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // credentialHeaders 读取凭据库中 header 位置的密钥项并汇总为注入上游的请求头。

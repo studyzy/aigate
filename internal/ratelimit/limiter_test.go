@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 func TestTpmScopes(t *testing.T) {

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // ParseRules：区分「未设置/非法」与「有值」；"[]" 为有值且长度 0。

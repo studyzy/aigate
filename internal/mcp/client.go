@@ -21,9 +21,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // clientKey 是上游连接缓存键：server_id + 凭据指纹。M1 每次调用新建上游 client/session、

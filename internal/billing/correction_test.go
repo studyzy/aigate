@@ -25,10 +25,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newCorrectionTestStore 创建隔离的临时 SQLite Store，并另开一条原始连接用于

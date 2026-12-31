@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // ---------------------------------------------------------------------------

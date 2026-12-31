@@ -16,8 +16,8 @@ package userapi
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 type userServiceModel struct {

@@ -17,7 +17,7 @@ import (
 	"errors"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // matchTargetsFixture 是候选选择语义测试的共享夹具：一个下游模型与一个带用户/分组的密钥。

@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // summaryScopeFixture 是部门作用域 Summary 页用例的公共数据。

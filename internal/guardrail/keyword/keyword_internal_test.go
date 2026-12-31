@@ -24,8 +24,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/guardrail/preset"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail/preset"
 )
 
 // TestCategoryRulesetCached 断言分类与词表共用同一份已编译规则集缓存。

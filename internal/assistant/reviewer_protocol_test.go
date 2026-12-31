@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/assistant"
 )
 
 // TestConfigViewAcceptsDecisionReviewer 验证两种决策协议的服务模型都可作审查模型。

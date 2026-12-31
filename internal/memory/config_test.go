@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 func TestParseConfigDefaults(t *testing.T) {

@@ -27,10 +27,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func newHierarchyStore(t *testing.T) *model.Store {

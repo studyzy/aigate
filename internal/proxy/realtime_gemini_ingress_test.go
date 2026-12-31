@@ -27,10 +27,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 const (

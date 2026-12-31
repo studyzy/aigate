@@ -43,10 +43,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // errCrossHostRedirect 是跨主机重定向的失败原因；Evaluate 会把它包成护栏错误，

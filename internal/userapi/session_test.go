@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // task4LoginResp 是登录响应中本文件用到的字段。

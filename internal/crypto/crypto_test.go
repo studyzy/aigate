@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // 约定的测试主密钥：hexKey 为 64 位 hex；base64Key / rawBase64Key 为同一 32 字节的两条 base64 变体。

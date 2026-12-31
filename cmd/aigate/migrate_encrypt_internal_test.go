@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // 单行加密失败（failed > 0）时 -migrate-encrypt 必须以非零错误退出，

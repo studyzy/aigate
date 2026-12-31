@@ -24,9 +24,9 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // TestImageAttempt_RecordsHealthOutcome：三种状态码下 inflight 归零、延迟只在成功时记录、

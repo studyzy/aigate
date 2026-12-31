@@ -18,8 +18,8 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // createBuiltinMCPRow 经存储层写入一台形状合法的内置 MCP 服务器，并给一条密钥授权。

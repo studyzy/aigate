@@ -25,8 +25,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func TestWriteInternalError(t *testing.T) {

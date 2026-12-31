@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentgw"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

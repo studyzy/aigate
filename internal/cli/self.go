@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // selfLeaf 是子组下一级动作的执行函数；argv 为该动作剩余的 query flag 片段。

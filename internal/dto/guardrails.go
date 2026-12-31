@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // GuardrailBindingResponse 是一条护栏绑定的对外表示。

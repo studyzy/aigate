@@ -17,9 +17,9 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // requestLogMiddleware 用真实的 requestlog.Middleware 采集请求日志行。

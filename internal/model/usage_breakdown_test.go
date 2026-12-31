@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // seedLog 写入一条用量明细并返回其 ID；未指定状态码时补 200。

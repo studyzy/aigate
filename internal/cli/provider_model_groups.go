@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // providerModelGroupsCommands 返回 provider-model-groups 资源的 7 条命令：同一

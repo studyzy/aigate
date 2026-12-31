@@ -29,11 +29,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/quota"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 const (

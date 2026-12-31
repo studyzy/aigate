@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestValidateSMTPSettings 表驱动断言语义化错误原文、校验顺序与 Host 为空时的宽松规则。

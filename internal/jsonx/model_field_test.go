@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/jsonx"
 )
 
 func TestReplaceModelField(t *testing.T) {

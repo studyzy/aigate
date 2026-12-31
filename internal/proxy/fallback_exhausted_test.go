@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // TestFallbackExhausted_ReturnsUpstreamError 覆盖各入口在单候选 fallback=on 时

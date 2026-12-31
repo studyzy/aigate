@@ -18,7 +18,7 @@ package dto
 import (
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // NotificationResponse 是站内通知的对外表示。

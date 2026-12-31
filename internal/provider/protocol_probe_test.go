@@ -23,7 +23,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // probeOrder 是对话协议端点探测的固定返回顺序。

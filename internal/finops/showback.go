@@ -21,7 +21,7 @@ import (
 	"sort"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

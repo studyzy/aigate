@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 对账报表响应结构（仅测试使用；字段名即 API 契约的 snake_case）。

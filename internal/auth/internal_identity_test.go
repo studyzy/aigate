@@ -22,8 +22,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // identityRequest 用进程内身份构造一次直接驱动中间件的请求；identity 为 nil 时不写入身份。

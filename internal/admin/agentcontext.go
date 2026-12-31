@@ -22,10 +22,10 @@ import (
 	"log/slog"
 	"net/http"
 
-	"aigate/internal/agentcontext"
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // handleListAgentContextPolicies 实现 `GET /admin/agent-context/policies`。

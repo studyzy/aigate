@@ -34,7 +34,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

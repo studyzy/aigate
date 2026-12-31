@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/config"
 )
 
 // testMasterKey 是测试用的固定主密钥（64 个十六进制字符）：生产模式下缺主密钥会拒绝启动，

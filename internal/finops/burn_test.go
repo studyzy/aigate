@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // assertPayloadString 断言载荷中某字符串字段的精确取值。

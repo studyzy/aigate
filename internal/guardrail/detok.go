@@ -18,7 +18,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // 令牌形态常量（与 internal/tokenvault 的格式保持一致）。

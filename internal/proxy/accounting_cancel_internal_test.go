@@ -25,11 +25,11 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/quota"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // canceledAccountingHandler 构造真实 Recorder、真实预占的记账环境：请求 ctx 在调用记账前已被取消。

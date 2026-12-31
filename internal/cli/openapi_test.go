@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // openapiOp 是 docs/openapi.yaml 里的一个端点操作：方法 + 路径模板。

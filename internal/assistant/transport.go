@@ -30,7 +30,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/model/openai"
 
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // defaultInProcBaseURL 是进程内模型请求的固定 BaseURL（带 /v1，openai 客户端拼 /chat/completions）。

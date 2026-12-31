@@ -26,9 +26,9 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // rateLimitUsageBody 是固定上报 usage{prompt:10,completion:10} 的成功响应（结算用）。

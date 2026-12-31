@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustCreateAuthTestKey 入库一把属主为 ID 7 的密钥并返回实体。

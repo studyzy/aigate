@@ -24,8 +24,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/assistant"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // requestTestCatalog 返回覆盖参数类型、body 声明与分类边界的人工目录。

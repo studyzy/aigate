@@ -21,7 +21,7 @@ package proxy
 import (
 	"testing"
 
-	"aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/dto"
 )
 
 func TestAllBuiltInStrategiesRegistered(t *testing.T) {

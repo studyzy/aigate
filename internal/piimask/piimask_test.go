@@ -20,7 +20,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 func TestMaskValue(t *testing.T) {

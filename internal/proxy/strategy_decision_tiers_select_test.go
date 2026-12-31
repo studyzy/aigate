@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // tierSelectTestConfig 返回一份合法的三级层级配置；defaultModelID 为 0 表示未配置默认模型。

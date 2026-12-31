@@ -25,8 +25,8 @@ import (
 	"time"
 	"unicode"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // memoryBindingItem 是一条绑定的对外表示；不包含任何凭据或密钥字段。

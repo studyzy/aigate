@@ -20,10 +20,10 @@ import (
 	"strconv"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // requestLogRow 是请求日志列表行的对外表示（显式 snake_case 字段名，不含正文与头列）。

@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // newAnthropicAbortFixture 构造一个「先发一个有效增量、再让 provider 的 SSE 扫描器

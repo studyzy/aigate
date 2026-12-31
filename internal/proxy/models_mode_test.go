@@ -22,7 +22,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // seedModeServiceModel 建一个下游服务模型并挂指定协议的上游候选，返回下游服务模型。

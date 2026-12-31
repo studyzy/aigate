@@ -24,11 +24,11 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/customusage"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 管理面的计费数据：模型价目快照、计费日历、汇率与平台结算币种。

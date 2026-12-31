@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // mustCreateGroupUnder 入库一个挂在 parentID 下的分组（parentID=0 表示根分组）。

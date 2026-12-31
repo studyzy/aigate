@@ -28,10 +28,10 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/metrics"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // attemptMetrics 跟踪一次上游尝试的开始时间、首次写出时间与结束结果。

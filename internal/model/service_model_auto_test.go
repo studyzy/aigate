@@ -22,7 +22,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestCreateProviderModelGroupAutoCreatesServiceModel(t *testing.T) {

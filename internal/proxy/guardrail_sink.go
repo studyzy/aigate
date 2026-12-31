@@ -43,7 +43,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // sseRollbackHeaders 是 buffer 阻断时必须回滚的响应头（设计 §响应侧接入点）。

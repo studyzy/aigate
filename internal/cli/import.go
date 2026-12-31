@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // importCommands 返回 import 资源的 1 条子命令。run 以 ctx.Data 作为请求体，

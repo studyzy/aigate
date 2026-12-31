@@ -17,7 +17,7 @@ import (
 	"errors"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 手写 JOIN 的软删过滤：候选查询不得再返回已软删的上游（或已软删的边）。

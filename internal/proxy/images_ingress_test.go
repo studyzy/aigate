@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // imageUpstreamReply 是带 usage 的 OpenAI Images 成功响应（gpt-image 系形态）。

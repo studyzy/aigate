@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // groupAdminsCommands 返回 group-admins 资源的子命令（映射到 /admin/user-groups/{id}/admins）。

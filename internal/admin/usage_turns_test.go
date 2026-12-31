@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageTurnCallResp 是测试侧解析的轮次调用视图；endpoint/request_id 用指针判定字段确实出现。

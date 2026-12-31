@@ -16,7 +16,7 @@ package main
 import (
 	"fmt"
 
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // printVersion 输出版本、commit 与构建信息（`-version` 的唯一输出，随后退出）。

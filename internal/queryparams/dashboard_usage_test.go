@@ -19,8 +19,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // TestParseUsageDashboardFilterDefaults 覆盖缺省值：date、cost、desc、limit=50、offset=0。

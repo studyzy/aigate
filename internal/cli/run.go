@@ -32,8 +32,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/client"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // 本地错误与传输错误的退出码（其余 0/3/4 由 client.ExitCode 给出）。

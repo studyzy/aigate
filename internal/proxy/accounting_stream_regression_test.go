@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // respondSSEHold 写出 chunks 后保持连接，直到请求 ctx 结束或 release 关闭。

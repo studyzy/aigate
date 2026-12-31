@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/oidc"
+	"github.com/tencentcloud/aigate/internal/oidc"
 )
 
 // 测试固定时钟，避免依赖真实时间。

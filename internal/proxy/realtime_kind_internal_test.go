@@ -26,10 +26,10 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // realtimePool 返回含两个实时协议上游、一个 chat 上游与一个 down 候选的混合池。

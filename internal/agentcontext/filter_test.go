@@ -18,7 +18,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
 )
 
 func assertJSONEqual(t *testing.T, body map[string]any, want string) {

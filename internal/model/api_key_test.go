@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 创建密钥并绑定下游模型：token 可查、绑定视图按下游模型 ID 升序。

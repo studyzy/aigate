@@ -22,7 +22,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 本文件覆盖高可用三层（L1 重试 / L2 熔断 / L3 fallback）以及它们必须遵守的三条硬约束：

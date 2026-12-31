@@ -18,7 +18,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // readRateLimitRows 经第二条连接直读限流表，绕过 Store 的筛选口径做落库断言。

@@ -43,10 +43,10 @@ import (
 	sessionnoop "trpc.group/trpc-go/trpc-agent-go/session/noop"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // assistantSystemPrompt 是主 runner 的系统提示词：声明工具契约、证据不可信、绝不索要秘密、

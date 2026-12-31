@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestDecisionSelectRejectsEmptyCandidates(t *testing.T) {

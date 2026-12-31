@@ -33,7 +33,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/customusage"
 )
 
 const (

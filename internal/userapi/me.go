@@ -16,9 +16,9 @@ package userapi
 import (
 	"net/http"
 
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // meResponse 是当前身份的对外表示：绝不包含 token 哈希等敏感字段。

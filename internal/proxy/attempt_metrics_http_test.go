@@ -27,10 +27,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/metrics"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 const (

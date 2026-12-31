@@ -19,7 +19,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 type task4ModelOption struct {

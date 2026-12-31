@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 type capturedRerankRequest struct {

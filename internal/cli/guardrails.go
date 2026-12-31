@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // guardrailsCommands 返回 guardrails 资源（护栏配置）的 12 条子命令，对应

@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
 // inferencePaths 是计划固定的九个推理 POST 路径白名单。

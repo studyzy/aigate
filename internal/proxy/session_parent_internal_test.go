@@ -16,7 +16,7 @@ package proxy
 import (
 	"testing"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 // TestDefaultSessionRulesResolveParentSession 钉住各客户端默认父会话来源、优先级与自环过滤。

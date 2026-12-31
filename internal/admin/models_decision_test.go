@@ -26,8 +26,8 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // decisionProbeUpstream 是一个回答 noul 问句的 mock 决策上游。

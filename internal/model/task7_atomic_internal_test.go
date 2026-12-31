@@ -29,7 +29,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // TestCreateAgent_DisabledFixupFailureRollsBack 注入 enabled 补写失败：

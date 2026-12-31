@@ -36,10 +36,10 @@ import (
 
 	"github.com/tjfoc/gmsm/sm3"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------

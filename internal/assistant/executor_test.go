@@ -26,9 +26,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/assistant"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // execTestCatalog 构造覆盖读、写、敏感读、文件输出与用户路由的人工目录。

@@ -22,8 +22,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // aliasServiceModel 构造带别名的下游模型（未入库）。

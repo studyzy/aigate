@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/config"
 )
 
 // Agent 调用记录保留期默认 30 天（0 = 永久保留）。

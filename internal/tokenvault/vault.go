@@ -29,7 +29,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // KeyPrefix 是 Redis key 命名空间，对齐 aigate:rl:。

@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestAdminRoutes_RequireAdminToken 断言管理面路由整体挂在 RequireAdmin 之后：

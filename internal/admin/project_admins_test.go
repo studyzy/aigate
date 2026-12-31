@@ -20,7 +20,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // projectAdminUserResp 是项目管理员绑定视图的对外元素（测试专用）。

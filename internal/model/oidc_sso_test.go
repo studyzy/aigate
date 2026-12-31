@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestOIDCSettingsEncryptAndDecryptSecret(t *testing.T) {

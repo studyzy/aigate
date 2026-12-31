@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/agentcontext"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 const (

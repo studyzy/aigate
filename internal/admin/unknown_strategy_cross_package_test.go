@@ -28,10 +28,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/accounting"
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // TestUnknownRoutingStrategyWithRealProxyWiring 以真实 admin.Register + proxy.NewHandler

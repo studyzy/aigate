@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestProtocolListValueAndScan(t *testing.T) {

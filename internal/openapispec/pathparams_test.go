@@ -18,7 +18,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 func TestPathTemplateParams(t *testing.T) {

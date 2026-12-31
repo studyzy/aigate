@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/config"
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // writeYAML 把临时 YAML 配置写入 t.TempDir()，返回文件路径。

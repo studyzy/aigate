@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // newAnthropicRequestSample 是 §5.2 扫描范围的最小完整样本：

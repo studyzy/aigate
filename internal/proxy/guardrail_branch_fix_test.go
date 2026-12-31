@@ -35,10 +35,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/llmjudge" // 注册 llm_judge：真实 buffer 流式用例需要白名单类型
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/llmjudge" // 注册 llm_judge：真实 buffer 流式用例需要白名单类型
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // ---------------------------------------------------------------------------

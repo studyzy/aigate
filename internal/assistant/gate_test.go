@@ -24,8 +24,8 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/plugin/guardrail/approval/review"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 
-	"aigate/internal/assistant"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // approvalTestGateResult 是一次闸门回调结果。

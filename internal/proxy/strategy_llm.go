@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // strategyLLM 是大模型路由策略的名字。

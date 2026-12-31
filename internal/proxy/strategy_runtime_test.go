@@ -27,10 +27,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
-	"aigate/internal/routemetrics"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // stubMetrics 是可观测的 routemetrics.Metrics 桩：记录 Snapshot 调用次数与上下文 deadline。

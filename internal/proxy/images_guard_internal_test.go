@@ -22,8 +22,8 @@ import (
 	"fmt"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestImageGuard_ProtocolFamilyRejection 钉住守卫的判定条件与文案口径：

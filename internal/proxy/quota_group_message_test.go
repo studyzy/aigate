@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // TestProxy_GroupQuotaExceededMessage 覆盖 Group 层共享预算击中时的对外文案：

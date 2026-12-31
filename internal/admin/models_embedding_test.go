@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestCreateEmbeddingModelDefaultsInputOnly(t *testing.T) {

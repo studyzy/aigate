@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestLatestHumanAskMessages：messages 形态从后往前找最新一条非空的 user 文本。

@@ -17,7 +17,7 @@ import (
 	"errors"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestNormalizeServiceModelName 固定 name_key 的归一化口径：小写、trim、'/' 与 ':' 等价 '-'。

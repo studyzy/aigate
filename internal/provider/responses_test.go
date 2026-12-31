@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 说明：本文件覆盖 Responses 上游适配器（chat 入口 × responses 上游，即 design §5.4 矩阵第 3 格）。

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestSettingsWorkdirRulesRoundTrip 覆盖 agent_workdir_rules 的读取、部分更新、显式清空、

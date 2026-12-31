@@ -19,9 +19,9 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 连通性探测的 error_kind 枚举（与 spec 一致，封闭集合）。

@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/agentua"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // agentUASampleItem 是一条观察样本及其现场分类结果。

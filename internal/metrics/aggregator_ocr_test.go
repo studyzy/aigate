@@ -25,7 +25,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
 // TestNilAggregatorInInterfaceDoesNotPanic：nil 具体指针被装进 AlertAggregator 接口时

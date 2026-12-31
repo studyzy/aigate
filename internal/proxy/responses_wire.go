@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 // responsesMeta 保存单次 Responses 请求的身份字段与需回显的标准字段。

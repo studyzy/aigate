@@ -26,11 +26,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/auth"
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // 提额申请审批的错误文案（与设计稿措辞对齐）。

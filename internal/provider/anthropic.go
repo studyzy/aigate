@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/imagex"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/imagex"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 const (

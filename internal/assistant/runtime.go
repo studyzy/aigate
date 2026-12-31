@@ -32,10 +32,10 @@ import (
 	trpcevent "trpc.group/trpc-go/trpc-agent-go/event"
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // 运行时固定上限/默认间隔（设计 §6.6/§6.10）。

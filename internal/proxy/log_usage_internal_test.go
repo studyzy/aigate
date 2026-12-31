@@ -24,10 +24,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // internalUsageRecorder 是最小 UsageRecorder 桩：不落库，只记录调用并可选返回错误。

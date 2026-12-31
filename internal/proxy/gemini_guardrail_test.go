@@ -23,12 +23,12 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/requestlog"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 func gemGuardJSON(t *testing.T, v any) string {

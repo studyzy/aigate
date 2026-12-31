@@ -29,7 +29,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/event"
 )
 
 // testClock 是可推进的假时钟；评估器与窗口共用同一时钟，保证快照与冷却一致。

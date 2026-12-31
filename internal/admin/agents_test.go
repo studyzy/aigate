@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // agentResp 是 Agent 管理接口响应的黑盒契约（不依赖 dto 的 Go 类型）。

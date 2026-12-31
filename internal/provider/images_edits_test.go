@@ -32,8 +32,8 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // imageEditTestField 描述构造入站 multipart 的一个文本或文件 part。

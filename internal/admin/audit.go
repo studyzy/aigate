@@ -31,8 +31,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 审计动作取值（与设计稿一致）。

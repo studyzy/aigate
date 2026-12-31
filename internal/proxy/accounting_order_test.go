@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // fakeUsageRecorder 是可配置的 UsageRecorder 桩：记录调用参数并返回预设错误。

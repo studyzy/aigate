@@ -24,8 +24,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // readOIDCLoginStateVerifier 从表侧直读 OIDC 登录状态行的 code_verifier 原值。

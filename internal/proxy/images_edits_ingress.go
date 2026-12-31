@@ -32,11 +32,11 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // parseImageEditForm 顺序遍历 multipart part，只抽取 model / prompt / n / stream 的文本值

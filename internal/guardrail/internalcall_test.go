@@ -22,11 +22,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newInternalCallStore 建一个隔离的临时 SQLite 库（已建表）。

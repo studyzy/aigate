@@ -27,10 +27,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/metrics"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // usageIDFallbackSeq 是 crypto/rand 不可用时的回退序号，保证回退 ID 仍唯一且非空。

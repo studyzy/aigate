@@ -32,12 +32,12 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/crypto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // ---------------------------------------------------------------------------

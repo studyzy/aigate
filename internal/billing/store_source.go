@@ -20,8 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // DefaultStoreSourceTTL 是 StoreSource 缓存条目的默认存活时间。多副本部署下，

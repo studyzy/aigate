@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 // boomClosed 记录 boom 插件的 Close 是否被调用，供 Init 失败回收测试断言。

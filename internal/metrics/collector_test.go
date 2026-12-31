@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
 var metricNames = []string{

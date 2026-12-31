@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 func proxySessionTestRequest(agent string, resolver sessionResolver, headers map[string]string) *http.Request {

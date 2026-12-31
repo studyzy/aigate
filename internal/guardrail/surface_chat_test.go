@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // decodeBody 把 Bytes() 的结果反序列化回 map，用于断言回写后的 body。

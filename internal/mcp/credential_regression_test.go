@@ -19,8 +19,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestMCPUpstreamAuthStillInjectsNamedHeaders 是删模型侧密钥后的合入功能回归：

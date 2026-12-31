@@ -27,7 +27,7 @@ import (
 	"strconv"
 	"strings"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

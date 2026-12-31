@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestNotificationStoreCRUD 覆盖通知行的批量创建、分页/未读过滤、已读标记幂等、

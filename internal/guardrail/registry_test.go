@@ -23,7 +23,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // registryKind 是注册表测试用的最小 Kind 实现。

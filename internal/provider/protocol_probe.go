@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 const (

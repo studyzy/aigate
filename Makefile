@@ -6,7 +6,7 @@ CLI_BIN := bin/aigatectl
 # 构建期信息：版本号默认取 git tag（无 tag 时退化为 v0.0.0），由链接器注入；
 # commit 与构建时间由 Go 工具链自动写入 VCS 元数据，无需额外传参。
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo v0.0.0)
-LDFLAGS := -X 'aigate/internal/version.Version=$(VERSION)'
+LDFLAGS := -X 'github.com/tencentcloud/aigate/internal/version.Version=$(VERSION)'
 
 .PHONY: build build-cli build-webui run test test-webui test-e2e test-e2e-sqlite test-e2e-mysql test-e2e-webui vet fmt tidy check-cgo clean
 

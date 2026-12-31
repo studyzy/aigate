@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	_ "aigate/internal/guardrail/decision" // 注册 decision_model 类型（能力表一致性用例）
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/decision" // 注册 decision_model 类型（能力表一致性用例）
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // TestTask8_CurrencyRateEffectiveAtUTC 验证带偏移的 effective_at 归一到 UTC 后才落库：

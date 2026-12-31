@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestLogUsageDeferredPropagatesError(t *testing.T) {

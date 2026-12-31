@@ -25,11 +25,11 @@ import (
 	"log/slog"
 	"net/http"
 
-	"aigate/internal/agentua"
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // Option 是 Register 的可选装配项。

@@ -21,8 +21,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"aigate/internal/assistant"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // AssistantInternalKeyDTO 是助手内部专用密钥的脱敏摘要（不含明文、密文与哈希）。

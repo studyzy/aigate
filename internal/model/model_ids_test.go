@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestModelIDListRoundTrip 覆盖 ModelIDList 的编解码与 Contains：

@@ -21,10 +21,10 @@ import (
 	"math/big"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/event"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // burnTarget 是一条待评估的 cost 预算规则及其窗口快照。

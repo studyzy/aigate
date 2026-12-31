@@ -23,9 +23,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/dto"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // mustCreateServiceModel 入库一个启用下游名（默认 decision 策略、空配置）。

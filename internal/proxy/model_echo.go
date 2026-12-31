@@ -28,7 +28,7 @@ import (
 	"bytes"
 	"net/http"
 
-	"aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/jsonx"
 )
 
 // rewriteJSONModelField 把 JSON 对象里 model 字段的字符串值替换为 name（见 jsonx.ReplaceModelField）。

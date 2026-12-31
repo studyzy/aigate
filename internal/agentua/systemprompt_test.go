@@ -18,7 +18,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 func TestSystemPromptForRoute(t *testing.T) {

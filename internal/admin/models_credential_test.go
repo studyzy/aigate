@@ -20,8 +20,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // upstreamPlainKey 与 testing_test.go 的 createModel 夹具保持一致：创建模型时写入的上游明文密钥。

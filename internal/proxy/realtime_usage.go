@@ -30,8 +30,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // classifyRealtimeUpstreamClose 把上游 101 后的关闭帧归类为用量行的 HTTP 状态码。

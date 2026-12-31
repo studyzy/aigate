@@ -26,9 +26,9 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // registryRefreshInterval 是回归注册表周期重载间隔：多副本下写操作只发生在写副本，

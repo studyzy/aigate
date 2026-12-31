@@ -42,10 +42,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/guardrail/preset"
-	"aigate/internal/piimask"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail/preset"
+	"github.com/tencentcloud/aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 // 配置约束（设计 §内置护栏规格 1）。

@@ -18,7 +18,7 @@ package main
 import (
 	"os"
 
-	"aigate/internal/cli"
+	"github.com/tencentcloud/aigate/internal/cli"
 )
 
 func main() {

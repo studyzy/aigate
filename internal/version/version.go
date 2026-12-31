@@ -14,7 +14,7 @@
 // Package version 汇总网关的构建期信息（版本号、commit、构建时间）与进程启动时间，
 // 供 `-version`、`GET /version` 与 aigatectl 共用，避免多处硬编码。
 //
-// 版本号由链接器注入（`-ldflags "-X aigate/internal/version.Version=..."`）；
+// 版本号由链接器注入（`-ldflags "-X github.com/tencentcloud/aigate/internal/version.Version=..."`）；
 // commit 与构建时间优先取注入值，缺失时回退到 Go 工具链自动写入的 VCS 元数据
 // （debug.ReadBuildInfo），因此裸 `go build` 也能得到真实 commit。
 package version

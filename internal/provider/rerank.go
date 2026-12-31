@@ -25,7 +25,7 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/jsonx"
 )
 
 // ErrRerankNotSupported 表示该 provider 协议不支持重排请求。

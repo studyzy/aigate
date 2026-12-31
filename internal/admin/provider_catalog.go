@@ -19,8 +19,8 @@ package admin
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/providercatalog"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/providercatalog"
 )
 
 // handleGetProviderCatalog 实现 `GET /admin/provider-catalog`：返回内置目录快照

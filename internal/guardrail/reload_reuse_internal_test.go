@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 // reloadProbeKind 是实例复用测试用的 Kind：统计自身被校验的次数。

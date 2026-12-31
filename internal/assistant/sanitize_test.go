@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/assistant"
 )
 
 const sanitizeRedacted = "[REDACTED]"

@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/assistant"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // catalogBuild 从内嵌快照解析并构建工具目录，供各测试复用。

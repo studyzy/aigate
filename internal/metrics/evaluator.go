@@ -20,7 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/event"
 )
 
 // 评估循环周期与延迟规则使用的分位。

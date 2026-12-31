@@ -20,7 +20,7 @@ import (
 	"log/slog"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // SoftAlert 描述一次达到软预算阈值的告警快照。

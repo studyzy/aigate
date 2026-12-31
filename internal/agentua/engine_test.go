@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/agentua"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newEngineStore 创建隔离的 SQLite Store；AutoMigrate 会建好设置表。

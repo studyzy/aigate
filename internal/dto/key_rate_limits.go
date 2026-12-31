@@ -17,7 +17,7 @@ import (
 	"context"
 	"fmt"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // serviceModelNames 一次取回下游名目录（ID → 展示名），供按模型限流回显补名。

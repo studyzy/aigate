@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 本文件是直通 SSE 扫描器（responsesPassthroughStream）的白盒用例。

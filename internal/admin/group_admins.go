@@ -20,8 +20,8 @@ import (
 	"fmt"
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // groupAdminUser 是分组管理员绑定视图的对外元素。

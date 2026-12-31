@@ -33,9 +33,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 const (

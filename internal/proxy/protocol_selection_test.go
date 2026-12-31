@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 本文件钉住多协议上游按下游入口协议选择协议的行为：

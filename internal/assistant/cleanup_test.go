@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/assistant"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestDefaultCatalogBuildsEmbeddedSnapshot 断言启动期默认工具目录可从内嵌快照构建。

@@ -24,9 +24,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/dto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // tierTestStrategies 接受任意策略名并原样返回配置，用于聚焦管理面校验逻辑。

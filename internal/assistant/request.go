@@ -30,7 +30,7 @@ import (
 	"strings"
 	"unicode"
 
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // 工具参数与快照构造上限：与设计 §6.10 的 64 KiB 工具参数预算一致。

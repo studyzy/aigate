@@ -21,10 +21,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/admin"
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // agentUASamplesPath 是观察列表读接口路径。

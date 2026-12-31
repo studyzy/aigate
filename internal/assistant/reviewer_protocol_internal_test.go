@@ -16,7 +16,7 @@ package assistant
 import (
 	"testing"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // TestReviewerDecisionEndpoint 验证协议→入口映射只接受唯一的决策协议。

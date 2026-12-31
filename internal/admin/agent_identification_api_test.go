@@ -23,10 +23,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 type agentProfilesResp struct {

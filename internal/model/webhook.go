@@ -22,7 +22,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // 投递记录状态。

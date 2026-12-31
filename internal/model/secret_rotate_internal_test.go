@@ -22,7 +22,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // TestUpdateSecretIfUnchanged 覆盖条件更新：oldValue 不匹配（并发写已改写）时返回 false 且不覆盖库值；

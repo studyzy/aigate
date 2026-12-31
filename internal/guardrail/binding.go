@@ -30,7 +30,7 @@ import (
 	"fmt"
 	"sort"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // bindingLayer 是一次绑定的来源层级。数值即执行顺序，也决定同名去重时保留哪一层。

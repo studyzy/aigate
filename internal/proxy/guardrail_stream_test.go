@@ -28,9 +28,9 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // ---------------------------------------------------------------------------

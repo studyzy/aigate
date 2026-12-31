@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 // jsonStringLiteral 把字符串编码为 JSON 字符串字面量（用于拼 mock Core 响应）。

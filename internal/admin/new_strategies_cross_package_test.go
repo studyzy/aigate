@@ -23,12 +23,12 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/accounting"
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/dto"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // newRealProxyAdminServer 按 cmd/aigate 的真实装配创建管理面测试服务（注入真实策略能力）。

@@ -31,7 +31,7 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // MaxCapturedResponseBytes 是响应正文的采集上限；请求正文上限跟随数据面请求体上限

@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // quotaRequestsCommands 返回管理面 quota-requests 资源的 3 条子命令：list 暴露

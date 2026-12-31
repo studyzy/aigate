@@ -19,9 +19,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // quotaErrorDetail 是 429 响应里 error 对象的扩展视图：除统一错误体的三键外，

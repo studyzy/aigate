@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // fakePlugin 是测试用的最小插件实现：记录 Init 收到的原始配置，并可让 Init 返回指定错误。

@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // reconcileItem 构造一条落在 token 桶上的预占明细（同一次预占内用 scope_id 区分桶）。

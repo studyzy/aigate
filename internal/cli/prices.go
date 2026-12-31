@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // pricesCommands 返回 prices 资源的 4 条子命令，即模型价目快照（基础价 + 费率行 +

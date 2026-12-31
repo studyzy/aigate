@@ -34,7 +34,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // ---------------------------------------------------------------------------

@@ -20,8 +20,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // minimalBuiltinYAML 是满足解析器最低要求的内置 OpenAPI 文档。

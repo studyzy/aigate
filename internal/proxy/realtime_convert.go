@@ -30,7 +30,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // realtimeBridgeCallIDLimit 是 call_id → name 有界 LRU 映射的容量。

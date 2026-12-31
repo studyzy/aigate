@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // settingsCommands 返回 settings 资源的 6 条子命令。get 与 agent-ua-samples 无请求体，

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // chatBaseCase 是对话协议共享的 base 归一用例：raw 归一后应得到 wantBase。

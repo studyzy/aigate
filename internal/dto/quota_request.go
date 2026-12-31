@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // QuotaRequest 是提额申请单的对外表示（管理面审批与用户面申请共用同一结构）。

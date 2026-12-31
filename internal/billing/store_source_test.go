@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newTestStore 创建一个隔离的临时 SQLite Store（已建表，测试结束自动关闭）。

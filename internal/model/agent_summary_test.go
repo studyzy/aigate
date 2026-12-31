@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustInsertAgentSummaryCall 写入一条 Agent 调用审计行，失败即终止测试。

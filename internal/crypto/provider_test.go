@@ -22,7 +22,7 @@ import (
 
 	"github.com/tjfoc/gmsm/sm3"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // gmTestKey 是国密用例统一的 32 字节主密钥（64 位 hex）。

@@ -21,7 +21,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 type gemUpstreamCall struct {

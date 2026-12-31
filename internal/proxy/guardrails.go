@@ -35,12 +35,12 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 护栏响应头（设计 §5.6）。

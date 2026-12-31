@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageMetricsResp 解析 group-tree 的指标块；cost 因 JSON string 标签按字符串解析。

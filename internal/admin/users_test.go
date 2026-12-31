@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestCreateUser_Roles 覆盖创建不返回 token、角色默认与显式取值、非法角色 400。

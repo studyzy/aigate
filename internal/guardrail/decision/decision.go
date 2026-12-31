@@ -38,10 +38,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 配置约束与默认值（设计 §内置护栏规格 3）。

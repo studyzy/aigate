@@ -29,8 +29,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/provider"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 const bridgeIntegrationModel = "gemini-live-test"

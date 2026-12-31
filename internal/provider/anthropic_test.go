@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // AnthropicProvider 的请求 / 响应格式转换由 anthropic_internal_test.go 的白盒用例覆盖；

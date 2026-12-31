@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // auditLogsCommands 返回只读的 audit-logs 资源（管理操作审计记录）命令。

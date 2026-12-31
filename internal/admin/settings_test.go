@@ -21,10 +21,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // settingsQuotaUnitResp 在既有 settingsResp 上补充 quota_unit 字段。

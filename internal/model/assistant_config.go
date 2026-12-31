@@ -22,7 +22,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // 助手全局配置的固定行 ID 与默认值。

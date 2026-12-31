@@ -26,7 +26,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/event"
 )
 
 // newFleetRedis 启动共享 Redis，供两个评估器各自的聚合器使用。

@@ -18,8 +18,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // TestMemoryBindingStoreListBindings 钉死生产适配器把未软删的 model.MemoryBinding 逐字段

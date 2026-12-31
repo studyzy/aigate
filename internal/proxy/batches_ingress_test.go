@@ -27,7 +27,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const batchCreateReply = `{"id":"batch_1","status":"validating"}`

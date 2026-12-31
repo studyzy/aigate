@@ -23,9 +23,9 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // llmJudgeReply 是判定 chat 模型返回固定选择 chosen-model 的响应体。

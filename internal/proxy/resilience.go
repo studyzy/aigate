@@ -43,8 +43,8 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // --- compat_options 扩展 ---

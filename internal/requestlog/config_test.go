@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 同时给 inline 与 file 时，file 优先；返回值必须是文件内容本身。

@@ -26,11 +26,11 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // handleEmbeddings 处理 POST /v1/embeddings。

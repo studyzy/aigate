@@ -16,9 +16,9 @@ package main
 import (
 	"log/slog"
 
-	"aigate/internal/config"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // bootstrapOutcome 表示 bootstrapAdmin 对初始管理员采取的处置。

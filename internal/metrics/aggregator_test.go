@@ -26,7 +26,7 @@ import (
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
 // 累积直方图桶数：10 个延迟边界 + 1 个溢出桶。

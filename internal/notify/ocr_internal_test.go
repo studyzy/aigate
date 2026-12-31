@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // brokenSMTPPassword 写入一个无法解密的密码密文，使 GetSMTPSettings 返回错误。

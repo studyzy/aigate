@@ -26,8 +26,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // expireKey 把密钥的有效期设置为过去。

@@ -25,8 +25,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // evalInterval 是成本告警的固定评估周期（不对外配置）。

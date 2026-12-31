@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 说明：本仓库 SSRF 防护始终启用；默认严格模式下指向回环 / 私网地址的 mock 上游会被

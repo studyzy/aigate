@@ -13,7 +13,7 @@
 
 package assistant
 
-import "aigate/internal/openapispec"
+import "github.com/tencentcloud/aigate/internal/openapispec"
 
 // AssistantOpenAPISnapshot 返回内置的 AIGate OpenAPI 规格副本；委托共享快照，返回值是副本，调用方可安全读取或丢弃。
 func AssistantOpenAPISnapshot() []byte {

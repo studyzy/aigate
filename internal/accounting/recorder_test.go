@@ -24,12 +24,12 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/billing"
-	"aigate/internal/metrics"
-	"aigate/internal/model"
-	"aigate/internal/quota"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newTestStore 创建隔离的 SQLite Store（已建表）。

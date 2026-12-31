@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // credentialsCommands 返回 credentials 资源的全部子命令。路径与管理面契约逐字取自

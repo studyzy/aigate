@@ -27,9 +27,9 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/event"
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
 )
 
 // forwardGeminiRoute 是 Gemini 生成入口的护栏路由标识。

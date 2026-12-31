@@ -20,8 +20,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/assistant"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 	"go.yaml.in/yaml/v3"
 )
 

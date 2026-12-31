@@ -20,8 +20,8 @@ import (
 	"context"
 	"testing"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestResolveFallbacksThreadsEmbeddingKind(t *testing.T) {

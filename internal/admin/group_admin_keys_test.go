@@ -18,7 +18,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // createKeyWithGroup 经管理面创建带分组归因的 Key。

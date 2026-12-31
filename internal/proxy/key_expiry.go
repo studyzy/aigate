@@ -18,8 +18,8 @@ import (
 	"log/slog"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // rejectExpiredKey 判定密钥是否已过期；命中时记录首次观测时间并发出一次 key.expired 事件。

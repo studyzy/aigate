@@ -16,8 +16,8 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // TestCreateProviderModel_CustomPassthroughValidURL 校验 custom-passthrough 协议允许

@@ -16,9 +16,9 @@ package userapi
 import (
 	"net/http"
 
-	"aigate/internal/agentua"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 type agentIconsResponse struct {

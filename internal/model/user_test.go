@@ -17,8 +17,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // 创建用户：角色缺省为 user、Enabled 缺省为 true；按 id / token 哈希可查，列表与计数正确。

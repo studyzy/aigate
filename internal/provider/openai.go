@@ -26,7 +26,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // OpenAIProvider handles any OpenAI-compatible endpoint.

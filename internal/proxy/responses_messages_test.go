@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // 本文件：Responses 入口 × anthropic-messages 上游的 messages 路线黑盒用例

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 黑盒单测：用量写入同时幂等创建/更新轮次实体；首次写入的非空元数据不被后续覆盖，

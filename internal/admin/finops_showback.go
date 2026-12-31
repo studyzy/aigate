@@ -21,9 +21,9 @@ import (
 	"strconv"
 	"time"
 
-	"aigate/internal/finops"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/finops"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // showbackProjectRowResponse 是项目维度 showback 行的 JSON 视图。

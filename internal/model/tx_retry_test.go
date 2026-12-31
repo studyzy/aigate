@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestIsRetryableTxError 验证只有死锁/锁等待/序列化冲突类事务错误可重试，

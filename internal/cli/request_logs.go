@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // requestLogsCommands 返回只读的 request-logs 资源（数据面请求日志）两条命令。

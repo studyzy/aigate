@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // memoryBindingCommands 返回 memory-binding 资源（Memory 身份绑定）的 4 条子命令，

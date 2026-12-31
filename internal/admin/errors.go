@@ -17,8 +17,8 @@ import (
 	"log/slog"
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // writeInternalError 统一处理管理面内部错误：详细原因记日志，对外只返回通用文案（不回显底层错误细节）。

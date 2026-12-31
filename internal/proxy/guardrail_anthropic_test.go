@@ -28,9 +28,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // anthGuardrailMaskBody 是覆盖 system 两种形态之一的请求体：

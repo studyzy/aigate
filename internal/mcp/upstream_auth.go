@@ -24,7 +24,7 @@ import (
 	"strings"
 	"sync"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // errUpstreamCredential 是凭据解析失败的哨兵；调用侧据此映射成 JSON-RPC -32603，不回落。

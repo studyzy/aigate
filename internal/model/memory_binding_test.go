@@ -18,7 +18,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustCreateMemoryBinding 入库一条启用状态的绑定并返回实体（含回填的 ID）。

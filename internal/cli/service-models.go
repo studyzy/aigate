@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // serviceModelsCommands 返回 service-models 资源的 12 条子命令，即下游对外模型

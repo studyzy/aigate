@@ -28,10 +28,10 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // decisionQuestionName 是路由决策题的名字（决策协议的固定题面标识）。

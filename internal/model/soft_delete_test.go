@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 软删语义：Delete 后普通查询查不到，Unscoped 能查到且 deleted_at 非哨兵值；

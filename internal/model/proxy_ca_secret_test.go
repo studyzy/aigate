@@ -22,8 +22,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // insertProxyCAKeyRow 直接写入设置行的 proxy_ca_key 原始列值（绕过应用层加密）。

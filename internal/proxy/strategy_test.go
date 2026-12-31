@@ -22,7 +22,7 @@ import (
 	"errors"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // stubSelect 是一个只返回预设结论的策略，用来穷举调用方的兜底分支。

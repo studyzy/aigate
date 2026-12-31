@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/customusage"
 )
 
 func finishAfterChunks(contentType, path, aggregate string, body []byte, chunkSize int) (int64, bool) {

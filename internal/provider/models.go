@@ -27,8 +27,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // listModelsTimeout 是查询上游模型列表的超时（列表接口通常很快）。

@@ -23,10 +23,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentgw"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // gatewayTestCard 是上游卡片原文：接口地址与签名信息都指向/标识上游，改写后必须消失。

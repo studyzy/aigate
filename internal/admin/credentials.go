@@ -20,8 +20,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // credentialResponse 是凭据的对外表示：secrets 中的 value 一律为掩码，绝不回显明文。

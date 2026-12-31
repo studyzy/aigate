@@ -21,8 +21,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // gemFix14SSEFrame 组装一帧 Gemini 原生 SSE 文本（含结尾空行）。

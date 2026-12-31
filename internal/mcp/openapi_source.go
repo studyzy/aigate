@@ -32,8 +32,8 @@ import (
 	"syscall"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // specFetchTimeout 是单次 http(s) 规格抓取的有界超时（连接、重定向与读正文共用）。

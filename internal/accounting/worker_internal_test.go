@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newWorkerInternalTestStore 创建隔离的 SQLite Store（已建表，测试结束自动关闭）。

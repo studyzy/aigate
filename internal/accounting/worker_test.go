@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newWorkerTestStoreAt 创建隔离 SQLite Store 并返回 DSN，便于另开连接/Store 测试并发抢占。

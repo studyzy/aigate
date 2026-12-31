@@ -41,14 +41,14 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"aigate/internal/accounting"
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/proxy"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // ctx 返回测试用上下文。

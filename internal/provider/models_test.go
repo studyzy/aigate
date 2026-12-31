@@ -22,8 +22,8 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // newListingServer 起一个返回固定响应体的上游，并放行私网地址供 SSRF 校验通过。

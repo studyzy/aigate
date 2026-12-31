@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestGetProvider_AnthropicMessages verifies that GetProvider returns AnthropicProvider for anthropic-messages.

@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/cli"
+	"github.com/tencentcloud/aigate/internal/cli"
 )
 
 // TestAssistantCommandsAndHelp 覆盖 assistant 资源的命令注册与子组帮助：

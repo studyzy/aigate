@@ -31,10 +31,10 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/keyword" // 注册 keyword 类型，供配置校验复用
-	"aigate/internal/guardrail/preset"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword" // 注册 keyword 类型，供配置校验复用
+	"github.com/tencentcloud/aigate/internal/guardrail/preset"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 对外错误哨兵，供管理面映射 HTTP 状态码（错误文案统一为英文）。

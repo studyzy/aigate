@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 测试用导出别名：外部黑盒包只通过桥接的对外方法驱动，不触及内部字段。

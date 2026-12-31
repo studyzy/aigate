@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 // Core v3 契约钉住版本（v2.0.4 / 0854b06）下 5 个端点的响应 data 样例。

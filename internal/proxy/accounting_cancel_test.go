@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // cancelOnFirstWriteWriter 在首个响应字节写出时取消服务端请求 ctx，模拟客户端断开。

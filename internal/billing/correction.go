@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // PriceCorrection 是一次价目纠错的新值：仅 peak_hours、基础价与扩展费率可变，

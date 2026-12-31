@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // insertTestOutbox 写入一条 outbox 行，next 同时作为创建/更新时间，便于构造过期行。

@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/requestlog"
 	_ "github.com/go-sql-driver/mysql"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 纯配置单测不依赖真实 MySQL；真实库集成测试通过环境变量 AIGATE_TEST_REQUESTLOG_MYSQL_DSN

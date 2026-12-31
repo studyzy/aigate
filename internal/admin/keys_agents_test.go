@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // keyAgentGrantResp 是密钥响应里 agents 的黑盒契约（不依赖 dto 的 Go 类型）。

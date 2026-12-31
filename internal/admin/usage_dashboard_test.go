@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // dashboardEnvelope 是看板响应的通用解析结构；行与总计用 map 断言字段是否存在。

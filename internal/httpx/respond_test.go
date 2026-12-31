@@ -20,7 +20,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/httpx"
 )
 
 // decodeError 解析 {"error":{...}} 响应体。

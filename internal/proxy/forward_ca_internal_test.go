@@ -30,7 +30,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // forwardCATestKey 是测试用 32 字节主密钥（64 位 hex）。

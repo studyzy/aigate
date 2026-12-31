@@ -36,9 +36,9 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // ResolveChatModel 解析并校验供裁判 / 模板 enrichment 使用的 chat 模型。

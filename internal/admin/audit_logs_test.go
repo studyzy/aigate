@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // auditLogRowResp 与 GET /admin/audit-logs 的响应行字段一一对应。

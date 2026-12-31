@@ -25,13 +25,13 @@ import (
 	"net/url"
 	"strings"
 
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/crypto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/notify"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/notify"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // 全局配额作用域取值。

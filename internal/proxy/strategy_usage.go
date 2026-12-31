@@ -20,7 +20,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // strategyUsageBased 是最低用量策略的名字。

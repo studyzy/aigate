@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustCreateAgent 入库一个字段齐全的 Agent 并返回实体（含回填的 ID）。

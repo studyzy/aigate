@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestProxyMiddleware_Capture：代理采集行使用 CONNECT 主机拼出的完整 URL 路径与传入的

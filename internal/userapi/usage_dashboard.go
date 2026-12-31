@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // userUsageLogRow 是 /api/user/usage/logs 的用户安全行：只暴露服务端模型，不含任何供应商字段。

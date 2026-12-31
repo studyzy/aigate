@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 func matchWith(ua, sysPrompt string, compiled *agentua.Rules) agentua.MatchResult {

@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"strings"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 本文件定义协议集合类型与选择/规范化纯函数。

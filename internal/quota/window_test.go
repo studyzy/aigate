@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // assertWindow 断言窗口计算结果：from/to 为绝对时间点且位于 UTC。

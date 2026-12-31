@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // webhooksCommands 返回 webhooks 资源的 6 条子命令。带 id 的命令经 execIDRequest

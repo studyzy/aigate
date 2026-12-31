@@ -20,10 +20,10 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // discoverRequest 是探测请求：api_key 为尚未落库的临时明文（WebUI 新建供应商流程用），

@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/webui"
+	"github.com/tencentcloud/aigate/internal/webui"
 )
 
 var scriptTagRE = regexp.MustCompile(`(?is)<script\b[^>]*>`)

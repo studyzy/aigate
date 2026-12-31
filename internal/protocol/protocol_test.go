@@ -16,7 +16,7 @@ package protocol_test
 import (
 	"testing"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 决策协议的 model_type 字面量是对外契约（落库、导入、文档三处必须一致）。

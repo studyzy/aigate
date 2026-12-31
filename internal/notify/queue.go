@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // Start 启动邮件 worker（幂等）；retention > 0 时同时启动保留期清理循环。
