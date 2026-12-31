@@ -23,9 +23,9 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/dto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // task8ExecSQL 在测试库上执行 DDL / 触发器的原生 SQL（只用于构造失败场景）。

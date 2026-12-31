@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func newParityStore(t *testing.T) *model.Store {

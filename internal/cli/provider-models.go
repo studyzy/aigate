@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // providerModelsCommands 返回 provider-models 资源（上游模型部署，原 models）的全部

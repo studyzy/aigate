@@ -18,8 +18,8 @@ import (
 	"log/slog"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // secretRotationRetryInterval 是密钥轮换失败后的重试间隔：单行更新失败或扫描出错时

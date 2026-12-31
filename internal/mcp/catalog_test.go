@@ -33,7 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // catalogUpstream 是带 tools/list 计数与并发观测的 httptest 上游。

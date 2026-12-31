@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // recorded 是 httptest 服务捕获到的一次请求快照，用于断言客户端真实发出的内容。

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newRefreshTestMCPServer 构造一台字段齐全的 MCP 服务器（未入库）。

@@ -33,8 +33,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // userContextKey 是 context 中当前登录用户的私有键类型（仅本包可构造）。

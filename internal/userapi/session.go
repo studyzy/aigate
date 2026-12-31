@@ -22,10 +22,10 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // 登录限流阈值：同一 IP 与同一 IP+登录标识（用户名或邮箱）的每分钟尝试次数。

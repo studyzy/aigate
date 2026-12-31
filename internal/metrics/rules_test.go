@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/metrics"
+	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
 // rulesJSON 把单条规则包成配置对象，便于逐条构造非法用例。

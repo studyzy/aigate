@@ -20,7 +20,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // userKeyMCPGrantResp 是用户面密钥响应里 mcp_servers 的黑盒契约。

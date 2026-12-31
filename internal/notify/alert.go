@@ -17,8 +17,8 @@ import (
 	"context"
 	"fmt"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // NotifyAlert 把阈值告警事件转成站内通知并投递给管理员；未知事件类型直接忽略并返回 nil。

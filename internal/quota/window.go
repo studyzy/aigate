@@ -16,7 +16,7 @@ package quota
 import (
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // custom 滚动周期：monthly/yearly 为固定时长（非自然月/年）。

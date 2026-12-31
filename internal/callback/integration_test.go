@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/callback"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // logSink 收集 requestlog 提交的条目。

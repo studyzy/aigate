@@ -22,9 +22,9 @@ import (
 	"strconv"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // spikeTarget 是一条待评估的突增告警目标及其 8 个完整业务日（前 7 天 + 目标日）花费快照。

@@ -32,8 +32,8 @@ import (
 	"time"
 	"unicode"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // ErrSMTPNotConfigured 表示 SMTP 未配置（或配置不完整），邮件通道关闭。

@@ -31,10 +31,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/memory"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 const (

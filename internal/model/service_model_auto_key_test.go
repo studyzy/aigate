@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestServiceModelTargetAutoCreatedPersists(t *testing.T) {

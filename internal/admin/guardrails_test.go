@@ -27,15 +27,15 @@ import (
 	"time"
 	"unicode"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/httpguard" // 注册 http 类型（掩码回写用例走真实 http 配置）
-	_ "aigate/internal/guardrail/keyword"   // 注册 keyword 类型（测试装配等价 main 的空导入）
-	_ "aigate/internal/guardrail/llmjudge"  // 注册 llm_judge 类型（kind 配置 timeout 派生用例）
-	"aigate/internal/guardrail/preset"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/httpguard" // 注册 http 类型（掩码回写用例走真实 http 配置）
+	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword"   // 注册 keyword 类型（测试装配等价 main 的空导入）
+	_ "github.com/tencentcloud/aigate/internal/guardrail/llmjudge"  // 注册 llm_judge 类型（kind 配置 timeout 派生用例）
+	"github.com/tencentcloud/aigate/internal/guardrail/preset"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // uncataloguedKind 是一个已注册但未收录进管理面能力表的类型，用于钉死

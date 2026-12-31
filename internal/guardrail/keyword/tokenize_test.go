@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/keyword"
-	"aigate/internal/piimask"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword"
+	"github.com/tencentcloud/aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 const testMasterKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

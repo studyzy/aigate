@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/oidc"
+	"github.com/tencentcloud/aigate/internal/oidc"
 )
 
 // discoveryDoc 构造一份指向给定 issuer 与端点的 discovery JSON。

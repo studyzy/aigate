@@ -25,12 +25,12 @@ import (
 	"strconv"
 	"strings"
 
-	"aigate/internal/assistant"
-	"aigate/internal/auth"
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // registerAssistantRoutes 在管理面内层 mux 上注册 11 条助手路由。

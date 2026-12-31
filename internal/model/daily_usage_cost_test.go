@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 四张派生日表按各自唯一键累加成本增量；不匹配的行跳过并计入 skipped，旧日汇总不受影响。

@@ -41,11 +41,11 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/dto"
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 代理对外错误文案（恒英文）与内部常量。

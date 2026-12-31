@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // testMasterKey 是测试用主密钥（64 位 hex，解码 32 字节）。

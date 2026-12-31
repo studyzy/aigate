@@ -19,7 +19,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestMe_RequiresToken 覆盖用户面鉴权：无 token / 坏 token / 禁用用户均 401，普通用户放行。

@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const rerankUpstreamReply = `{"id":"gen-rerank","model":"up-rerank","results":[{"index":0,"relevance_score":0.9,"document":{"text":"hello"}}],"provider":"mock","usage":{"search_units":1,"total_tokens":18,"cost":0.25},"x_custom":{"big":12345678901234567890}}`

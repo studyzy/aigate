@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageDashboardRowResp 是个人看板聚合行的测试结构。

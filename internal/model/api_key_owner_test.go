@@ -16,8 +16,8 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestListAndCountAPIKeysByOwner 覆盖按属主过滤与计数：只返回该用户名下的密钥，他人与不存在的属主互不影响。

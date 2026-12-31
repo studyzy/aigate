@@ -20,7 +20,7 @@ import (
 	"context"
 	"net/http"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // decisionsPath 是 OpenAI Decisions 上游路径（apiBase 已含 /v1）。

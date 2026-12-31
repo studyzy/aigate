@@ -27,9 +27,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentua"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // silenceWorkdirSlog 静音工作目录解析的告警日志，保持测试输出干净。

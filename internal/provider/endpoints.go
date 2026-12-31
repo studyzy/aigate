@@ -19,7 +19,7 @@ import (
 	"net/url"
 	"strings"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 三种对话协议在归一 base 后的协议尾路径。

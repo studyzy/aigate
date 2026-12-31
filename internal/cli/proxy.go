@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // proxyCommands 返回 proxy 资源（Agent 透明代理配置）的 3 条子命令，对应

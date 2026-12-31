@@ -18,7 +18,7 @@ package provider
 // 避免散落的布尔判断出现分歧。
 
 import (
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 协议族取值。

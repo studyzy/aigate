@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // GetSettings 首次创建默认设置行时填充 FinOps 成本告警默认值。

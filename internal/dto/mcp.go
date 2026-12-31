@@ -20,7 +20,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // MCPServerResponse 是一台 MCP 服务器的对外表示。

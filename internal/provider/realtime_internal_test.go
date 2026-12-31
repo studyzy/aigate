@@ -28,8 +28,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // realtimeHandshake 是假上游观察到的一次握手请求（不含任何帧体）。

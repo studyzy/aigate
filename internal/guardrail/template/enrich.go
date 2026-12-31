@@ -21,8 +21,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 模板实例化的创建期常量。

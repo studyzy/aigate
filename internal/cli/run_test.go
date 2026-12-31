@@ -23,9 +23,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/cli"
-	"aigate/internal/client"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/cli"
+	"github.com/tencentcloud/aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // TestReadData 覆盖四种输入：字面量、@文件、- 标准输入均原样返回；

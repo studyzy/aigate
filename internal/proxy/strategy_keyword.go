@@ -31,7 +31,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/dto"
 )
 
 // strategyKeyword 是关键字路由策略的名字。

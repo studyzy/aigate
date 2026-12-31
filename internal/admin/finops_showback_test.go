@@ -26,7 +26,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // showbackEnvelope 是 showback JSON 响应的测试视图（rows 保留原始 JSON 以按 scope 解码）。

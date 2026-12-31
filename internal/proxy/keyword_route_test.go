@@ -22,7 +22,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustCreateKeywordService 入库一个启用下游名，策略为 keyword，配置为 args。

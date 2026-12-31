@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newEmbeddingGuardEnv 构造一个绑定嵌入模型（openai-embeddings）的密钥。

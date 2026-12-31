@@ -21,8 +21,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // mustCreateGroup 入库一个分组并返回实体。

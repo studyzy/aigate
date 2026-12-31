@@ -26,7 +26,7 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // responsesIngressPath 是 Responses 创建入口的规范路径；生命周期端点均以它加 "/" 为前缀。

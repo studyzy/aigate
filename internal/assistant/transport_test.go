@@ -30,8 +30,8 @@ import (
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 
-	"aigate/internal/assistant"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // transportTestTool 是仅用于工具 schema 的测试工具声明。

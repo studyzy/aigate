@@ -36,13 +36,13 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/billing"
-	"aigate/internal/event"
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // okChatBodyHello 是 content 为 "hello" 的成功响应（post_call 用例要扫这段文本）。

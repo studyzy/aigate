@@ -16,8 +16,8 @@ package quota_test
 import (
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // mustSetGroupCaps 更新分组的成员预算上限与共享预算上限。

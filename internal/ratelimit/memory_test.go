@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 var fixedNow = time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)

@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 客户端错误哨兵：调用方按 errors.Is 区分 HTTP 状态失败、业务码失败与凭据不可用。

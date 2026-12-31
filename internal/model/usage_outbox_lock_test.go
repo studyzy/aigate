@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestUsageOutboxLockedReadAndPayloadUpdate 验证按主键/usage_id 的锁定读取可定位 pending/dead/done 行、

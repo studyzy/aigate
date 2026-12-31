@@ -27,7 +27,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // stubChat 是 ChatCaller 的测试桩：记录最后一次调用参数与累计调用次数，返回预设 content 或 err。

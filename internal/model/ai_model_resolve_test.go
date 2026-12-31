@@ -17,7 +17,7 @@ import (
 	"errors"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestResolveUpstreamByIDRejectsDownstream 钉住 ResolveUpstreamByID 只接受 model_type='up' 的行：

@@ -20,8 +20,8 @@ import (
 
 	trpctool "trpc.group/trpc-go/trpc-agent-go/tool"
 
-	"aigate/internal/assistant"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // findCatalogTool 按工具名查找生成的 CallableTool。

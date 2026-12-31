@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 分页参数（用量明细、webhook 投递记录等列表接口共用）。

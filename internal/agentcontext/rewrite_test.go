@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
 )
 
 func TestRewritePromptChat(t *testing.T) {

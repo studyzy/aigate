@@ -29,12 +29,12 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/guardrail/decision"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail/decision"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------

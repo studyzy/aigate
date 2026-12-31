@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // Usage holds token counts returned by the upstream provider.

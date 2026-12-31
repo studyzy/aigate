@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestUsage_UserIsolation 覆盖 user 角色的行级隔离：只能看到自己，伪造 user_id 被忽略。

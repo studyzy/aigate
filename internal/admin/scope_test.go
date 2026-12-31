@@ -25,9 +25,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newScopeTestStore 建一个临时 SQLite 文件库并完成建表。

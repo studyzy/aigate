@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // 本文件是 background:true 异步执行与三个生命周期端点

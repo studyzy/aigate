@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // startHoldOpenSSEUpstream 启动一个写出 chunks 后保持连接不关闭的 SSE mock 上游。

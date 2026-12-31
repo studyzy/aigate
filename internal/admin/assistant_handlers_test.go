@@ -29,14 +29,14 @@ import (
 	trpcevent "trpc.group/trpc-go/trpc-agent-go/event"
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
-	"aigate/internal/admin"
-	"aigate/internal/assistant"
-	"aigate/internal/billing"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // ---------------------------------------------------------------------------

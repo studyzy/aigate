@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // maxMemoryScopes 是内存实现保留的 scope 总数上限；超过时在写路径上做一次全量过期清理。

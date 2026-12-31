@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestCreateKey_OneTimePlaintextAndListMasked 覆盖创建返回一次性明文、列表/详情不回显明文。

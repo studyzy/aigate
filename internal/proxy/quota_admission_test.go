@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // chatBodyUsage40 是 usage total=40 的 chat 成功响应，用于验证预占按实际用量结算。

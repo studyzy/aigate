@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/cli"
+	"github.com/tencentcloud/aigate/internal/cli"
 )
 
 // TestBuildInfoCommands 覆盖网关构建信息的两个等价入口：`build-info` 与

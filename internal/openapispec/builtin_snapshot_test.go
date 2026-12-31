@@ -20,7 +20,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // TestBuiltinOpenAPISnapshot 校验内嵌快照与 docs/openapi.yaml 字节一致，且每次调用都返回副本。

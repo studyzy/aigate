@@ -22,8 +22,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aigate/internal/callback"
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 // replyEvent 构造一个 200 成功事件的便捷入口（各路径测试自行传 Input/Output）。

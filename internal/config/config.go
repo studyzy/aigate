@@ -25,8 +25,8 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/crypto"
-	"aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/mcp"
 )
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：

@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // ParseAdminAuditLogFilter 解析审计记录列表的查询参数。

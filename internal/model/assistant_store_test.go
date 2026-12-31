@@ -27,7 +27,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // assistantStoreT0 是测试用的基准时间（UTC）。

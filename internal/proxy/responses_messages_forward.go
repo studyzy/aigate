@@ -34,9 +34,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 const (

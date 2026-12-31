@@ -23,10 +23,10 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/dto"
-	"aigate/internal/event"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // key.disabled 事件的原因取值。

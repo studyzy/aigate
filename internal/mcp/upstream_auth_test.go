@@ -24,8 +24,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestCredentialModeInjectsHeaders 校验 credential 模式逐请求注入 header 位置的密钥项

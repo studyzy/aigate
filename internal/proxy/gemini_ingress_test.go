@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 func gemGet(t *testing.T, e *env, path string, headers map[string]string) *http.Response {

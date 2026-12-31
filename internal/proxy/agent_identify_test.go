@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageAgentsInOrder 排空同步记账并读取 llm_usage_logs，按写入顺序返回 Agent 列。

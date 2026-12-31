@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // agentCommands 返回 agent 资源（上游 A2A Agent 登记项、卡片发现、详情、汇总、刷新与删除）的

@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // handleListNotifications 列出本人通知：status 只允许 all/unread（缺省 all），

@@ -19,7 +19,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // strategyLeastBusy 是最少在途数策略的名字。

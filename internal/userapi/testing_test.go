@@ -27,13 +27,13 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/admin"
-	"aigate/internal/auth"
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
-	"aigate/internal/userapi"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/userapi"
 )
 
 // ---------------------------------------------------------------------------

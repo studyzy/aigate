@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // ratesCommands 返回 rates 资源的 3 条子命令，即两币种之间的汇率快照。

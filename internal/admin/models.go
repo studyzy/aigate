@@ -22,12 +22,12 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // modelResponse 是模型的对外表示：绝不包含 api_key。

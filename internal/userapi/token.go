@@ -16,8 +16,8 @@ package userapi
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // tokenStatusResponse 是访问 Token 状态响应：只反映是否已生成，不返回明文或前缀。

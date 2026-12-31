@@ -26,7 +26,7 @@ import (
 	"regexp"
 	"strings"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 const (

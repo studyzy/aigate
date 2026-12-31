@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 func TestAgentCallsAudited(t *testing.T) {

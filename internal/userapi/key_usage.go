@@ -16,9 +16,9 @@ package userapi
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // keyUsageDefaultDays 未显式提供 start/end 时的默认趋势区间（含今天，共 30 天）。

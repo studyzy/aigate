@@ -27,9 +27,9 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"gorm.io/gorm"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // auditFixture 提供隔离的临时库、真实的 MCP 上游注册表与已启动审计写入器的下游 mux。

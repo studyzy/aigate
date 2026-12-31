@@ -23,7 +23,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newTestResponseState 构造一条会话状态行（未入库）。

@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // deadlineWriter 记录底层连接读截止时间的设置/清除序列。

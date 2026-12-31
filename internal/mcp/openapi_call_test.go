@@ -34,8 +34,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // localCallSpec 是三个操作共享一份 (serverID, specHash) 快照的最小夹具。

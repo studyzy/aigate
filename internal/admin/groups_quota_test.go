@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // TestGroupQuotaEndpoint 验证分组共享配额视图：用量按子树累计、空规则返回空数组、

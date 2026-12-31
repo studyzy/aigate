@@ -28,12 +28,12 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/ratelimit"
-	"aigate/internal/routecache"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/routecache"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // snapshotMetrics 记录 Snapshot 调用次数（命中路径不拉快照的判据）。

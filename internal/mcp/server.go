@@ -32,10 +32,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 const (

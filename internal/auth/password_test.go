@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/auth"
 )
 
 // TestPasswordHashAndVerify 覆盖 PBKDF2 哈希的往返验证、错误密码、非法编码与随机盐。

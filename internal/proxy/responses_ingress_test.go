@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // 本文件是 POST /v1/responses 无状态入口的黑盒用例（Task 6）。

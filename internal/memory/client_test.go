@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/memory"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // allowPrivateUpstreamsForTest 放行回环地址并在用例结束后恢复严格模式（provider 是包级状态）。

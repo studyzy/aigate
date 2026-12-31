@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 func TestMemoryInflightAndLatency(t *testing.T) {

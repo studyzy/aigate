@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestWebhook_SecretEncryptedAtRest 覆盖 webhook secret 的落库加密：

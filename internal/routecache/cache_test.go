@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/routecache"
+	"github.com/tencentcloud/aigate/internal/routecache"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"

@@ -31,11 +31,11 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/httpguard" // 注册 http 类型
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/httpguard" // 注册 http 类型
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // TestMain 打开私网/回环放行：httptest 服务在 127.0.0.1 上，否则 SSRF 防护会拦掉测试请求。

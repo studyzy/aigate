@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // bindingWithKey 返回一个上游模型 ID，作为 mustCreateKey 的绑定入参。

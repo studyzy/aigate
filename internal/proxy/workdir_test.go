@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const workdirKiloUA = "Kilo-Code/7.11.3 ai-sdk/provider-utils/4.0.33 runtime/bun/1.4.4"

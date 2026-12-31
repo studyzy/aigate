@@ -17,9 +17,9 @@ import (
 	"context"
 	"testing"
 
-	"aigate/internal/config"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // TestRegisterMCPGatewaySeedsBuiltin：启动装配必须 seed 内置 MCP 行、注入内置规格字节并装入快照。

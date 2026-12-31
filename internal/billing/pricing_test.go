@@ -17,7 +17,7 @@ import (
 	"math"
 	"testing"
 
-	"aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/billing"
 )
 
 func TestToTokens_FourComponentsWithClamps(t *testing.T) {

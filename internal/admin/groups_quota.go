@@ -17,9 +17,9 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // groupQuotaResponse 是分组共享预算规则逐条视图的对外表示。

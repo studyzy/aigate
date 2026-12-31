@@ -25,8 +25,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 实时会话的包内可调常量（不新增全局 flag / 环境变量）。

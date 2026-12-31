@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestReplaceProjectAdmins 覆盖项目管理员绑定的全量替换、去重与反向查询：

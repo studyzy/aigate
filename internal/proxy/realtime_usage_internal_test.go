@@ -28,12 +28,12 @@ import (
 
 	"github.com/coder/websocket"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/quota"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // rtUsageFixture 是记账用例的最小夹具：隔离库 + 真实上游行/密钥 + 注入的记账入口。

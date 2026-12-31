@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 // newLangfuseServer 起一个 mock 摄取接口；收到的 batch 经带缓冲 channel 交回测试

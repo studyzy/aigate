@@ -22,8 +22,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 导入条目的种类与动作（响应 details[].kind / details[].action 的取值）。

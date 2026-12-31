@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestToNotificationResponseNormalizesUTC 校验 created_at 与 read_at 统一按 UTC 输出。

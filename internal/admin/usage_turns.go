@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // usageTurnCallRow 是轮次内单条调用的对外表示：复用明细行全部字段并补端点与请求日志关联 id。

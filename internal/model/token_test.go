@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // GenerateToken 的前缀、长度（前缀 + 48 位 hex）、哈希一致性与唯一性。

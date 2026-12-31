@@ -24,7 +24,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // ErrNotDecisionModel 表示 model_type 不是决策协议。

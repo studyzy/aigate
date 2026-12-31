@@ -19,7 +19,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // groupAdminUserResp 是分组管理员列表视图（测试专用）。

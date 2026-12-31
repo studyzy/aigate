@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // userKeyAgentGrantResp 是用户面密钥响应里 agents 的黑盒契约。

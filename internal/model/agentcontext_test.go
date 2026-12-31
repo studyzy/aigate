@@ -18,7 +18,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustCreateAgentContextPolicy 入库一条策略并返回实体（含回填的 ID）。

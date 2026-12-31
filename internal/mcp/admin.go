@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // maxProbePreviewTools 限制探测响应里的工具摘要数量（完整目录走 ToolCatalog）。

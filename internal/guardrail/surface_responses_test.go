@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // responsesInputArrayBody 是 §5.3 请求侧扫描范围的最小完整样本：

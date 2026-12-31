@@ -25,14 +25,14 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/event"
-	"aigate/internal/guardrail"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // 本文件实现 Gemini 原生入口（/v1beta/models...）：

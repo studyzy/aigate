@@ -28,11 +28,11 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // 创建时的缺省值与列默认值一致。

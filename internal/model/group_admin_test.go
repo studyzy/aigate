@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestReplaceGroupAdmins 覆盖分组管理员绑定的全量替换、去重、反向查询与删组清理。

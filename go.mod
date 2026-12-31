@@ -1,4 +1,4 @@
-module aigate
+module github.com/tencentcloud/aigate
 
 go 1.27.0
 

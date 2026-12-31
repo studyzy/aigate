@@ -40,8 +40,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 
 	"gorm.io/gorm"
 )

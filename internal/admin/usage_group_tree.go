@@ -16,9 +16,9 @@ package admin
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // usageGroupTreeResponse 是分组树用量接口的响应信封。

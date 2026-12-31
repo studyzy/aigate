@@ -24,7 +24,7 @@ import (
 	"strconv"
 	"strings"
 
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // 工具目录分组与描述预算上限：超限直接报错，不做静默截断。

@@ -19,9 +19,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 自助密钥的提示文案（与 spec/design 的措辞对齐）。

@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // CheckGlobal：全站口径与按组隔离口径互不污染；非法 scope 归一为全站。

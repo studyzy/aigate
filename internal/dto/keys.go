@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // KeyResponse 是密钥的对外表示：绝不含明文 token 与 token 哈希。

@@ -19,7 +19,7 @@ import (
 	"fmt"
 	"strings"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // 令牌格式：[[AIGATE_PII:<TYPE>:<ID>]]

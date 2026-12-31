@@ -23,16 +23,16 @@ package admin
 import (
 	"net/http"
 
-	"aigate/internal/agentcontext"
-	"aigate/internal/agentgw"
-	"aigate/internal/agentua"
-	"aigate/internal/assistant"
-	"aigate/internal/auth"
-	"aigate/internal/billing"
-	"aigate/internal/guardrail"
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // Register 在 mux 上注册全部管理面路由。

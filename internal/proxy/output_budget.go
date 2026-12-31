@@ -13,7 +13,7 @@
 
 package proxy
 
-import "aigate/internal/model"
+import "github.com/tencentcloud/aigate/internal/model"
 
 // 本文件：把「模型配置里声明的输出上限」变成真实的转发约束。
 //

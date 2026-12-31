@@ -22,10 +22,10 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 const (

@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/keyword" // 注册 keyword 类型
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword" // 注册 keyword 类型
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // mustKind 从注册表取 keyword 实现；取不到说明 init 未注册。

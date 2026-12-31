@@ -22,7 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // finopsOverridePatch 描述本次更新请求中成本突增覆盖字段的变更意图。

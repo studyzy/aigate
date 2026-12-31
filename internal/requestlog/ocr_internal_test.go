@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // TestCaptureMasksPIIStraddlingResponseCap：原文跨在响应上限边界时，先掩码再截断，

@@ -28,8 +28,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 const (

@@ -19,8 +19,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"aigate/internal/agentua"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // compileWorkdirTestRules 编译测试用工作目录规则。

@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // failGrantInserts 用 SQLite 触发器只让授权行的 INSERT 失败：范围校验仍可正常读数，

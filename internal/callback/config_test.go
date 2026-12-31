@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 func TestLoadRawConfig_FileWins(t *testing.T) {

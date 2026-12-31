@@ -26,7 +26,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 const (

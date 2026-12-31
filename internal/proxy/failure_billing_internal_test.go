@@ -23,10 +23,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // 本文件是「记账完整性」漏记路径 2 的白盒用例：

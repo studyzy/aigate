@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/httpx"
 )
 
 func TestCleanSessionID(t *testing.T) {

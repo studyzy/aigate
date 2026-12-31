@@ -26,7 +26,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestSplitToolNameLongestPrefix 断言已知前缀最长匹配（含历史数据里前缀自带分隔符的情形）。

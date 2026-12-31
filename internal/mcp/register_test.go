@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

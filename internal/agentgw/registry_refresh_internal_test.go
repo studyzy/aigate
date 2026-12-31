@@ -20,8 +20,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newRefreshTestStore 创建隔离的临时 SQLite 库（已建表），测试结束关闭。

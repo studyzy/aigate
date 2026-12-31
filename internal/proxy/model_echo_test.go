@@ -27,8 +27,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/callback"
-	"aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/event"
 )
 
 // TestChatResponseEchoesDownstreamName 覆盖 chat 非流式响应体的 model 回显。

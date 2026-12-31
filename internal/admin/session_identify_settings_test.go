@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestSettingsSessionRulesRoundTrip 覆盖 session_identify_rules 的读取、部分更新、显式清空、

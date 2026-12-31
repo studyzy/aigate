@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestSyncResponseStatesRequireAccounting 覆盖流式与非流式 sink 路径的 store:true：

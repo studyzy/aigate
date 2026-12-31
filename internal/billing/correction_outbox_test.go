@@ -22,8 +22,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // readCorrectionOutbox 按 usage_id 读取 outbox 行。

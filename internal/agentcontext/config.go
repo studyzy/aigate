@@ -24,7 +24,7 @@ import (
 	"io"
 	"strings"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 // Route 标识需要改写提示词的协议入口。

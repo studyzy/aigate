@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestGroupAdminUsers 覆盖用户 API 的部门作用域：列表过滤、未分组用户发现、

@@ -26,10 +26,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/config"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // 合法的 64 位 hex 主密钥（解码后 32 字节），用于加密类断言。

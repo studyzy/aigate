@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // finopsCommands 返回 finops 资源的月度成本分摊（showback）导出命令。

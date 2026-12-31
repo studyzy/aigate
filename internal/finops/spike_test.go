@@ -21,8 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // seedSpikeBaseline 为项目在 12-19..12-25 每日写入 1e9 基线花费，并在 12-26 写入目标花费。

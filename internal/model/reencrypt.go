@@ -20,7 +20,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // ErrMasterKeyNotConfigured 表示未配置主密钥，重加密迁移无法执行。

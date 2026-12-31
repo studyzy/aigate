@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // seedUsage 写入一条用量日志并同步累计日聚合（聚合查询以日聚合表为数据源）。

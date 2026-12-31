@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // startClosingSSEUpstream 启动一个写完给定 chunks 就关闭连接的 SSE mock 上游。

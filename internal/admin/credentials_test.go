@@ -26,11 +26,11 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // credServer 在自建 SQLite 文件库上装配管理面服务，并回传 DSN 便于直读原始列。

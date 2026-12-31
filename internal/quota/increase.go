@@ -19,7 +19,7 @@ import (
 	"math"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 月度提额相关的额度上界与不可提额原因。

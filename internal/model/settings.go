@@ -21,7 +21,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；

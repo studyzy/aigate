@@ -35,7 +35,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // ---------------------------------------------------------------------------

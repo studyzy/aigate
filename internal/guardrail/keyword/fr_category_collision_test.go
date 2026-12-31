@@ -18,7 +18,7 @@ package keyword_test
 import (
 	"testing"
 
-	"aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail"
 )
 
 // TestFrenchCategoryDoesNotBlockOrdinaryEnglish 钉住：法语词表是语言无关的按词边界匹配，

@@ -34,7 +34,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // classifyFrequency 归一化分类频率：空串与未知值均按 every_request 处理。

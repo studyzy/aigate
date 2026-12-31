@@ -17,7 +17,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 // fanoutSink 只记录收到的事件，供 Fanout 测试断言。

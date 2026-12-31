@@ -23,10 +23,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/dto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newAgentProxyAdminServer 装配启用了 Agent 透明代理的管理面服务并预置管理员用户。

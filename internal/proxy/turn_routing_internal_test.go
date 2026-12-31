@@ -22,10 +22,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func TestLogRoutingCallInheritsTurnAndRequestID(t *testing.T) {

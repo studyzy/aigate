@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // 合法且互异的 64 位 hex 主密钥（解码后各 32 字节）。

@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // outbox 投递与维护的固定参数：轮询周期 1s、每批 50、抢占租约 1m、最大尝试 10 次、

@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // TestQuotaFailClosedAndFailOpenSwitch 构造 handler 并关闭 store 后调用 admitQuota：

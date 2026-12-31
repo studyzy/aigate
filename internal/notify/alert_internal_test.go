@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/event"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestAlertItemFormatting 断言告警文案与格式化函数的精确输出，并覆盖缺字段与未知事件类型。

@@ -27,10 +27,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/billing"
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 // newGuardrailUsageEnv 构造带护栏引擎与注入记账入口的数据面夹具。

@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 const systemOneOK = `{"model":"jev-1.14.0","answers":{"q":{"type":"choice","choice":"a",` +

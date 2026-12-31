@@ -21,7 +21,7 @@ import (
 	"strconv"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // ---------------------------------------------------------------------------

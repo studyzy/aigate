@@ -25,7 +25,7 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/jsonx"
 )
 
 // ErrImageGenerationNotSupported 表示该 provider 协议不支持生图请求。

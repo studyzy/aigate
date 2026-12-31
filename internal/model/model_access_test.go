@@ -21,7 +21,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // modelIDSet 把集合转成升序切片，便于断言。

@@ -29,7 +29,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

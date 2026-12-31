@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/redis/go-redis/v9"

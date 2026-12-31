@@ -21,10 +21,10 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/userapi"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/userapi"
 )
 
 // rateLimitModelResp 是本文件用例专用的上游模型响应视图（只看限流字段）。

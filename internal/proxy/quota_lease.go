@@ -26,9 +26,9 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // quotaStateKey 是请求 scoped 预占句柄的 context 键（空结构体避免跨包冲突）。

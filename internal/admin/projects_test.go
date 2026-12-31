@@ -19,7 +19,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // projectResp 是 Project API 的测试响应结构。

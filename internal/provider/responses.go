@@ -25,7 +25,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 本文件实现 OpenAI Responses API（/responses）上游适配器。

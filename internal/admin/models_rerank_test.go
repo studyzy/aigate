@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 重排模型未显式给出 billing_mode 时默认 input_only，并由协议推导 mode=rerank。

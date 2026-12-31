@@ -20,7 +20,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestCredentials_MaskedValueRoundTripDoesNotOverwrite 覆盖典型客户端行为：

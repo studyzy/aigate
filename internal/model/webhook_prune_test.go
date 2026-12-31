@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestPruneWebhookDeliveries 覆盖 PruneWebhookDeliveries 的删除与保留边界。

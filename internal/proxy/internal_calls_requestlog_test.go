@@ -24,10 +24,10 @@ import (
 	"strings"
 	"testing"
 
-	_ "aigate/internal/guardrail/decision" // 注册 decision_model kind，护栏日志用例需要
-	"aigate/internal/model"
-	"aigate/internal/proxy"
-	"aigate/internal/requestlog"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/decision" // 注册 decision_model kind，护栏日志用例需要
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 func logEntriesByPath(logs *logEntries, path string) []requestlog.Entry {

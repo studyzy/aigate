@@ -24,8 +24,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/callback"
-	"aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/memory"
 )
 
 // memoryTestStore 是 memory.Store 的静态测试实现。

@@ -19,7 +19,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 func TestDecodeRulesValid(t *testing.T) {

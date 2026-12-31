@@ -29,8 +29,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestForwardGuardrailRoute(t *testing.T) {

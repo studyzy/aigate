@@ -27,7 +27,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // 事件类型。

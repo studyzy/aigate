@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // metricsCommands 返回 metrics 资源的唯一子命令。按「默认 action」约定，action

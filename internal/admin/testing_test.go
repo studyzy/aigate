@@ -26,13 +26,13 @@ import (
 	"strconv"
 	"testing"
 
-	"aigate/internal/admin"
-	"aigate/internal/agentgw"
-	"aigate/internal/agentua"
-	"aigate/internal/billing"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------

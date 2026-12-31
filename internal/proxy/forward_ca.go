@@ -37,8 +37,8 @@ import (
 	"sync"
 	"time"
 
-	cryptoutil "aigate/internal/crypto"
-	"aigate/internal/model"
+	cryptoutil "github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

@@ -30,7 +30,7 @@ import (
 	"sort"
 	"time"
 
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // messagesBlockKind 是 Anthropic 内容块的类别。

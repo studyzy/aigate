@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/providercatalog"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/providercatalog"
 )
 
 func TestEmbeddedCatalogIsStructurallyValid(t *testing.T) {

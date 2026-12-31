@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // projectAdminsCommands 返回 project-admins 资源的子命令（映射到 /admin/projects/{id}/admins）。

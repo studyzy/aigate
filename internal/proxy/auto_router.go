@@ -28,9 +28,9 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // candidatesForKind 按入口 kind 过滤候选：八种入口族互斥

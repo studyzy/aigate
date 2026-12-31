@@ -28,7 +28,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/callback"
 )
 
 type otelCapture struct {

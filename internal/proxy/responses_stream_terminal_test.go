@@ -32,7 +32,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestResponsesMessagesRoute_EmptyStreamRetryIsBounded 覆盖消息路线在产出前反复空流：

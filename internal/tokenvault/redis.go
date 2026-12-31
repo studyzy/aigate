@@ -22,7 +22,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // putScript 原子完成「查去重索引 → 命中且密文仍在则复用 → 否则写入并刷新 TTL」。

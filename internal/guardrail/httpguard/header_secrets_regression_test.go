@@ -20,8 +20,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // TestHTTPGuardrailHeaderSecrets 是删模型侧密钥后的合入功能回归：

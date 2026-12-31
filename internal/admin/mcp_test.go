@@ -29,11 +29,11 @@ import (
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/admin"
-	"aigate/internal/billing"
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/admin"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // 响应结构（仅测试使用）：黑盒断言 JSON 契约，不依赖 dto 的 Go 类型。

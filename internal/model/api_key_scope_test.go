@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestLookupServiceModel_AllowedScope 覆盖数据面模型授权的生效顺序：

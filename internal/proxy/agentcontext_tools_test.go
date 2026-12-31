@@ -24,7 +24,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/proxy"
 )
 
 const (

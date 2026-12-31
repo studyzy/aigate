@@ -30,13 +30,13 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/billing"
-	"aigate/internal/customusage"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/proxy"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // TestPreviewCustomPassthroughSelectsFirstCandidate：custom 服务模型按候选顺序取首个叶子候选，

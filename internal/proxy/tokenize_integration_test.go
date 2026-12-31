@@ -21,11 +21,11 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/crypto"
-	"aigate/internal/guardrail"
-	"aigate/internal/proxy"
-	"aigate/internal/requestlog"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/proxy"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 const tokenizeTestKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 软告警落库按 (scope, scope_id, rule_index, window_start) 去重：

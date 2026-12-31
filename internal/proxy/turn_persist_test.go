@@ -25,7 +25,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // chatMessagesBody 构造指定 messages 的 chat 请求体。

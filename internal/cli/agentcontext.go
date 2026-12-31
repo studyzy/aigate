@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // agentContextCommands 返回 agent-context 资源（Agent 上下文提示词策略）的 5 条子命令，

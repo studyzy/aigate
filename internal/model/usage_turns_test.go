@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // usageTurnFixture 记录 seedUsageTurns 造出的数据与关键用量行 id。

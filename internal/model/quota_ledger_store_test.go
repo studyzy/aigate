@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // quotaItem 构造一条落在指定桶上的预占明细。

@@ -25,8 +25,8 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // providerSetAllowPrivateUpstreams 放开回环上游并确保用例结束后恢复严格模式。

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 覆盖表键由业务时区日期标签生成，IsPeak 传入的却是峰谷调度时区的时间；日历必须

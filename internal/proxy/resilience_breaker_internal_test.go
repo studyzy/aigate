@@ -23,7 +23,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestModelBreakers_CounterExpiresAfterWindow 断言失败计数有时间窗口：

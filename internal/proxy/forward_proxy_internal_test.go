@@ -33,9 +33,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/guardrail"
-	"aigate/internal/model"
-	"aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
 // 本文件是 Agent HTTPS 透明代理核心（ForwardProxy 的 CONNECT 认证/主机策略/tunnel、

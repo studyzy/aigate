@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/auth"
 )
 
 // TestOIDCStateCookieAttributes 覆盖 OIDC 登录绑定 Cookie 的安全属性、Secure 判定与清除。

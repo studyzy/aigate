@@ -18,7 +18,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestKeyModelRateLimitMaps 钉住按模型限流回显口径：只输出非零项、名缺失的 ID 跳过、

@@ -21,8 +21,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // TestResolveModelRateLimitMaps_LookupFailure 覆盖下游名查询的「真故障」：

@@ -20,7 +20,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestCandidatesForKind_RerankOnly(t *testing.T) {

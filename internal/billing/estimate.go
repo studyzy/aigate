@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // EstimatePlatformNanos 按给定模型、时刻与估算 token 计算平台结算币种纳元，

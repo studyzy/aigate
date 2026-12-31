@@ -24,7 +24,7 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // 模型接口类型。

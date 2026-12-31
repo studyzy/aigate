@@ -23,7 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // listAgentUASamples 读取全部样本，测试内统一用它断言落库结果。

@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestQueueFullMarksEmailFailed 校验队列满时站内行保留、恰有一行标 failed 且原因为 email queue full，

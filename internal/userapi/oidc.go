@@ -28,12 +28,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/auth"
-	"aigate/internal/crypto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/oidc"
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/oidc"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 // OIDC 登录公开路由的限流与路径约束。

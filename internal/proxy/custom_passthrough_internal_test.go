@@ -20,10 +20,10 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // TestCandidatesForKind_CustomOnly：自定义入口只保留 custom 叶子候选，down 候选不放行；

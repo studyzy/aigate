@@ -28,7 +28,7 @@ import (
 	"math"
 	"time"
 
-	"aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/billing"
 )
 
 // 窗口模式。

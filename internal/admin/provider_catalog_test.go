@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/providercatalog"
+	"github.com/tencentcloud/aigate/internal/providercatalog"
 )
 
 func TestGetProviderCatalog(t *testing.T) {

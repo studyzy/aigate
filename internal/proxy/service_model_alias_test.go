@@ -22,7 +22,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // mustSetServiceModelAliases 经 Store 更新入口写入别名编码值（别名原文保留）。

@@ -25,7 +25,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/dto"
 )
 
 // previewRandIntn 是预览路径的随机源注入点：默认与生产策略同一份随机源，

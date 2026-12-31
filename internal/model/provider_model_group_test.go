@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func mustCreatePM(t *testing.T, store *model.Store, provider, modelID string, credID uint, quotaDay int, useUpstreamCost bool) *model.AIModel {

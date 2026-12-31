@@ -34,11 +34,11 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/guardrail"
-	_ "aigate/internal/guardrail/keyword" // 注册 keyword 类型（数据面集成用例共用）
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword" // 注册 keyword 类型（数据面集成用例共用）
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // ---------------------------------------------------------------------------

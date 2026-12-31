@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/dto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newMCPServer 构造一台字段齐全的 MCP 服务器（未入库）。

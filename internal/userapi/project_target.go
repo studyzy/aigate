@@ -21,8 +21,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 项目工作区目标解析的错误约定。

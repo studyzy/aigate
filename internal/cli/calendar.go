@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // calendarCommands 返回 calendar 资源的 3 条子命令，即计费日历（工作日/节假日）。

@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/quota"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // TestIsResponsesIngressRoute 覆盖创建入口、三个生命周期端点（路径回退与 ServeMux 模式）

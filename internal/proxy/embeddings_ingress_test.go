@@ -20,7 +20,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const embeddingUpstreamReply = `{"object":"list","data":[{"object":"embedding","embedding":[0.1,0.2],"index":0}],"model":"up-embed","usage":{"prompt_tokens":5,"total_tokens":5}}`

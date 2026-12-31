@@ -21,9 +21,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/accounting"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func newFallbackKindStore(t *testing.T) *model.Store {

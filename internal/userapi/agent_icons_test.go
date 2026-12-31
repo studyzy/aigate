@@ -21,9 +21,9 @@ import (
 	"strconv"
 	"testing"
 
-	"aigate/internal/agentua"
-	"aigate/internal/model"
-	"aigate/internal/userapi"
+	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/userapi"
 )
 
 type userAgentIconsResp struct {

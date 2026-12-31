@@ -22,7 +22,7 @@ import (
 	"path"
 	"strings"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // queryValues 用独立的 FlagSet 解析命令自身的 query flag，把「已设置」的 flag

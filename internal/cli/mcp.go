@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // mcpCommands 返回 mcp 资源（上游 MCP 服务器注册、OpenAPI 清单导入、连通性测试、工具目录与汇总）的 10 条命令，

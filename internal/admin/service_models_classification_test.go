@@ -23,7 +23,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestServiceModelClassificationFrequencyDefault 验证创建时省略分类频率补 every_request，

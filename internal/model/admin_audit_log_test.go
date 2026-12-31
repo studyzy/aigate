@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestAdminAuditLogCreateAndList 覆盖管理操作审计行的写入与查询：

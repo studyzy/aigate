@@ -26,8 +26,8 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // decisionUpstream 记录最近一次请求并返回预设响应。

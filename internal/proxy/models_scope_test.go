@@ -19,7 +19,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestModelsScope_FiltersByAllowedModels 覆盖受限分组下 /v1/models 只返回允许的模型，

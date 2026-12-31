@@ -25,9 +25,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // assistantConfigFixture 是一组助手配置测试夹具：一个主管理员与一个备用管理员分属不同分组，

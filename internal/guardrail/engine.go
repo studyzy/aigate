@@ -37,9 +37,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/piimask"
-	"aigate/internal/tokenvault"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/tokenvault"
 )
 
 // tokenizeCapable 由可能产生可逆令牌的护栏类型实现（目前仅 keyword）。

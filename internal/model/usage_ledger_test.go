@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestInsertUsageLogIdempotent 验证账本幂等写入：同 UsageID 第二次返回 (false,nil) 且不覆盖原行；

@@ -29,9 +29,9 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 // recordingSink 记录 Submit 收到的每一条 Entry。

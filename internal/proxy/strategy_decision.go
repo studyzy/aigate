@@ -31,8 +31,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // strategyDecision 是决策选型策略的名字。

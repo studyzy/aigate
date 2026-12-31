@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 	"gorm.io/gorm"
 )
 

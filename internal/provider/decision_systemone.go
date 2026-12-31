@@ -21,7 +21,7 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
 // systemOnePath 是 System One 上游路径（apiBase 已含 /v1）。

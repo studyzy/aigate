@@ -17,7 +17,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestProviderModelTableName 钉住合并后单表的表名：GORM 默认按类型名复数化会得到另一个

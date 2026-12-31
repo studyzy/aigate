@@ -16,8 +16,8 @@ package provider_test
 import (
 	"testing"
 
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 func TestProtocolFamily(t *testing.T) {

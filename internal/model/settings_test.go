@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // GetSettings 首次调用自动创建 id=1 的默认行，且不会重复创建。

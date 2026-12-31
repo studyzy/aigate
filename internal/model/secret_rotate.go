@@ -18,7 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // RotateResult 汇总一次密文轮换的结果。

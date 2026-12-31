@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // AgentResponse 是一个上游 Agent 的对外表示。

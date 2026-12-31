@@ -26,7 +26,7 @@ import (
 	"sync"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // geminiEnv 起一个网关 + 一个假 Gemini 上游。

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestQuota_UserSeesOwnRules 覆盖本人配额视图：规则来自所属分组，含窗口边界与已用量。

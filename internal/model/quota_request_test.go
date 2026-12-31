@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestQuotaRequestStoreLifecycle 覆盖申请单的创建、同目标同月唯一待审批约束、

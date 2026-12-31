@@ -28,10 +28,10 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentgw"
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func allowCardTestLoopback(t *testing.T) {

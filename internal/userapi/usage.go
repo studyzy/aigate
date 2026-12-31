@@ -19,9 +19,9 @@ import (
 	"strconv"
 	"strings"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // handleUsageSummary 聚合查询：按 group_by（date 默认 | model | key | user | group）细分。

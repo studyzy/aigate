@@ -25,9 +25,9 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newAuditTestStore 建一个临时 SQLite 文件库并完成建表。

@@ -19,8 +19,8 @@ package admin
 import (
 	"net/http"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // groupMemberRequest 是加入分组的请求体。

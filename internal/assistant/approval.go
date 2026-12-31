@@ -44,8 +44,8 @@ import (
 
 	"trpc.group/trpc-go/trpc-agent-go/plugin/guardrail/approval/review"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // 审批服务默认值、上限与稳定文案（设计 §6.5/§6.10）。

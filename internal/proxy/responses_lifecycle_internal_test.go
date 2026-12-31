@@ -23,8 +23,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 func newDeleteTestHandler(t *testing.T) (*Handler, *http.Request) {

@@ -21,7 +21,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 func TestUsageLogRecordsAgentFromUserAgent(t *testing.T) {

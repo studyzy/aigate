@@ -17,7 +17,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // AgentContextPolicyResponse 是一条 Agent 提示词策略的对外表示。

@@ -27,11 +27,11 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/agentgw"
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/agentgw"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // agentDefaultTimeoutSeconds 是卡片发现整请求超时的缺省值（与实体零值补齐一致）。

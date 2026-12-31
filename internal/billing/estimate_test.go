@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestEstimatePlatformNanos 验证配额 cost 预估的平台币种纳元返回与失败语义：

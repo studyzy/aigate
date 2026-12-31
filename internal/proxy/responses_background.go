@@ -42,10 +42,10 @@ import (
 	"net/http"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/provider"
-	"aigate/internal/requestlog"
-	"aigate/internal/routemetrics"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/requestlog"
+	"github.com/tencentcloud/aigate/internal/routemetrics"
 )
 
 // responseBackgroundSweepInterval 是「重启遗留行」检查的周期。

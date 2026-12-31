@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/config"
+	"github.com/tencentcloud/aigate/internal/config"
 )
 
 // TestMemoryConfigDefaultsAndPrecedence：-memory 默认 none；env 生效；flag > env。

@@ -33,8 +33,8 @@ import (
 	"fmt"
 	"strings"
 
-	"aigate/internal/imagex"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/imagex"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 const (

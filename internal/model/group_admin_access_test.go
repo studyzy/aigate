@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // assertCanAccess 断言部门管理员对目标分组的可见性判定。

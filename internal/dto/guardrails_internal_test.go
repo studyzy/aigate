@@ -18,7 +18,7 @@ import (
 	"strings"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // HTTP 护栏配置的键可以是任意头名：连字符、驼峰、复数等写法都必须识别成密钥键。

@@ -28,10 +28,10 @@ import (
 	"regexp"
 	"strings"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/protocol"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // Files 入口的对外错误文案（恒英文）。

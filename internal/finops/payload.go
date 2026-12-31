@@ -20,8 +20,8 @@ import (
 	"strconv"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // burnPayloadInput 是构造燃烧率告警载荷所需的全部输入。

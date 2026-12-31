@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
 
 func TestMemory_ParallelAcquireReleaseAndLimit(t *testing.T) {

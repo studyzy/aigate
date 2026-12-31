@@ -24,7 +24,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // scopeFromRequest 复原的 HTTP 请求必须带 handler ctx：鉴权里的 DB 查询不能脱离

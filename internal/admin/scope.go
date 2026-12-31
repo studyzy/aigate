@@ -23,9 +23,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"aigate/internal/auth"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // errAdminScopeForbidden 表示当前角色不具备管理作用域（非 admin/group_admin 或缺少身份）。

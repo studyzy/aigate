@@ -30,10 +30,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"aigate/internal/mcp"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
-	"aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // fixtureSpec 读取解析夹具；同步测试只用它作为真实可读的 OpenAPI 文档。

@@ -25,7 +25,7 @@ import (
 	"strings"
 	"sync"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // Server 是 MCPServer 的运行时视图：JSON 字段已解码，调用方只读、不得修改。

@@ -35,14 +35,14 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/auth"
-	"aigate/internal/dto"
-	"aigate/internal/guardrail"
-	"aigate/internal/guardrail/preset"
-	"aigate/internal/guardrail/template"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
-	"aigate/internal/queryparams"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/guardrail/preset"
+	"github.com/tencentcloud/aigate/internal/guardrail/template"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/queryparams"
 )
 
 // ---------------------------------------------------------------------------

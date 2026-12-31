@@ -31,10 +31,10 @@ import (
 	trpcevent "trpc.group/trpc-go/trpc-agent-go/event"
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
-	"aigate/internal/assistant"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // ------ 测试夹具与辅助 ------

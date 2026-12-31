@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/agentcontext"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/agentcontext"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // newEngineTestStore 创建隔离的 SQLite Store；AutoMigrate 会建好策略表。

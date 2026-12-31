@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/billing"
 )
 
 func TestSelectPrice_PicksLatestEffective(t *testing.T) {

@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // seedClaimableOutboxUsage 写入一条用量账本行与对应到期 pending outbox 行，payload 为 entry 快照。

@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // infoCommands 返回网关构建信息资源的命令：build-info 查询远端 GET /version。

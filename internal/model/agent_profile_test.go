@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestAgentProfilesCRUD 断言图标配置的全量替换语义：upsert + 删除差集 + 按 name 升序返回。

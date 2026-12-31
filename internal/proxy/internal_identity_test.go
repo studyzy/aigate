@@ -22,8 +22,8 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/auth"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // injectInternalKey 返回一个中间件：把 *internalKey 指向的密钥作为进程内身份写入请求 context。

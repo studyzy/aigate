@@ -18,7 +18,7 @@ package dto
 import (
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // AgentProbeHealth 是最近一次卡片探测的健康缓存。

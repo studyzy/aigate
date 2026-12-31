@@ -18,7 +18,7 @@ import (
 	"net/http"
 	"strings"
 
-	"aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/agentua"
 )
 
 // agentContextKey 是客户端 Agent 标识的 context 键（空结构体避免跨包冲突）。

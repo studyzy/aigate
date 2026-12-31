@@ -16,7 +16,7 @@ package model_test
 import (
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestAIModelClassificationFrequencyDefault 断言分类频率列省略写入时按 every_request 落库。

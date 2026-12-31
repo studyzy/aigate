@@ -20,8 +20,8 @@ import (
 	"math"
 	"time"
 
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // ReservationTTL 是一次配额预占的默认租约；请求结束时未结算的预占由退回或过期释放。

@@ -33,8 +33,8 @@ import (
 
 	"gorm.io/gorm"
 
-	"aigate/internal/crypto"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // rotateUnknownKeyID 是不存在于密钥环中的 key-id，用于构造未知密钥行。

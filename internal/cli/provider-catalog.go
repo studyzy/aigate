@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // providerCatalogCommands 返回内置供应商与模型目录资源的命令：list 逐字对应

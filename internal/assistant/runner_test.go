@@ -34,12 +34,12 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/session"
 	sessionnoop "trpc.group/trpc-go/trpc-agent-go/session/noop"
 
-	"aigate/internal/assistant"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
-	"aigate/internal/protocol"
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/protocol"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // assistantTestFixture 是运行时/runner 测试共享的 SQLite 夹具：对话/决策/混合协议服务模型、

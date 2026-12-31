@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/memory"
-	"aigate/internal/model"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/memory"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // engineModelStore 把 model.Store 的绑定列表适配为 memory.Store，与生产适配器同一映射口径。

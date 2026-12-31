@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/accounting"
-	"aigate/internal/billing"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/accounting"
+	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestCorrectPriceBeforeOutboxProjection 回归浏览器 e2e 的竞态：用量已写入同步账本但 worker

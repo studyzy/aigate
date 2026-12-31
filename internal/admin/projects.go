@@ -19,8 +19,8 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // projectResponse 是项目的对外表示：项目复用 users 表，但不暴露 token/前缀/角色/类型。

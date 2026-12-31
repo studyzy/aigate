@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // ParseUsageDateRange 解析用量查询的 start/end 日期参数（YYYY-MM-DD，均可选）。

@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/version"
+	"github.com/tencentcloud/aigate/internal/version"
 )
 
 // TestGetNeverEmpty 覆盖字段兜底：无论是否注入、是否在 VCS 中构建，

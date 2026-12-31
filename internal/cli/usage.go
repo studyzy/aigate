@@ -16,7 +16,7 @@ package cli
 import (
 	"net/http"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // usageCommands 返回 usage 资源的 10 条子命令。其中八条带 query flag 的命令，其 flag 集合逐字取自

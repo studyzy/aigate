@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"aigate/internal/client"
+	"github.com/tencentcloud/aigate/internal/client"
 )
 
 // guardrailRunsCommands 返回只读的 guardrail-runs 资源（护栏运行记录）两条命令。

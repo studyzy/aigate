@@ -20,9 +20,9 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"aigate/internal/dto"
-	"aigate/internal/httpx"
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/dto"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // agentProxyConfigUpdateRequest 是 PUT /admin/proxy/config 的请求体：hosts 为完整替换的主机规则数组。

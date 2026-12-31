@@ -26,9 +26,9 @@ import (
 	"testing"
 	"time"
 
-	"aigate/internal/model"
-	"aigate/internal/ratelimit"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // reserveForTest 用给定 TPM 预留量试探桶的余量（会真实占用，故断言需按累计计数设计）。

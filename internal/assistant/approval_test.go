@@ -29,11 +29,11 @@ import (
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/plugin/guardrail/approval/review"
 
-	"aigate/internal/assistant"
-	"aigate/internal/crypto"
-	"aigate/internal/model"
-	"aigate/internal/openapispec"
-	"aigate/internal/testdb"
+	"github.com/tencentcloud/aigate/internal/assistant"
+	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/testdb"
 )
 
 // approvalTestCatalog 构造覆盖读/写/敏感读/文件输出/秘密字段/自身凭据/query 与 header 秘密的目录。

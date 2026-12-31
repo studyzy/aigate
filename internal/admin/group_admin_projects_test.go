@@ -18,7 +18,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // createProjectInGroup 经 Project API 在指定分组下创建项目。

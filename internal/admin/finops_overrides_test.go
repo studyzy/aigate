@@ -22,7 +22,7 @@ import (
 	"reflect"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // float64Ptr 返回 float64 指针（测试断言辅助）。

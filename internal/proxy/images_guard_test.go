@@ -28,7 +28,7 @@ import (
 	"net/http"
 	"testing"
 
-	"aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // newImageGuardEnv 构造一个只绑定生图模型（openai-images）的密钥。

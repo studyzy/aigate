@@ -22,7 +22,7 @@ import (
 	"sync"
 	"time"
 
-	"aigate/internal/openapispec"
+	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
 // defaultAssistantCleanupInterval 是后台清理循环的默认周期（资源保留/过期审批清理）。

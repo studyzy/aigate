@@ -31,8 +31,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"aigate/internal/httpx"
-	"aigate/internal/piimask"
+	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
 const (
