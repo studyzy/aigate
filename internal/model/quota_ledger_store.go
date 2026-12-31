@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -134,6 +135,56 @@ func (s *Store) SumActiveQuotaReserved(ctx context.Context, key QuotaBucketKey, 
 		return 0, fmt.Errorf("sum active quota reserved: %w", err)
 	}
 	return total, nil
+}
+
+// SumActiveQuotaReservedBatch 批量返回各桶仍有效的在途预占之和（口径同 SumActiveQuotaReserved）：
+// 每个去重桶键都在返回 map 中有条目（无匹配行时为 0）；空 keys 不执行 SQL 并返回非 nil 空 map。
+// 使用行值 IN + GROUP BY，避免裸 GROUP BY 导致优化器放弃桶五元组过滤。
+func (s *Store) SumActiveQuotaReservedBatch(ctx context.Context, keys []QuotaBucketKey, now time.Time) (map[QuotaBucketKey]int64, error) {
+	ordered := normalizeQuotaBucketKeys(keys)
+	out := make(map[QuotaBucketKey]int64, len(ordered))
+	for _, k := range ordered {
+		out[k] = 0
+	}
+	if len(ordered) == 0 {
+		return out, nil
+	}
+	var sb strings.Builder
+	args := make([]any, 0, len(ordered)*5+2)
+	for i, k := range ordered {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteString("(?,?,?,?,?)")
+		args = append(args, k.Scope, k.ScopeID, k.Unit, k.WindowStart, k.WindowEnd)
+	}
+	args = append(args, QuotaReservationActive, now.UTC())
+	var rows []struct {
+		Scope       string
+		ScopeID     uint
+		Unit        string
+		WindowStart int64
+		WindowEnd   int64
+		Total       int64
+	}
+	sqlStr := "SELECT qri.scope, qri.scope_id, qri.unit, qri.window_start, qri.window_end, COALESCE(SUM(qri.reserved_amount), 0) AS total " +
+		"FROM quota_reservation_items AS qri JOIN quota_reservations AS qr ON qr.id = qri.reservation_id " +
+		"WHERE (qri.scope, qri.scope_id, qri.unit, qri.window_start, qri.window_end) IN (" + sb.String() + ") " +
+		"AND qr.status = ? AND qr.expires_at > ? " +
+		"GROUP BY qri.scope, qri.scope_id, qri.unit, qri.window_start, qri.window_end"
+	if err := s.db.WithContext(ctx).Raw(sqlStr, args...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("sum active quota reserved batch: %w", err)
+	}
+	for _, r := range rows {
+		out[QuotaBucketKey{
+			Scope:       r.Scope,
+			ScopeID:     r.ScopeID,
+			Unit:        r.Unit,
+			WindowStart: r.WindowStart,
+			WindowEnd:   r.WindowEnd,
+		}] = r.Total
+	}
+	return out, nil
 }
 
 // CreateQuotaReservation 写入预占主表并批量写入各桶明细；调用方负责事务边界。

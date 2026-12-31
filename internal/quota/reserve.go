@@ -383,6 +383,11 @@ func executeReservation(
 		if err := tx.EnsureQuotaBuckets(ctx, keys); err != nil {
 			return err
 		}
+		// 一次性批量查出全部生效桶的活跃预占，避免逐规则各发一条 SUM 查询。
+		reservedMap, err := tx.SumActiveQuotaReservedBatch(ctx, keys, now)
+		if err != nil {
+			return err
+		}
 		for _, c := range checks {
 			if c.inactive {
 				reject = Status{Exceeded: true, Kind: c.kind, Limit: c.ruleLimit, Unit: unitStatus(c.unit)}
@@ -392,10 +397,7 @@ func executeReservation(
 			if err != nil {
 				return fmt.Errorf("sum %s quota usage: %w", c.kind, err)
 			}
-			reserved, err := tx.SumActiveQuotaReserved(ctx, c.bucket, now)
-			if err != nil {
-				return err
-			}
+			reserved := reservedMap[c.bucket]
 			amount := tokenEstimate
 			if c.unit == UnitCost {
 				amount = costEstimate
