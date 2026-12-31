@@ -2064,10 +2064,11 @@ Unreleased `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` 
 `sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`,
 `sql/20261230-session-identify.sql`, `sql/20261230-turns.sql`,
 `sql/20261230-custom-api-passthrough.sql` and `sql/20261231-remove-config-columns.sql` scripts in
-date order (see their dedicated sections); `agent-workdir` must run before `session-identify`, while
-`turns`, `custom-api-passthrough` and `remove-config-columns` have no ordering dependency with the
-others and may be applied before the upgrade (apply `remove-config-columns` after copying the old
-configuration to YAML); all must be applied before starting the new binary.)
+date order (see their dedicated sections); `agent-workdir` must run before `session-identify`; `turns` and `custom-api-passthrough` have no
+ordering dependency with the others and may be applied before the upgrade. `remove-config-columns`
+must run after `20261225-notifications.sql` and `20261229-oidc-sso.sql` (which create the columns it
+drops) and after copying the old configuration to YAML; all scripts must be applied before starting
+the new binary.)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts

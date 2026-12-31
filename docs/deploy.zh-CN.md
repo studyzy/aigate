@@ -1663,9 +1663,10 @@ OIDC `settings` 列并创建 `oidc_login_states` 表；配置迁到 YAML 后，
 `sql/20261230-agent-workdir.sql`、`sql/20261230-session-identify.sql`、
 `sql/20261230-turns.sql`、`sql/20261230-custom-api-passthrough.sql` 与
 `sql/20261231-remove-config-columns.sql`（分别见对应专节说明）；
-`agent-workdir` 必须先于 `session-identify`，`turns` 与 `custom-api-passthrough` 无顺序依赖
-（可在升级前任意时点执行），均须在启动新二进制前执行（`20261231-remove-config-columns.sql`
-须在把旧配置迁到 YAML 后、启动新二进制前执行）。
+`agent-workdir` 必须先于 `session-identify`；`turns` 与 `custom-api-passthrough` 无顺序依赖
+（可在升级前任意时点执行）。`20261231-remove-config-columns.sql` 必须在 `20261225-notifications.sql`
+与 `20261229-oidc-sso.sql`（建出它要删的列）之后、把旧配置迁到 YAML 后、启动新二进制前执行；
+所有脚本均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts

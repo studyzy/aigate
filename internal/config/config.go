@@ -364,15 +364,32 @@ func (c *Config) validate() error {
 	if c.OIDCEnabled && (c.OIDCIssuerURL == "" || c.OIDCClientID == "" || c.OIDCClientSecret == "") {
 		return errors.New("oidc-issuer-url, oidc-client-id and oidc-client-secret are required when oidc-enabled is true")
 	}
-	// 邮件通知（SMTP）与站点公开地址：复用 notify 校验规则，错误原文透传。
+	// 站点公开地址：非空须为绝对 http(s) URL 且不含 query/fragment（与 notify 校验口径一致）。
+	if c.PublicBaseURL != "" {
+		u, err := url.Parse(c.PublicBaseURL)
+		valid := err == nil
+		if valid {
+			scheme := strings.ToLower(u.Scheme)
+			valid = (scheme == "http" || scheme == "https") && u.Host != "" && u.RawQuery == "" && u.Fragment == ""
+		}
+		if !valid {
+			return errors.New("public-base-url must be an absolute http(s) URL")
+		}
+		if u, _ := url.Parse(c.PublicBaseURL); u != nil && strings.TrimRight(u.Path, "/") != "" {
+			return errors.New("public-base-url must not contain a path")
+		}
+	}
+	if c.OIDCEnabled && c.PublicBaseURL == "" {
+		return errors.New("public-base-url is required when oidc-enabled is true")
+	}
+	// 邮件通知（SMTP）：复用 notify 校验规则，错误原文透传（public-base-url 已单独校验）。
 	if err := notify.ValidateSMTPConfig(&notify.SMTPConfig{
-		Host:          c.SMTPHost,
-		Port:          c.SMTPPort,
-		Username:      c.SMTPUsername,
-		Password:      c.SMTPPassword,
-		From:          c.SMTPFrom,
-		Security:      c.SMTPSecurity,
-		PublicBaseURL: c.PublicBaseURL,
+		Host:     c.SMTPHost,
+		Port:     c.SMTPPort,
+		Username: c.SMTPUsername,
+		Password: c.SMTPPassword,
+		From:     c.SMTPFrom,
+		Security: c.SMTPSecurity,
 	}); err != nil {
 		return fmt.Errorf("smtp-config: %w", err)
 	}
