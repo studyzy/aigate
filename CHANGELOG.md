@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Configurable slow SQL log threshold.** New `logging.slow-sql-threshold-ms` (`-log-slow-sql-threshold-ms` / `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS`, default `200` ms, `0` disables slow SQL logging) controls GORM's slow-query threshold; SQL errors are unaffected.
 - WebUI: default agent icons for `qwencode` (Qwen Code, reusing the Qwen mark) and `charm-crush` (Charm Crush official pixel heart mark, also selectable as built-in icon `builtin:charm-crush`).
 - **Speech synthesis and transcription endpoints (OpenAI-compatible passthrough only).** Adds two upstream
   protocol families `openai-speech` and `openai-transcriptions` (model `mode` values `speech` /
@@ -399,12 +400,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking: YAML master configuration is grouped into topic sections.** All 48 YAML keys
+- **Breaking: YAML master configuration is grouped into topic sections.** All 49 YAML keys
   moved from flat keys named after flags to nested paths under nine topics — `server`,
   `database`, `logging`, `limits`, `retention`, `security`, `integrations`, `cluster` and `mcp`
   (e.g. `db-dsn` → `database.dsn`, `log-level` → `logging.level`, `crypto-provider` →
   `security.crypto.provider`, `webhook-delivery-retention-days` →
-  `retention.webhook-delivery-days`); the full 48-key mapping table is in `docs/deploy.md` /
+  `retention.webhook-delivery-days`); the full 49-key mapping table is in `docs/deploy.md` /
   `docs/deploy.zh-CN.md`. Old flat keys are no longer accepted and refuse startup with an error
   naming the path (e.g. `addr` → `server.addr`). Command-line flags, `AIGATE_*` environment
   variables, precedence (flag > env > YAML > built-in default) and strict validation semantics

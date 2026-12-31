@@ -53,6 +53,7 @@ var yamlLeaves = []yamlLeaf{
 	{"logging.max-size-mb", "log-max-size-mb", "int"},
 	{"logging.max-backups", "log-max-backups", "int"},
 	{"logging.max-age-days", "log-max-age-days", "int"},
+	{"logging.slow-sql-threshold-ms", "log-slow-sql-threshold-ms", "int"},
 	// limits
 	{"limits.max-request-body-mb", "max-request-body-mb", "int"},
 	{"limits.usage-buffer", "usage-buffer", "int"},

@@ -168,7 +168,7 @@ func run() error {
 	// 显式 -allow-private-upstreams=true 才放行本地与内网自建模型服务。
 	provider.SetAllowPrivateUpstreams(cfg.AllowPrivateUpstreams)
 
-	store, err := model.Open(cfg.DBType, cfg.DBDSN)
+	store, err := model.Open(cfg.DBType, cfg.DBDSN, time.Duration(cfg.LogSlowSQLThresholdMS)*time.Millisecond)
 	if err != nil {
 		return err
 	}

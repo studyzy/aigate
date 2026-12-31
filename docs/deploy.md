@@ -253,7 +253,7 @@ object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
 master key, a `crypto-provider` other than `international`/`gm`, an invalid
 `log-level`/`log-format`, an out-of-range
-`log-max-size-mb`/`log-max-backups`/`log-max-age-days`, a blank or non-regular
+`log-max-size-mb`/`log-max-backups`/`log-max-age-days`, negative `log-slow-sql-threshold-ms`, a blank or non-regular
 `log-file`, `log-console=false` without `log-file`, a failure to open `log-file`, a YAML unknown
 key (including an unknown key whose value is `null`), a known key with a `null`
 value or a mismatched YAML type, or a missing/invalid YAML file)
@@ -314,6 +314,7 @@ overridden still refuses to start.
 | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | Built-in rotation size limit per log file in MiB: `0` disables built-in rotation (one file growing without bound, handed to an external logrotate; `log-max-backups` and `log-max-age-days` then have no effect), otherwise `1`..`10240`; negative or out-of-range values refuse to start. When enabled, disk usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by default); only takes effect when `log-file` is set. |
 | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | Number of rotated log backups to keep: `0`..`100`, where `0` discards old files on rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
 | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | Age threshold for pruning backups: `0` = no time-based pruning, `1`..`3650` = prune backups older than that many days by mtime at startup and after every rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
+| `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | `200` | GORM slow SQL log threshold in milliseconds: SQL taking longer than this logs at WARN (parameters not interpolated; SQL errors always log); `0` disables slow SQL logging; negative values refuse to start. |
 
 The request-log plugin is **off by default**; the core storage schema is unchanged, so
 enabling it needs **no SQL migration**. Implementation-specific configuration (and ES
@@ -373,7 +374,7 @@ environment variable names are unchanged. Rules:
 
 - **Names**: YAML keys are dotted nested paths, e.g. `database.dsn` ↔ `-db-dsn` ↔
   `AIGATE_DB_DSN`; the environment variable remains `AIGATE_` + upper-case original key (the
-  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 48 options is
+  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 49 options is
   in the table below.
 - **Precedence**: command-line flag > environment variable > YAML file > built-in
   default, resolved independently per option.
@@ -397,7 +398,7 @@ environment variable names are unchanged. Rules:
   and `security.init-admin-token` may be written in YAML, but prefer environment variables
   or command-line flags; restrict the file to mode `0600`.
 
-Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 options):
+Complete mapping (new YAML path ↔ unchanged flag / environment variable, 49 options):
 
 | YAML path | Flag | Environment variable | Type |
 | --- | --- | --- | --- |
@@ -415,6 +416,7 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 op
 | `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
 | `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
 | `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `logging.slow-sql-threshold-ms` | `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | int |
 | `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
 | `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
 | `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |

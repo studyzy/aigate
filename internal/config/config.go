@@ -118,6 +118,7 @@ type Config struct {
 	LogMaxSizeMB                 int           `mapstructure:"log-max-size-mb"`                 // 单文件轮转大小上限 MiB（-log-max-size-mb / AIGATE_LOG_MAX_SIZE_MB，默认 100；0 = 关闭内置轮转，否则 1..10240）
 	LogMaxBackups                int           `mapstructure:"log-max-backups"`                 // 轮转保留旧文件数（-log-max-backups / AIGATE_LOG_MAX_BACKUPS，默认 3；0..100，0 = 丢弃旧文件）
 	LogMaxAgeDays                int           `mapstructure:"log-max-age-days"`                // 备份按天清理阈值（-log-max-age-days / AIGATE_LOG_MAX_AGE_DAYS，默认 0 = 不清理；1..3650）
+	LogSlowSQLThresholdMS        int           `mapstructure:"log-slow-sql-threshold-ms"`       // 慢 SQL 日志阈值毫秒（-log-slow-sql-threshold-ms / AIGATE_LOG_SLOW_SQL_THRESHOLD_MS，默认 200；0 = 关闭慢 SQL 日志）
 	RequestLog                   string        `mapstructure:"request-log"`                     // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
 	RequestLogConfig             string        `mapstructure:"request-log-config"`              // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
 	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`         // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
@@ -242,6 +243,9 @@ func (c *Config) validate() error {
 	}
 	if c.LogMaxAgeDays < 0 || c.LogMaxAgeDays > maxLogAgeDays {
 		return fmt.Errorf("log-max-age-days must be between 0 and %d", maxLogAgeDays)
+	}
+	if c.LogSlowSQLThresholdMS < 0 {
+		return fmt.Errorf("log-slow-sql-threshold-ms must be >= 0 (0 = disable slow SQL logging)")
 	}
 	// 请求日志三项配置：非法值一律在启动期拒绝，禁止静默归一（design：请求日志插件能力）。
 	if c.RequestLog == "" {

@@ -48,3 +48,4 @@ logging:
   max-size-mb: 100
   max-backups: 3
   max-age-days: 0
+  slow-sql-threshold-ms: 200

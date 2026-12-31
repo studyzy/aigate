@@ -139,6 +139,11 @@ logging:
   # 仅在 logging.file 非空且 logging.max-size-mb > 0（内置轮转开启）时有意义。
   max-age-days: 0
 
+  # 慢 SQL 日志阈值，单位毫秒（超过该时长的 SQL 以 WARN 记录，参数不回填；SQL 执行错误始终记录）。
+  # 对应 flag: -log-slow-sql-threshold-ms ｜ 环境变量: AIGATE_LOG_SLOW_SQL_THRESHOLD_MS
+  # 默认值: 200；允许值: >= 0 的整数；0 = 关闭慢 SQL 日志；负值拒绝启动。
+  slow-sql-threshold-ms: 200
+
 # -----------------------------------------------------------------------------
 # limits：队列容量、请求体上限、Responses 存储开关与配额超限行为
 # -----------------------------------------------------------------------------

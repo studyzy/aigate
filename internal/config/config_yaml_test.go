@@ -35,12 +35,13 @@ func writeYAML(t *testing.T, content string) string {
 	return path
 }
 
-// yamlConfigEnvVars 是映射表 48 个配置键对应的 AIGATE_* 环境变量名。
+// yamlConfigEnvVars 是映射表 49 个配置键对应的 AIGATE_* 环境变量名。
 var yamlConfigEnvVars = []string{
 	"AIGATE_ADDR", "AIGATE_PROXY_ADDR", "AIGATE_TIMEZONE", "AIGATE_DEV",
 	"AIGATE_DB_TYPE", "AIGATE_DB_DSN",
 	"AIGATE_LOG_LEVEL", "AIGATE_LOG_FORMAT", "AIGATE_LOG_FILE", "AIGATE_LOG_CONSOLE",
 	"AIGATE_LOG_ADD_SOURCE", "AIGATE_LOG_MAX_SIZE_MB", "AIGATE_LOG_MAX_BACKUPS", "AIGATE_LOG_MAX_AGE_DAYS",
+	"AIGATE_LOG_SLOW_SQL_THRESHOLD_MS",
 	"AIGATE_MAX_REQUEST_BODY_MB", "AIGATE_USAGE_BUFFER", "AIGATE_WEBHOOK_BUFFER",
 	"AIGATE_QUOTA_EXCEEDED_STATUS", "AIGATE_QUOTA_FAIL_OPEN", "AIGATE_ALLOW_RESPONSE_STORAGE",
 	"AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS",
@@ -55,7 +56,7 @@ var yamlConfigEnvVars = []string{
 	"AIGATE_MCP_OPENAPI_MANIFEST", "AIGATE_MCP_OPENAPI_SPEC_ROOT",
 }
 
-// clearYAMLConfigEnv 清空全部 48 个 AIGATE_* 环境变量，避免宿主环境干扰 YAML 加载结果。
+// clearYAMLConfigEnv 清空全部 49 个 AIGATE_* 环境变量，避免宿主环境干扰 YAML 加载结果。
 func clearYAMLConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, env := range yamlConfigEnvVars {
@@ -113,7 +114,7 @@ func TestLoad_YAMLValues(t *testing.T) {
 	}
 }
 
-// TestLoad_YAMLAllKeysMapped：覆盖映射表全部 48 键的嵌套 YAML，加载后每个 Config 字段都等于 YAML 值。
+// TestLoad_YAMLAllKeysMapped：覆盖映射表全部 49 键的嵌套 YAML，加载后每个 Config 字段都等于 YAML 值。
 func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 	clearYAMLConfigEnv(t)
 	specRoot := filepath.Join(t.TempDir(), "openapi")
@@ -144,6 +145,7 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		"  max-size-mb: 10",
 		"  max-backups: 2",
 		"  max-age-days: 30",
+		"  slow-sql-threshold-ms: 15",
 		"limits:",
 		"  max-request-body-mb: 128",
 		"  usage-buffer: 128",
@@ -213,6 +215,7 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		{"LogConsole", cfg.LogConsole, false},
 		{"LogAddSource", cfg.LogAddSource, false},
 		{"LogMaxSizeMB", cfg.LogMaxSizeMB, 10},
+		{"LogSlowSQLThresholdMS", cfg.LogSlowSQLThresholdMS, 15},
 		{"LogMaxBackups", cfg.LogMaxBackups, 2},
 		{"LogMaxAgeDays", cfg.LogMaxAgeDays, 30},
 		{"MaxRequestBodyMB", cfg.MaxRequestBodyMB, 128},

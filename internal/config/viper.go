@@ -283,6 +283,7 @@ func Load(args []string) (*Config, error) {
 	fs.IntVar(&parsed.LogMaxSizeMB, "log-max-size-mb", 100, "max log file size in MiB before rotation (0 = disable rotation, 1..10240)")
 	fs.IntVar(&parsed.LogMaxBackups, "log-max-backups", 3, "number of old log files to keep (0..100; 0 = discard old files)")
 	fs.IntVar(&parsed.LogMaxAgeDays, "log-max-age-days", 0, "days to keep old log files (0 = keep forever, 1..3650)")
+	fs.IntVar(&parsed.LogSlowSQLThresholdMS, "log-slow-sql-threshold-ms", 200, "slow SQL log threshold in milliseconds (0 = disable slow SQL logging)")
 	fs.StringVar(
 		&parsed.RequestLog,
 		"request-log",

@@ -200,7 +200,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -250,6 +250,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | 单个日志文件的内置轮转大小上限（MiB）：`0` = 关闭内置轮转（单文件无限追加，交给外部 logrotate；此时 `log-max-backups` 与 `log-max-age-days` 不生效），否则 `1`..`10240`；负值或越界拒绝启动。启用时磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB）；仅在配置了 `log-file` 时生效。 |
 | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | 轮转保留的旧日志份数：`0`..`100`，`0` = 轮转时丢弃旧文件、不保留备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
 | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | 旧日志备份按天清理阈值：`0` = 不按时间清理，`1`..`3650` = 启动与每次轮转后按 mtime 删除超过该天数的备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
+| `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | `200` | GORM 慢 SQL 日志阈值（毫秒）：执行耗时超过该值的 SQL 以 WARN 记录（参数不回填，SQL 执行错误始终记录）；`0` = 关闭慢 SQL 日志；负值拒绝启动。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
 （含 ES/CLS 凭据）放在 `-request-log-config-file` 指向的 JSON 里，避免凭据出现在进程命令行，
@@ -296,7 +297,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 `security.crypto.provider`）；键名不再等于 flag 名，命令行 flag 与环境变量名保持不变。规则：
 
 - **键名**：YAML 键使用点号嵌套路径，例如 `database.dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`；
-  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 48 项的完整映射见下表。
+  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 49 项的完整映射见下表。
 - **优先级**：命令行 flag > 环境变量 > YAML 配置文件 > 内置默认值，每个配置项独立按此解析。
 - **严格校验**：未知节、未知键（含值为 `null` 的未知节/未知键）、已知节或键的值为 `null`、
   节写成非映射（如字符串、列表）、类型不符（整数必须为 YAML 整数、布尔必须为 YAML 布尔、
@@ -314,7 +315,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
   `security.init-admin-token` 等允许写在 YAML 中，但更建议用环境变量或命令行传入；配置文件
   权限建议限制为 `0600`。
 
-完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，48 项）：
+完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，49 项）：
 
 | YAML 路径 | Flag | 环境变量 | 类型 |
 | --- | --- | --- | --- |
@@ -332,6 +333,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
 | `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
 | `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `logging.slow-sql-threshold-ms` | `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | int |
 | `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
 | `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
 | `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |
