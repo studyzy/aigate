@@ -194,7 +194,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -236,6 +236,14 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | `notifications` 记录的保留天数（`0` = 永久保留）；通知服务启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
+| `-log-level` | `AIGATE_LOG_LEVEL` | `info` | 进程日志级别：`debug`、`info`、`warn` 或 `error`（区分大小写）；空串或其它取值拒绝启动。`info` 及以上不输出 Debug；`debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，建议仅排障时短时开启。见「日志输出与部署形态」。 |
+| `-log-format` | `AIGATE_LOG_FORMAT` | `text` | 进程日志格式：`text` 或 `json`；其它取值（含空串）拒绝启动。K8s Pod 交采集器 / `kubectl logs` 推荐 `json`（单行可解析）。 |
+| `-log-file` | `AIGATE_LOG_FILE` | （空） | 进程日志文件路径；空 = 不写文件（仅 stderr）。非空必须是普通文件路径：空白路径、符号链接、目录、设备文件等非普通文件及打开失败均拒绝启动；父目录不存在时自动创建（0755），文件以追加方式打开（0640）；相对路径相对进程工作目录，建议绝对路径。非空且 `log-console` 为 `true` 时同时写 stderr 与文件；只写文件置 `log-console=false`。同一文件只允许一个进程写；内置轮转与外部 logrotate 二选一。见「日志输出与部署形态」。 |
+| `-log-console` | `AIGATE_LOG_CONSOLE` | `true` | 是否写 stderr；`false` 且 `log-file` 为空视为无日志输出，启动期拒绝。 |
+| `-log-add-source` | `AIGATE_LOG_ADD_SOURCE` | `true` | 是否输出调用点 `source` 字段（text 为 `source=file:line`，json 为 `source.function/file/line`）；会略微增加单行体积，不需要可设 `false`。 |
+| `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | 单个日志文件的内置轮转大小上限（MiB）：`0` = 关闭内置轮转（单文件无限追加，交给外部 logrotate；此时 `log-max-backups` 与 `log-max-age-days` 不生效），否则 `1`..`10240`；负值或越界拒绝启动。启用时磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB）；仅在配置了 `log-file` 时生效。 |
+| `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | 轮转保留的旧日志份数：`0`..`100`，`0` = 轮转时丢弃旧文件、不保留备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
+| `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | 旧日志备份按天清理阈值：`0` = 不按时间清理，`1`..`3650` = 启动与每次轮转后按 mtime 删除超过该天数的备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
 （含 ES/CLS 凭据）放在 `-request-log-config-file` 指向的 JSON 里，避免凭据出现在进程命令行，
@@ -1096,10 +1104,31 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 
 ### 日志
 
-日志为结构化输出，经 `log/slog` 写到 stderr。启动日志包含监听地址、DB 类型、时区，以及
+日志为结构化输出，经 `internal/logger`（当前实现基于标准库 `log/slog`）写到 stderr（级别、格式
+与输出目标可按「日志输出与部署形态」配置）。启动日志包含监听地址、DB 类型、时区，以及
 启动安全自检报告（其中包含 SSRF 设置与未启用加密的告警）；`stopped` 日志包含上述四个丢弃
 计数。请求链路中的失败（模型解析、上游错误、记账写入失败）与 webhook 投递失败都会连同
 相关标识一起记录。
+
+### 日志输出与部署形态
+
+进程日志统一由 `internal/logger` 封装输出（当前实现基于标准库 `log/slog`）。默认 `log-level: info`、
+`log-format: text`、`log-console: true` 写 stderr、`log-file` 为空；不配置任何日志项时输出位置与级别
+与先前一致（写 stderr、Info 级别）。`log-add-source` 默认开启，每行会带调用点 `source`（text 为
+`source=file:line`，json 为 `source.function/file/line`），会略微增加单行体积，不需要可设为 `false`。
+`log-level: debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，只建议排障时短时开启。
+
+- **K8s Pod**：保持默认 stderr（`log-console: true`、`log-file` 为空），不写容器文件；推荐
+  `log-format: json` 交日志采集器或 `kubectl logs`。确需写容器文件时同时置 `log-console: false`
+  （否则 stderr 与文件双写）。
+- **单机二进制 / systemd**：配置 `log-file`（建议绝对路径，如 `/var/log/aigate/aigate.log`）启用
+  内置大小轮转，磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB），
+  可按需置 `log-console: false` 仅写文件；也可不配置 `log-file`、保持默认 stderr 交给 journald 收集。
+- **内置轮转与外部 logrotate**：`log-max-size-mb` 默认 `100`；内置轮转把备份重命名为
+  `<log-file>.1`..`<log-file>.N`（`log-max-backups=0` 时轮转直接丢弃旧文件），`log-max-age-days > 0`
+  时在启动与每次轮转后按 mtime 清理超龄备份。`log-max-size-mb=0` 关闭内置轮转、单文件无限追加，
+  交给外部 logrotate；**同一文件不可同时由内置轮转与外部 logrotate 处理**，关闭内置轮转后
+  `log-max-backups`、`log-max-age-days` 不生效。同一 `log-file` 不支持多实例共享（只允许一个进程写）。
 
 ### 首次启动的管理员 token
 

@@ -21,3 +21,17 @@ crypto-provider: international
 webhook-delivery-retention-days: 7
 response-background-timeout: 30m
 metrics-public: false
+
+# 进程日志（默认 info / text / 写 stderr；8 键均可省略，此处为内置默认值）。
+# K8s 保持默认 stderr 不写容器文件，推荐 log-format: json 交采集器；
+# 单机二进制 / systemd 再填 log-file（建议绝对路径）启用内置大小轮转：
+# 磁盘上限 ≈ (log-max-backups + 1) × log-max-size-mb；仅写文件时置 log-console: false；
+# log-max-size-mb: 0 关闭内置轮转、交给外部 logrotate（外部 logrotate 与内置轮转二选一，不能同时作用于同一文件）。
+log-level: info
+log-format: text
+log-file: ""
+log-console: true
+log-add-source: true
+log-max-size-mb: 100
+log-max-backups: 3
+log-max-age-days: 0

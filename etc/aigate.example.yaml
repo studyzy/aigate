@@ -65,6 +65,65 @@ timezone: Asia/Shanghai
 dev: false
 
 # -----------------------------------------------------------------------------
+# 进程日志
+# -----------------------------------------------------------------------------
+
+# 进程日志级别。
+# 对应 flag: -log-level ｜ 环境变量: AIGATE_LOG_LEVEL
+# 默认值: info；允许值: debug | info | warn | error（区分大小写）；空串或其它取值拒绝启动。
+# info 及以上不输出 Debug；debug 会打开生产代码 31 处 Debug 调用点，日志量会放大，建议仅排障短时使用。
+log-level: info
+
+# 进程日志输出格式。
+# 对应 flag: -log-format ｜ 环境变量: AIGATE_LOG_FORMAT
+# 默认值: text；允许值: text | json；其它取值（含空串）拒绝启动。
+# K8s Pod 交日志采集器 / kubectl logs 时推荐 json（单行可解析）。
+log-format: text
+
+# 进程日志文件路径。
+# 对应 flag: -log-file ｜ 环境变量: AIGATE_LOG_FILE
+# 默认值: ""（不写文件，仅写 stderr）；显式空白路径或仅空白字符拒绝启动。
+# 非空时必须是普通文件路径：符号链接、目录、设备文件等非普通文件直接拒绝启动，打开失败也拒绝启动；
+# 父目录不存在时自动创建（0755），文件以追加方式打开（0640）；同一文件只允许一个进程写，不支持多实例共享。
+# 相对路径相对进程工作目录，建议填绝对路径。K8s Pod 保持默认空（不写容器文件，交 stderr 采集）；
+# 单机二进制 / systemd 再在此填路径（如 /var/log/aigate/aigate.log）启用内置大小轮转。
+# 非空且 log-console 为 true 时同时写 stderr 与文件；只写文件需同时把 log-console 置为 false。
+# 内置轮转与外部 logrotate 二选一，不能同时作用于同一文件。
+log-file: ""
+
+# 是否写 stderr。
+# 对应 flag: -log-console ｜ 环境变量: AIGATE_LOG_CONSOLE
+# 默认值: true；必须是布尔值。为 false 且 log-file 为空视为无日志输出，启动期拒绝。
+# K8s Pod 保持默认 true 走 stderr；单机写文件时可保持 true（stderr 交 journald）或置 false（仅写文件）。
+log-console: true
+
+# 是否输出调用点 source 字段。
+# 对应 flag: -log-add-source ｜ 环境变量: AIGATE_LOG_ADD_SOURCE
+# 默认值: true；必须是布尔值。开启时 text 输出 source=file:line，json 输出 source.function/file/line；
+# 会略微增加单行体积，不需要可设为 false。
+log-add-source: true
+
+# 单个日志文件的内置轮转大小上限，单位 MiB。
+# 对应 flag: -log-max-size-mb ｜ 环境变量: AIGATE_LOG_MAX_SIZE_MB
+# 默认值: 100；允许值: 0 或 1..10240；负值或越界拒绝启动。
+# 0 = 关闭内置轮转（单文件无限追加，交给外部 logrotate；此时 log-max-backups 与 log-max-age-days 不生效）；
+# 仅在配置了 log-file 时生效。启用时磁盘占用上限 ≈ (log-max-backups + 1) × log-max-size-mb 的 MiB（默认 ≈ 400 MiB）。
+log-max-size-mb: 100
+
+# 轮转保留的旧日志份数。
+# 对应 flag: -log-max-backups ｜ 环境变量: AIGATE_LOG_MAX_BACKUPS
+# 默认值: 3；允许值: 0..100；越界拒绝启动。0 = 轮转时丢弃旧文件、不保留备份。
+# 仅在 log-file 非空且 log-max-size-mb > 0（内置轮转开启）时有意义；备份命名为 <log-file>.1 .. <log-file>.N。
+log-max-backups: 3
+
+# 旧日志备份按天清理阈值。
+# 对应 flag: -log-max-age-days ｜ 环境变量: AIGATE_LOG_MAX_AGE_DAYS
+# 默认值: 0；允许值: 0 或 1..3650；越界拒绝启动。0 = 不按时间清理；
+# 1..3650 = 启动与每次轮转后按 mtime 删除超过该天数的备份。
+# 仅在 log-file 非空且 log-max-size-mb > 0（内置轮转开启）时有意义。
+log-max-age-days: 0
+
+# -----------------------------------------------------------------------------
 # 队列、保留期与请求限制
 # -----------------------------------------------------------------------------
 

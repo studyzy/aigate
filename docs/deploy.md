@@ -244,7 +244,10 @@ name or an invalid config object/path for either or
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
 object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
-master key, a `crypto-provider` other than `international`/`gm`, a YAML unknown
+master key, a `crypto-provider` other than `international`/`gm`, an invalid
+`log-level`/`log-format`, an out-of-range
+`log-max-size-mb`/`log-max-backups`/`log-max-age-days`, a blank or non-regular
+`log-file`, `log-console=false` without `log-file`, a failure to open `log-file`, a YAML unknown
 key (including an unknown key whose value is `null`), a known key with a `null`
 value or a mismatched YAML type, or a missing/invalid YAML file)
 makes the process exit rather than fall back silently. An invalid environment
@@ -296,6 +299,14 @@ overridden still refuses to start.
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Allow unauthenticated access to `GET /metrics`. By default the endpoint requires an admin access token; enabling this must be paired with a private listener or ingress source restriction. See "Metrics and alerting". |
 | `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules; a non-empty value must be a valid JSON object. |
 | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | (empty) | Path to an alert-rules JSON file; takes precedence over `-alert-config`. Rule fields out of range reject startup. |
+| `-log-level` | `AIGATE_LOG_LEVEL` | `info` | Process log level: `debug`, `info`, `warn` or `error` (case-sensitive); an empty or other value refuses to start. `info` and above never emit Debug; `debug` enables the 31 `Debug` call sites in production code and can noticeably increase log volume — use it briefly for troubleshooting only. See "Log output and deployment shapes". |
+| `-log-format` | `AIGATE_LOG_FORMAT` | `text` | Process log format: `text` or `json`; any other value (including empty) refuses to start. `json` (one parseable line per record) is recommended for Kubernetes log collectors and `kubectl logs`. |
+| `-log-file` | `AIGATE_LOG_FILE` | (empty) | Process log file path; empty = no file (stderr only). A non-empty value must be a regular-file path: a blank path, symlink, directory, device file or any other non-regular file, and a failure to open it, all refuse to start; a missing parent directory is created (0755) and the file is opened in append mode (0640); relative paths resolve against the process working directory, so an absolute path is recommended. When non-empty and `log-console` is `true`, logs go to both stderr and the file; set `log-console=false` for file-only output. Only one process may write a given file; built-in rotation and external logrotate are mutually exclusive. See "Log output and deployment shapes". |
+| `-log-console` | `AIGATE_LOG_CONSOLE` | `true` | Whether to write stderr; `false` with an empty `log-file` would produce no log output and refuses to start. |
+| `-log-add-source` | `AIGATE_LOG_ADD_SOURCE` | `true` | Whether to include the caller `source` field (`source=file:line` in text, `source.function/file/line` in JSON); slightly enlarges each line, set to `false` if not needed. |
+| `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | Built-in rotation size limit per log file in MiB: `0` disables built-in rotation (one file growing without bound, handed to an external logrotate; `log-max-backups` and `log-max-age-days` then have no effect), otherwise `1`..`10240`; negative or out-of-range values refuse to start. When enabled, disk usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by default); only takes effect when `log-file` is set. |
+| `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | Number of rotated log backups to keep: `0`..`100`, where `0` discards old files on rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
+| `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | Age threshold for pruning backups: `0` = no time-based pruning, `1`..`3650` = prune backups older than that many days by mtime at startup and after every rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
 
 The request-log plugin is **off by default**; the core storage schema is unchanged, so
 enabling it needs **no SQL migration**. Implementation-specific configuration (and ES
@@ -1394,12 +1405,43 @@ rows warn on that startup. A failed scan is reported as one warning and does not
 
 ### Logging
 
-Logs are structured and go to stderr via `log/slog`. Startup logs the listen
+Logs are structured and go to stderr via `internal/logger` (currently backed by the
+standard library `log/slog`; level, format and output destination are configurable as
+described under "Log output and deployment shapes"). Startup logs the listen
 address, DB type, timezone, and the startup security self-check report (which
 includes the SSRF setting and an encryption-disabled warning); the `stopped` line
 logs all four dropped counters. Request-path failures (model resolution, upstream
 errors, accounting write failures) and webhook delivery failures are logged with the
 relevant identifiers.
+
+### Log output and deployment shapes
+
+Process logs are emitted through the `internal/logger` wrapper (currently backed by the
+standard library `log/slog`). Defaults are `log-level: info`, `log-format: text`,
+`log-console: true` (stderr) and an empty `log-file`; with no logging option set, the output
+destination and level stay as before (stderr, `info` level). `log-add-source` defaults to
+`true` and adds the caller `source` to every line (`source=file:line` in text,
+`source.function/file/line` in JSON); it slightly enlarges each line, so set it to `false`
+if you do not need it. `log-level: debug` enables the 31 `Debug` call sites in production
+code and can noticeably increase log volume — use it briefly for troubleshooting only.
+
+- **Kubernetes pods**: keep the default stderr (`log-console: true`, empty `log-file`) and
+  write no files into the container; `log-format: json` is recommended for log collectors and
+  `kubectl logs`. If you do need a file inside the container, also set `log-console: false`,
+  otherwise logs go to both stderr and the file.
+- **Single binary / systemd**: set `log-file` (an absolute path such as
+  `/var/log/aigate/aigate.log` is recommended) to enable built-in size-based rotation. Disk
+  usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by
+  default); set `log-console: false` for file-only output. Alternatively leave `log-file` empty
+  and keep the default stderr for journald to collect.
+- **Built-in rotation vs. external logrotate**: `log-max-size-mb` defaults to `100`; built-in
+  rotation renames backups to `<log-file>.1`..`<log-file>.N` (`log-max-backups=0` discards them
+  on rotation), and `log-max-age-days > 0` prunes backups older than that many days by mtime at
+  startup and after every rotation. `log-max-size-mb=0` disables built-in rotation (the file
+  grows without bound) and hands it to an external logrotate; **the same file must not be
+  handled by both built-in rotation and external logrotate at once**, and with built-in
+  rotation disabled `log-max-backups` and `log-max-age-days` have no effect. Only one process
+  may write a given `log-file`; sharing across instances is not supported.
 
 ### First-boot admin token
 

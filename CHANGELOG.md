@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Configurable process logging via `internal/logger`.** Process log calls go through a new
+  `internal/logger` wrapper (currently backed by the standard library `log/slog`), so the backend
+  can be replaced later without touching call sites; production code outside `internal/logger` no
+  longer imports `log/slog`. Adds eight options (flag / `AIGATE_*` env / YAML key, defaults shown):
+  `log-level` (`debug` | `info` | `warn` | `error`, default `info`), `log-format` (`text` | `json`,
+  default `text`), `log-file` (default empty = stderr only), `log-console` (default `true`; `false`
+  requires `log-file`), `log-add-source` (default `true`, includes the caller source), `log-max-size-mb`
+  (default `100`; `0` disables built-in rotation, otherwise `1`..`10240`), `log-max-backups` (default
+  `3`; `0`..`100`, `0` discards old files) and `log-max-age-days` (default `0`; `0` keeps backups,
+  `1`..`3650` prunes by mtime). With `log-file` set, output goes to both stderr and a rotating file
+  (backups named `<file>.1`..`<file>.N` next to `log-file`, disk cap roughly `(log-max-backups + 1) × log-max-size-mb`);
+  set `log-console: false` for file-only output. Invalid values reject startup (invalid level/format,
+  out-of-range rotation settings, blank or non-regular `log-file`, `log-console=false` without
+  `log-file`, or failing to open `log-file`). `log-level: debug` enables the 31 existing `Debug`
+  call sites; request-log middleware attaches `request_id` as a context field, and the GORM logger and
+  `net/http` `ErrorLog` are bridged through the wrapper. Both example configs and `deploy.md` /
+  `deploy.zh-CN.md` document the new options; no new dependency and no version bump.
+
 - **MySQL and PostgreSQL request-log backends.** Adds `mysql` and `postgres` as `-request-log` implementations backed by GORM with their own self-migrated `request_logs` table (independent of the main database schema and DSN), configured via `dsn` (required) and `retention_days` (default 7, 0 = keep forever).
 
 - **Custom API passthrough routes.** Adds a `custom-passthrough` upstream protocol family and a
@@ -316,6 +334,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Process logs are now configurable (default destination, format and level unchanged).** With no
+  logging option set the gateway still writes `text` logs at `info` level to stderr, but
+  `log-level`, `log-format`, `log-file` (built-in size rotation), `log-console`, `log-add-source`,
+  `log-max-size-mb`, `log-max-backups` and `log-max-age-days` can now be set via flag, environment
+  variable or YAML. `log-add-source` defaults to `true`, so each line now carries the caller
+  `source` field.
 - **Unified configuration precedence and help text.** Configuration is resolved as command-line
   flag > environment variable > YAML file > built-in default (previously flag > env > default),
   and `-config` is the only way to point at a configuration file (no implicit discovery). An

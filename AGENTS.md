@@ -100,7 +100,7 @@ make test-e2e-webui # 浏览器 e2e（Playwright chromium + 临时 SQLite + mock
 - **注释与文档用中文**（包注释、行内注释、`docs/*.zh-CN.md`）；**对外 API 的错误文案用英文**（`httpx.WriteError` 的内容）。
 - 每个 internal 包有 `// Package xxx ...` 包注释说明职责与边界；`cmd/aigate` 用 Go 惯例的 `// Command aigate ...`。
 - 错误判定用 `errors.Is` / `errors.As`，包装用 `fmt.Errorf("...: %w", err)`；`errors.New` 用于哨兵值。
-- 日志用 `log/slog` + `key, value` 结构化字段，不拼字符串。
+- 日志用 `internal/logger`（当前实现 slog）+ `key, value` 结构化字段，不拼字符串。
 - 导入路径统一 `github.com/tencentcloud/aigate/internal/...`（模块名 `github.com/tencentcloud/aigate`）。
 - 公开 API / 配置变化要同步 `docs/API.md`、`docs/API.zh-CN.md`、`docs/openapi.yaml`（已覆盖全部路由）、对应 `docs/deploy.md` / `docs/deploy.zh-CN.md` 配置项与 `CHANGELOG.md`。
 - **新功能或 API 调整时，必须同步更新 `aigatectl`（`internal/cli`）以支持对应 API**：控制面新增/改动的路由要在 `internal/cli` 补上对应命令（或调整既有命令的方法、路径、参数），并同步 `docs/CLI.md` / `docs/CLI.zh-CN.md` 的命令总表；`internal/cli/openapi_test.go` 会以 `docs/openapi.yaml` 为准逐条断言 1:1 覆盖，漏改会失败。
