@@ -8783,7 +8783,7 @@ paths:
         先校验 query `state` 与 Cookie `aigate_oidc_state` 常量时间相等，
         通过后立即清除绑定 Cookie 并一次性消费 `oidc_login_states` 行（不存在、已过期或已消费均按
         失败处理，防重放）；query 中出现 `error` 或 `error_description` 或缺少 `code` 也按失败处理。
-        随后用状态行中密封的 PKCE verifier 与当前 OIDC 设置向 IdP 换 token，校验 ID Token
+        随后用状态行中密封的 PKCE verifier 与启动配置向 IdP 换 token，校验 ID Token
         （签名、issuer、audience、有效期、nonce 与邮箱声明），再按规范化邮箱复用既有账号或自动创建
         普通用户，并下发与密码登录一致的 `aigate_session` 会话。
 

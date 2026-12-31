@@ -10,4 +10,4 @@
 -- 执行方式：mysql -u... -p <db> < sql/20261231-remove-config-columns.sql
 -- ---------------------------------------------------------------------------
 
-ALTER TABLE settings DROP COLUMN smtp_host, DROP COLUMN smtp_port, DROP COLUMN smtp_username, DROP COLUMN smtp_password, DROP COLUMN smtp_from, DROP COLUMN smtp_security, DROP COLUMN public_base_url, DROP COLUMN oidc_enabled, DROP COLUMN oidc_issuer_url, DROP COLUMN oidc_client_id, DROP COLUMN oidc_client_secret, DROP COLUMN oidc_display_name;
+ALTER TABLE `settings` DROP COLUMN smtp_host, DROP COLUMN smtp_port, DROP COLUMN smtp_username, DROP COLUMN smtp_password, DROP COLUMN smtp_from, DROP COLUMN smtp_security, DROP COLUMN public_base_url, DROP COLUMN oidc_enabled, DROP COLUMN oidc_issuer_url, DROP COLUMN oidc_client_id, DROP COLUMN oidc_client_secret, DROP COLUMN oidc_display_name;

@@ -385,7 +385,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`smtp_host`, `smtp_port`, `smtp_username`, `smtp_password`, `smtp_from` and
   `smtp_security`) move to the new `email` section (keys `email.host`, `email.port`,
   `email.username`, `email.password`, `email.from`, `email.security`; the `-smtp-*` flags and
-  `AIGATE_SMTP_*` environment variables keep working), and `public_base_url` becomes
+  `AIGATE_SMTP_*` environment variables are added), and `public_base_url` becomes
   `server.public-base-url` (`-public-base-url` / `AIGATE_PUBLIC_BASE_URL`); values are validated at
   startup. The 12 `settings` columns, the corresponding `GET/PUT /admin/settings` request/response
   fields and the WebUI Settings «Email notifications» / «Single sign-on (OIDC)» tabs are removed;

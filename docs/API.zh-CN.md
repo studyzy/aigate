@@ -18,7 +18,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供七个层面�
 | 实时入口（WebSocket） | `/v1/realtime`、`/realtime`、`/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `Authorization: Bearer <token>`；OpenAI 入口另接受 `api-key` 头或 `openai-insecure-api-key.` 子协议，Gemini 入口另接受 `x-goog-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
 | 用户面 | `/api/user/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | 任意启用用户的访问 token（`gk-…`） |
-| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码；可选 OIDC 单点登录（在设置中配置） |
+| 网页登录 | `/api/auth/*` | 登录无需鉴权；退出需会话 Cookie 与 `X-CSRF-Token` | 用户名或邮箱与密码；可选 OIDC 单点登录（由 YAML oidc 节配置） |
 | MCP 面 | `/mcp/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | A2A 面 | `/a2a/*` | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 健康检查 | `/healthz` | 无 | — |
@@ -4220,7 +4220,7 @@ kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规
 `agent_workdir_rules` 校验失败同样返回 `400` 且错误文案以 `agent_workdir_rules` 开头（如 `agent_workdir_rules must be a JSON array`、`agent_workdir_rules[0].pattern must contain exactly one capture group`、`agent_workdir_rules[0].agent must be a canonical agent name`）；该字段更新只写 `settings.agent_workdir_rules` 列，成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `agent_workdir_rules` 前后规则文本（不记录抽取出的目录）。
 `session_identify_rules` 校验失败同样返回 `400` 且错误文案以 `session_identify_rules` 开头（如 `session_identify_rules must be a JSON array`、`session_identify_rules[0].header or .parent_header must be set`、`session_identify_rules[0].header must not be a credential header`）；该字段更新只写 `settings.session_identify_rules` 列，成功后当前实例立即 `Reload` 规则快照，其他实例通过 30 秒 TTL 刷新收敛；`settings` 资源的审计条目记录 `session_identify_rules` 前后规则文本。
 
-SMTP 6 项、`public_base_url` 与 OIDC 5 项已迁出 `settings`，改由 YAML `email` 节、`server.public-base-url` 与 `oidc` 节（或对应 flag / `AIGATE_*` 环境变量）配置；本接口不再返回、也不再接受这 12 个字段，请求中出现时按 JSON 解码默认语义忽略，不报错。对应启动校验见 `docs/deploy.zh-CN.md`「YAML 配置文件」。OIDC 回调地址仍为 `<public_base_url>/api/auth/oidc/callback`。
+SMTP 6 项、`public_base_url` 与 OIDC 5 项已迁出 `settings`，改由 YAML `email` 节、`server.public-base-url` 与 `oidc` 节（或对应 flag / `AIGATE_*` 环境变量）配置；本接口不再返回这 12 个字段；`PUT` 请求中的未知字段按 JSON 解码默认语义忽略，不报错。对应启动校验见 `docs/deploy.zh-CN.md`「YAML 配置文件」。OIDC 回调地址仍为 `<public_base_url>/api/auth/oidc/callback`。
 
 成本告警字段非法时整个请求在写库前被拒绝；四个成本告警字段的变更与其他设置字段一样记录在
 `settings` 资源的审计中。
@@ -7323,7 +7323,6 @@ OIDC 单点登录为可选能力，默认关闭，配置来自启动 YAML `oidc`
 使用站点源地址 `public_base_url`（如 `https://aigate.example.com`）时，通知邮件追加 `/ui/...`
 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`。`oidc.issuer-url` 须与 IdP 的 `issuer`
 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
-值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
 
 ##### GET /api/auth/providers
 
@@ -7488,7 +7487,7 @@ GET 响应示例：
 不存在的通知统一返回 `404 notification not found`，不泄露存在性。Cookie 会话认证的写操作需要
 `X-CSRF-Token`。
 
-通知行独立于邮件存在。配置了 SMTP（见 §3.7）且收件人有有效账号邮箱时，同一条通知会同时镜像
+通知行独立于邮件存在。配置了 SMTP（见 `docs/deploy.zh-CN.md`「邮件通知（SMTP）」）且收件人有有效账号邮箱时，同一条通知会同时镜像
 发邮件：投递异步且带重试，发送失败不会删除或阻塞站内通知。未配置完整 SMTP，或收件人无有效
 邮箱时，站内通知照常创建与使用，只是不发邮件。邮件状态仅内部记录，不经这些端点暴露。
 

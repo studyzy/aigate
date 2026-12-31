@@ -406,7 +406,7 @@ cat credential.json | aigatectl credentials create --data -     # 或从 stdin �
 aigatectl mcp import-openapi --data @manifest.json             # 清单文件的内容是等价 JSON 请求体
 ```
 
-> **安全警告**：`--data` 的 JSON 字面量会出现在 argv 中，会被 `ps`、shell 历史或
+> **安全警告**：`--data` 的 JSON 字面量会出现在 argv 中，可能被 `ps`、shell 历史或
 > 进程列表看到。**含敏感字段的请求体——`provider-models discover` / `probe-protocols` 的一次性 `api_key`、
 > 凭据 `secrets[].value`、密码（`password`、`current_password`、`new_password`）、管理助手审批 `secrets`、
 > 自定义请求头映射（`custom_headers`、`custom_http_headers`、`upstream_headers`）、导入数据里的明文

@@ -2007,8 +2007,9 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications table + s
 is not (a second run fails with `Duplicate column name`, deliberately). SQLite picks up the table
 and columns through AutoMigrate at startup. Fresh installs from the updated `sql/init.sql` already
 include them and must not run the script. SMTP configuration has moved to the YAML `email` section
-(see "Email notifications (SMTP)"); the old SMTP 7 `settings` columns are dropped by
-`sql/20261231-remove-config-columns.sql`.
+(see "Email notifications (SMTP)"); the 12 `settings` columns dropped by
+`sql/20261231-remove-config-columns.sql` include the six SMTP columns and `public_base_url`
+(plus the five OIDC columns).
 
 ### Agent identification and icon schema upgrade (MySQL only)
 

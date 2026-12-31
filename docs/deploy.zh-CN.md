@@ -1616,8 +1616,8 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但 `ALTER TABLE ... ADD COLUMN` 不可重复
 执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。SQLite 由 AutoMigrate 在启动时
 补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。SMTP 配置
-已迁至 YAML `email` 节（见「邮件通知（SMTP）」），原 `settings` 中的 SMTP 7 列由
-`sql/20261231-remove-config-columns.sql` 删除。
+已迁至 YAML `email` 节（见「邮件通知（SMTP）」），`sql/20261231-remove-config-columns.sql`
+删除的 12 列中包含 SMTP 6 列与 `public_base_url`（另 5 列为 OIDC 列）。
 
 ### Agent 识别规则与图标 schema 升级（仅 MySQL）
 
