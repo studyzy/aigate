@@ -429,3 +429,46 @@ func TestGetProvider_Gemini(t *testing.T) {
 		t.Fatalf("GetProvider(%q) returned %s, want %s", protocol.TypeGeminiGenerateContent, got, want)
 	}
 }
+
+// TestNonSpeechProvidersRejectSpeech 钉住非语音协议对语音/转写方法的显式拒绝：
+// Anthropic/Gemini/Responses 返回 NotSupported 哨兵；实时与自定义透传守卫维持各自既有哨兵。
+func TestNonSpeechProvidersRejectSpeech(t *testing.T) {
+	ctx := context.Background()
+
+	for _, mt := range []string{"anthropic-messages", "gemini-generate-content", "openai-responses"} {
+		p := provider.GetProvider(mt)
+		if _, _, err := p.Speech(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), nil, nil, nil, provider.SpeechOptions{}); !errors.Is(err, provider.ErrSpeechNotSupported) {
+			t.Errorf("GetProvider(%q).Speech err = %v, want ErrSpeechNotSupported", mt, err)
+		}
+		if _, _, err := p.Transcriptions(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil); !errors.Is(err, provider.ErrTranscriptionsNotSupported) {
+			t.Errorf("GetProvider(%q).Transcriptions err = %v, want ErrTranscriptionsNotSupported", mt, err)
+		}
+		if _, _, err := p.TranscriptionsStream(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil, nil, nil); !errors.Is(err, provider.ErrTranscriptionsNotSupported) {
+			t.Errorf("GetProvider(%q).TranscriptionsStream err = %v, want ErrTranscriptionsNotSupported", mt, err)
+		}
+	}
+
+	for _, mt := range []string{protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive} {
+		p := provider.GetProvider(mt)
+		if _, _, err := p.Speech(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), nil, nil, nil, provider.SpeechOptions{}); !errors.Is(err, provider.ErrRealtimeHTTPUnsupported) {
+			t.Errorf("GetProvider(%q).Speech err = %v, want ErrRealtimeHTTPUnsupported", mt, err)
+		}
+		if _, _, err := p.Transcriptions(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil); !errors.Is(err, provider.ErrRealtimeHTTPUnsupported) {
+			t.Errorf("GetProvider(%q).Transcriptions err = %v, want ErrRealtimeHTTPUnsupported", mt, err)
+		}
+		if _, _, err := p.TranscriptionsStream(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil, nil, nil); !errors.Is(err, provider.ErrRealtimeHTTPUnsupported) {
+			t.Errorf("GetProvider(%q).TranscriptionsStream err = %v, want ErrRealtimeHTTPUnsupported", mt, err)
+		}
+	}
+
+	p := provider.GetProvider(protocol.TypeCustomPassthrough)
+	if _, _, err := p.Speech(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), nil, nil, nil, provider.SpeechOptions{}); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Errorf("GetProvider(custom-passthrough).Speech err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.Transcriptions(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Errorf("GetProvider(custom-passthrough).Transcriptions err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+	if _, _, err := p.TranscriptionsStream(ctx, "k", "http://127.0.0.1:1", "m", []byte(`{}`), "application/json", nil, nil, nil); !errors.Is(err, provider.ErrCustomPassthroughHTTPUnsupported) {
+		t.Errorf("GetProvider(custom-passthrough).TranscriptionsStream err = %v, want ErrCustomPassthroughHTTPUnsupported", err)
+	}
+}

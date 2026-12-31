@@ -37,9 +37,39 @@ type Usage struct {
 	TotalTokens            int
 	PromptCacheReadTokens  int
 	PromptCacheWriteTokens int
+	// 音频计量字段：字符数（语音按字符计价）、音频输入/输出 token、音频输入时长（秒）。
+	InputCharacters       int
+	PromptAudioTokens     int
+	CompletionAudioTokens int
+	InputAudioSeconds     float64
 	// ReportedCost 是上游自报的本次请求成本（响应体 usage.cost），nil 表示上游未报。
 	// 只有 cost 存在且大于 0 时才赋值；上游报 0 同样视为未报（无法区分「免费」与「未填」）。
 	ReportedCost *float64
+}
+
+// SpeechOptions 是语音合成上游请求的可选控制项。
+type SpeechOptions struct {
+	// ForceUsageSSE 为 true 时向上游注入 stream_format=sse 并请求 identity 编码以换取用量。
+	ForceUsageSSE  bool
+	ResponseFormat string
+	Speed          float64
+	SpeedValid     bool
+}
+
+// SpeechResult 封装语音合成上游响应结果；Streamed 表示响应已写入客户端。
+type SpeechResult struct {
+	Usage       *Usage
+	Body        []byte
+	ContentType string
+	Streamed    bool
+}
+
+// TranscriptionResult 封装音频转写上游响应结果；Streamed 表示响应已写入客户端。
+type TranscriptionResult struct {
+	Usage       *Usage
+	Body        []byte
+	ContentType string
+	Streamed    bool
 }
 
 // CompletionResult holds a non-streaming response body and parsed usage.
@@ -213,6 +243,38 @@ type Provider interface {
 		reqBody []byte,
 		customHeaders map[string]string,
 	) (result *CompletionResult, statusCode int, err error)
+
+	// Speech 发送语音合成请求（可走 SSE 注入解码或二进制音频透传），
+	// 将音频字节写入 w 并返回用量；仅 OpenAI 兼容实现支持，其余返回 ErrSpeechNotSupported。
+	Speech(
+		ctx context.Context,
+		apiKey, apiBase, model string,
+		reqBody []byte,
+		w http.ResponseWriter,
+		flusher http.Flusher,
+		customHeaders map[string]string,
+		opts SpeechOptions,
+	) (result *SpeechResult, statusCode int, err error)
+
+	// Transcriptions 发送非流式音频转写请求；其余协议返回 ErrTranscriptionsNotSupported。
+	Transcriptions(
+		ctx context.Context,
+		apiKey, apiBase, model string,
+		reqBody []byte,
+		contentType string,
+		customHeaders map[string]string,
+	) (result *TranscriptionResult, statusCode int, err error)
+
+	// TranscriptionsStream 发送流式音频转写请求；其余协议返回 ErrTranscriptionsNotSupported。
+	TranscriptionsStream(
+		ctx context.Context,
+		apiKey, apiBase, model string,
+		reqBody []byte,
+		contentType string,
+		w http.ResponseWriter,
+		flusher http.Flusher,
+		customHeaders map[string]string,
+	) (result *TranscriptionResult, statusCode int, err error)
 }
 
 // richErrorf 用英文文案替换上游实现里的 i18n 文案，并通过 %w 把 base 保留在
@@ -283,6 +345,12 @@ var ErrRealtimeHTTPUnsupported = errors.New("realtime protocol requires a WebSoc
 // ErrCustomPassthroughHTTPUnsupported 表示自定义透传协议不走 HTTP Provider 转发（只走 /custom 前缀镜像入口）。
 var ErrCustomPassthroughHTTPUnsupported = errors.New("custom-passthrough protocol does not support HTTP provider forwarding")
 
+// ErrSpeechNotSupported 表示该 provider 协议不支持语音合成请求。
+var ErrSpeechNotSupported = errors.New("speech synthesis not supported by this provider")
+
+// ErrTranscriptionsNotSupported 表示该 provider 协议不支持音频转写请求。
+var ErrTranscriptionsNotSupported = errors.New("audio transcription not supported by this provider")
+
 // realtimeNoHTTPProvider 是 GetProvider 对实时协议的守卫实现：
 // 所有 HTTP 转发方法直接报错，绝不接触网络，便于入口守卫漏判时显式失败而非错发请求。
 type realtimeNoHTTPProvider struct{}
@@ -329,6 +397,24 @@ func (*realtimeNoHTTPProvider) Rerank(
 	return nil, 0, ErrRealtimeHTTPUnsupported
 }
 
+func (*realtimeNoHTTPProvider) Speech(
+	context.Context, string, string, string, []byte, http.ResponseWriter, http.Flusher, map[string]string, SpeechOptions,
+) (*SpeechResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) Transcriptions(
+	context.Context, string, string, string, []byte, string, map[string]string,
+) (*TranscriptionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
+func (*realtimeNoHTTPProvider) TranscriptionsStream(
+	context.Context, string, string, string, []byte, string, http.ResponseWriter, http.Flusher, map[string]string,
+) (*TranscriptionResult, int, error) {
+	return nil, 0, ErrRealtimeHTTPUnsupported
+}
+
 // passthroughNoHTTPProvider 是 GetProvider 对自定义透传协议的守卫实现：
 // 所有 HTTP 转发方法直接报错，绝不接触网络，便于入口守卫漏判时显式失败而非误发请求。
 type passthroughNoHTTPProvider struct{}
@@ -372,6 +458,24 @@ func (*passthroughNoHTTPProvider) ImageEdits(
 func (*passthroughNoHTTPProvider) Rerank(
 	context.Context, string, string, string, []byte, map[string]string,
 ) (*CompletionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) Speech(
+	context.Context, string, string, string, []byte, http.ResponseWriter, http.Flusher, map[string]string, SpeechOptions,
+) (*SpeechResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) Transcriptions(
+	context.Context, string, string, string, []byte, string, map[string]string,
+) (*TranscriptionResult, int, error) {
+	return nil, 0, ErrCustomPassthroughHTTPUnsupported
+}
+
+func (*passthroughNoHTTPProvider) TranscriptionsStream(
+	context.Context, string, string, string, []byte, string, http.ResponseWriter, http.Flusher, map[string]string,
+) (*TranscriptionResult, int, error) {
 	return nil, 0, ErrCustomPassthroughHTTPUnsupported
 }
 
