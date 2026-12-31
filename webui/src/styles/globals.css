@@ -339,7 +339,8 @@ body {
 }
 
 /* ===== TDesign 视觉令牌桥接：映射到 AIGate 现有 CSS 变量，保留 AIGate 观感 ===== */
-html:root {
+html:root,
+html:root[theme-mode="light"] {
   --td-brand-color: rgb(var(--blue-600));
   --td-brand-color-hover: rgb(var(--blue-700));
   --td-brand-color-active: rgb(var(--blue-800));
@@ -375,7 +376,8 @@ html:root {
   --td-radius-default: 8px;
 }
 
-html:root.dark {
+html:root.dark,
+html:root[theme-mode="dark"] {
   --td-brand-color: rgb(var(--blue-600)); /* 白字对比度 5.17:1 */
   --td-brand-color-hover: rgb(var(--blue-600)); /* 暗色 --blue-500 仅 4.23:1 不达标；--blue-700 在暗色是浅蓝 96 165 250（白字会失效），沿用旧暗色按钮 hover=base 的做法 */
   --td-brand-color-active: rgb(var(--blue-800)); /* 暗色 --blue-800=44 46 52 深灰，白字可读；--blue-700 同上是浅蓝，不可用作白字底 */
@@ -408,6 +410,46 @@ html:root.dark {
   --td-mask-active: rgb(var(--scrim) / 0.6);
 }
 
+/* 暗色品牌文字态：TDesign 把 --td-brand-color 同时当文字色用，而暗色 brand=blue-600 只满足白字按钮对比度（5.17:1），
+   当文字落在 surface 上仅约 3.3:1、落在 brand-color-light 上约 2.8:1，不满足正文 4.5:1；
+   这里保持 --td-brand-color 不动（白字按钮），把文字态改为 AIGate 暗色品牌文字色 blue-400（约 6.7:1），hover/active 用 blue-300。 */
+html:root.dark .t-select-option.t-is-selected:not(.t-is-disabled),
+html:root.dark .t-select-option.t-is-selected:not(.t-is-disabled) .t-checkbox__label,
+html:root.dark .t-is-selected.t-select-option__hover .t-checkbox__label,
+html:root.dark .t-select-option__highlight-item .t-is-highlight,
+html:root.dark .t-date-picker__cell--now .t-date-picker__cell-inner,
+html:root.dark .t-date-picker__presets a,
+html:root.dark .t-time-picker__panel-body-scroll-item.t-is-current,
+html:root.dark .t-link--theme-primary,
+html:root.dark .t-tabs__nav-item.t-is-active,
+html:root.dark .t-pagination__number:hover,
+html:root.dark .t-button--variant-text.t-button--theme-primary,
+html:root.dark .t-button--variant-text.t-button--theme-primary.t-button--ghost,
+html:root.dark .t-button--variant-outline.t-button--theme-primary,
+html:root.dark .t-button--variant-outline.t-button--theme-primary.t-button--ghost,
+html:root.dark .t-button--variant-dashed.t-button--theme-primary,
+html:root.dark .t-button--variant-dashed.t-button--theme-primary.t-button--ghost {
+  color: rgb(var(--blue-400));
+}
+
+html:root.dark .t-date-picker__presets a:hover,
+html:root.dark .t-link--theme-primary.t-link--hover-color:hover,
+html:root.dark .t-link--theme-primary:active,
+html:root.dark .t-button--variant-text.t-button--theme-primary:hover,
+html:root.dark .t-button--variant-text.t-button--theme-primary:focus-visible,
+html:root.dark .t-button--variant-outline.t-button--theme-primary:hover,
+html:root.dark .t-button--variant-outline.t-button--theme-primary:focus-visible,
+html:root.dark .t-button--variant-dashed.t-button--theme-primary:hover,
+html:root.dark .t-button--variant-dashed.t-button--theme-primary:focus-visible,
+html:root.dark .t-button--variant-text.t-button--ghost:active,
+html:root.dark .t-button--variant-outline.t-button--ghost:active,
+html:root.dark .t-button--variant-dashed.t-button--ghost:active,
+html:root.dark .t-button--variant-text.t-button--theme-primary.t-button--ghost:active,
+html:root.dark .t-button--variant-outline.t-button--theme-primary.t-button--ghost:active,
+html:root.dark .t-button--variant-dashed.t-button--theme-primary.t-button--ghost:active {
+  color: rgb(var(--blue-300));
+}
+
 /* 薄适配抽屉/表格的作用域样式：不污染页面上其他 TDesign 组件 */
 .aigate-drawer .t-drawer__body {
   padding: 0;
@@ -424,7 +466,7 @@ html:root.dark {
 
 .aigate-table .t-table,
 .aigate-table .t-table__content,
-.aigate-table table {
+.aigate-table .t-table table {
   background-color: rgb(var(--surface));
   color: rgb(var(--slate-900));
 }
