@@ -121,7 +121,7 @@ func TestComputeTurnInfo_PiSessionSources(t *testing.T) {
 	plain := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	plain.Header.Set("User-Agent", "curl/8.5.0")
 	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
-		got.SessionID != deriveAutoSessionID("hello") || got.Key == want.Key {
+		got.SessionID != deriveAutoSessionID("", "hello") || got.Key == want.Key {
 		t.Fatalf("non-pi request must not read prompt_cache_key (derives from first ask): %+v", got)
 	}
 

@@ -3759,8 +3759,9 @@ Responses continuation (only `previous_response_id` / `conversation` without `tu
 counted human user messages, it groups by the explicit session identifier from
 `settings.session_identify_rules` and request-body fallbacks (see "Session identification rules" below)
 — or, when none resolves, by the derived identifier
-`aigate-auto:<first 32 hex of sha256(first counted user message)>` (44 bytes) scoped by API key — plus
-the counted user message sequence (different conversations sharing the same first message merge).
+`aigate-auto:<first 32 hex of sha256(JSON array [agent, first counted user message])>` (44 bytes)
+scoped by API key — plus the counted user message sequence (conversations of the same Agent sharing
+the same first message still merge; different Agents never merge).
 Codex requests with `turn_id` still group exactly by session + `turn_id`; the known clients (DSH, omp,
 Claude Code CLI, pi, Kilo Code, Codex) keep their injection and auxiliary-request rules below. Auxiliary
 requests, stateful Responses, non-chat ingresses and requests with no counted user message stay
@@ -3961,13 +3962,13 @@ into `sessions` once on upgrade/startup (old rows without a session identifier s
 
 A chat request without an explicit session identifier enters the session list through a derived
 identifier when turn inference succeeds: the identifier is
-`aigate-auto:<first 32 hex of sha256(first counted user message)>` (`session_id` starts with
-`aigate-auto:`; non-chat ingresses, auxiliary requests, stateful Responses and requests without
-counted user messages derive nothing and still never appear). Derived sessions group by API key and
-the first counted user message: known limitation is that different sessions sharing the same first
-counted user message under one API key merge into one session, and turns with an identical counted
-user message sequence also merge (for example, repeated identical scripts/requests); different API
-keys never merge.
+`aigate-auto:<first 32 hex of sha256(JSON array [agent, first counted user message])>` (`session_id`
+starts with `aigate-auto:`; non-chat ingresses, auxiliary requests, stateful Responses and requests
+without counted user messages derive nothing and still never appear). Derived sessions group by API
+key, Agent and the first counted user message: known limitation is that different sessions of the same
+Agent sharing the same first counted user message under one API key merge into one session, and turns
+with an identical counted user message sequence also merge (for example, repeated identical
+scripts/requests); different API keys or different Agents never merge.
 
 Ownership and metadata: `api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` come from
 the `sessions` entity. The entity records the ownership snapshot at the time of its first usage ledger row; later

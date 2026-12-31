@@ -535,6 +535,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fixed name `ai-sdk` before the OpenClaw/Hermes prompt rules (12 default rules, 10 in the `agent_ua_rules` UA
   subset). On startup the engine replaces an unmodified legacy 11-rule default `agent_identify_rules` with the
   new 12-rule seed via compare-and-swap; custom, edited, or explicitly emptied (`[]`) configurations are untouched.
+- **Derived sessions and turns stay separated per Agent.** Without an explicit session identifier,
+  the derived `aigate-auto:` session and inferred turn keys hashed only the API key and the first
+  counted user message, so different Agents (for example QwenCode and pi) starting with the same
+  first prompt under one API key were merged into one session and one turn and the turn row listed
+  both Agents. The derivation now hashes the JSON array `[agent, first counted user message]`, so
+  different Agents never merge while the same Agent and user message sequence still group as before;
+  historical rows keep their stored keys (no backfill). Docs (`API*.md`, `openapi.yaml` + embedded
+  snapshot, `WEBUI.zh-CN.md`) updated; no API/schema change and no version bump.
+
 - **Admin Assistant refresh duplication and pinned bottom cards.** Refreshing or switching back to a
   running assistant session no longer duplicates already-persisted text (the stream resumes from
   `active_run.last_event_seq` and events already included in the detail snapshot are ignored), and

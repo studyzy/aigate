@@ -137,7 +137,7 @@ func TestComputeTurnInfo_ResponsesInputInference(t *testing.T) {
 	if first.Source != "inferred" || first.TurnID != "" || len(first.Key) != 64 {
 		t.Fatalf("bare request: got %+v", first)
 	}
-	if first.Key != second.Key || first.SessionID != deriveAutoSessionID("hi") || len(first.SessionKey) != 64 {
+	if first.Key != second.Key || first.SessionID != deriveAutoSessionID("", "hi") || len(first.SessionKey) != 64 {
 		t.Fatalf("bare request: got %+v / %+v, want stable derived session/turn", first, second)
 	}
 
@@ -395,7 +395,7 @@ func TestComputeTurnInfo_DSHSessionSources(t *testing.T) {
 
 	plain := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	if got := computeTurnInfo(plain, 7, KindChat, dshRespBody("session-abc", dshRespUser("hello"))); got.Source != "inferred" ||
-		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		got.SessionID != deriveAutoSessionID("", "hello") || got.Key == wantKey {
 		t.Fatalf("non-DSH request must not read prompt_cache_key (derives from first ask): %+v", got)
 	}
 }
@@ -587,7 +587,7 @@ func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	plain.Header.Set("User-Agent", "codex/1.0")
 	plain.Header.Set("x-litellm-session-id", "omp-session-1")
 	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
-		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		got.SessionID != deriveAutoSessionID("codex", "hello") || got.Key == wantKey {
 		t.Fatalf("non-omp request used omp session header (derives from first ask): %+v", got)
 	}
 
@@ -595,7 +595,7 @@ func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	claudeHeader.Header.Set("User-Agent", ompTestUA)
 	claudeHeader.Header.Set("x-claude-code-session-id", "omp-session-1")
 	if got := computeTurnInfo(claudeHeader, 7, KindChat, body); got.Source != "inferred" ||
-		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		got.SessionID != deriveAutoSessionID("omp", "hello") || got.Key == wantKey {
 		t.Fatalf("omp request must not read claude session header (derives from first ask): %+v", got)
 	}
 

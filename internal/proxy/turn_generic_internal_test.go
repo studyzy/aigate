@@ -86,10 +86,10 @@ func TestComputeTurnInfo_BareRequestsShareDerivedSession(t *testing.T) {
 	if a.Source != "inferred" || a.Key != b.Key || a.SessionID == "" || a.SessionID != b.SessionID {
 		t.Fatalf("bare requests = %+v / %+v, want stable derived session/turn", a, b)
 	}
-	if a.SessionID != deriveAutoSessionID("hi") {
-		t.Fatalf("derived session = %q, want %q", a.SessionID, deriveAutoSessionID("hi"))
+	if a.SessionID != deriveAutoSessionID("", "hi") {
+		t.Fatalf("derived session = %q, want %q", a.SessionID, deriveAutoSessionID("", "hi"))
 	}
-	// 同 API Key 完全相同用户消息序列的碰撞按已知限制合并；不同 key 作用域不同。
+	// 同 API Key 同 Agent 的完全相同用户消息序列的碰撞按已知限制合并；不同 key 作用域不同。
 	otherKey := computeTurnInfo(r, 8, KindChat, body)
 	if otherKey.Key == a.Key || otherKey.SessionID != a.SessionID || otherKey.SessionKey == a.SessionKey {
 		t.Fatalf("api key must scope derived turn/session keys: %+v vs %+v", otherKey, a)
@@ -116,7 +116,7 @@ func TestComputeTurnInfo_AnthropicAndResponsesShapes(t *testing.T) {
 		}},
 	}}
 	got := computeTurnInfo(ant, 7, KindChat, first)
-	if got.Source != "inferred" || len(got.Key) != 64 || got.SessionID != deriveAutoSessionID("介绍一下本项目的架构") || len(got.SessionKey) != 64 {
+	if got.Source != "inferred" || len(got.Key) != 64 || got.SessionID != deriveAutoSessionID("", "介绍一下本项目的架构") || len(got.SessionKey) != 64 {
 		t.Fatalf("anthropic first ask = %+v", got)
 	}
 	loop := map[string]any{"messages": []any{
@@ -158,7 +158,7 @@ func TestComputeTurnInfo_AnthropicAndResponsesShapes(t *testing.T) {
 	// Responses input 字符串与 item 数组都能推导；function_call_output 不计入人类消息。
 	respReq := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	str := map[string]any{"input": "hi"}
-	if fromStr := computeTurnInfo(respReq, 7, KindChat, str); fromStr.Source != "inferred" || fromStr.SessionID != deriveAutoSessionID("hi") || len(fromStr.SessionKey) != 64 {
+	if fromStr := computeTurnInfo(respReq, 7, KindChat, str); fromStr.Source != "inferred" || fromStr.SessionID != deriveAutoSessionID("", "hi") || len(fromStr.SessionKey) != 64 {
 		t.Fatalf("responses string input = %+v", fromStr)
 	}
 	items := map[string]any{"input": []any{
@@ -167,23 +167,59 @@ func TestComputeTurnInfo_AnthropicAndResponsesShapes(t *testing.T) {
 		}},
 		map[string]any{"type": "function_call_output", "call_id": "c1", "output": "ok"},
 	}}
-	if fromItems := computeTurnInfo(respReq, 7, KindChat, items); fromItems.Source != "inferred" || fromItems.SessionID != deriveAutoSessionID("hi") || fromItems.Key != computeTurnInfo(respReq, 7, KindChat, str).Key {
+	if fromItems := computeTurnInfo(respReq, 7, KindChat, items); fromItems.Source != "inferred" || fromItems.SessionID != deriveAutoSessionID("", "hi") || fromItems.Key != computeTurnInfo(respReq, 7, KindChat, str).Key {
 		t.Fatalf("responses item input = %+v", fromItems)
 	}
 }
 
-// TestDeriveAutoSessionID：派生会话标识带固定前缀、32 位十六进制摘要且确定性稳定。
+// TestDeriveAutoSessionID：派生会话标识带固定前缀、32 位十六进制摘要且确定性稳定；Agent 参与派生，
+// 同首问不同 Agent 不得共享摘要。
 func TestDeriveAutoSessionID(t *testing.T) {
 	const prefix = "aigate-auto:"
-	got := deriveAutoSessionID("hi")
+	got := deriveAutoSessionID("codex", "hi")
 	if !strings.HasPrefix(got, prefix) || len(got) != len(prefix)+32 {
 		t.Fatalf("deriveAutoSessionID = %q, want prefix %q with 32 hex chars", got, prefix)
 	}
-	if again := deriveAutoSessionID("hi"); again != got {
+	if again := deriveAutoSessionID("codex", "hi"); again != got {
 		t.Fatalf("deriveAutoSessionID not stable: %q vs %q", got, again)
 	}
-	if other := deriveAutoSessionID("hello"); other == got {
+	if other := deriveAutoSessionID("codex", "hello"); other == got {
 		t.Fatalf("different first message shared derived session %q", got)
+	}
+	if otherAgent := deriveAutoSessionID("pi", "hi"); otherAgent == got {
+		t.Fatalf("different agent shared derived session %q", got)
+	}
+	if emptyAgent := deriveAutoSessionID("", "hi"); emptyAgent == got {
+		t.Fatalf("empty agent shared derived session with codex: %q", got)
+	}
+}
+
+// TestComputeTurnInfo_DerivedIdentityScopedByAgent：无显式会话标识时，不同 Agent 用同一首问（含一个
+// 带 system-reminder 包装、一个纯文本）必须派生出不同会话与轮次键，不再被合并到同一轮；同 Agent 相同
+// 用户消息序列仍稳定复用同一会话与轮次。
+func TestComputeTurnInfo_DerivedIdentityScopedByAgent(t *testing.T) {
+	qwenBody := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "<system-reminder>\nThe following skills are available.\n</system-reminder>\n探索总结一下当前项目"}}}
+	piBody := map[string]any{"messages": []any{map[string]any{"role": "user", "content": "探索总结一下当前项目"}}}
+	withAgentCtx := func(r *http.Request, agent, ua string) *http.Request {
+		r.Header.Set("User-Agent", ua)
+		return r.WithContext(withAgent(r.Context(), agent))
+	}
+	qwenReq := withAgentCtx(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), "qwencode", "QwenCode/3.4.0 (linux; x64)")
+	piReq := withAgentCtx(httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), "pi", "pi/1.12.0 (linux; x64)")
+	qwen := computeTurnInfo(qwenReq, 7, KindChat, qwenBody)
+	pi := computeTurnInfo(piReq, 7, KindChat, piBody)
+	if qwen.Source != "inferred" || pi.Source != "inferred" || !strings.HasPrefix(qwen.SessionID, "aigate-auto:") || !strings.HasPrefix(pi.SessionID, "aigate-auto:") {
+		t.Fatalf("derived inference = %+v / %+v, want inferred derived sessions", qwen, pi)
+	}
+	if qwen.SessionID == pi.SessionID || qwen.SessionKey == pi.SessionKey || qwen.Key == pi.Key {
+		t.Fatalf("different agents with same first prompt merged: qwen=%+v pi=%+v", qwen, pi)
+	}
+	qwenAgain := computeTurnInfo(qwenReq, 7, KindChat, qwenBody)
+	if qwenAgain.SessionID != qwen.SessionID || qwenAgain.Key != qwen.Key {
+		t.Fatalf("same agent request not stable: %+v vs %+v", qwenAgain, qwen)
+	}
+	if qwen.SessionID != deriveAutoSessionID("qwencode", "探索总结一下当前项目") || pi.SessionID != deriveAutoSessionID("pi", "探索总结一下当前项目") {
+		t.Fatalf("derived session /= agent-scoped hash: qwen=%q pi=%q", qwen.SessionID, pi.SessionID)
 	}
 }
 

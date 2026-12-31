@@ -62,7 +62,7 @@ func TestDefaultSessionRulesResolveOpencodeSessions(t *testing.T) {
 			r := proxySessionTestRequest(tc.agent, nil, headers)
 			got := computeTurnInfo(r, 7, KindChat, body)
 			if tc.wantDerived {
-				want := deriveAutoSessionID("hello")
+				want := deriveAutoSessionID(tc.agent, "hello")
 				if got.SessionID != want {
 					t.Fatalf("SessionID = %q, want derived %q", got.SessionID, want)
 				}
@@ -101,7 +101,7 @@ func TestConfiguredSessionRulesAgentScopeAndOrder(t *testing.T) {
 		t.Fatalf("agent-scoped rule should win in order: got %q", got.SessionID)
 	}
 	got = computeTurnInfo(proxySessionTestRequest("other", compiled, map[string]string{"X-My-Session": "my-1"}), 7, KindChat, body)
-	if got.SessionID != deriveAutoSessionID("hello") || got.SessionID == "my-1" {
+	if got.SessionID != deriveAutoSessionID("other", "hello") || got.SessionID == "my-1" {
 		t.Fatalf("agent-scoped rule must not match other agent (derives from first ask): got %q", got.SessionID)
 	}
 	got = computeTurnInfo(proxySessionTestRequest("other", compiled, map[string]string{"X-My-Session": "my-1", "X-Global-Session": "g"}), 7, KindChat, body)
@@ -128,7 +128,7 @@ func TestEmptySessionRulesKeepBodyFallback(t *testing.T) {
 	r := proxySessionTestRequest("claude-cli", compiled, map[string]string{"x-claude-code-session-id": "claude-header"})
 	r.Header.Set("User-Agent", sessionTestClaudeUA)
 	if got := computeTurnInfo(r, 7, KindChat, sessionTestUserBody("hi")); !strings.HasPrefix(got.SessionID, "aigate-auto:") ||
-		got.SessionID == "claude-header" || got.SessionID != deriveAutoSessionID("hi") {
+		got.SessionID == "claude-header" || got.SessionID != deriveAutoSessionID("claude-cli", "hi") {
 		t.Fatalf("empty rules must ignore header and derive from the first ask: got %q", got.SessionID)
 	}
 	if got := computeTurnInfo(r, 7, KindChat, claudeBody); got.SessionID != "claude-body" {
@@ -157,7 +157,7 @@ func TestSessionRuleInvalidHeaderDoesNotFallBackToBody(t *testing.T) {
 		"x-claude-code-session-id": strings.Repeat("a", maxSessionIDLen+1),
 	})
 	if got := computeTurnInfo(r, 7, KindChat, body); !strings.HasPrefix(got.SessionID, "aigate-auto:") ||
-		got.SessionID == "claude-body" || got.SessionID != deriveAutoSessionID("hi") {
+		got.SessionID == "claude-body" || got.SessionID != deriveAutoSessionID("claude-cli", "hi") {
 		t.Fatalf("invalid configured header value must not fall back to body (derives from first ask): got %q", got.SessionID)
 	}
 }
