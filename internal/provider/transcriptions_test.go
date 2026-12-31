@@ -364,6 +364,24 @@ func TestTranscriptionsStream_SSEPassthroughAndUsage(t *testing.T) {
 			t.Fatalf("ReportedCost = %v, want 0.05", res.Usage.ReportedCost)
 		}
 	})
+
+	t.Run("sse done without trailing newline", func(t *testing.T) {
+		sse := []byte("data: {\"type\":\"transcript.text.delta\",\"delta\":\"hi\"}\n\ndata: [DONE]")
+		up, _ := startTranscriptionUpstream(t, http.StatusOK, "text/event-stream", sse)
+		body, ct := transcriptionForm(t)
+		rec := httptest.NewRecorder()
+		res, status, err := p.TranscriptionsStream(context.Background(), "", up.URL+"/v1", "up-model", body, ct, rec, rec, nil)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("TranscriptionsStream = (%+v, %d, %v)", res, status, err)
+		}
+		want := append(append([]byte{}, sse...), []byte("\n\n")...)
+		if !bytes.Equal(rec.Body.Bytes(), want) {
+			t.Fatalf("client SSE = %q, want %q (terminate [DONE] event with blank line)", rec.Body.Bytes(), want)
+		}
+		if res == nil || !res.Streamed || res.ContentType != "text/event-stream" {
+			t.Fatalf("result = %+v, want Streamed=true text/event-stream", res)
+		}
+	})
 }
 
 func TestTranscriptions_InvalidMultipartRejected(t *testing.T) {
@@ -409,4 +427,165 @@ func TestTranscriptions_InvalidMultipartRejected(t *testing.T) {
 	if _, hit := got.snapshot(); hit {
 		t.Fatal("upstream received a request for invalid multipart body")
 	}
+}
+
+// TestTranscriptions_Non2xxLargeErrorBodyNotTruncated 证明非 2xx 错误体走 ReadUpstreamBody
+// （64 MiB 上限）而非 1 MiB 截断：1.5 MiB 错误体必须完整回传。
+func TestTranscriptions_Non2xxLargeErrorBodyNotTruncated(t *testing.T) {
+	bigBody := bytes.Repeat([]byte("E"), (1<<20)+(1<<19)) // 1.5 MiB
+	p := provider.GetProvider(protocol.TypeOpenAITranscriptions)
+
+	t.Run("non-stream", func(t *testing.T) {
+		up, _ := startTranscriptionUpstream(t, http.StatusBadRequest, "application/json", bigBody)
+		body, ct := transcriptionForm(t)
+		res, status, err := p.Transcriptions(context.Background(), "", up.URL+"/v1", "up-model", body, ct, nil)
+		if err != nil || status != http.StatusBadRequest {
+			t.Fatalf("Transcriptions = (%+v, %d, %v), want status 400", res, status, err)
+		}
+		if res == nil || !bytes.Equal(res.Body, bigBody) {
+			gotLen := 0
+			if res != nil {
+				gotLen = len(res.Body)
+			}
+			t.Fatalf("body len = %d, want %d (must not truncate at 1 MiB)", gotLen, len(bigBody))
+		}
+		if res.Streamed || res.Usage != nil {
+			t.Fatalf("result = %+v, want Streamed=false Usage=nil", res)
+		}
+	})
+
+	t.Run("stream not written", func(t *testing.T) {
+		up, _ := startTranscriptionUpstream(t, http.StatusBadRequest, "application/json", bigBody)
+		body, ct := transcriptionForm(t)
+		rec := httptest.NewRecorder()
+		res, status, err := p.TranscriptionsStream(context.Background(), "", up.URL+"/v1", "up-model", body, ct, rec, rec, nil)
+		if err != nil || status != http.StatusBadRequest {
+			t.Fatalf("TranscriptionsStream = (%+v, %d, %v), want status 400", res, status, err)
+		}
+		if res == nil || !bytes.Equal(res.Body, bigBody) {
+			gotLen := 0
+			if res != nil {
+				gotLen = len(res.Body)
+			}
+			t.Fatalf("body len = %d, want %d (must not truncate at 1 MiB)", gotLen, len(bigBody))
+		}
+		if res.Streamed || res.Usage != nil {
+			t.Fatalf("result = %+v, want Streamed=false Usage=nil", res)
+		}
+		if rec.Body.Len() != 0 || rec.Flushed || rec.Header().Get("Content-Type") != "" {
+			t.Fatalf("client was written: body len=%d flushed=%v ct=%q", rec.Body.Len(), rec.Flushed, rec.Header().Get("Content-Type"))
+		}
+	})
+}
+
+// TestTranscriptions_Non2xxReadErrorPropagated 用 Content-Length 大于实际写入字节的 mock 上游
+// 稳定触发响应体读取 unexpected EOF：非 2xx 读取失败必须作为 error 返回，不返回截断体、不写 w。
+func TestTranscriptions_Non2xxReadErrorPropagated(t *testing.T) {
+	allowPrivateForTest(t)
+	p := provider.GetProvider(protocol.TypeOpenAITranscriptions)
+	newTruncatedUpstream := func(t *testing.T) *httptest.Server {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":`)
+			// 返回时响应体不足 Content-Length，服务端关闭连接，客户端读取得到 unexpected EOF。
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	t.Run("non-stream", func(t *testing.T) {
+		up := newTruncatedUpstream(t)
+		body, ct := transcriptionForm(t)
+		res, status, err := p.Transcriptions(context.Background(), "", up.URL+"/v1", "up-model", body, ct, nil)
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("Transcriptions err = %v, want wrapped io.ErrUnexpectedEOF", err)
+		}
+		if res != nil || status != 0 {
+			t.Fatalf("result = (%+v, %d), want (nil, 0)", res, status)
+		}
+	})
+
+	t.Run("stream not written", func(t *testing.T) {
+		up := newTruncatedUpstream(t)
+		body, ct := transcriptionForm(t)
+		rec := httptest.NewRecorder()
+		res, status, err := p.TranscriptionsStream(context.Background(), "", up.URL+"/v1", "up-model", body, ct, rec, rec, nil)
+		if !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("TranscriptionsStream err = %v, want wrapped io.ErrUnexpectedEOF", err)
+		}
+		if res != nil || status != 0 {
+			t.Fatalf("result = (%+v, %d), want (nil, 0)", res, status)
+		}
+		if rec.Body.Len() != 0 || rec.Flushed || rec.Header().Get("Content-Type") != "" {
+			t.Fatalf("client was written: body len=%d flushed=%v ct=%q", rec.Body.Len(), rec.Flushed, rec.Header().Get("Content-Type"))
+		}
+	})
+}
+
+// TestTranscriptions_Non200SuccessNotParsed 证明仅 200 解析 usage/duration；
+// 201/204 等其它 2xx 不产出 Usage（nil）、响应体原样返回、不写 w、Streamed=false。
+func TestTranscriptions_Non200SuccessNotParsed(t *testing.T) {
+	p := provider.GetProvider(protocol.TypeOpenAITranscriptions)
+	usageBody := []byte(`{"text":"hi","duration":3.5,"usage":{"type":"tokens","input_tokens":7,"output_tokens":2,"total_tokens":9}}`)
+
+	t.Run("non-stream 201", func(t *testing.T) {
+		up, _ := startTranscriptionUpstream(t, http.StatusCreated, "application/json", usageBody)
+		body, ct := transcriptionForm(t)
+		res, status, err := p.Transcriptions(context.Background(), "", up.URL+"/v1", "up-model", body, ct, nil)
+		if err != nil || status != http.StatusCreated {
+			t.Fatalf("Transcriptions = (%+v, %d, %v), want status 201", res, status, err)
+		}
+		if res == nil || res.Usage != nil || res.Streamed || !bytes.Equal(res.Body, usageBody) || res.ContentType != "application/json" {
+			t.Fatalf("result = %+v, want Usage=nil Streamed=false body preserved ContentType=application/json", res)
+		}
+	})
+
+	t.Run("non-stream 204", func(t *testing.T) {
+		up, _ := startTranscriptionUpstream(t, http.StatusNoContent, "application/json", nil)
+		body, ct := transcriptionForm(t)
+		res, status, err := p.Transcriptions(context.Background(), "", up.URL+"/v1", "up-model", body, ct, nil)
+		if err != nil || status != http.StatusNoContent {
+			t.Fatalf("Transcriptions = (%+v, %d, %v), want status 204", res, status, err)
+		}
+		if res == nil || res.Usage != nil || res.Streamed || len(res.Body) != 0 {
+			t.Fatalf("result = %+v, want Usage=nil Streamed=false empty body", res)
+		}
+	})
+
+	t.Run("stream 201 non-sse", func(t *testing.T) {
+		up, _ := startTranscriptionUpstream(t, http.StatusCreated, "application/json", usageBody)
+		body, ct := transcriptionForm(t)
+		rec := httptest.NewRecorder()
+		res, status, err := p.TranscriptionsStream(context.Background(), "", up.URL+"/v1", "up-model", body, ct, rec, rec, nil)
+		if err != nil || status != http.StatusCreated {
+			t.Fatalf("TranscriptionsStream = (%+v, %d, %v), want status 201", res, status, err)
+		}
+		if res == nil || res.Usage != nil || res.Streamed || !bytes.Equal(res.Body, usageBody) {
+			t.Fatalf("result = %+v, want Usage=nil Streamed=false body preserved", res)
+		}
+		if rec.Body.Len() != 0 || rec.Flushed || rec.Header().Get("Content-Type") != "" {
+			t.Fatalf("client was written: body len=%d flushed=%v ct=%q", rec.Body.Len(), rec.Flushed, rec.Header().Get("Content-Type"))
+		}
+	})
+
+	t.Run("stream 201 sse buffered", func(t *testing.T) {
+		sse := []byte("data: {\"type\":\"transcript.text.done\",\"text\":\"hi\",\"usage\":{\"type\":\"tokens\",\"input_tokens\":5,\"output_tokens\":1,\"total_tokens\":6}}\n\ndata: [DONE]\n\n")
+		up, _ := startTranscriptionUpstream(t, http.StatusCreated, "text/event-stream", sse)
+		body, ct := transcriptionForm(t)
+		rec := httptest.NewRecorder()
+		res, status, err := p.TranscriptionsStream(context.Background(), "", up.URL+"/v1", "up-model", body, ct, rec, rec, nil)
+		if err != nil || status != http.StatusCreated {
+			t.Fatalf("TranscriptionsStream = (%+v, %d, %v), want status 201", res, status, err)
+		}
+		if res == nil || res.Usage != nil || res.Streamed || !bytes.Equal(res.Body, sse) || res.ContentType != "text/event-stream" {
+			t.Fatalf("result = %+v, want Usage=nil Streamed=false SSE body preserved", res)
+		}
+		if rec.Body.Len() != 0 || rec.Flushed || rec.Header().Get("Content-Type") != "" {
+			t.Fatalf("client was written: body len=%d flushed=%v ct=%q", rec.Body.Len(), rec.Flushed, rec.Header().Get("Content-Type"))
+		}
+	})
 }

@@ -33,7 +33,7 @@ import (
 const transcriptionTimeout = 5 * time.Minute
 
 // Transcriptions 向 OpenAI 兼容上游发送 POST {base}/audio/transcriptions 并缓冲响应。
-// 非 2xx 只返回缓冲错误体（Usage=nil）；2xx 原样返回响应体字节并解析用量与时长。
+// 非 2xx 完整缓冲错误体（64 MiB 上限，Usage=nil）；2xx 原样返回响应体字节，仅 200 解析用量与时长。
 func (p *OpenAIProvider) Transcriptions(
 	ctx context.Context,
 	apiKey, apiBase, model string,
@@ -56,10 +56,14 @@ func (p *OpenAIProvider) Transcriptions(
 	}
 	defer resp.Body.Close()
 
-	// 非 2xx 只缓冲错误体由入口决定回退/透传，绝不解析用量。
+	// 非 2xx 错误体按 64 MiB 上限完整缓冲由入口决定回退/透传（读取出错作为 error 返回），绝不解析用量。
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		errBody, err := ReadUpstreamBody(resp.Body)
+		if err != nil {
+			return nil, 0, richErrorf(err, "failed to read upstream response")
+		}
 		return &TranscriptionResult{
-			Body:        readUpstreamErrorBody(resp.Body),
+			Body:        errBody,
 			ContentType: resp.Header.Get("Content-Type"),
 		}, resp.StatusCode, nil
 	}
@@ -67,8 +71,9 @@ func (p *OpenAIProvider) Transcriptions(
 }
 
 // TranscriptionsStream 向 OpenAI 兼容上游发送流式转写请求。
-// 2xx 且上游为 text/event-stream 时逐行原样透传 SSE 并旁路解析用量（Streamed=true）；
-// 2xx 非 SSE 响应按非流式缓冲返回（Streamed=false）；非 2xx 只缓冲错误体不写客户端。
+// 200 且上游为 text/event-stream 时逐行原样透传 SSE 并旁路解析用量（Streamed=true）；
+// 2xx 非 SSE 或非 200 的 2xx 响应按非流式缓冲返回（Streamed=false，非 200 不解析用量）；
+// 非 2xx 完整缓冲错误体（64 MiB 上限）不写客户端。
 func (p *OpenAIProvider) TranscriptionsStream(
 	ctx context.Context,
 	apiKey, apiBase, model string,
@@ -94,15 +99,19 @@ func (p *OpenAIProvider) TranscriptionsStream(
 	defer resp.Body.Close()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		errBody, err := ReadUpstreamBody(resp.Body)
+		if err != nil {
+			return nil, 0, richErrorf(err, "failed to read upstream response")
+		}
 		return &TranscriptionResult{
-			Body:        readUpstreamErrorBody(resp.Body),
+			Body:        errBody,
 			ContentType: resp.Header.Get("Content-Type"),
 		}, resp.StatusCode, nil
 	}
-	if isEventStreamContentType(resp.Header.Get("Content-Type")) {
+	if resp.StatusCode == http.StatusOK && isEventStreamContentType(resp.Header.Get("Content-Type")) {
 		return passThroughTranscriptionSSE(resp.Body, w, flusher)
 	}
-	// 上游忽略 stream 返回非 SSE：按非流式缓冲路径返回原文与用量。
+	// 上游忽略 stream 返回非 SSE，或非 200 的 2xx（不解析用量、不写 w）：按非流式缓冲路径返回原文。
 	return readTranscriptionResponse(resp)
 }
 
@@ -121,14 +130,18 @@ func newTranscriptionRequest(
 	}, customHeaders)
 }
 
-// readTranscriptionResponse 缓冲 2xx 转写响应体（64 MiB 上限）并解析用量/时长；响应体字节不改写。
+// readTranscriptionResponse 缓冲 2xx 转写响应体（64 MiB 上限），仅 200 解析用量/时长；
+// 响应体字节不改写，非 200 的 2xx 返回 Usage=nil。
 func readTranscriptionResponse(resp *http.Response) (*TranscriptionResult, int, error) {
 	respBody, err := ReadUpstreamBody(resp.Body)
 	if err != nil {
 		return nil, 0, richErrorf(err, "failed to read upstream response")
 	}
 	ct := resp.Header.Get("Content-Type")
-	usage := parseTranscriptionResponseUsage(respBody, ct)
+	var usage *Usage
+	if resp.StatusCode == http.StatusOK {
+		usage = parseTranscriptionResponseUsage(respBody, ct)
+	}
 	return &TranscriptionResult{Usage: usage, Body: respBody, ContentType: ct}, resp.StatusCode, nil
 }
 
