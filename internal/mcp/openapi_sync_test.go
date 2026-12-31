@@ -117,10 +117,12 @@ func TestBuiltinOpenAPIFilesTools(t *testing.T) {
 			groupByOp[id] = g.Name
 		}
 	}
-	// 既有 217 个操作 + 8 个 Files 操作 + 4 个批处理操作全部进入目录；admin 组规模含 3 个代理管理操作。
+	// 既有 217 个操作 + 8 个 Files 操作 + 4 个批处理操作 + 2 个语音合成操作全部进入目录；
+	// admin 组规模含 3 个代理管理操作。转写入口为 multipart，按既有判定跳过不进入目录。
 	const builtinBatchToolOps = 4
-	if len(spec.Operations) != 217+len(builtinFilesToolOps)+builtinBatchToolOps {
-		t.Errorf("内置规格操作数 = %d, 期望 %d", len(spec.Operations), 217+len(builtinFilesToolOps)+builtinBatchToolOps)
+	const builtinAudioSpeechOps = 2
+	if len(spec.Operations) != 217+len(builtinFilesToolOps)+builtinBatchToolOps+builtinAudioSpeechOps {
+		t.Errorf("内置规格操作数 = %d, 期望 %d", len(spec.Operations), 217+len(builtinFilesToolOps)+builtinBatchToolOps+builtinAudioSpeechOps)
 	}
 	if total != len(spec.Operations) {
 		t.Errorf("组工具枚举覆盖 %d 个操作, 期望 %d（不得静默丢弃既有工具）", total, len(spec.Operations))

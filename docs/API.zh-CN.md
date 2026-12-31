@@ -13,6 +13,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供七个层面�
 | 层面 | 路径前缀 | 认证方式 | 凭据 |
 |------|----------|----------|------|
 | 数据面 | `/v1/*`、`/v1beta/models*` | `Authorization: Bearer <token>`；`/v1/messages` 另接受 `x-api-key`；`/v1beta/models*` 另接受 `x-goog-api-key` | 数据面密钥（`sk-ag-…`） |
+| 音频入口（语音合成 / 转写） | `/v1/audio/speech`、`/audio/speech`、`/v1/audio/transcriptions`、`/audio/transcriptions` | `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 自定义 API 透传 | `/custom/{name}`、`/custom/{name}/{rest...}`（任意 HTTP 方法） | `x-api-key`（优先）或 `Authorization: Bearer <token>` | 数据面密钥（`sk-ag-…`） |
 | 实时入口（WebSocket） | `/v1/realtime`、`/realtime`、`/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `Authorization: Bearer <token>`；OpenAI 入口另接受 `api-key` 头或 `openai-insecure-api-key.` 子协议，Gemini 入口另接受 `x-goog-api-key` | 数据面密钥（`sk-ag-…`） |
 | 管理面 | `/admin/*` | `Authorization: Bearer <token>`；也接受 `aigate_session` Cookie（写操作需带 `X-CSRF-Token`） | `role=admin` 用户（全部路由）或 `role=group_admin` 用户（仅部门范围路由）的访问 token（`gk-…`） |
@@ -299,7 +300,7 @@ Responses 错误体（见 §2）；
 上游桶满时跳到候选链的下一个候选；全部已满且未发起任何尝试时返回 `429`（仅熔断跳过仍为
 `502`；一旦发起过尝试，既有失败语义不变）。`background: true` 的 Responses 在创建 queued 行
 之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、`decision` / `llm`
-策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶。
+策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶。
 
 #### 层级预算与限流
 
@@ -429,7 +430,7 @@ Org、有效用户/项目、密钥三层桶（分组限流与并发上限是沿�
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `/v1/decisions`、`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models`
-**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **已知限制**
 
@@ -820,7 +821,7 @@ curl http://127.0.0.1:8080/v1beta/models/svc-gemini \
 | `data[].max_input_tokens` | integer | 派生的输入上限：`context_window - max_output_tokens`，未配输出上限时取 `context_window`；减法结果 `<= 0` 或未配置时省略。这是**派生值**，不是上游数字的透传。 |
 | `data[].input` / `data[].input_modalities` | string[] | `supports_image` 为 true 时 `["text","image"]`，否则 `["text"]`。 |
 | `data[].output_modalities` | string[] | 恒为 `["text"]`。 |
-| `data[].mode` | string | 由该下游模型的候选上游协议族按写死优先级 image > embedding > rerank > decisions > realtime > passthrough > chat 推导：任一候选为生图族（`openai-images`）→ `"image"`；否则任一候选为嵌入族（`openai-embeddings`）→ `"embedding"`；否则任一候选为重排族（`cohere-rerank`）→ `"rerank"`；否则任一候选为决策族（`openai-decisions` / `systemone`）→ `"decisions"`；否则任一候选为实时族（`openai-realtime` / `gemini-live`）→ `"realtime"`；否则任一候选为自定义透传族（`custom-passthrough`）→ `"passthrough"`（`/v1/models` 不列出自定义服务模型，故此处不会出现 `passthrough`）；其余（含没有候选边）→ `"chat"`。下游行本身不保存上游协议，`mode` 每次请求按 `ai_model_targets` 边的候选上游计算。混合族候选本期不承诺（建议一个下游服务模型只挂同一协议族候选）。 |
+| `data[].mode` | string | 由该下游模型的候选上游协议族按写死优先级 image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat 推导：任一候选为生图族（`openai-images`）→ `"image"`；否则任一候选为嵌入族（`openai-embeddings`）→ `"embedding"`；否则任一候选为重排族（`cohere-rerank`）→ `"rerank"`；否则任一候选为决策族（`openai-decisions` / `systemone`）→ `"decisions"`；否则任一候选为实时族（`openai-realtime` / `gemini-live`）→ `"realtime"`；否则任一候选为语音合成族（`openai-speech`）→ `"speech"`；否则任一候选为语音转写族（`openai-transcriptions`）→ `"transcription"`；否则任一候选为自定义透传族（`custom-passthrough`）→ `"passthrough"`（`/v1/models` 不列出自定义服务模型，故此处不会出现 `"passthrough"`）；其余（含没有候选边）→ `"chat"`。下游行本身不保存上游协议，`mode` 每次请求按 `ai_model_targets` 边的候选上游计算。混合族候选本期不承诺（建议一个下游服务模型只挂同一协议族候选）。 |
 | `data[].effort.supported_levels` | string[] | `effort_levels` 去掉 `none`；未配置、或只配了 `none`（过滤后无可下发档位）时省略。 |
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` 去掉 `minimal`（保留 `none` 作为关闭开关）；未配置或过滤后无档位时省略。 |
 
@@ -1253,7 +1254,7 @@ Responses 错误体，chat 沿用 OpenAI 风格错误体，`/v1/messages` 则用
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行），其并发槽位在后台任务结束时释放。`/v1/decisions`、
-`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
 
 **不支持的能力**
 
@@ -1474,6 +1475,55 @@ curl http://127.0.0.1:8080/v1/rerank \
   -d '{"model":"rerank-v3","query":"什么是网关？","documents":["一个代理","一个 LLM 网关"],"top_n":2}'
 ```
 
+### POST /v1/audio/speech（语音合成模型）
+
+把 OpenAI 兼容的语音合成请求（`model`、`input`、`voice`、`response_format`、`speed`、`stream_format` 等按上游原生语义填写）转发到 `protocol_types` 包含 `openai-speech` 的上游。无版本别名 `POST /audio/speech` 为同一 handler；两条路径的用量行 `endpoint` 均记 `/v1/audio/speech`。出站路径 `<url>/audio/speech`（`url` 须含 `/v1`，见 §9「上游 URL 拼接规则」）。入口复用 `/v1/chat/completions` 同一条准入链（密钥鉴权、模型绑定、递归路由、候选过滤、配额、限流、熔断/fallback）。
+
+- **鉴权与管线**：`Authorization: Bearer sk-ag-…` → 读取 JSON 请求体（非法 JSON 或非对象 400 `invalid json body`；请求体上限 `-max-request-body-mb`，默认 200 MiB，超限 413 `request body too large`）→ 模型解析（KindSpeech 候选过滤、配额预检）→ 协议守卫（只接受 `openai-speech`，否则 400 `model type %s does not support speech synthesis`；跨族模型更早在候选集被过滤，返回 400 `no available upstream model for this model`）→ 配额准入 → 限流准入 → 转发/fallback → 记账。
+- **参数原样透传、不做归一**：网关只读取路由与计量辅助字段：`input`（非字符串/缺失按空串计费）、`response_format`、`speed` 与顶层是否出现 `stream_format` 键（任意值即视为调用方已指定）。`voice`、`response_format` 枚举、`speed` 范围等全部由上游校验，网关不校验。`speed` 省略等价 1.0；显式非数值或不在 [0.25, 4.0] 视为无效（不参与时长折算，回退事件 `output_tokens` / 0）。
+- **请求改写**：只把顶层 `model` 替换为解析出的上游 `model_id`（逐字节区间替换保留其余字段，缺失时追加）；网关注入用量 SSE 时再追加 `stream_format: "sse"` 并加请求头 `Accept-Encoding: identity`。
+- **上游用量 SSE 注入与解码**（逐 attempt 按 target 当前生效价目判定）：target 为 token 口径（`base.input_character_nanos == 0`）、任一 token 价（`input_nanos` / `output_nanos` / `input_audio_nanos` / `output_audio_nanos`）> 0 且调用方未指定 `stream_format` 时，网关注入 `stream_format: "sse"` + `Accept-Encoding: identity`；上游返回 `text/event-stream` 时把 `speech.audio.delta` 的 `audio`（base64）解码为音频字节写给调用方（逐块 flush，`Content-Type` 按 `response_format` 映射），解码音频喂时长统计器，并从 `speech.audio.done` 读 `input_tokens` / `output_tokens` / `cost`。调用方显式指定 `stream_format`（如 `audio` 或 `sse`）时不注入、不改写请求：SSE 事件逐行原样透传并旁路解析用量，二进制音频原样透传。字符价模型（`input_character_nanos > 0`）不注入。
+- **媒体类型**：`response_format` 映射 mp3→`audio/mpeg`、opus→`audio/opus`、aac→`audio/aac`、flac→`audio/flac`、wav→`audio/wav`、pcm→`audio/pcm`，缺省/未知→`audio/mpeg`；二进制音频响应优先沿用上游 `audio/*` Content-Type，否则按 `response_format` 映射；SSE 响应 `Content-Type: text/event-stream`。响应体字节**绝不重编码、不改写**（不回写合成 usage）；只设置 `Content-Type`（不复制上游其它响应头、不复制 `Content-Length`）；流式逐块 flush。
+- **响应形态**：调用方指定 `stream_format: "sse"` → SSE 原样透传并旁路解析用量；二进制音频（默认或 `stream_format: "audio"`）→ 原样流式透传并测算时长；网关注入的 SSE → 解码回音频流给调用方，并按 `speech.audio.done` 计量。
+- **计量与计费**：
+  - 字符口径（`base.input_character_nanos > 0`）：`input_characters × base.input_character_nanos`，完成侧不计费。输入字符数按最终记账 target 的 `Provider` 判定：`"openai"` 取 `input` 的 Unicode 码点数（**含空白**）；其它 provider 名去空白后计数。
+  - token 口径（否则）：`prompt_tokens` 来自上游 SSE 用量事件（`input_tokens`）；`completion_tokens = completion_audio_tokens = floor(音频时长秒 × speed × 20)`（时长来自 mp3/opus/aac/flac/wav/pcm 流式容器测算；时长不可得或 speed 无效时回退事件 `usage.output_tokens` / 0）；`total_tokens = prompt_tokens + completion_tokens`。提示 token 固定按 `base.input_nanos`；输出音频 token 按 `base.output_audio_nanos`，为 0 回退 `base.output_nanos`。
+  - 音频计价全部按价目快照的**基础价**平铺：**不参与 `peak_hours` 峰谷与 `rates` 扩展费率档位**；音频 token 价为 0 回退同名文字 token 价。上游 `usage.cost > 0` 仍按 `use_upstream_cost` 优先；汇率折算、价目纠错重算与配额成本规则沿用既有逻辑；音频模型 `usage_quantity` 保持 0。
+- **限流、熔断与降级**：与 `/v1/chat/completions` 同一套 60 秒窗口桶（Org、有效用户/项目、密钥层级、密钥 × 下游模型、选中的上游模型与并发上限；分组限流与并发上限沿活跃组树继承）。准入预占输入 token（`input` 为字符串时取 UTF-8 字符数 / 4 向上取整至少 1，缺失或非字符串为 0）与输入字符数（字符串时取含空白码点数，缺失或非字符串为 0），无输出预留；成本预占按 target 当前生效价目的字符价/token 价估算。fallback 候选只保留 `openai-speech` 协议族；已向客户端写出 2xx 字节后禁止 fallback；429/5xx 在未写响应前可切换候选。决策策略既有的 non-chat 短路同样生效（无 `messages` 不发起决策模型调用）。
+- **记账与偏差**：仅 2xx 产生用量；非 2xx 原样透传状态码、`Content-Type` 与上游错误体（≤1 MiB 缓冲）并记状态行。SSE 沿用尾帧门：记账成功才放行最后一个完整事件（失败丢弃终态）。**二进制音频流直通，无法扣终态帧**：记账在流结束后执行，失败时无法改写已发出的 200 响应，只记录服务端结构化告警 `slog.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)`（不新增重试表、flag 或 503——显式偏差）。缓冲结果（非 2xx）先记账成功再写响应，记账失败经 `writeUsageRecordError` 返回 503 且不写响应。流式已写 2xx 后中途错误按 200 记部分用量并记告警。
+- **不接入与不承诺**：不接护栏；请求日志（requestlog）与日志回调（Langfuse/OTLP）不采集音频入口；不采集 Agent 提示词（仅请求头参与 Agent 识别）；不做上游形态归一、参数语义校验或响应重编码；不做 Gemini 或其它厂商原生音频协议转换；不做 `/v1/audio/translations`。
+- **上限**：请求体 `-max-request-body-mb`（默认 200 MiB）；上游响应流式透传（无 `ReadUpstreamBody` 上限）；非 2xx 错误体上限 1 MiB。
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/speech \
+  -H "Authorization: Bearer <SK_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"tts-1","input":"你好世界","voice":"alloy","response_format":"mp3"}' -o out.mp3
+```
+
+### POST /v1/audio/transcriptions（语音转写模型）
+
+把 OpenAI 兼容的 `multipart/form-data` 语音转写请求转发到 `protocol_types` 包含 `openai-transcriptions` 的上游；出站路径 `<url>/audio/transcriptions`（`url` 须含 `/v1`）。无版本别名 `POST /audio/transcriptions` 为同一 handler；两条路径的用量行 `endpoint` 均记 `/v1/audio/transcriptions`。
+
+- **鉴权与入站校验**：`Authorization: Bearer sk-ag-…`；读取原始 body（请求体上限 `-max-request-body-mb`，默认 200 MiB，超限 413 `request body too large`）。`Content-Type` 必须为带 boundary 的 `multipart/form-data`，否则 415 `unsupported media type: multipart/form-data required`；缺收尾 boundary 或 multipart 格式非法 400 `invalid multipart form body`。按 part 顺序遍历：`model` 必须恰好出现一次且为无 filename 的非空文本表单字段（缺失/重复/文件型/空值 → 400 `model is required as a single multipart form field`）；`response_format` 与 `stream`（表单值 `true`/`1`，大小写不敏感，视为流式）由网关读取；`file` 文件 part 边读边喂时长嗅探器（wav/mp3/flac/ogg 可识别，其余时长未知），不缓存独立副本；其余 part 在解析表单中丢弃但原样保留在原始 body 中。
+- **转发**：按 part 顺序重组 multipart，只把 `model` 表单字段值替换为解析出的上游 `model_id`；其余 part 字段名、顺序、filename、part `Content-Type` 与文件字节逐字节保留；出站 `Content-Type` 重新生成 boundary。fallback 换目标时用入站原始 body 与 boundary 重新重组。
+- **管线与守卫**：模型解析按 KindTranscription 过滤候选；协议守卫只接受 `openai-transcriptions`（`400 model type %s does not support audio transcription` 是第二道防线——跨族模型更早被候选过滤，返回 400 `no available upstream model for this model`）；转发前做配额准入与密钥限流准入。限流桶与熔断/fallback 同 `/v1/chat/completions`；fallback 只保留 `openai-transcriptions` 协议族，429/5xx 未写响应前可切换，已向客户端写出 SSE 后禁止 fallback。准入预占固定输入 1 token 与上传文件嗅探出的音频秒数（最小正输入值满足预占封顶规则，无输出预留）；秒价/字符价成本预占按 target 当前生效价目估算。决策策略 non-chat 短路同样生效。
+- **响应**：上游状态码透传，**响应体字节绝不改写**（不写回合成 usage）。上游给了 `Content-Type` 就原样保留；缺失时按 `response_format` 兜底（text/srt/vtt → `text/plain`，其余 → `application/json`）。非 2xx 上游错误体按 64 MiB 上限完整缓冲后原样透传并记状态行。
+- **流式**：表单 `stream=true`（或 `1`）走流式上游调用。上游 200 且 `Content-Type: text/event-stream` 时 SSE 行原样透传（遇 `data: [DONE]` 写出后补事件分隔空行并立即结束，不再等上游关闭），旁路解析 `transcript.text.done` 的 `usage`；响应 `Content-Type: text/event-stream`。上游忽略 `stream`（2xx 非 SSE）或返回非 200 的 2xx 时按非流式缓冲路径处理（仅 200 解析用量）。非 2xx 走缓冲错误路径并允许 fallback。SSE 沿用尾帧门：记账成功才放行最后一个事件。
+- **计量与计费**：仅 2xx 产生用量。JSON/SSE 的 `usage` 解析：usage 对象中的 `input_tokens` / `output_tokens` / `total_tokens`（缺省按两者之和）与 `input_token_details.audio_tokens`（缺省 0）存在时总会读取；`usage.type == "duration"` 且 `seconds > 0` 时读取 `seconds`；`usage.cost > 0` 作为上游自报成本（`use_upstream_cost` 口径）。时长回退优先级：usage duration 秒数 → 响应顶层 `duration` → SRT/VTT 文本时间戳（`hh:mm:ss[.,]mmm` 取最大）→ 上传文件容器时长；无任何时长按 0。**上传文件时长只用于记账，不写回响应。** 计价模式选择：有 token 用量（`prompt_tokens > 0` 或 `completion_tokens > 0` 或 `prompt_audio_tokens > 0`）且价目声明了任一 token 价（`input_nanos` / `output_nanos` / `input_audio_nanos` / `output_audio_nanos` > 0）→ token 口径：输入音频 token 按 `base.input_audio_nanos`（为 0 回退 `base.input_nanos`），其余提示 token 按 `base.input_nanos`，输出 token 按 `base.output_nanos`；否则按秒口径：`round(秒数 × rate)`，`rate` 优先 `base.output_second_nanos > 0`，否则 `base.input_second_nanos > 0`，否则 0（秒价均为 0 时秒口径费用为 0；秒数非法或非正时费用为 0）；两套都声明且响应带 token 用量时 token 优先；只配秒价时响应给的 token 不覆盖秒价。音频计价全部按基础价平铺（不参与 `peak_hours` / `rates`）；`input_audio_seconds` 记录最终采用的时长秒（0 表示未知）。
+- **记账与偏差**：非流式（含流式上游返回非 SSE）先同步记账成功再写状态码、`Content-Type` 与响应体；记账失败经 `writeUsageRecordError` 返回 503 且不写响应。流式已写出响应后的记账失败只记录结构化告警 `slog.Error("audio usage loss alert", "error_category": "audio_usage_record_failed", ...)`（尾帧门按既有语义丢弃终态），不返回 503。流式中途错误/中止用已解析字段与上传文件时长记部分用量（按秒模型有上传时长保底；token 模型无 done 时 tokens 为 0）。
+- **不接入与不承诺**：不接护栏；请求日志与日志回调不采集音频入口；不做 `/v1/audio/translations`、不做 Gemini 或其它厂商原生协议转换、不做异步音频作业；上传文件时长解析限定 wav/mp3/flac/ogg。
+- **上限**：请求体 `-max-request-body-mb`（默认 200 MiB）；非 2xx 与 2xx 缓冲响应体上限 64 MiB。
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/transcriptions \
+  -H "Authorization: Bearer <SK_TOKEN>" \
+  -F "model=whisper-1" \
+  -F "file=@audio.mp3" \
+  -F "response_format=json"
+```
+
+
 ### 批处理 API（POST /v1/batches、GET /v1/batches、GET /v1/batches/{batch_id}、POST /v1/batches/{batch_id}/cancel）
 
 把 OpenAI 兼容的批处理请求做一层薄转发：先以 `sk-ag-` 数据面密钥鉴权，解析出唯一一条上游模型行，
@@ -1611,7 +1661,7 @@ curl -X POST "http://127.0.0.1:8080/v1/batches/batch_1/cancel?model=down-batch" 
 两条入口都**不支持流式**：请求体出现 `stream: true` 直接返回 `400`。
 
 这两条入口（以及 `decision` / `llm` 策略发起的内部调用）**不接入**限流；只有
-`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits` 与 `/v1/rerank` 接入。
+`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions` 与 `/v1/rerank` 接入。
 
 #### 请求：OpenAI Decisions 形态
 
@@ -1932,8 +1982,7 @@ curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
   照记；token 各列恒为 `0`；`UsageQuantity` 记计费数量（`per_call` 2xx 为 1、`field` 2xx 为提取数量、其余为 0）；
   `CountTowardQuota` 为 true；非 2xx 也记一行（金额 0）。记账使用脱离请求取消的上下文与独立超时，客户端断开
   也完成记账。
-- 管理端用量明细 `GET /admin/usage/logs` 与导出 `GET /admin/usage/export`（JSON 与 CSV 末列 `usage_quantity`）
-  增加只读字段 `usage_quantity`；`GET /api/user/usage/logs` 的用户安全字段不含该列；日聚合不新增数量维度。
+- 管理端用量明细 `GET /admin/usage/logs` 与导出 `GET /admin/usage/export`（JSON 与 CSV）增加只读字段 `usage_quantity`（CSV 列顺序末尾现为 `usage_quantity,input_characters,prompt_audio_tokens,completion_audio_tokens,input_audio_seconds`）；`GET /api/user/usage/logs` 的用户安全字段不含该列；日聚合不新增数量维度。
 - 不接护栏、请求日志采集、回调、会话/轮次识别；自定义流量不参与既有推理入口的候选列表。
 
 **管理面与 CLI**
@@ -1994,9 +2043,9 @@ MCP 服务器、Agent、全局用量/审计（`GET /admin/usage/summary` 除外�
 | `model_name` | string | 展示名。 |
 | `url` | string | 上游基础地址。 |
 | `credential_id` | integer | 引用的凭据 ID；`0` 表示未引用。 |
-| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`、`openai-realtime`、`gemini-live`、`custom-passthrough`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议（含两个实时协议与 `custom-passthrough`）为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §9「运行须知」）。`custom-passthrough` 的 `url` 是上游 base URL（绝对 `http(s)`、无 userinfo/query/fragment），不做 `/v1` 归一化与尾路径拼接，只经 `/custom/{name}` 前缀镜像入口转发（见 §2「自定义 API 透传」），且只能手工登记（发现、协议探测、连通性探测均不支持）。 |
-| `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image`、`rerank`、`realtime` 或 `passthrough`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`；`openai-realtime` / `gemini-live` → `realtime`；`custom-passthrough` → `passthrough`）。与 `GET /v1/models` 的 `mode` 同源（`/v1/models` 不列出 `custom-passthrough` 服务模型，故其取值不含 `passthrough`）。 |
-| `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类协议（`openai-decisions` / `systemone`）、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`。 |
+| `protocol_types` | string[] | 上游协议集合（落库为 `ai_model.protocol_type` 的 JSON 字符串数组）：取值 `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`openai-speech`、`openai-transcriptions`、`cohere-rerank`、`openai-realtime`、`gemini-live`、`custom-passthrough`。仅三种对话协议（`openai-responses`、`anthropic-messages`、`openai-completions`）允许多值，服务端去重并按该优先级排序；其它协议（含两个实时协议、两个音频协议与 `custom-passthrough`）为单元素集合。转发时按下游入口协议从集合中选择：命中入口协议则直通，否则按同一优先级选一个转换目标。同时决定 `url` 的拼接方式（见 §9「运行须知」）：`openai-speech` 请求 `<url>/audio/speech`、`openai-transcriptions` 请求 `<url>/audio/transcriptions`（`url` 须含 `/v1`）。音频协议保持 `billing_mode=per_token`（音频计价由音频基础价字段驱动）。`custom-passthrough` 的 `url` 是上游 base URL（绝对 `http(s)`、无 userinfo/query/fragment），不做 `/v1` 归一化与尾路径拼接，只经 `/custom/{name}` 前缀镜像入口转发（见 §2「自定义 API 透传」），且只能手工登记（发现、协议探测、连通性探测均不支持）。 |
+| `mode` | string | 只读模型类型，由 `protocol_types` 的协议族派生：`chat`、`embedding`、`decisions`、`image`、`rerank`、`realtime`、`speech`、`transcription` 或 `passthrough`（`openai-decisions` / `systemone` → `decisions`；`openai-images` → `image`；`cohere-rerank` → `rerank`；`openai-realtime` / `gemini-live` → `realtime`；`openai-speech` → `speech`；`openai-transcriptions` → `transcription`；`custom-passthrough` → `passthrough`）。与 `GET /v1/models` 的 `mode` 同源（`/v1/models` 不列出 `custom-passthrough` 服务模型，故其取值不含 `passthrough`）。优先级 image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat。 |
+| `billing_mode` | string | 计费口径：`per_token`（默认，如实记账）或 `input_only`（completion 记 0）。决策类协议（`openai-decisions` / `systemone`）、`openai-embeddings`、`openai-images` 与 `cohere-rerank` 创建时缺省为 `input_only`；音频协议（`openai-speech` / `openai-transcriptions`）保持 `per_token`，音频计价按音频基础价字段执行，不受 `billing_mode` 影响。 |
 | `custom_http_headers` | object \| null | 允许透传的头（字符串值）。 |
 | `compat_options` | object | `/v1/responses` 的模型兼容选项（见 §2 `POST /v1/responses`「模型兼容选项」）；未配置时为 `{}`。 |
 | `quota_day` | integer | 模型级日 token 配额；`-1` 表示不限。 |
@@ -2036,7 +2085,7 @@ MCP 服务器、Agent、全局用量/审计（`GET /admin/usage/summary` 除外�
 | `model_name` | string | 否 | `""` | |
 | `url` | string | **是** | — | 去空白后必须非空。 |
 | `credential_id` | integer | 否 | `0` | 必须引用存在的凭据，否则 `400 credential <id> not found`。 |
-| `protocol_types` | string[] | **是** | — | 新上游行的协议集合（写入 `ai_model.protocol_type` 列；**响应**字段同名 `protocol_types`）。单协议传单元素数组；仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，混合协议族或未知取值返回 `400`。服务端去重并按 Responses > Messages > Completions 排序。合法取值：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`cohere-rerank`、`openai-realtime`、`gemini-live`、`custom-passthrough`。实时模型与自定义透传模型须人工登记：发现接口与协议自动探测都不会推断实时/自定义协议。`custom-passthrough` 为单元素协议：`url` 必须是绝对 `http(s)` base URL 且不含 userinfo/query/fragment，否则返回 `400`（见 §2「自定义 API 透传」）。 |
+| `protocol_types` | string[] | **是** | — | 新上游行的协议集合（写入 `ai_model.protocol_type` 列；**响应**字段同名 `protocol_types`）。单协议传单元素数组；仅 `openai-responses`、`anthropic-messages`、`openai-completions` 三种对话协议允许多元素，混合协议族或未知取值返回 `400`。服务端去重并按 Responses > Messages > Completions 排序。合法取值：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`openai-speech`、`openai-transcriptions`、`cohere-rerank`、`openai-realtime`、`gemini-live`、`custom-passthrough`。实时模型、音频模型（`openai-speech` / `openai-transcriptions`）与自定义透传模型须人工登记：协议自动探测不会推断音频/实时/自定义协议。`custom-passthrough` 为单元素协议：`url` 必须是绝对 `http(s)` base URL 且不含 userinfo/query/fragment，否则返回 `400`（见 §2「自定义 API 透传」）。 |
 | `billing_mode` | string | 否 | 按 `protocol_types` 推 | `per_token` 或 `input_only`；决策、嵌入、生图与重排模型缺省为 `input_only`。 |
 | `custom_http_headers` | object | 否 | 无 | 字符串值的 JSON 对象；`null` 存为空值。 |
 | `compat_options` | object | 否 | `{}` | 严格校验：未知字段或越界取值返回 `400`，文案指明字段（如 `compat_options.responses_route must be one of: chat, messages`）。 |
@@ -2178,6 +2227,9 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 自定义透传模型（`custom-passthrough`）同样在凭据解析与任何出站请求之前早退：
 `{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for custom-passthrough protocol …; no request was sent, verify the model through the custom API route"}`；不向上游发任何请求，也不新增 `error_kind` 枚举值。
 
+语音合成（`openai-speech`）与语音转写（`openai-transcriptions`）模型同样在凭据解析与任何出站请求之前**早退**：
+`{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for speech protocol \"openai-speech\"; no request was sent, verify the model through the corresponding audio endpoint"}`（转写同构，协议名为 `openai-transcriptions`）；不向上游发任何请求，也不新增 `error_kind` 枚举值——请用对应音频入口验证。
+
 **探测完成时以 HTTP `200` 返回**，成功/失败体现在 body 的 `ok`：
 
 | Body | 含义 |
@@ -2223,7 +2275,7 @@ curl -X PUT http://127.0.0.1:8080/admin/provider-models/1 \
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `model_type` | string，必填 | `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。不支持 `custom-passthrough`：显式返回 `400 model_type custom-passthrough is not supported for model discovery`，不发起上游请求。 |
+| `model_type` | string，必填 | `openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`openai-speech`、`openai-transcriptions` 或 `cohere-rerank`。不支持 `custom-passthrough`：显式返回 `400 model_type custom-passthrough is not supported for model discovery`，不发起上游请求。 |
 | `url` | string，必填 | 与 `model.url` 语义一致；三种对话协议共用 BaseUrl（去掉末尾 `/`；路径以 `/v1`、`/v4` 等版本段结尾时保留该段并直接拼协议尾路径，否则先补 `/v1`），`gemini-generate-content` 是带 `/v1beta` 的 base。 |
 | `api_key` | string，可选 | 直接使用（适用于尚未落库的新密钥）；保留兼容。 |
 | `credential_id` | number，可选 | 改用已保存凭据的第一个 header 密钥；`0` 表示不使用凭据。 |
@@ -2247,7 +2299,7 @@ OpenAI / Anthropic / Gemini 的老形状，把各路别名归一到这一套字�
 只保留 `chat` / `embedding` / `decisions` 三种；上游的 `evaluation` 归一为 `decisions`，
 缺失或未知值省略该字段（如上游未返回 `mode` 的模型）。**discover 的 `mode` 不会返回
 `image` 或 `rerank`**（上游声明的 `mode` 归一化只有这三种，与 `/v1/models` 的 `mode` 枚举不同）；
-生图模型需在控制台手动选择 `openai-images` 协议，重排模型需手动选择 `cohere-rerank` 协议。新建供应商时，控制台按此字段自动
+生图模型需在控制台手动选择 `openai-images` 协议，重排模型需手动选择 `cohere-rerank` 协议，语音合成/转写模型需手动选择 `openai-speech` / `openai-transcriptions` 协议。新建供应商时，控制台按此字段自动
 选择模型协议：`embedding` → `openai-embeddings`，`decisions` → `openai-decisions`，其余沿用
 表单选择的协议。
 
@@ -3348,6 +3400,10 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
       "total_tokens": 160,
       "prompt_cache_read_tokens": 0,
       "prompt_cache_write_tokens": 0,
+      "input_characters": 0,
+      "prompt_audio_tokens": 0,
+      "completion_audio_tokens": 0,
+      "input_audio_seconds": 0,
       "status_code": 200,
       "latency": 512,
       "currency": "CNY",
@@ -3366,7 +3422,9 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 
 `agent` 是请求记账时按当前 `settings.agent_identify_rules` 规则识别出的规范 Agent 标识（例如 `codex`、`dsh`、`openclaw`，或 `curl` 这类产品 token；识别规则与三协议提示词口径见 §3.7「Agent 识别规则」）：规则按配置顺序匹配，首条产生非空名字的规则生效；捕获模式取唯一捕获组文本经规范名口径规范化（ASCII 小写、仅保留 RFC 9110 产品 token 字符、最多 64 字节），固定名模式取固定名。三个聊天入口在提示词改写前结合请求头与系统提示词识别，非聊天入口仅按请求头规则识别。全部未命中或规则为空时取空串 `""`。规则变更不回溯改写历史行；该字段出现前的历史行取值为空串 `""`。
 
-`usage_quantity` 是自定义计价的计费数量：`per_call` 在上游 2xx 时为 `1`，`field` 在上游 2xx 时为响应字段提取到的非负整数数量；token 计价、上游非 2xx、字段未命中或未计费行为 `0`。自定义流量的四个 token 字段恒为 `0`。`GET /admin/usage/export` 的 JSON 行同样包含该字段，CSV 在原有列末尾追加 `usage_quantity` 列。
+`usage_quantity` 是自定义计价的计费数量：`per_call` 在上游 2xx 时为 `1`，`field` 在上游 2xx 时为响应字段提取到的非负整数数量；token 计价、上游非 2xx、字段未命中或未计费行为 `0`。自定义流量的四个 token 字段恒为 `0`。
+
+音频计量字段（非音频请求均为 `0`）：`input_characters` 是 Speech 输入字符数（字符价口径计费依据）；`prompt_audio_tokens` 是 Transcription 输入音频 token 数（`input_token_details.audio_tokens`）；`completion_audio_tokens` 是 Speech 按音频时长 × 语速 × 20 折算的输出音频 token 数；`input_audio_seconds` 是 Transcription 最终采用的计费时长（秒，0 表示未知）。这四个字段只出现在管理端用量视图（`GET /admin/usage/logs`、`GET /admin/usage/export` 与 `GET /admin/usage/turns` 的 `calls`）；`GET /api/user/usage/logs` 的用户安全行不含它们，`usage_sessions` / `usage_turns` 聚合也不加音频列。`GET /admin/usage/export` 的 JSON 行同样包含该字段，CSV 在原有列末尾依次追加 `usage_quantity` 与 4 个音频列（`input_characters`、`prompt_audio_tokens`、`completion_audio_tokens`、`input_audio_seconds`）——`usage_quantity` 不再是末列。
 
 两者的错误：日期 / `group_by` / id 过滤非法返回 `400`；数据库错误返回 `500`。
 
@@ -3643,15 +3701,15 @@ API Key 作用域与首条计入用户消息分组；已知限制是同一 API K
 
 #### GET /admin/usage/export
 
-以文件流导出用量明细（字段与 `/admin/usage/logs` 一致）；过滤参数与 `logs` 同源；导出按批流式写出（不会整表载入内存）。
+以文件流导出用量明细（字段与 `/admin/usage/logs` 一致）；过滤参数与 `logs` 同源；导出按批流式写出（不会整表载入内存）。CSV 表头在 `usage_quantity` 之后追加 4 个音频计量列 `input_characters`、`prompt_audio_tokens`、`completion_audio_tokens`、`input_audio_seconds`（`usage_quantity` 不再是末列）；JSON 导出行同样包含这 4 个字段。
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | `format` | string | `csv`（默认）或 `json`；其余取值返回 `400 format must be csv or json`。 |
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | 语义同 `/admin/usage/logs`。 |
 
-- `format=csv` → `text/csv` 附件，首行为表头（`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity`）。
-- `format=json` → `{"logs": [ … ]}` 流式输出，行对象与 `logs` 一致（含 `agent`、`cost_vendor_nanos`、`cost_platform_nanos`、`usage_quantity` 与 `currency`）。
+- `format=csv` → `text/csv` 附件，首行为表头（`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity,input_characters,prompt_audio_tokens,completion_audio_tokens,input_audio_seconds`）。
+- `format=json` → `{"logs": [ … ]}` 流式输出，行对象与 `logs` 一致（含 `agent`、`cost_vendor_nanos`、`cost_platform_nanos`、`usage_quantity`、`currency` 与 4 个音频计量字段）。
 
 两种格式里的金额都是**整数纳元**的十进制数字串（CSV 列与 JSON 字段同名），单位与两列含义见 §3.10。
 
@@ -4214,7 +4272,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   识别出的规范名写入请求上下文，**同时用于**：
   1. **用量统计的 `agent` 维度**：随用量记录落库到 `llm_usage_logs.agent`，并用于用量查询的 `agent` 过滤与 `group_by=agent` 聚合（规则变更不回溯改写历史用量行）；
   2. **Agent 上下文策略**（§3.17）：按该 `agent` 匹配提示词改写、禁用裁剪等策略。因此策略匹配的是客户端原始提示词对应的身份，而不是被网关注入改写后的提示词。
-- **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/images/edits`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
+- **非聊天入口**（如 `POST /v1/embeddings`、`POST /v1/images/generations`、`POST /v1/images/edits`、`POST /v1/audio/speech`、`POST /v1/audio/transcriptions`、`POST /v1/rerank`、`/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`）：只传入请求头，**仅匹配 `header` 规则**，`system_prompt` 规则一律跳过。
 
 ##### 工作目录规则（`agent_workdir_rules`）
 
@@ -4667,7 +4725,7 @@ payload 的分节名（`provider_models[]`、`service_models[]`、`targets[]`、
 | `provider_models[].provider` / `model_id` | string | `model_id` 必填；`(provider, model_id)` 为幂等键。 |
 | `provider_models[].url` | string | 必填。 |
 | `provider_models[].credential` | string | 凭据**名**；空 = 不引用凭据。必须能解析到库中/本次计划的凭据。 |
-| `provider_models[].protocol_types` | string[] | 协议集合（写入 `ai_model.protocol_type` 列）：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images` 或 `cohere-rerank`。 |
+| `provider_models[].protocol_types` | string[] | 协议集合（写入 `ai_model.protocol_type` 列）：`openai-completions`、`anthropic-messages`、`openai-responses`、`openai-decisions`、`systemone`、`gemini-generate-content`、`openai-embeddings`、`openai-images`、`openai-speech`、`openai-transcriptions`、`cohere-rerank`、`openai-realtime`、`gemini-live` 或 `custom-passthrough`。 |
 | `provider_models[].model_name` | string | 可选展示名。 |
 | `provider_models[].quota_day` / `enabled` | integer / bool | 可选；默认 `-1` / `true`。 |
 | `provider_models[].context_window` | integer | 可选能力声明；须 `>= 0`（校验同 `POST /admin/provider-models`），并复制到自动创建的服务模型。 |
@@ -4801,6 +4859,9 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 | 字段 | 说明 |
 |------|------|
 | `base.input_nanos` / `base.output_nanos` / `base.cache_read_nanos` / `base.cache_write_nanos` | 基础输入 / 输出 / 缓存读 / 缓存写价（纳元/百万 token，十进制字符串）。任何组件找不到扩展行时的最终回退值；`0` 是合法价格。 |
+| `base.input_character_nanos` | Speech 每输入字符价格（纳元，十进制字符串）。`> 0` 时 Speech 走字符口径。 |
+| `base.input_audio_nanos` / `base.output_audio_nanos` | 每百万输入 / 输出音频 token 价格（纳元，十进制字符串）。为 `0` 时分别回退 `base.input_nanos` / `base.output_nanos`。 |
+| `base.input_second_nanos` / `base.output_second_nanos` | Transcription 每秒价格（纳元，十进制字符串）。秒口径下 `output_second_nanos > 0` 优先于 `input_second_nanos`。 |
 | `rates[].component` | `input` / `output` / `cache_read` / `cache_write`。 |
 | `rates[].period` | `peak` / `offpeak` / `""`（空串 = 不分时段的通配行）。 |
 | `rates[].context_min_tokens` | 该行生效的最小 prompt token 数（整数，`>= 0`，`0` = 基础档）。 |
@@ -4835,6 +4896,42 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
      `peak_hours`、时区非法、窗口格式错、`days` 全越界）时按**高峰价**计价——fail-closed，
      绝不静默打折。只有显式开启峰谷的模型会走到这条路径。
 
+#### 音频计价（speech / transcription）
+
+音频模型（`openai-speech` / `openai-transcriptions` 协议族）在上述五个音频基础价字段与四个文字 token 价格之外计量。
+音频计价始终使用价目快照的**基础价平铺**：`peak_hours` 峰谷与 `rates` 扩展费率档位**都不参与**音频计价；
+音频 token 价为 `0` 时回退同名文字 token 价（`input_audio_nanos` → `input_nanos`、`output_audio_nanos` → `output_nanos`）。
+上游自报 `usage.cost > 0` 仍按 `use_upstream_cost` 优先；汇率折算、价目纠错重算与配额成本规则沿用既有逻辑；
+音频流量 `usage_quantity` 保持 `0`。端点行为（SSE 注入/解码、媒体类型与时长优先级）见 §2
+`POST /v1/audio/speech` 与 `POST /v1/audio/transcriptions`。
+
+- **Speech 口径**：`base.input_character_nanos > 0` 时走字符口径（`input_characters × input_character_nanos`，
+  完成侧不计费）；否则 token 口径：提示 token 按 `base.input_nanos`，完成音频 token 按
+  `base.output_audio_nanos`（为 0 回退 `base.output_nanos`）。
+  `completion_tokens = completion_audio_tokens = floor(音频时长秒 × speed × 20)`；时长不可得或 speed
+  无效时回退上游事件 `output_tokens`。输入字符数按最终记账 target 的 provider 名判定：`openai` 取
+  Unicode 码点数（含空白），其它 provider 名忽略空白。
+- **Transcription 口径**：有 token 用量（`prompt_tokens > 0` 或 `completion_tokens > 0` 或
+  `prompt_audio_tokens > 0`）且价目声明了任一 token 价（`input_nanos` / `output_nanos` /
+  `input_audio_nanos` / `output_audio_nanos` > 0）时走 token 口径：输入音频 token 按
+  `base.input_audio_nanos`（为 0 回退 `base.input_nanos`），其余提示 token 按 `base.input_nanos`，
+  输出 token 按 `base.output_nanos`；否则走秒口径 `round(秒数 × rate)`，`rate` 为
+  `base.output_second_nanos`（> 0 优先）否则 `base.input_second_nanos`（> 0）否则 0（秒价均为 0 或秒数非法/非正时
+  秒口径费用为 0；两套都声明且响应带 token 用量时 token 优先；只配秒价时响应给的 token 不覆盖秒价）。
+  `input_audio_seconds` 记录最终采用的时长秒（0 表示未知）；时长优先级：usage duration → 响应顶层
+  `duration` → SRT/VTT 时间戳 → 上传文件容器时长。
+- **汇总表口径**：`daily_usage_summaries` 不新增音频计量列，仅放宽零 token 跳过守卫：当 `total_tokens > 0`
+  **或** `input_characters` / `prompt_audio_tokens` / `completion_audio_tokens` / `input_audio_seconds`
+  任一 > 0 时仍写入聚合行；请求数与成本列照常累计，token 列对音频请求保持 0（字符/按秒计价模型
+  tokens 为 0）。五张派生日报表（`daily_usage_models`、`daily_usage_keys`、`daily_usage_users`、
+  `daily_usage_groups`、`daily_usage_agents`）与 `usage_sessions` / `usage_turns` 不暴露音频计量列，
+  音频用量请查看管理端用量明细/导出中的 4 个音频字段。配额成本规则读 `llm_usage_logs.cost_platform_nanos`，
+  音频成本自然纳入；token 配额规则看到实际（可能为 0 的）token 数。
+- **价目纠错**：纠错快照与审计值包含全部 9 个基础价字段；重算受影响用量时把行上记录的
+  `input_characters` / `prompt_audio_tokens` / `completion_audio_tokens` / `input_audio_seconds` 与
+  token 数一并传入计价输入，并由模型家族（`speech` / `transcription`）选择音频公式。
+
+
 **调价 ≠ 纠错**：调整正式价格请 `POST /admin/provider-models/{id}/prices` **追加新快照**
 （从 `effective_at` 起影响新请求，不回溯历史）。若某份已有快照是录入错误，必须用
 `POST /admin/model-prices/{id}/correct` 修正并重算引用它的历史用量。
@@ -4850,7 +4947,7 @@ API 里所有金额都是**整数纳元**（字段后缀 `_nanos`），1 纳元 
 - `usage_aggregate`：`field` 模式可选，`""` / `last`（默认，取最后一个命中值）/ `sum`（逐帧求和）；`per_call` 模式必须为空。
 
 自定义价目只允许 `effective_at` + 上述字段 + `currency`（缺省沿用模型币种）；`base`、`rates` 与非 `{}` 的
-`peak_hours` 一律 `400`。快照 `peak_hours` 固定落库为 `{}`，模型的峰谷开关、token 单价与
+`peak_hours` 一律 `400`（若提供 `base`，全部 9 个基础价字段必须为零，包括 5 个音频字段）。快照 `peak_hours` 固定落库为 `{}`，模型的峰谷开关、token 单价与
 `custom_http_headers` 等推理适配设置不参与自定义计价。计费数量 `quantity`：`per_call` 恒为 `1`；
 `field` 在非流式响应体（`application/json` 或 `+json`，上限 8 MiB）或流式 SSE（`text/event-stream`，单事件上限
 1 MiB）中按路径提取 JSON 数字，必须是非负整数（`12.0` 接受，负数/小数/字符串/缺失不算命中）。费用为
@@ -4925,18 +5022,22 @@ token 计费，若没有生效的 token 快照则按无生效价目 fail-closed�
   可评估（上述规则）。JSON `null` 在纠错请求中作为缺失必填字段返回 `400`；创建时解码为
   空串（同样表示无时段）。
 - `base`：创建与纠错均必填；必须是 JSON 对象且 `input_nanos` / `output_nanos` /
-  `cache_read_nanos` / `cache_write_nanos` 四个字段全部存在且非 null（省略、`null`、
+  `cache_read_nanos` / `cache_write_nanos` 四个文字 token 字段全部存在且非 null（省略、`null`、
   `{}` 或任一字段缺失/null 均返回 `400`）。每个值必须是合法非负十进制整数字符串
-  （`^[0-9]+$` 且不超过 int64）；JSON 数字、负数、非法字符串均 `400`。不再有隐式零默认值。
+  （`^[0-9]+$` 且不超过 int64）；JSON 数字、负数、非法字符串均 `400`。这四个字段不再有隐式零默认值。
+  5 个音频字段 `input_character_nanos` / `input_audio_nanos` / `output_audio_nanos` /
+  `input_second_nanos` / `output_second_nanos` 可选：创建时省略或 `null` 落 `"0"`；纠错时省略或 `null`
+  沿用当前快照对应值（不静默清零），显式提供则替换。每个音频值也必须是合法非负十进制整数字符串
+  （`^[0-9]+$`、不超过 int64），否则 `400`。响应始终回显全部 9 个基础价字段。
 - `rates`：创建时可省略或为空数组（纠错时必须提供）；每行要求 `component` ∈
   `input|output|cache_read|cache_write`，`period` ∈ `""|peak|offpeak`，
   `context_min_tokens` 为整数且 `>= 0`，`amount_nanos` 为非 null 的非负十进制整数字符串
   （缺失或 null 的 `amount_nanos` 返回 `400`）；同一快照内
   `(component, period, context_min_tokens)` 重复 `400`。
 - 纠错额外要求：`peak_hours`、`base`、`rates` 三项都必须显式提供（省略或 `null` 返回
-  `400`，整份替换，不会静默按零值落库）；`base` 四个字段必须全部提供且非 null（部分
-  字段或 `{}` 返回 `400`）；请求中若出现 `provider_model_id`、`currency` 或
-  `effective_at` 任一字段（无论取值）返回 `400`。
+  `400`，整份替换，不会静默按零值落库）；`base` 四个文字 token 字段必须全部提供且非 null（部分
+  字段或 `{}` 返回 `400`）；5 个音频 `base` 字段可选（省略或 `null` 从当前快照继承、显式提供则替换）；
+  请求中若出现 `provider_model_id`、`currency` 或 `effective_at` 任一字段（无论取值）返回 `400`。
 - 旧六列峰谷价目请求字段不再被读取：未知 JSON 字段会被忽略；沿用旧请求体因缺少 `base`
   会返回 `400`，请改用 `base + rates`。
 - 自定义计价额外校验：`pricing_mode` 必须为 `per_call` 或 `field`，`unit_price_nanos` 必须为非负十进制
@@ -4951,17 +5052,19 @@ token 计费，若没有生效的 token 快照则按无生效价目 fail-closed�
 `unit_price_nanos`（十进制字符串；token 计价为 `"0"`）、`usage_field`、`usage_aggregate`、
 `usage_count`（引用该快照的用量明细条数；列表与纠错
 响应给出实际值，创建响应与模型 `current_price` 中为 `0`）、`created_at`。`pricing_mode` 等四个自定义字段
-在所有价目响应中恒返回（token 计价为空串或 `"0"`）。`rates` 按
+在所有价目响应中恒返回（token 计价为空串或 `"0"`）。`base` 恒包含全部 9 个基础价键（4 个文字 token + 5 个音频，缺省音频值回显 `"0"`）。`rates` 按
 `(component, period, context_min_tokens)` 排序。`DELETE` 只对 `usage_count == 0` 的快照
 成功；被引用的快照只能纠错。
 
 **纠错重算语义**（`POST /admin/model-prices/{id}/correct`）：在单个事务内完成，任一步
 失败整体回滚；提交后立即失效该模型的计价缓存。
 
-- 只更新 `peak_hours`、`base` 并整体替换该快照的 `rates`；`provider_model_id`、
-  `currency`、`effective_at` 保持不变。
+- 只更新 `peak_hours`、`base`（全部 9 个基础价字段，含 5 个音频价）并整体替换该快照的 `rates`；
+  `provider_model_id`、`currency`、`effective_at` 保持不变；纠错审计快照包含全部 9 个基础价字段。
 - 扫描 `llm_usage_logs WHERE price_id = id`：`pricing_source='computed'` 的行重算
-  成本并更新，`pricing_source='upstream'` 的行金额不变并计入 `skipped_upstream_count`。
+  成本并更新，`pricing_source='upstream'` 的行金额不变并计入 `skipped_upstream_count`；重算把行上记录的
+  `input_characters` / `prompt_audio_tokens` / `completion_audio_tokens` / `input_audio_seconds` 与模型家族
+  一并传入计价输入，使音频计价行按音频公式重算。
 - 重算沿用行上记录的 `pricing_period`；若 `peak_hours` 变化且原 `pricing_period` 非空，
   按新调度与**当前** `billing_calendar` 在该行 `created_at` 重新判定峰谷并写回；原
   `pricing_period` 为 `""`（关闭峰谷计价）时保持 `""`。
@@ -5137,7 +5240,7 @@ curl -X POST http://127.0.0.1:8080/admin/currency-rates \
 **配置建议：一个服务模型仍以同一协议族候选为主**（chat / embedding / rerank / decisions / image / custom-passthrough）。
 允许挂 `down` 行：入口按协议族过滤候选（生图入口只保留可达的 image 族叶子候选），递归下钻后由
 叶子 `up` 行决定协议族；`mode` 按递归后的可见叶子协议族推导，优先级 image > embedding > rerank >
-decisions > realtime > passthrough > chat（含 `passthrough` 叶子候选的服务模型 `mode` 为 `passthrough`）。
+decisions > realtime > speech > transcription > passthrough > chat（含 `passthrough` 叶子候选的服务模型 `mode` 为 `passthrough`）。
 候选含 `custom-passthrough` 的服务模型不参与对话/嵌入等常规入口，`/v1/models` 及其别名**不列出**它，
 只通过数据面 `/custom/{服务模型 name_key 或别名}` 前缀镜像入口访问（见 §2「自定义 API 透传」）；
 管理面不做强制校验。
@@ -5149,7 +5252,7 @@ decisions > realtime > passthrough > chat（含 `passthrough` 叶子候选的服
 | `id` | integer | 服务端分配。 |
 | `kind` | string | 只读。本资源恒为 `"down"`（上游模型响应返回 `"up"`）。 |
 | `protocol_type` | string | `down` 行恒为空串（协议值只出现在 `up` 行）。 |
-| `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，优先级 image > embedding > rerank > decisions > realtime > passthrough > chat（不过滤 disabled）；取值与口径同 `GET /v1/models` 的 `mode` 并额外可能为 `passthrough`（`/v1/models` 不列出 `custom-passthrough` 服务模型，故其不含 `passthrough`）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
+| `mode` | string | 只读模型类型，由沿候选边递归收集到的叶子 `up` 行协议族派生，优先级 image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat（不过滤 disabled）；取值与口径同 `GET /v1/models` 的 `mode` 并额外可能为 `passthrough`（`/v1/models` 不列出 `custom-passthrough` 服务模型，故其不含 `passthrough`）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `protocols` | string[] | 只读：叶子 `up` 候选协议去重后的升序集合（如 `["openai-completions"]`）；无候选为空数组。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `reviewer_compatible` | boolean | 只读：`protocols` 包含 `openai-completions` 时为 `true`（管理助手审查模型协议白名单口径）。**仅 `GET /admin/service-models` 列表响应返回**，单资源响应省略。 |
 | `name` | string | 公开名；回显给客户端。`name_key` 由它派生。 |
@@ -5423,7 +5526,8 @@ decisions > realtime > passthrough > chat（含 `passthrough` 叶子候选的服
 
 请求日志记录固定推理入口（POST `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、
 `/v1/decisions`、`/decisions`、`/v1/systemone`、`/systemone`；`/v1/embeddings`、
-`/v1/images/generations`、`/v1/images/edits` 与 `/v1/rerank` 不采集）在客户端侧发来与看到的请求/响应对；
+`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 与音频入口（`/v1/audio/speech`、`/audio/speech`、
+`/v1/audio/transcriptions`、`/audio/transcriptions`）不采集）在客户端侧发来与看到的请求/响应对；
 keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自动路由判定（`decision` / `llm`）与
 护栏裁判（`decision_model` / `llm_judge`）的内部模型调用各记一行，合成路径分别为
 `/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、
@@ -7499,7 +7603,7 @@ MCP 请求；保留期由 `-mcp-call-retention-days`（默认 30，`0` = 永久�
 
 `endpoint` 是推理入口的有限枚举（`/v1/chat/completions`、`/v1/messages`、
 `/v1/responses`、`/v1/embeddings`、`/v1/rerank`、`/v1/images/generations`、`/v1/images/edits`、
-`/v1/decisions`、`/v1/systemone`），不含 `/v1/models` 与 Responses 生命周期路由。
+`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/decisions`、`/v1/systemone`），不含 `/v1/models` 与 Responses 生命周期路由。
 `model` 为下游对外服务模型名（与 `request.completed` 的 `model` 同口径），
 `provider_model` 为上游展示名。重试/回退会产生多次 `aigate_upstream_requests_total`
 增长，但 `aigate_requests_total` 只增长一次。
@@ -7556,7 +7660,7 @@ aigate_alert_state{rule="error_rate"} 0
 | 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.21。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
 | 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.21）。 |
-| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 七个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 九个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 / 管理助手 | 数据面：`fail_closed` 护栏失败（`guardrail_unavailable`）、护栏引擎不可用，或自定义透传转发前没有生效的 `custom-passthrough` 价目（`custom route pricing is not configured`，§3.10）；管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败、上游响应无法转换，或自定义透传缺少可用上游凭据（`upstream credential unavailable`）/ 上游请求失败（`upstream request failed`）。管理面：Agent 卡片的发现或刷新失败。 |
@@ -7669,8 +7773,8 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 
 | 事项 | 说明 |
 |------|------|
-| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank` 与 `/custom/{name}*` **不采集**。 |
-| 回调采集 | callback 中间件只采集三个对话路径 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses`；不采集 decisions/systemone 入口，也不采集 embeddings/images/rerank 与 `/custom/{name}*`。 |
+| 请求日志采集 | 请求日志中间件覆盖固定 POST 路径 `/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/decisions`、`/decisions`、`/v1/systemone` 与 `/systemone`；启用时另记内部模型调用行（`/internal/routing/decision`、`/internal/routing/llm`、`/internal/guardrail/decision`、`/internal/guardrail/llm`）；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/rerank`、`/v1/audio/speech`、`/audio/speech`、`/v1/audio/transcriptions`、`/audio/transcriptions` 与 `/custom/{name}*` **不采集**。 |
+| 回调采集 | callback 中间件只采集三个对话路径 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses`；不采集 decisions/systemone 入口，也不采集 embeddings/images/rerank、音频入口（`/v1/audio/speech`、`/audio/speech`、`/v1/audio/transcriptions`、`/audio/transcriptions`）与 `/custom/{name}*`。 |
 | 上游 URL 拼接 | 见下方「上游 URL 拼接规则」。`url` 末尾的斜杠会被去除。 |
 | SSRF 策略 | 出站请求（上游与 webhook 接收端）始终经 URL、拨号与重定向校验。私网/回环地址**默认拒绝**；以 `-allow-private-upstreams=true`（或 `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`）显式放行，或 `-dev` 下默认放行。永久拒绝集（云元数据、link-local、未指定、多播、TEST-NET）在任何配置下都拦截。 |
 | 请求体大小 | 数据面默认每请求 200 MiB（可用 `-max-request-body-mb` 调整）、管理面与用户面 1 MiB；超限直接拒绝（数据面 413、管理面/用户面 400），不截断。`/custom/{name}*` 不读取、不缓冲请求体，按流式转发到上游，不套用该限制。 |
@@ -7695,6 +7799,8 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent`（流式 `<url>/models/{model}:streamGenerateContent?alt=sse`） |
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
 | `openai-images` | `<host>/v1` | `<url>/images/generations` 或 `<url>/images/edits` |
+| `openai-speech` | `<host>/v1` | `<url>/audio/speech` |
+| `openai-transcriptions` | `<host>/v1` | `<url>/audio/transcriptions` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 | `openai-realtime` | `<host>` 或 `<host>/v<数字>` | `<ws(s)://host>/v<数字>/realtime?model=<urlencode(ModelID)>`（版本段归一与三种对话协议相同） |
 | `gemini-live` | `https://generativelanguage.googleapis.com`（可带 `/v1beta`） | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent`（去掉尾部斜杠与末尾 `/v1beta`） |
@@ -7711,6 +7817,8 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 `gemini-live` 去掉尾部斜杠与末尾 `/v1beta` 后把 `http(s)` 转为 `ws(s)`，再拼
 BidiGenerateContent 路径。上游鉴权分别用 `Authorization: Bearer <供应商密钥>` 与
 `x-goog-api-key: <供应商密钥>`，客户端请求头不参与上游请求头构造。
+
+`openai-speech` 与 `openai-transcriptions` 使用含 `/v1` 的上游 base URL（去掉末尾斜杠），分别拼接 `/audio/speech` 与 `/audio/transcriptions`；上游鉴权用 `Authorization: Bearer <供应商密钥>` 加模型自定义头，客户端请求头不参与上游请求头构造。
 
 `custom-passthrough` 不归一化 base URL：`/custom/{name}` 后为空时直接请求 base URL 本身，有后缀时把原始转义
 路径（保留 `%2F` 等转义）与 query 原样拼接到 base URL 路径之后；请求头复制客户端头但剔除逐跳头、

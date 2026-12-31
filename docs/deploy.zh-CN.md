@@ -113,6 +113,12 @@ AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_
 `sql/20261230-agent-proxy.sql` 为 `settings` 增加 `proxy_hosts`、`proxy_ca_cert`、`proxy_ca_key`
 三列（`ALTER TABLE ... ADD COLUMN` 不可重复执行；全新安装的 `sql/init.sql` 已包含，不得再执行；
 见「Agent 透明代理（HTTPS 前向代理）」）。
+`sql/20261231-audio-endpoints.sql` 为 `ai_model_prices` 增加 5 个音频基础价列
+（`base_input_character_nanos`、`base_input_audio_nanos`、`base_output_audio_nanos`、
+`base_input_second_nanos`、`base_output_second_nanos`），并为 `llm_usage_logs` 增加 4 个音频计量列
+（`input_characters`、`prompt_audio_tokens`、`completion_audio_tokens`、`input_audio_seconds`；
+高流量表不加 `AFTER` 子句）。`ALTER TABLE ... ADD COLUMN` 不可重复执行；全新安装的 `sql/init.sql`
+已包含这些列，不得再执行该脚本（SQLite 由 AutoMigrate 自动加列）。
 
 ## 生产：人大金仓 / openGauss
 

@@ -143,6 +143,13 @@ upgrade-only and non-idempotent, and has no ordering dependency with the other `
 `sql/20261230-agent-proxy.sql` adds the `settings.proxy_hosts`, `proxy_ca_cert` and `proxy_ca_key`
 columns (its `ALTER TABLE ... ADD COLUMN` statements are non-idempotent; fresh installs from
 `sql/init.sql` already include them and must not run it; see "Agent HTTPS forward proxy").
+`sql/20261231-audio-endpoints.sql` adds the five audio base-price columns to `ai_model_prices`
+(`base_input_character_nanos`, `base_input_audio_nanos`, `base_output_audio_nanos`,
+`base_input_second_nanos`, `base_output_second_nanos`) and the four audio metering columns to
+`llm_usage_logs` (`input_characters`, `prompt_audio_tokens`, `completion_audio_tokens`,
+`input_audio_seconds`; no `AFTER` clause on the high-traffic table). Its `ALTER TABLE ... ADD COLUMN`
+statements are non-idempotent; fresh installs from `sql/init.sql` already include them and must not run
+it (SQLite uses AutoMigrate).
 
 ## Production: Kingbase / openGauss
 
