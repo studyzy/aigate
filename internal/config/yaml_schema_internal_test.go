@@ -162,6 +162,13 @@ func TestFlattenYAMLConfig(t *testing.T) {
 				},
 			},
 			{
+				name:    "valid duration passes through",
+				content: "limits:\n  response-background-timeout: 30m\n",
+				want: map[string]any{
+					"response-background-timeout": "30m",
+				},
+			},
+			{
 				name:    "empty section",
 				content: "logging: {}\n",
 				want:    map[string]any{},
@@ -207,6 +214,10 @@ func TestFlattenYAMLConfig(t *testing.T) {
 			{"config key rejected", "config: /tmp/x.yaml\n", "unknown config key \"config\""},
 			{"multiple unknown keys sorted", "bogus-b: 1\nbogus-a: 1\n", "\"bogus-a\""},
 			{"root is list", "- a\n", "load config "},
+			{"duplicate nested key", "logging:\n  level: info\n  level: debug\n", "load config "},
+			{"root is scalar string", "hello\n", "load config "},
+			{"root is scalar int", "42\n", "load config "},
+			{"nested section given string", "security:\n  crypto: \"x\"\n", "config key \"security.crypto\" must be a mapping"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

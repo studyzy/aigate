@@ -220,7 +220,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名。其它取值拒绝启动。见「密钥加密」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | 加密主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM）：64 位 hex 或 base64（解码后 32 字节）；`gm` 下 16 字节 SM4 密钥由同一把主密钥经 HKDF-SM3 派生。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。敏感值建议用环境变量或 `-master-key` 传入。见「密钥加密」。 |
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换八列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
-| `-migrate-encrypt` | — | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖八列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
+| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖八列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；**后端凭据（ES 或 CLS）请放这里**，不要放内联 flag 或命令行。 |
@@ -1175,22 +1175,22 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 ### 日志输出与部署形态
 
 进程日志统一由 `internal/logger` 封装输出（当前实现基于标准库 `log/slog`）。默认 `logging.level: info`、
-`logging.format: text`、`logging.console: true` 写 stderr、`log-file` 为空；不配置任何日志项时输出位置与级别
-与先前一致（写 stderr、Info 级别）。`log-add-source` 默认开启，每行会带调用点 `source`（text 为
+`logging.format: text`、`logging.console: true` 写 stderr、`logging.file` 为空；不配置任何日志项时输出位置与级别
+与先前一致（写 stderr、Info 级别）。`logging.add-source` 默认开启，每行会带调用点 `source`（text 为
 `source=file:line`，json 为 `source.function/file/line`），会略微增加单行体积，不需要可设为 `false`。
 `logging.level: debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，只建议排障时短时开启。
 
-- **K8s Pod**：保持默认 stderr（`logging.console: true`、`log-file` 为空），不写容器文件；推荐
+- **K8s Pod**：保持默认 stderr（`logging.console: true`、`logging.file` 为空），不写容器文件；推荐
   `logging.format: json` 交日志采集器或 `kubectl logs`。确需写容器文件时同时置 `logging.console: false`
   （否则 stderr 与文件双写）。
-- **单机二进制 / systemd**：配置 `log-file`（建议绝对路径，如 `/var/log/aigate/aigate.log`）启用
-  内置大小轮转，磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB），
-  可按需置 `logging.console: false` 仅写文件；也可不配置 `log-file`、保持默认 stderr 交给 journald 收集。
-- **内置轮转与外部 logrotate**：`log-max-size-mb` 默认 `100`；内置轮转把备份重命名为
-  `<log-file>.1`..`<log-file>.N`（`log-max-backups=0` 时轮转直接丢弃旧文件），`log-max-age-days > 0`
-  时在启动与每次轮转后按 mtime 清理超龄备份。`log-max-size-mb=0` 关闭内置轮转、单文件无限追加，
+- **单机二进制 / systemd**：配置 `logging.file`（建议绝对路径，如 `/var/log/aigate/aigate.log`）启用
+  内置大小轮转，磁盘占用上限 ≈ `(logging.max-backups + 1) × logging.max-size-mb`（默认 ≈ 400 MiB），
+  可按需置 `logging.console: false` 仅写文件；也可不配置 `logging.file`、保持默认 stderr 交给 journald 收集。
+- **内置轮转与外部 logrotate**：`logging.max-size-mb` 默认 `100`；内置轮转把备份重命名为
+  `<logging.file>.1`..`<logging.file>.N`（`logging.max-backups: 0` 时轮转直接丢弃旧文件），`logging.max-age-days > 0`
+  时在启动与每次轮转后按 mtime 清理超龄备份。`logging.max-size-mb: 0` 关闭内置轮转、单文件无限追加，
   交给外部 logrotate；**同一文件不可同时由内置轮转与外部 logrotate 处理**，关闭内置轮转后
-  `log-max-backups`、`log-max-age-days` 不生效。同一 `log-file` 不支持多实例共享（只允许一个进程写）。
+  `logging.max-backups`、`logging.max-age-days` 不生效。同一 `logging.file` 不支持多实例共享（只允许一个进程写）。
 
 ### 首次启动的管理员 token
 

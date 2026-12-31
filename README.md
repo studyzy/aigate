@@ -410,7 +410,7 @@ to point at a YAML file (no implicit discovery).
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to encryption at rest and webhook signatures |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | 64-hex or base64 32-byte master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`, SM4 key derived via HKDF-SM3); required unless `-dev` is set (`-dev`: empty = plaintext + warning) |
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old key for an online rotation window; requires `-master-key` and must differ from it; rotates eight encrypted columns to the current key and algorithm (provider-only switch does not start rotation) |
-| `-migrate-encrypt` | — | `false` | One-off: convert plaintext and legacy/old-algorithm ciphertexts to the current key and algorithm across eight columns, then exit; `failed > 0` exits non-zero (requires a master key) |
+| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off: convert plaintext and legacy/old-algorithm ciphertexts to the current key and algorithm across eight columns, then exit; `failed > 0` exits non-zero (requires a master key) |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls` |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON config passed verbatim to the request-log plugin |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | JSON config file path (takes precedence); put ES/CLS credentials here so they stay out of argv |

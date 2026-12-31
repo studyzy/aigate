@@ -280,7 +280,7 @@ overridden still refuses to start.
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to both encryption at rest and webhook signatures. Any other value refuses to start. See "Secret encryption". |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | Encryption master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`): 64 hex characters or base64 decoding to 32 bytes; under `gm` the 16-byte SM4 key is derived from the same master key via HKDF-SM3. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). Prefer passing sensitive values via the environment or `-master-key`. See "Secret encryption". |
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all eight encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
-| `-migrate-encrypt` | — | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all eight columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
+| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all eight columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. **Put backend credentials (ES or CLS) here**, not in the inline flag or argv. |
@@ -1483,30 +1483,30 @@ relevant identifiers.
 
 Process logs are emitted through the `internal/logger` wrapper (currently backed by the
 standard library `log/slog`). Defaults are `logging.level: info`, `logging.format: text`,
-`logging.console: true` (stderr) and an empty `log-file`; with no logging option set, the output
-destination and level stay as before (stderr, `info` level). `log-add-source` defaults to
+`logging.console: true` (stderr) and an empty `logging.file`; with no logging option set, the output
+destination and level stay as before (stderr, `info` level). `logging.add-source` defaults to
 `true` and adds the caller `source` to every line (`source=file:line` in text,
 `source.function/file/line` in JSON); it slightly enlarges each line, so set it to `false`
 if you do not need it. `logging.level: debug` enables the 31 `Debug` call sites in production
 code and can noticeably increase log volume — use it briefly for troubleshooting only.
 
-- **Kubernetes pods**: keep the default stderr (`logging.console: true`, empty `log-file`) and
+- **Kubernetes pods**: keep the default stderr (`logging.console: true`, empty `logging.file`) and
   write no files into the container; `logging.format: json` is recommended for log collectors and
   `kubectl logs`. If you do need a file inside the container, also set `logging.console: false`,
   otherwise logs go to both stderr and the file.
-- **Single binary / systemd**: set `log-file` (an absolute path such as
+- **Single binary / systemd**: set `logging.file` (an absolute path such as
   `/var/log/aigate/aigate.log` is recommended) to enable built-in size-based rotation. Disk
-  usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by
-  default); set `logging.console: false` for file-only output. Alternatively leave `log-file` empty
+  usage is capped at roughly `(logging.max-backups + 1) × logging.max-size-mb` (about 400 MiB by
+  default); set `logging.console: false` for file-only output. Alternatively leave `logging.file` empty
   and keep the default stderr for journald to collect.
-- **Built-in rotation vs. external logrotate**: `log-max-size-mb` defaults to `100`; built-in
-  rotation renames backups to `<log-file>.1`..`<log-file>.N` (`log-max-backups=0` discards them
-  on rotation), and `log-max-age-days > 0` prunes backups older than that many days by mtime at
-  startup and after every rotation. `log-max-size-mb=0` disables built-in rotation (the file
+- **Built-in rotation vs. external logrotate**: `logging.max-size-mb` defaults to `100`; built-in
+  rotation renames backups to `<logging.file>.1`..`<logging.file>.N` (`logging.max-backups: 0` discards them
+  on rotation), and `logging.max-age-days > 0` prunes backups older than that many days by mtime at
+  startup and after every rotation. `logging.max-size-mb: 0` disables built-in rotation (the file
   grows without bound) and hands it to an external logrotate; **the same file must not be
   handled by both built-in rotation and external logrotate at once**, and with built-in
-  rotation disabled `log-max-backups` and `log-max-age-days` have no effect. Only one process
-  may write a given `log-file`; sharing across instances is not supported.
+  rotation disabled `logging.max-backups` and `logging.max-age-days` have no effect. Only one process
+  may write a given `logging.file`; sharing across instances is not supported.
 
 ### First-boot admin token
 

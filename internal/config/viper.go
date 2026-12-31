@@ -336,6 +336,8 @@ func Load(args []string) (*Config, error) {
 	v := viper.New()
 	configPath := parsed.ConfigFile
 	if configPath != "" {
+		// YAML 由本包解析校验并扁平化为 flag 键后交给 viper 的 config 层，保证 flag > env > YAML > 默认值不变；
+		// 不用 SetConfigFile/ReadInConfig（无法解析嵌套节），也不用 v.Set（会压过 flag/env）。
 		flat, err := flattenYAMLConfig(configPath)
 		if err != nil {
 			return nil, err

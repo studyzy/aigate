@@ -356,7 +356,9 @@ func TestLoad_YAMLStructuralErrorsRejected(t *testing.T) {
 		{"section given null", "logging:\n", `config key "logging" must not be null`},
 		{"leaf given null", "logging:\n  level:\n", `config key "logging.level" must not be null`},
 		{"config key rejected", "config: /tmp/other.yaml\n", `unknown config key "config"`},
-		{"root is list", "- a\n", "load config "},
+		{"root is list", "- a\n", `cannot unmarshal !!seq`},
+		{"root is scalar string", "hello\n", "cannot unmarshal !!str `hello`"},
+		{"root is scalar int", "42\n", "cannot unmarshal !!int `42`"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -419,29 +421,35 @@ func TestLoad_OldFlatKeysRejected(t *testing.T) {
 }
 
 // TestLoad_YAMLInvalidValueTypesRejected：YAML 值类型必须与 flag 原始类型一致，
-// 避免 viper 弱类型解码把 30/403.9/true/1 静默转换（duration/int/bool/string）。
+// 避免 viper 弱类型解码把 30/403.9/true/1 静默转换（duration/int/bool/string）；
+// 错误文案用嵌套路径并带 load config 前缀。
 func TestLoad_YAMLInvalidValueTypesRejected(t *testing.T) {
 	cases := []struct {
 		name    string
 		content string
+		wantSub string
 	}{
-		{"duration given int", "limits:\n  response-background-timeout: 30\n"},
-		{"duration string without unit", "limits:\n  response-background-timeout: \"30\"\n"},
-		{"int given float", "limits:\n  quota-exceeded-status: 403.9\n"},
-		{"int given bool", "logging:\n  max-size-mb: true\n"},
-		{"bool given int", "server:\n  dev: 1\n"},
-		{"bool given string", "limits:\n  allow-response-storage: \"true\"\n"},
-		{"string given int", "server:\n  addr: 123\n"},
-		{"string given bool", "database:\n  type: true\n"},
-		{"string given float", "server:\n  addr: 1.5\n"},
-		{"string given list", "server:\n  addr: [a, b]\n"},
-		{"string given map", "server:\n  addr: {host: 127.0.0.1}\n"},
+		{"duration given int", "limits:\n  response-background-timeout: 30\n", `config key "limits.response-background-timeout" must be a duration string`},
+		{"duration string without unit", "limits:\n  response-background-timeout: \"30\"\n", `config key "limits.response-background-timeout" must be a valid duration`},
+		{"int given float", "limits:\n  quota-exceeded-status: 403.9\n", `config key "limits.quota-exceeded-status" must be an integer`},
+		{"int given bool", "logging:\n  max-size-mb: true\n", `config key "logging.max-size-mb" must be an integer`},
+		{"bool given int", "server:\n  dev: 1\n", `config key "server.dev" must be a boolean`},
+		{"bool given string", "limits:\n  allow-response-storage: \"true\"\n", `config key "limits.allow-response-storage" must be a boolean`},
+		{"string given int", "server:\n  addr: 123\n", `config key "server.addr" must be a string`},
+		{"string given bool", "database:\n  type: true\n", `config key "database.type" must be a string`},
+		{"string given float", "server:\n  addr: 1.5\n", `config key "server.addr" must be a string`},
+		{"string given list", "server:\n  addr: [a, b]\n", `config key "server.addr" must be a string`},
+		{"string given map", "server:\n  addr: {host: 127.0.0.1}\n", `config key "server.addr" must be a string`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeYAML(t, tc.content)
-			if _, err := config.Load([]string{"-config", path}); err == nil {
+			_, err := config.Load([]string{"-config", path})
+			if err == nil {
 				t.Fatalf("Load(-config %s) with %q succeeded, want error", path, tc.content)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(-config %s) with %q err = %v, want substring %q", path, tc.content, err, tc.wantSub)
 			}
 		})
 	}
