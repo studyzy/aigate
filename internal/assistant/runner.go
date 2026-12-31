@@ -23,7 +23,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -44,6 +43,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/tool"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -69,7 +69,7 @@ const (
 
 // ------ 框架 logger 适配 ------
 
-// frameworkLogger 把 trpc-agent-go/log 的调用转发到 slog，仅记录级别与固定元数据，
+// frameworkLogger 把 trpc-agent-go/log 的调用转发到 logger，仅记录级别与固定元数据，
 // 绝不输出框架传入的消息/参数/工具参数/结果/密钥。仅记录 Warning 及以上（Info/Debug 丢弃）。
 type frameworkLogger struct{}
 
@@ -78,27 +78,27 @@ func (frameworkLogger) Debugf(string, ...any) {}
 func (frameworkLogger) Info(...any)           {}
 func (frameworkLogger) Infof(string, ...any)  {}
 func (frameworkLogger) Warn(...any) {
-	slog.Warn("trpc-agent-go log", "framework", "trpc-agent-go", "level", "warn")
+	logger.Warn("trpc-agent-go log", "framework", "trpc-agent-go", "level", "warn")
 }
 func (frameworkLogger) Warnf(string, ...any) {
-	slog.Warn("trpc-agent-go log", "framework", "trpc-agent-go", "level", "warn")
+	logger.Warn("trpc-agent-go log", "framework", "trpc-agent-go", "level", "warn")
 }
 func (frameworkLogger) Error(...any) {
-	slog.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "error")
+	logger.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "error")
 }
 func (frameworkLogger) Errorf(string, ...any) {
-	slog.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "error")
+	logger.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "error")
 }
 func (frameworkLogger) Fatal(...any) {
-	slog.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "fatal")
+	logger.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "fatal")
 }
 func (frameworkLogger) Fatalf(string, ...any) {
-	slog.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "fatal")
+	logger.Error("trpc-agent-go log", "framework", "trpc-agent-go", "level", "fatal")
 }
 
 var installFrameworkLoggerOnce sync.Once
 
-// installFrameworkLogger 将框架的全局 logger 替换为 slog 适配器（幂等；进程启动即执行）。
+// installFrameworkLogger 将框架的全局 logger 替换为 logger 适配器（幂等；进程启动即执行）。
 func installFrameworkLogger() {
 	installFrameworkLoggerOnce.Do(func() {
 		adapter := frameworkLogger{}

@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -32,6 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -259,7 +259,7 @@ func (e *Executor) Execute(ctx context.Context, inv *Invocation) ExecResult {
 		id, err := e.approvals.Consume(ctx, inv)
 		if err != nil || strings.TrimSpace(id) == "" {
 			// 拒绝原因不交给模型，日志也只记元数据（不记参数/结果/密钥）。
-			slog.WarnContext(ctx, "assistant tool invocation denied",
+			logger.WarnContext(ctx, "assistant tool invocation denied",
 				"operation", inv.Op.ID, "run_id", info.RunID, "session_id", info.SessionID)
 			res := ExecResult{Body: toolErrorBody(errOperationNotApproved)}
 			return e.finalizeAudit(ctx, inv, info, "", 0, execOutcomeDenied, started, res)
@@ -1032,7 +1032,7 @@ func (e *Executor) recordAudit(ctx context.Context, inv *Invocation, info RunInf
 		Outcome:        outcome,
 	})
 	if err != nil {
-		slog.WarnContext(ctx, "assistant tool invocation audit encode failed",
+		logger.WarnContext(ctx, "assistant tool invocation audit encode failed",
 			"operation", inv.Op.ID, "run_id", info.RunID, "error", err)
 		return 0
 	}
@@ -1050,7 +1050,7 @@ func (e *Executor) recordAudit(ctx context.Context, inv *Invocation, info RunInf
 		ClientIP:      "",
 	}
 	if err := e.store.CreateAdminAuditLog(ctx, entry); err != nil {
-		slog.WarnContext(ctx, "assistant tool invocation audit write failed",
+		logger.WarnContext(ctx, "assistant tool invocation audit write failed",
 			"operation", inv.Op.ID, "run_id", info.RunID, "session_id", info.SessionID, "error", err)
 		return 0
 	}

@@ -20,8 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -40,7 +40,7 @@ func EnsureBuiltinMCPServer(ctx context.Context, store *model.Store) error {
 		if existing.Source == model.MCPSourceBuiltin {
 			return nil
 		}
-		slog.Warn("内置 MCP 服务器名已被非内置记录占用，跳过创建",
+		logger.Warn("内置 MCP 服务器名已被非内置记录占用，跳过创建",
 			"name", model.BuiltinMCPServerName, "source", existing.Source)
 		return nil
 	}
@@ -55,7 +55,7 @@ func EnsureBuiltinMCPServer(ctx context.Context, store *model.Store) error {
 		row := &rows[i]
 		if row.Name == model.BuiltinMCPServerName || row.Alias == model.BuiltinMCPServerName ||
 			row.Prefix == model.BuiltinMCPServerName {
-			slog.Warn("内置 MCP 服务器前缀已被占用，跳过创建",
+			logger.Warn("内置 MCP 服务器前缀已被占用，跳过创建",
 				"name", model.BuiltinMCPServerName, "occupant", row.Name, "source", row.Source)
 			return nil
 		}
@@ -77,7 +77,7 @@ func EnsureBuiltinMCPServer(ctx context.Context, store *model.Store) error {
 	if err := store.CreateMCPServer(ctx, srv); err != nil {
 		return fmt.Errorf("create built-in mcp server: %w", err)
 	}
-	slog.Info("已创建内置 MCP 服务器", "name", model.BuiltinMCPServerName, "id", srv.ID)
+	logger.Info("已创建内置 MCP 服务器", "name", model.BuiltinMCPServerName, "id", srv.ID)
 	return nil
 }
 
@@ -93,12 +93,12 @@ func (g *Gateway) LoadBuiltinSpecSnapshots(ctx context.Context) {
 	}
 	source := g.SpecSource()
 	if source == nil || len(source.BuiltinSpec) == 0 {
-		slog.Warn("内置 OpenAPI 规格未装配，跳过快照加载", "reason", "builtin_spec_unavailable")
+		logger.Warn("内置 OpenAPI 规格未装配，跳过快照加载", "reason", "builtin_spec_unavailable")
 		return
 	}
 	rows, err := g.store.ListMCPServers(ctx, false)
 	if err != nil {
-		slog.Warn("读取内置 MCP 服务器失败，跳过快照加载", "reason", "store_list_failed", "error", err)
+		logger.Warn("读取内置 MCP 服务器失败，跳过快照加载", "reason", "store_list_failed", "error", err)
 		return
 	}
 	targets := make([]model.MCPServer, 0, len(rows))
@@ -113,7 +113,7 @@ func (g *Gateway) LoadBuiltinSpecSnapshots(ctx context.Context) {
 	spec, err := ReadAndParseSpec(ctx, source, model.BuiltinOpenAPISpecPath)
 	if err != nil {
 		// 不打印规格内容；只回封闭分类的结构化字段。
-		slog.Warn("内置 OpenAPI 规格解析失败，跳过快照加载",
+		logger.Warn("内置 OpenAPI 规格解析失败，跳过快照加载",
 			"reason", "builtin_spec_parse_failed", "error_kind", syncErrorKind(err))
 		return
 	}

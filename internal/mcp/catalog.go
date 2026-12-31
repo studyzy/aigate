@@ -20,7 +20,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -323,7 +323,7 @@ func scopeFingerprint(scope *Scope) string {
 func catalogFailure(srv *Server, err error) catalogEntry {
 	outcome := catalogOutcome(err)
 	// 原始 err 链可能含上游 URL、query token 与响应体：只记结构化字段，err 仅供内部 %w 传播。
-	slog.Warn("MCP 上游工具目录拉取失败", "server_id", srv.ID, "server_name", srv.Name, "outcome", outcome)
+	logger.Warn("MCP 上游工具目录拉取失败", "server_id", srv.ID, "server_name", srv.Name, "outcome", outcome)
 	return catalogEntry{outcomes: map[string]string{srv.Name: outcome}}
 }
 

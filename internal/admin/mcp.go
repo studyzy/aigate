@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -30,6 +29,7 @@ import (
 
 	"github.com/tencentcloud/aigate/internal/dto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/mcp"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
@@ -103,7 +103,7 @@ func handleCreateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			return
 		}
 		// openapi 型保存前经统一来源校验器实读并解析 spec；错误链可能含路径或 spec 内容，
-		// 因此只回固定英文文案，不交给 writeInternalError 的 slog。
+		// 因此只回固定英文文案，不交给 writeInternalError 的 logger。
 		var spec *mcp.OpenAPISpec
 		if srv.Transport == "openapi" && strings.TrimSpace(srv.SpecPath) != "" {
 			spec, err = loadMCPSpec(r.Context(), gw, srv.SpecPath)
@@ -228,7 +228,7 @@ func handleUpdateMCPServer(store *model.Store, gw *mcp.Gateway) http.HandlerFunc
 			spec, err = loadMCPSpec(r.Context(), gw, specPath)
 			if err != nil {
 				// 错误链可能含完整路径 / query / 凭据，只记封闭分类的结构化字段。
-				slog.Warn("openapi 规格来源校验失败", "server_id", id,
+				logger.Warn("openapi 规格来源校验失败", "server_id", id,
 					"error_kind", mcpSpecErrorKind(err), "source_changed", sourceChanged)
 				if sourceChanged {
 					httpx.WriteError(w, http.StatusBadRequest, "openapi spec is unavailable or invalid")
@@ -494,15 +494,15 @@ func recordMCPProbe(ctx context.Context, store *model.Store, row *model.MCPServe
 		return
 	}
 	if _, err := store.UpdateMCPServerProbe(ctx, row.ID, row, probe); err != nil {
-		slog.Error("mcp probe cache update failed", "server_id", row.ID, "error", err)
+		logger.Error("mcp probe cache update failed", "server_id", row.ID, "error", err)
 	}
 }
 
 // writeMCPUpstreamFailure 以统一 500 响应上游/凭据类失败，只记归类后的结构化字段。
 // 原始 err 链可能含上游 URL、query token、凭据明文与响应体（见 catalog.go 的 catalogFailure），
-// 因此绝不把它交给 writeInternalError 的 slog；%w 传播只留在 mcp 包内部。
+// 因此绝不把它交给 writeInternalError 的 logger；%w 传播只留在 mcp 包内部。
 func writeMCPUpstreamFailure(w http.ResponseWriter, row *model.MCPServer, outcome string) {
-	slog.Error("mcp 管理面上游失败", "server_id", row.ID, "server_name", row.Name,
+	logger.Error("mcp 管理面上游失败", "server_id", row.ID, "server_name", row.Name,
 		"credential_id", row.CredentialID, "outcome", outcome)
 	httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 }

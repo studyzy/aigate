@@ -21,7 +21,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -31,6 +30,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/oidc"
 	"github.com/tencentcloud/aigate/internal/ratelimit"
@@ -96,7 +96,7 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 			decision, err := limiter.Reserve(ctx, scopes, 0, time.Now())
 			if err != nil {
 				// 限流后端异常时放行（fail-open），不阻塞登录入口。
-				slog.Warn("oidc start rate limit check failed", "error", err)
+				logger.Warn("oidc start rate limit check failed", "error", err)
 			} else if !decision.Allowed {
 				w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds(decision.RetryAfter)))
 				httpx.WriteError(w, http.StatusTooManyRequests, "too many requests")
@@ -112,31 +112,31 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 		}
 		meta, err := oidc.Discover(ctx, cfg)
 		if err != nil {
-			slog.Warn("oidc start failed", "stage", "discover", "error", err)
+			logger.Warn("oidc start failed", "stage", "discover", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		state, err := randomOIDCSecret()
 		if err != nil {
-			slog.Warn("oidc start failed", "stage", "generate state", "error", err)
+			logger.Warn("oidc start failed", "stage", "generate state", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		nonce, err := randomOIDCSecret()
 		if err != nil {
-			slog.Warn("oidc start failed", "stage", "generate nonce", "error", err)
+			logger.Warn("oidc start failed", "stage", "generate nonce", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		verifier, err := randomOIDCSecret()
 		if err != nil {
-			slog.Warn("oidc start failed", "stage", "generate verifier", "error", err)
+			logger.Warn("oidc start failed", "stage", "generate verifier", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		sealedVerifier, err := crypto.Seal(verifier)
 		if err != nil {
-			slog.Warn("oidc start failed", "stage", "seal verifier", "error", err)
+			logger.Warn("oidc start failed", "stage", "seal verifier", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -148,13 +148,13 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 			ExpiresAt:    now.Add(auth.OIDCStateTTL),
 			CreatedAt:    now,
 		}); err != nil {
-			slog.Warn("oidc start failed", "stage", "create login state", "error", err)
+			logger.Warn("oidc start failed", "stage", "create login state", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		if err := store.DeleteExpiredOIDCLoginStates(ctx, now); err != nil {
 			// 过期状态清理是尽力而为，失败不阻塞登录。
-			slog.Warn("delete expired oidc login states failed", "error", err)
+			logger.Warn("delete expired oidc login states failed", "error", err)
 		}
 
 		auth.SetOIDCStateCookie(w, r, state)
@@ -164,7 +164,7 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 
 // handleOIDCCallback 实现 GET /api/auth/oidc/callback：浏览器绑定校验、状态行一次性消费、
 // 授权码换 token、ID Token 校验、自动建号与会话下发。
-// 任何失败都只把浏览器重建到登录页错误提示；失败阶段与错误原因以 slog 记录，
+// 任何失败都只把浏览器重建到登录页错误提示；失败阶段与错误原因以 logger 记录，
 // 绝不记录或返回 state、nonce、code、code_verifier、token、client_secret 等敏感值。
 func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +176,7 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		binding, cookieErr := r.Cookie(auth.OIDCStateCookieName)
 		if cookieErr != nil || state == "" || binding.Value == "" ||
 			subtle.ConstantTimeCompare([]byte(binding.Value), []byte(state)) != 1 {
-			slog.Warn("oidc callback failed", "stage", "browser state binding")
+			logger.Warn("oidc callback failed", "stage", "browser state binding")
 			auth.ClearOIDCStateCookie(w, r)
 			oidcFailureRedirectHandler(w, r)
 			return
@@ -187,14 +187,14 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		// ③ 原子消费状态行：不存在、已过期或已消费均按失败处理（防重放）。
 		row, err := store.ConsumeOIDCLoginState(ctx, auth.HashSessionToken(state), time.Now())
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "consume login state", "error", err)
+			logger.Warn("oidc callback failed", "stage", "consume login state", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 
 		// ④ IdP 返回错误或缺少授权码：状态行已消费，不再继续。
 		if query.Has("error") || query.Has("error_description") || query.Get("code") == "" {
-			slog.Warn("oidc callback failed", "stage", "provider response")
+			logger.Warn("oidc callback failed", "stage", "provider response")
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -202,7 +202,7 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		// ⑤ 还原 PKCE verifier，按当前设置换 token 并校验 ID Token。
 		verifier, err := crypto.Open(row.CodeVerifier)
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "open code verifier", "error", err)
+			logger.Warn("oidc callback failed", "stage", "open code verifier", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -213,13 +213,13 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		}
 		idToken, err := oidc.ExchangeCode(ctx, cfg, meta, query.Get("code"), verifier)
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "token exchange", "error", err)
+			logger.Warn("oidc callback failed", "stage", "token exchange", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		claims, err := oidc.VerifyIDToken(ctx, cfg, meta, idToken, row.Nonce)
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "verify id_token", "error", err)
+			logger.Warn("oidc callback failed", "stage", "verify id_token", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -227,12 +227,12 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		// ⑥ 声明校验：邮箱必须规范化合法；显式声明未验证的邮箱一律拒绝。
 		email, err := auth.NormalizeEmail(claims.Email)
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "normalize email", "error", err)
+			logger.Warn("oidc callback failed", "stage", "normalize email", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 		if claims.EmailVerified != nil && !*claims.EmailVerified {
-			slog.Warn("oidc callback failed", "stage", "email not verified")
+			logger.Warn("oidc callback failed", "stage", "email not verified")
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -240,14 +240,14 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 		// ⑦ 复用既有账号或自动创建普通用户。
 		user, err := ensureOIDCUser(ctx, store, claims, email)
 		if err != nil {
-			slog.Warn("oidc callback failed", "stage", "ensure user", "error", err)
+			logger.Warn("oidc callback failed", "stage", "ensure user", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
 
 		// ⑧ 下发与密码登录一致的会话。
 		if _, err := issueUserSession(w, r, store, user); err != nil {
-			slog.Warn("oidc callback failed", "stage", "issue session", "error", err)
+			logger.Warn("oidc callback failed", "stage", "issue session", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
@@ -262,11 +262,11 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 func oidcCallbackConfig(ctx context.Context, store *model.Store) (oidc.Config, *oidc.ProviderMetadata, bool) {
 	st, err := store.GetOIDCSettings(ctx)
 	if err != nil {
-		slog.Warn("oidc callback failed", "stage", "load settings", "error", err)
+		logger.Warn("oidc callback failed", "stage", "load settings", "error", err)
 		return oidc.Config{}, nil, false
 	}
 	if st == nil || !st.Enabled || strings.TrimSpace(st.IssuerURL) == "" || strings.TrimSpace(st.ClientID) == "" {
-		slog.Warn("oidc callback failed", "stage", "load settings", "error", "oidc login is not configured")
+		logger.Warn("oidc callback failed", "stage", "load settings", "error", "oidc login is not configured")
 		return oidc.Config{}, nil, false
 	}
 	cfg := oidc.Config{
@@ -277,7 +277,7 @@ func oidcCallbackConfig(ctx context.Context, store *model.Store) (oidc.Config, *
 	}
 	meta, err := oidc.Discover(ctx, cfg)
 	if err != nil {
-		slog.Warn("oidc callback failed", "stage", "discover", "error", err)
+		logger.Warn("oidc callback failed", "stage", "discover", "error", err)
 		return oidc.Config{}, nil, false
 	}
 	return cfg, meta, true
@@ -410,7 +410,7 @@ func oidcRedirectURI(publicBaseURL string) string {
 }
 
 // oidcFailureRedirectHandler 统一处理 OIDC 登录失败：只把浏览器重建到登录页并标记 sso_error；
-// 失败阶段与错误原因由各调用点以 slog 记录（不含 state / nonce / verifier / token 等敏感值）。
+// 失败阶段与错误原因由各调用点以 logger 记录（不含 state / nonce / verifier / token 等敏感值）。
 func oidcFailureRedirectHandler(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, oidcFailureRedirect, http.StatusFound)
 }

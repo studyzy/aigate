@@ -29,11 +29,11 @@ package guardrail
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -128,7 +128,7 @@ func (w *GuardrailRunWriter) Submit(r model.GuardrailRun) {
 	case w.ch <- r:
 	default:
 		n := w.dropped.Add(1)
-		slog.Warn("guardrail run queue full, dropping record",
+		logger.Warn("guardrail run queue full, dropping record",
 			"guardrail", r.GuardrailName, "kind", r.Kind, "request_id", r.RequestID,
 			"dropped_total", n)
 	}
@@ -178,7 +178,7 @@ func (w *GuardrailRunWriter) loop() {
 			return
 		}
 		if err := w.store.CreateGuardrailRuns(ctx, batch); err != nil {
-			slog.Error("guardrail run write batch failed",
+			logger.Error("guardrail run write batch failed",
 				"error", err, "runs", len(batch))
 		}
 		batch = make([]model.GuardrailRun, 0, w.batchSize)

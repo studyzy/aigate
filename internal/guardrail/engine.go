@@ -30,13 +30,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/piimask"
 	"github.com/tencentcloud/aigate/internal/tokenvault"
@@ -199,7 +199,7 @@ func (e *Engine) tokenVault() tokenvault.Store {
 //
 // 生效护栏的解析复用 snapshot.resolve + filterEvent，与 pre_call 实际执行的集合一致。
 // scope 取 SessionID 非空时的 session，否则 request(RequestID)；OwnerID 由 Meta.APIKeyID 格式化。
-// Snapshot 失败时 slog.Warn 并返回降级还原器（把令牌串替换为 mask_tag），不阻断请求、
+// Snapshot 失败时 logger.Warn 并返回降级还原器（把令牌串替换为 mask_tag），不阻断请求、
 // 不把令牌串原样下发给客户端。
 func (e *Engine) DetokenizerFor(ctx context.Context, m Meta, producedTokens int) *Detokenizer {
 	if e == nil {
@@ -246,14 +246,14 @@ func (e *Engine) DetokenizerFor(ctx context.Context, m Meta, producedTokens int)
 	// 覆盖 keyword 配置的 session_ttl / request_ttl（配置 24h 被缩成 30m、配置 1m 被延长）。
 	tokens, err := vault.Snapshot(ctx, scope, 0)
 	if err != nil {
-		slog.Warn("tokenvault snapshot failed; degrading to mask",
+		logger.Warn("tokenvault snapshot failed; degrading to mask",
 			"error", err, "request_id", m.RequestID, "route", m.Route)
 		return NewDegradedDetokenizer()
 	}
 	if len(tokens) == 0 {
 		// 本次确实写了令牌却读不回映射：不能把令牌串原样下发，按降级处理。
 		if producedTokens > 0 {
-			slog.Warn("tokenvault snapshot is empty after producing tokens; degrading to mask",
+			logger.Warn("tokenvault snapshot is empty after producing tokens; degrading to mask",
 				"request_id", m.RequestID, "route", m.Route, "produced_tokens", producedTokens)
 			return NewDegradedDetokenizer()
 		}
@@ -326,7 +326,7 @@ func (e *Engine) refreshLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if err := e.Reload(ctx); err != nil {
-				slog.Warn("guardrail snapshot refresh failed, keeping previous snapshot", "error", err)
+				logger.Warn("guardrail snapshot refresh failed, keeping previous snapshot", "error", err)
 			}
 		case <-ctx.Done():
 			return
@@ -669,7 +669,7 @@ func aggregate(refs []bindingRef, outcomes []evalOutcome, chain maskChain, in *E
 		dec.MaskedRows = chain.rows
 		// 结构化胜出：同批次的 texts 链必须丢弃，两条视图不能同时回写。
 		if len(chain.texts) > 0 {
-			slog.Warn("guardrail produced masked texts alongside masked messages, dropping texts",
+			logger.Warn("guardrail produced masked texts alongside masked messages, dropping texts",
 				"request_id", in.RequestID, "route", in.Route, "event", in.Event)
 		}
 	case len(chain.texts) > 0:
@@ -725,7 +725,7 @@ func (e *Engine) evaluate(
 			errType = "canceled"
 		}
 		reason = err.Error()
-		slog.Error("guardrail evaluate failed",
+		logger.Error("guardrail evaluate failed",
 			"guardrail", entry.name, "kind", entry.kind, "stage", in.Event,
 			"input_type", in.InputType, "stream", in.Stream,
 			"request_id", in.RequestID, "model", in.Model, "error_type", errType, "error", err)
@@ -734,7 +734,7 @@ func (e *Engine) evaluate(
 		hardFail = true
 		errType = "nil_verdict"
 		reason = "guardrail returned a nil verdict"
-		slog.Error("guardrail returned nil verdict",
+		logger.Error("guardrail returned nil verdict",
 			"guardrail", entry.name, "kind", entry.kind, "stage", in.Event,
 			"request_id", in.RequestID, "model", in.Model)
 	default:
@@ -742,7 +742,7 @@ func (e *Engine) evaluate(
 		if err != nil {
 			hardFail = true
 			errType, reason = "invalid_verdict", err.Error()
-			slog.Error("guardrail returned an unusable verdict",
+			logger.Error("guardrail returned an unusable verdict",
 				"guardrail", entry.name, "kind", entry.kind, "stage", in.Event,
 				"request_id", in.RequestID, "model", in.Model, "error", err)
 		} else {
@@ -798,7 +798,7 @@ func (e *Engine) evaluate(
 	}
 	// 流式观察下 mask 改写被丢弃：告警一次并让 detail 可断言（§可观测性与事件）。
 	if dropRewrite && action == ActionMask {
-		slog.Warn("guardrail mask rewrite dropped in streaming observe mode",
+		logger.Warn("guardrail mask rewrite dropped in streaming observe mode",
 			"guardrail", entry.name, "kind", entry.kind, "stage", in.Event,
 			"request_id", in.RequestID, "model", in.Model, "dropped_rewrite", true)
 	}
@@ -863,14 +863,14 @@ func (e *Engine) logOutcome(entry *snapshotEntry, in *EvalInput, r Result) {
 	}
 	switch r.Action {
 	case ActionBlock:
-		slog.Warn("guardrail blocked content", attrs...)
+		logger.Warn("guardrail blocked content", attrs...)
 	case ActionError:
 		// 失败已在 evaluate 里按 Error 记录，这里只留 Debug 避免重复告警。
-		slog.Debug("guardrail failed", attrs...)
+		logger.Debug("guardrail failed", attrs...)
 	case ActionAllow:
-		slog.Debug("guardrail allowed content", attrs...)
+		logger.Debug("guardrail allowed content", attrs...)
 	default:
-		slog.Info("guardrail flagged content", attrs...)
+		logger.Info("guardrail flagged content", attrs...)
 	}
 }
 
@@ -914,7 +914,7 @@ func buildDetail(
 	raw, err := json.Marshal(detail)
 	if err != nil {
 		// map[string]any 里出现不可序列化值属实现缺陷：退化成只含必然可序列化字段的 detail。
-		slog.Error("encode guardrail run detail failed",
+		logger.Error("encode guardrail run detail failed",
 			"guardrail", entry.name, "kind", entry.kind, "request_id", in.RequestID, "error", err)
 		fallback, _ := json.Marshal(map[string]any{
 			"input_type": in.InputType,
@@ -997,7 +997,7 @@ func (e *Engine) load(ctx context.Context) (*snapshot, error) {
 		snap.byName[entry.name] = entry
 		snap.runtime[entry.id] = entry.runtimeState()
 		if entry.downgradeReason != "" {
-			slog.Warn("guardrail stream mode degraded",
+			logger.Warn("guardrail stream mode degraded",
 				"guardrail", entry.name, "kind", entry.kind,
 				"stored_stream_mode", entry.streamMode,
 				"effective_stream_mode", entry.effectiveStreamMode,

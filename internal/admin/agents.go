@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -30,6 +29,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/agentgw"
 	"github.com/tencentcloud/aigate/internal/dto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
 )
@@ -575,7 +575,7 @@ func reloadAgentRegistry(ctx context.Context, agw *agentgw.Gateway) error {
 // 条件不满足或写库失败只记日志（含 agent_id），不改变调用方响应与状态码。
 func recordAgentProbe(ctx context.Context, store *model.Store, id uint, snapshot *model.Agent, probe model.AgentProbeStatus) {
 	if _, err := store.UpdateAgentProbe(ctx, id, snapshot, probe); err != nil {
-		slog.Error("agent probe health update failed", "agent_id", id, "error", err)
+		logger.Error("agent probe health update failed", "agent_id", id, "error", err)
 	}
 }
 

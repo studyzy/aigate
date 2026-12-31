@@ -19,7 +19,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -27,6 +26,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -135,7 +135,7 @@ func (g *Gateway) Start(retentionDays int) {
 	g.startRegistryRefresh()
 }
 
-// Dropped 返回累计丢弃的审计行数，供装配点的停机 slog.Info 打印。
+// Dropped 返回累计丢弃的审计行数，供装配点的停机 logger.Info 打印。
 func (g *Gateway) Dropped() int {
 	return g.writer.Dropped()
 }
@@ -173,7 +173,7 @@ func (g *Gateway) registryRefreshLoop(ctx context.Context, interval time.Duratio
 		select {
 		case <-ticker.C:
 			if _, err := g.refreshRegistry(ctx); err != nil {
-				slog.Warn("MCP 注册表周期刷新失败", "error", err)
+				logger.Warn("MCP 注册表周期刷新失败", "error", err)
 			}
 		case <-ctx.Done():
 			return

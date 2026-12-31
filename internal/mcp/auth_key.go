@@ -16,7 +16,6 @@ package mcp
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
@@ -113,7 +113,7 @@ func rejectExpiredMCPKey(ctx context.Context, store *model.Store, key *model.API
 	}
 	first, err := store.MarkKeyExpiredIfFirst(ctx, key.ID, now.UTC())
 	if err != nil {
-		slog.Warn("MCP 记录密钥首次过期失败", "key_id", key.ID, "error", err)
+		logger.Warn("MCP 记录密钥首次过期失败", "key_id", key.ID, "error", err)
 		return true
 	}
 	if first {
@@ -131,7 +131,7 @@ func rejectExpiredMCPKey(ctx context.Context, store *model.Store, key *model.API
 func (g *Gateway) scopeForRequest(r *http.Request, key *model.APIKey, requestID string) (*Scope, int, string) {
 	grants, err := g.store.ListKeyMCPServers(r.Context(), key.ID)
 	if err != nil {
-		slog.Error("读取 MCP 密钥授权失败", "key_id", key.ID, "error", err)
+		logger.Error("读取 MCP 密钥授权失败", "key_id", key.ID, "error", err)
 		return nil, http.StatusInternalServerError, msgMCPInternalError
 	}
 	scope := &Scope{KeyID: key.ID, UserID: key.UserID, GroupID: key.GroupID, RequestID: requestID}

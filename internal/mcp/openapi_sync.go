@@ -22,13 +22,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -212,7 +212,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 		p := prepared[i]
 		if p.err != nil {
 			skipManifestSource(&out, item.Name, p.reason)
-			slog.Warn("清单来源跳过", "name", item.Name, "reason", p.reason,
+			logger.Warn("清单来源跳过", "name", item.Name, "reason", p.reason,
 				"error_kind", syncErrorKind(p.err))
 			continue
 		}
@@ -234,7 +234,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 				break
 			}
 			skipManifestSource(&out, item.Name, reason)
-			slog.Warn("清单来源跳过", "name", item.Name, "reason", reason, "error_kind", reason)
+			logger.Warn("清单来源跳过", "name", item.Name, "reason", reason, "error_kind", reason)
 		}
 	}
 
@@ -253,7 +253,7 @@ func (g *Gateway) SyncManifest(ctx context.Context, sources []ManifestSource, ac
 			fatalErr = fmt.Errorf("reload mcp registry after manifest sync: %w", err)
 		} else {
 			// 已有系统性 error 时仍明确记录重载失败，避免日志只显示前半段原因。
-			slog.Warn("清单同步后注册表重载失败（已有系统性错误）", "error", err, "fatal_error", fatalErr)
+			logger.Warn("清单同步后注册表重载失败（已有系统性错误）", "error", err, "fatal_error", fatalErr)
 		}
 	}
 	g.InvalidateCatalog()

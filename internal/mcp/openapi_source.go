@@ -21,7 +21,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,6 +31,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -43,7 +43,7 @@ const (
 	maxManifestBytes = 1 << 20
 )
 
-// 来源失败的哨兵值：对外只回这些固定英文文案，结构化字段另走 slog，
+// 来源失败的哨兵值：对外只回这些固定英文文案，结构化字段另走 logger，
 // 绝不回显文件内容、完整路径或上游错误链。
 var (
 	errSpecSourceInvalid     = errors.New("openapi spec source is invalid")
@@ -212,7 +212,7 @@ func ReadAndParseSpec(ctx context.Context, source *SpecSource, specPath string) 
 // 最后 Lstat 断言常规文件；返回可安全打开的绝对路径。
 func (s *SpecSource) resolveLocalSpec(specPath string) (string, error) {
 	if s == nil || s.SpecRoot == "" {
-		slog.Warn("OpenAPI 本地规格被拒绝", "reason", "empty_spec_root")
+		logger.Warn("OpenAPI 本地规格被拒绝", "reason", "empty_spec_root")
 		return "", errSpecSourceInvalid
 	}
 	if err := s.ValidateRoot(); err != nil {
@@ -232,12 +232,12 @@ func (s *SpecSource) resolveLocalSpec(specPath string) (string, error) {
 		current = filepath.Join(current, segment)
 		resolved, err := filepath.EvalSymlinks(current)
 		if err != nil {
-			slog.Warn("OpenAPI 本地规格逐段解析失败", "reason", "symlink_resolve")
+			logger.Warn("OpenAPI 本地规格逐段解析失败", "reason", "symlink_resolve")
 			return "", errSpecSourceUnavailable
 		}
 		step, err := filepath.Rel(root, resolved)
 		if err != nil || escapesRoot(step) {
-			slog.Warn("OpenAPI 本地规格符号链接逃逸", "reason", "symlink_escape")
+			logger.Warn("OpenAPI 本地规格符号链接逃逸", "reason", "symlink_escape")
 			return "", errSpecSourceInvalid
 		}
 		current = resolved
@@ -259,7 +259,7 @@ func escapesRoot(rel string) bool {
 func (s *SpecSource) readLocalSpec(resolved string) ([]byte, error) {
 	f, err := os.OpenFile(resolved, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		slog.Warn("OpenAPI 本地规格打开失败", "reason", "open_failed")
+		logger.Warn("OpenAPI 本地规格打开失败", "reason", "open_failed")
 		return nil, errSpecSourceUnavailable
 	}
 	defer func() { _ = f.Close() }()
@@ -281,17 +281,17 @@ func verifyOpenedSpec(f *os.File, root, resolved string) error {
 	}
 	link, err := os.Readlink("/proc/self/fd/" + strconv.Itoa(int(f.Fd())))
 	if err != nil {
-		slog.Warn("OpenAPI 本地规格 fd 归属不可核验", "reason", "fd_verify_unavailable")
+		logger.Warn("OpenAPI 本地规格 fd 归属不可核验", "reason", "fd_verify_unavailable")
 		return errSpecSourceInvalid
 	}
 	final, err := filepath.EvalSymlinks(link)
 	if err != nil || final != resolved {
-		slog.Warn("OpenAPI 本地规格 fd 归属发生漂移", "reason", "fd_path_changed")
+		logger.Warn("OpenAPI 本地规格 fd 归属发生漂移", "reason", "fd_path_changed")
 		return errSpecSourceInvalid
 	}
 	rel, err := filepath.Rel(root, final)
 	if err != nil || escapesRoot(rel) {
-		slog.Warn("OpenAPI 本地规格 fd 越出 root", "reason", "fd_outside_root")
+		logger.Warn("OpenAPI 本地规格 fd 越出 root", "reason", "fd_outside_root")
 		return errSpecSourceInvalid
 	}
 	return nil
@@ -302,7 +302,7 @@ func verifyOpenedSpec(f *os.File, root, resolved string) error {
 func (s *SpecSource) readURLSpec(ctx context.Context, u *url.URL) ([]byte, error) {
 	if s == nil || !s.AllowPrivateUpstreams {
 		if isLiteralPrivateHost(u.Hostname()) {
-			slog.Warn("OpenAPI 规格 URL 被拒绝", "reason", "private_spec_host")
+			logger.Warn("OpenAPI 规格 URL 被拒绝", "reason", "private_spec_host")
 			return nil, errSpecSourceInvalid
 		}
 	}
@@ -315,7 +315,7 @@ func (s *SpecSource) readURLSpec(ctx context.Context, u *url.URL) ([]byte, error
 	// 匿名抓取：不设置任何请求头，不注入 auth_mode / credential_id / custom_headers。
 	resp, err := provider.DoSSRFProtectedRequest(req, specFetchTimeout)
 	if err != nil {
-		slog.Warn("OpenAPI 规格 URL 被 SSRF 校验拒绝或抓取失败", "reason", "ssrf_or_network")
+		logger.Warn("OpenAPI 规格 URL 被 SSRF 校验拒绝或抓取失败", "reason", "ssrf_or_network")
 		return nil, errSpecSourceUnavailable
 	}
 	defer func() { _ = resp.Body.Close() }()

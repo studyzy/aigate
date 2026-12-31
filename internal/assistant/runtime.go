@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,6 +32,7 @@ import (
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/version"
@@ -914,7 +914,7 @@ func (s *Service) StartRun(ctx context.Context, adminID uint, sessionID, content
 		if handle != nil {
 			handle.Cancel()
 		}
-		slog.Error("assistant run failed to start", "run_id", runID, "session_id", sessionID, "admin_id", adminID)
+		logger.Error("assistant run failed to start", "run_id", runID, "session_id", sessionID, "admin_id", adminID)
 		s.finishRunWithoutLifecycle(runID, model.AssistantRunStatusFailed, "start_failed", "assistant run failed to start")
 		return nil, ErrRunStartFailed
 	}
@@ -981,7 +981,7 @@ func (s *Service) reserveRun(ctx context.Context, adminID uint, session *model.A
 func (s *Service) startRunnerSafely(ctx context.Context, input RunInput) (handle RunHandle, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			slog.Error("assistant runner start panicked",
+			logger.Error("assistant runner start panicked",
 				"run_id", input.RunID, "session_id", input.SessionID, "admin_id", input.AdminID)
 			handle = nil
 			err = ErrRunStartFailed
@@ -996,7 +996,7 @@ func (s *Service) finishRunWithoutLifecycle(runID, status, code, message string)
 	defer cancel()
 	_ = s.store.CancelRunApprovals(ctx, runID, s.now())
 	if err := s.store.FinishAssistantRun(ctx, runID, status, code, message); err != nil {
-		slog.Warn("assistant run finish failed", "run_id", runID)
+		logger.Warn("assistant run finish failed", "run_id", runID)
 	}
 	s.publishRunEvent(runID, EventTypeError, ErrorPayload{Code: code, Message: message})
 	s.publishRunEvent(runID, EventTypeDone, DonePayload{Status: status})
@@ -1030,7 +1030,7 @@ func newEventMapper(s *Service, runID string) *eventMapper {
 func (m *eventMapper) publish(eventType string, payload any) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		slog.Warn("assistant run event encode failed", "run_id", m.runID, "event_type", eventType)
+		logger.Warn("assistant run event encode failed", "run_id", m.runID, "event_type", eventType)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), assistantEventPublishTimeout)
@@ -1229,10 +1229,10 @@ func (s *Service) runLifecycle(input RunInput, ar *activeRun, handle RunHandle, 
 		finalizeOnce.Do(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), assistantBackgroundTimeout)
 			if err := s.store.CancelRunApprovals(ctx, input.RunID, s.now()); err != nil {
-				slog.Warn("assistant run approval cancellation failed", "run_id", input.RunID)
+				logger.Warn("assistant run approval cancellation failed", "run_id", input.RunID)
 			}
 			if err := s.store.FinishAssistantRun(ctx, input.RunID, status, code, message); err != nil {
-				slog.Warn("assistant run finish failed", "run_id", input.RunID)
+				logger.Warn("assistant run finish failed", "run_id", input.RunID)
 			}
 			cancel()
 			if emitError {
@@ -1245,7 +1245,7 @@ func (s *Service) runLifecycle(input RunInput, ar *activeRun, handle RunHandle, 
 	// 捕获后台生命周期 panic：只记录固定元数据（不输出 panic 值），按失败收尾并发布 error/done。
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			slog.Error("assistant run lifecycle panicked", "run_id", input.RunID, "session_id", input.SessionID)
+			logger.Error("assistant run lifecycle panicked", "run_id", input.RunID, "session_id", input.SessionID)
 			finalize(model.AssistantRunStatusFailed, "runner_error", "assistant run failed unexpectedly", true)
 		}
 	}()
@@ -1303,7 +1303,7 @@ loop:
 			err := s.store.RenewAssistantRunLease(ctx, input.RunID, s.now().Add(model.AssistantRunLease))
 			cancel()
 			if err != nil {
-				slog.Warn("assistant run lease renewal failed", "run_id", input.RunID, "session_id", input.SessionID)
+				logger.Warn("assistant run lease renewal failed", "run_id", input.RunID, "session_id", input.SessionID)
 				ar.cancelWith(runCancelLeaseLost)
 			}
 		case <-cancelTicker.C:
@@ -1358,7 +1358,7 @@ func (s *Service) publishRunEvent(runID, eventType string, payload any) {
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		slog.Warn("assistant run event encode failed", "run_id", runID, "event_type", eventType)
+		logger.Warn("assistant run event encode failed", "run_id", runID, "event_type", eventType)
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), assistantEventPublishTimeout)
@@ -1634,7 +1634,7 @@ func (s *Service) Cancel(ctx context.Context, adminID uint, sessionID string) er
 		active.cancelWith(runCancelUser)
 	}
 	if err := s.store.CancelRunApprovals(ctx, runID, s.now()); err != nil {
-		slog.Warn("assistant run approval cancellation failed", "run_id", runID)
+		logger.Warn("assistant run approval cancellation failed", "run_id", runID)
 		return err
 	}
 	return nil
@@ -1665,7 +1665,7 @@ func (s *Service) RecoverStale(ctx context.Context) error {
 		return err
 	}
 	if aborted > 0 {
-		slog.Warn("assistant stale runs aborted", "count", aborted)
+		logger.Warn("assistant stale runs aborted", "count", aborted)
 	}
 	return s.store.CleanupAssistant(ctx, now)
 }

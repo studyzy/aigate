@@ -14,9 +14,10 @@
 package agentcontext
 
 import (
-	"log/slog"
 	"sort"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -57,7 +58,7 @@ func stripSkillMarkupDetailed(text string, disabled map[string]struct{}) (string
 // warnMalformedSkillMarkup 每次扫描最多记录一条告警，避免大量畸形标记刷屏。
 func warnMalformedSkillMarkup(count int) {
 	if count > 0 {
-		slog.Warn("无法解析的 skill 标记保持原样", "count", count)
+		logger.Warn("无法解析的 skill 标记保持原样", "count", count)
 	}
 }
 

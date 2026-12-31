@@ -19,12 +19,12 @@ package admin
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 
 	"github.com/tencentcloud/aigate/internal/agentcontext"
 	"github.com/tencentcloud/aigate/internal/dto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -211,7 +211,7 @@ func reloadAgentContext(w http.ResponseWriter, r *http.Request, eng *agentcontex
 		return true
 	}
 	if err := eng.Reload(r.Context()); err != nil {
-		slog.Error("agent context snapshot reload failed after admin write", "error", err)
+		logger.Error("agent context snapshot reload failed after admin write", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError,
 			"agent context policy saved, but this instance failed to reload: "+err.Error())
 		return false

@@ -24,7 +24,6 @@ package admin
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -32,6 +31,7 @@ import (
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -149,7 +149,7 @@ func withAudit(store *model.Store, next http.Handler) http.Handler {
 		actor, ok := auth.UserFromContext(r.Context())
 		if !ok || actor == nil {
 			// 防御性分支：正常装配下不会发生（外层已有 RequireAdmin）。
-			slog.Warn("admin audit middleware: missing authenticated actor",
+			logger.Warn("admin audit middleware: missing authenticated actor",
 				"method", r.Method, "path", r.URL.Path)
 			next.ServeHTTP(w, r)
 			return
@@ -176,7 +176,7 @@ func withAudit(store *model.Store, next http.Handler) http.Handler {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), 3*time.Second)
 		defer cancel()
 		if err := store.CreateAdminAuditLog(ctx, record); err != nil {
-			slog.Error("admin audit log persistence failed", "error", err,
+			logger.Error("admin audit log persistence failed", "error", err,
 				"method", req.Method, "path", req.URL.Path, "actor_id", actor.ID)
 		}
 	})
@@ -227,7 +227,7 @@ func newAdminAuditLog(meta *auditMeta, r *http.Request, status int, actor *model
 	changesJSON := "[]"
 	if len(meta.changes) > 0 {
 		if raw, err := json.Marshal(sanitizeAuditChanges(meta.changes)); err != nil {
-			slog.Error("admin audit changes marshal failed", "error", err, "path", r.URL.Path)
+			logger.Error("admin audit changes marshal failed", "error", err, "path", r.URL.Path)
 		} else {
 			changesJSON = string(raw)
 		}

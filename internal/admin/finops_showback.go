@@ -16,13 +16,13 @@ package admin
 import (
 	"encoding/csv"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/finops"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -168,13 +168,13 @@ func writeShowbackCSV(w http.ResponseWriter, report *finops.ShowbackReport) {
 	cw := csv.NewWriter(w)
 	for _, record := range records {
 		if err := cw.Write(record); err != nil {
-			slog.Error("finops showback: write csv failed", "error", err)
+			logger.Error("finops showback: write csv failed", "error", err)
 			return
 		}
 	}
 	cw.Flush()
 	if err := cw.Error(); err != nil {
-		slog.Error("finops showback: flush csv failed", "error", err)
+		logger.Error("finops showback: flush csv failed", "error", err)
 	}
 }
 

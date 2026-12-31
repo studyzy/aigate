@@ -20,7 +20,6 @@ package admin
 
 import (
 	"errors"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -29,6 +28,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/dto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
 )
@@ -80,7 +80,7 @@ const (
 // writeAssistantFixedError 写出固定英文错误体，并把包装错误元数据记入日志。
 func writeAssistantFixedError(w http.ResponseWriter, status int, message string, err error) {
 	if err != nil {
-		slog.Warn("assistant request rejected", "status", status, "error", err)
+		logger.Warn("assistant request rejected", "status", status, "error", err)
 	}
 	httpx.WriteError(w, status, message)
 }
@@ -407,7 +407,7 @@ func handleAssistantSessionStream(svc *assistant.Service) http.HandlerFunc {
 		id := r.PathValue("id")
 		if err := svc.ServeStream(r.Context(), w, r, actor.ID, id); err != nil {
 			if strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
-				slog.Warn("assistant SSE stream ended with error", "session_id", id, "error", err)
+				logger.Warn("assistant SSE stream ended with error", "session_id", id, "error", err)
 				return
 			}
 			writeAssistantError(w, err)

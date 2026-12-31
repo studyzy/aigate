@@ -34,9 +34,10 @@ package guardrail
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // LoggingOnlyQueueSize 是日志副本队列容量；满即丢弃。
@@ -169,7 +170,7 @@ func (d *LoggingDispatcher) submit(job loggingJob) {
 	case d.ch <- job:
 	default:
 		n := d.dropped.Add(1)
-		slog.Warn("guardrail logging queue full, dropping log copy",
+		logger.Warn("guardrail logging queue full, dropping log copy",
 			"request_id", job.meta.RequestID, "input_type", job.inputType,
 			"stream", job.meta.Stream, "dropped_total", n)
 	}
@@ -207,7 +208,7 @@ func (d *LoggingDispatcher) loop() {
 func (d *LoggingDispatcher) scanSafely(job loggingJob) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Error("guardrail logging_only scan panicked",
+			logger.Error("guardrail logging_only scan panicked",
 				"request_id", job.meta.RequestID, "input_type", job.inputType, "panic", r)
 		}
 	}()
@@ -233,7 +234,7 @@ func (d *LoggingDispatcher) scan(job loggingJob) {
 		s.units = append(s.units, TextUnit{Path: fmt.Sprintf("tools.%d", i), Text: text})
 	}
 	if _, err := d.eng.run(context.Background(), s, m, false); err != nil {
-		slog.Error("guardrail logging_only scan failed",
+		logger.Error("guardrail logging_only scan failed",
 			"request_id", m.RequestID, "input_type", m.InputType, "error", err)
 	}
 }

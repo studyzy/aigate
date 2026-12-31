@@ -16,7 +16,6 @@ package agentgw
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -24,6 +23,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
@@ -79,7 +79,7 @@ func (g *Gateway) authorize(w http.ResponseWriter, r *http.Request, name string,
 	}
 	granted, err := g.store.HasKeyAgent(r.Context(), key.ID, agent.ID)
 	if err != nil {
-		slog.Error("读取 Agent 密钥授权失败", "key_id", key.ID, "agent", name, "error", err)
+		logger.Error("读取 Agent 密钥授权失败", "key_id", key.ID, "agent", name, "error", err)
 		writeAuthError(w, http.StatusInternalServerError, msgInternalError, rpc)
 		return nil, nil, false
 	}
@@ -123,7 +123,7 @@ func rejectExpiredKey(ctx context.Context, store *model.Store, key *model.APIKey
 	}
 	first, err := store.MarkKeyExpiredIfFirst(ctx, key.ID, now.UTC())
 	if err != nil {
-		slog.Warn("Agent 网关记录密钥首次过期失败", "key_id", key.ID, "error", err)
+		logger.Warn("Agent 网关记录密钥首次过期失败", "key_id", key.ID, "error", err)
 		return true
 	}
 	if first {

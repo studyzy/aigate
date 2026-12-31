@@ -20,13 +20,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"sync"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -94,11 +94,11 @@ func loadAgentSnapshot(ctx context.Context, store *model.Store) (map[string]*mod
 	for i := range rows {
 		row := rows[i]
 		if row.Name == "" {
-			slog.Error("跳过名称为空的 Agent", "id", row.ID)
+			logger.Error("跳过名称为空的 Agent", "id", row.ID)
 			continue
 		}
 		if existing, dup := byName[row.Name]; dup {
-			slog.Error("Agent 名称冲突，跳过后来者", "name", row.Name,
+			logger.Error("Agent 名称冲突，跳过后来者", "name", row.Name,
 				"id", row.ID, "existing_id", existing.ID)
 			continue
 		}
@@ -188,7 +188,7 @@ func (g *Gateway) registryRefreshLoop(ctx context.Context, interval time.Duratio
 		select {
 		case <-ticker.C:
 			if _, err := g.refreshRegistry(ctx); err != nil {
-				slog.Warn("Agent 注册表周期刷新失败", "error", err)
+				logger.Warn("Agent 注册表周期刷新失败", "error", err)
 			}
 		case <-ctx.Done():
 			return
@@ -241,7 +241,7 @@ func (g *Gateway) serveCard(w http.ResponseWriter, r *http.Request, name string)
 	}
 	card, err := RewriteCard(json.RawMessage(agent.CardJSON), BaseURL(r), agent.Name, agent.Description, agent.ProtocolVersion)
 	if err != nil {
-		slog.Error("改写 Agent 卡片失败", "agent", agent.Name, "error", err)
+		logger.Error("改写 Agent 卡片失败", "agent", agent.Name, "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}

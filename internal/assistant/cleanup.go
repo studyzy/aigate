@@ -18,10 +18,10 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/openapispec"
 )
 
@@ -69,7 +69,7 @@ func StartCleanupLoop(ctx context.Context, svc *Service, interval time.Duration)
 				return
 			case <-ticker.C:
 				if err := svc.CleanupTick(loopCtx); err != nil {
-					slog.Warn("assistant cleanup tick failed", "error", err)
+					logger.Warn("assistant cleanup tick failed", "error", err)
 				}
 			}
 		}
@@ -81,7 +81,7 @@ func StartCleanupLoop(ctx context.Context, svc *Service, interval time.Duration)
 			select {
 			case <-done:
 			case <-time.After(assistantCleanupStopTimeout):
-				slog.Warn("assistant cleanup loop did not stop in time")
+				logger.Warn("assistant cleanup loop did not stop in time")
 			}
 		})
 	}

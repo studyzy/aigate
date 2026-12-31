@@ -21,12 +21,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // 容量上限（设计 §8 交由施工者按实测确定）：拆完仍超限时整份报错，绝不静默截断。
@@ -183,7 +184,7 @@ func specCatalogFailure(srv *Server, err error) catalogEntry {
 			name = "-"
 		}
 	}
-	slog.Warn("OpenAPI 组工具目录生成失败", "server_id", id, "server_name", name, "error", err)
+	logger.Warn("OpenAPI 组工具目录生成失败", "server_id", id, "server_name", name, "error", err)
 	return catalogEntry{outcomes: map[string]string{name: catalogOutcome(err)}, ttlMS: 0}
 }
 
@@ -238,7 +239,7 @@ func buildGroupPlan(srv *Server, spec *OpenAPISpec) ([]catalogGroup, error) {
 		total += len([]byte(g.desc))
 	}
 	if total > maxServerDescriptionBudget {
-		slog.Warn("OpenAPI 组工具描述超出总预算", "server_id", srv.ID, "server_name", srv.Name,
+		logger.Warn("OpenAPI 组工具描述超出总预算", "server_id", srv.ID, "server_name", srv.Name,
 			"bytes", total, "limit", maxServerDescriptionBudget)
 	}
 	return out, nil

@@ -24,7 +24,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -41,6 +40,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/guardrail/preset"
 	"github.com/tencentcloud/aigate/internal/guardrail/template"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
 )
@@ -406,7 +406,7 @@ func validateHTTPGuardrailConfig(ctx context.Context, store *model.Store, cfg st
 			if model.IsNotFound(err) {
 				return fmt.Errorf("http guardrail credential %d not found", c.CredentialID)
 			}
-			slog.Error("admin guardrail credential lookup failed", "credential_id", c.CredentialID, "error", err)
+			logger.Error("admin guardrail credential lookup failed", "credential_id", c.CredentialID, "error", err)
 			return fmt.Errorf("http guardrail credential %d could not be verified", c.CredentialID)
 		}
 	}
@@ -424,7 +424,7 @@ func reloadGuardrails(w http.ResponseWriter, r *http.Request, eng *guardrail.Eng
 		return true
 	}
 	if err := eng.Reload(r.Context()); err != nil {
-		slog.Error("guardrail snapshot reload failed after admin write", "error", err)
+		logger.Error("guardrail snapshot reload failed after admin write", "error", err)
 		httpx.WriteJSON(w, http.StatusInternalServerError, httpx.ErrorBody{Error: httpx.ErrorDetail{
 			Message: "guardrail saved, but this instance failed to reload: " + err.Error(),
 			Type:    "guardrail_reload_failed",
@@ -572,7 +572,7 @@ func handleCreateGuardrail(store *model.Store, eng *guardrail.Engine) http.Handl
 			if err := replaceGuardrailBindings(r.Context(), store, g.ID, *req.Bindings); err != nil {
 				// 绑定失败不能留下没有绑定的孤儿护栏：补偿删除（与创建的反向操作一致）。
 				if delErr := store.DeleteGuardrail(r.Context(), g.ID); delErr != nil {
-					slog.Error("rollback guardrail after binding failure", "guardrail_id", g.ID, "error", delErr)
+					logger.Error("rollback guardrail after binding failure", "guardrail_id", g.ID, "error", delErr)
 				}
 				writeMutationError(w, err)
 				return
@@ -650,7 +650,7 @@ func handleUpdateGuardrail(store *model.Store, eng *guardrail.Engine) http.Handl
 			if err := replaceGuardrailBindings(r.Context(), store, id, *req.Bindings); err != nil {
 				// 护栏行已落库，绑定替换失败只是部分失败：先让本实例快照跟上 DB
 				// （否则管理员看到 400，却要等 30s TTL 才收敛），再显式回报部分成功。
-				slog.Error("guardrail bindings replacement failed after guardrail update",
+				logger.Error("guardrail bindings replacement failed after guardrail update",
 					"guardrail_id", id, "error", err)
 				if !reloadGuardrails(w, r, eng) {
 					return // 已写出 guardrail_reload_failed
@@ -984,7 +984,7 @@ func handleGuardrailTemplates() http.HandlerFunc {
 		items := template.List(r.URL.Query().Get("lang"))
 		if items == nil {
 			// 内嵌数据不可解析时不能用 200 {"items":null} 假装「没有模板」。
-			slog.Error("guardrail policy templates are unavailable")
+			logger.Error("guardrail policy templates are unavailable")
 			httpx.WriteError(w, http.StatusServiceUnavailable, "policy templates are unavailable")
 			return
 		}

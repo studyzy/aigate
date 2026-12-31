@@ -26,13 +26,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -368,7 +368,7 @@ func (e *Engine) refreshLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if err := e.Reload(ctx); err != nil {
-				slog.Warn("Agent 识别规则与图标配置快照刷新失败，保留旧快照", "error", err)
+				logger.Warn("Agent 识别规则与图标配置快照刷新失败，保留旧快照", "error", err)
 			}
 		case <-ctx.Done():
 			return

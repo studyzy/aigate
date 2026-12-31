@@ -31,7 +31,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -45,6 +44,7 @@ import (
 	"trpc.group/trpc-go/trpc-agent-go/plugin/guardrail/approval/review"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -850,7 +850,7 @@ func (s *ApprovalService) waiterResolve(ctx context.Context, info RunInfo, row *
 			}
 			return reloaded, false
 		}
-		slog.WarnContext(ctx, "assistant approval transition failed", "approval_id", row.ID, "run_id", info.RunID, "target_status", targetStatus)
+		logger.WarnContext(ctx, "assistant approval transition failed", "approval_id", row.ID, "run_id", info.RunID, "target_status", targetStatus)
 		return nil, false
 	}
 	s.publishResolved(ctx, updated, approvalOutcomeForStatus(updated.Status), nil)
@@ -868,7 +868,7 @@ func (s *ApprovalService) requestAutoReview(ctx context.Context, inv *Invocation
 	threshold := s.riskThresholdValue()
 	assessment := s.evaluateAutoReview(ctx, inv, threshold)
 	if assessment.FailClosed {
-		slog.WarnContext(ctx, "assistant auto review failed closed",
+		logger.WarnContext(ctx, "assistant auto review failed closed",
 			"approval_id", row.ID, "run_id", info.RunID, "operation", inv.Op.ID,
 			"error", fmt.Errorf("%w: %s", ErrAutoReviewFailClosed, assessment.FailClosedReason))
 	}
@@ -1170,7 +1170,7 @@ func (s *ApprovalService) Finish(ctx context.Context, approvalID string, execute
 	}
 	now := s.now()
 	if err := s.store.FinishAssistantApproval(ctx, approvalID, executed, httpStatus, now); err != nil {
-		slog.WarnContext(ctx, "assistant approval finish failed",
+		logger.WarnContext(ctx, "assistant approval finish failed",
 			"approval_id", approvalID, "executed", executed, "http_status", httpStatus)
 		s.broadcast()
 		return
@@ -1358,7 +1358,7 @@ func (s *ApprovalService) publishEvent(ctx context.Context, runID, eventType str
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
-		slog.WarnContext(ctx, "assistant approval event encode failed", "run_id", runID, "event_type", eventType)
+		logger.WarnContext(ctx, "assistant approval event encode failed", "run_id", runID, "event_type", eventType)
 		return
 	}
 	s.events.Publish(ctx, runID, Event{Type: eventType, Payload: raw})

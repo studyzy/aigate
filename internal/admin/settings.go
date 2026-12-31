@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -29,6 +28,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/notify"
 	"github.com/tencentcloud/aigate/internal/quota"
@@ -581,7 +581,7 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 		}
 		if (req.AgentIdentifyRules != nil || req.AgentUARules != nil || req.AgentWorkdirRules != nil || req.SessionIdentifyRules != nil) && agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
-				slog.Error("user-agent rules reload failed after admin write", "error", err)
+				logger.Error("user-agent rules reload failed after admin write", "error", err)
 				httpx.WriteError(w, http.StatusInternalServerError,
 					"settings saved, but this instance failed to reload user-agent rules: "+err.Error())
 				return
@@ -1069,7 +1069,7 @@ func handleTestEmail(store *model.Store) http.HandlerFunc {
 			return
 		}
 		if err := notify.SendTestEmail(r.Context(), cfg, addr.Address); err != nil {
-			slog.Warn("send test email failed", "error", err)
+			logger.Warn("send test email failed", "error", err)
 			httpx.WriteError(w, http.StatusBadGateway, "failed to send test email")
 			return
 		}

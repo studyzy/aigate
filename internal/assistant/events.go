@@ -24,10 +24,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"sync"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -193,7 +193,7 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 		return
 	}
 	if !isKnownBrokerEventType(ev.Type) {
-		slog.WarnContext(ctx, "assistant run event dropped: unknown event type", "run_id", runID, "event_type", ev.Type)
+		logger.WarnContext(ctx, "assistant run event dropped: unknown event type", "run_id", runID, "event_type", ev.Type)
 		return
 	}
 	ev.RunID = runID
@@ -218,7 +218,7 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 	if !run.loaded {
 		rows, err := b.store.ListAssistantRunEvents(ctx, runID, 0)
 		if err != nil {
-			slog.WarnContext(ctx, "assistant run event persistence failed: load sequence", "run_id", runID, "event_type", ev.Type, "error", err)
+			logger.WarnContext(ctx, "assistant run event persistence failed: load sequence", "run_id", runID, "event_type", ev.Type, "error", err)
 			ev.ID = 0
 			b.notifyLocked(run, ev)
 			return
@@ -236,7 +236,7 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 		ev.ID = seq
 		raw, err := json.Marshal(ev)
 		if err != nil {
-			slog.WarnContext(ctx, "assistant run event persistence failed: marshal", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
+			logger.WarnContext(ctx, "assistant run event persistence failed: marshal", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
 			break
 		}
 		err = b.store.AppendAssistantRunEvent(ctx, runID, seq, raw)
@@ -248,16 +248,16 @@ func (b *Broker) Publish(ctx context.Context, runID string, ev Event) {
 		if !model.IsDuplicated(err) {
 			if !retried {
 				retried = true
-				slog.WarnContext(ctx, "assistant run event persistence failed: append, retrying once", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
+				logger.WarnContext(ctx, "assistant run event persistence failed: append, retrying once", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
 				continue
 			}
-			slog.WarnContext(ctx, "assistant run event persistence failed: append", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
+			logger.WarnContext(ctx, "assistant run event persistence failed: append", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", err)
 			break
 		}
 		// 其他实例已占用该 seq：重载数据库最大 seq 后重试。
 		rows, lerr := b.store.ListAssistantRunEvents(ctx, runID, 0)
 		if lerr != nil {
-			slog.WarnContext(ctx, "assistant run event persistence failed: reload seq", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", lerr)
+			logger.WarnContext(ctx, "assistant run event persistence failed: reload seq", "run_id", runID, "seq", seq, "event_type", ev.Type, "error", lerr)
 			break
 		}
 		maxSeq := run.nextSeq
@@ -410,7 +410,7 @@ func (b *Broker) notifyLocked(run *brokerRun, ev Event) {
 		if len(sub.queue) >= sub.queueLimit {
 			// 慢消费者：注销该订阅者，SSE 客户端可用最后收到的 id 重连重放。
 			if detachSubscriberLocked(run, sub) {
-				slog.Warn("assistant run subscriber detached: queue full", "run_id", run.runID, "event_type", ev.Type, "queue_limit", sub.queueLimit)
+				logger.Warn("assistant run subscriber detached: queue full", "run_id", run.runID, "event_type", ev.Type, "queue_limit", sub.queueLimit)
 			}
 			continue
 		}

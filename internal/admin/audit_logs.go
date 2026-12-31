@@ -16,13 +16,13 @@ package admin
 import (
 	"encoding/csv"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
 )
@@ -133,7 +133,7 @@ func handleExportAuditLogs(store *model.Store) http.HandlerFunc {
 		w.Header().Set("Content-Disposition", `attachment; filename="audit-logs.csv"`)
 		cw := csv.NewWriter(w)
 		if err := cw.Write(auditExportCSVColumns); err != nil {
-			slog.Error("audit export: write csv header failed", "error", err)
+			logger.Error("audit export: write csv header failed", "error", err)
 			return
 		}
 		err = store.ExportAdminAuditLogs(r.Context(), f, auditExportBatch, func(rows []model.AdminAuditLog) error {
@@ -166,7 +166,7 @@ func handleExportAuditLogs(store *model.Store) http.HandlerFunc {
 			return cw.Error()
 		})
 		if err != nil {
-			slog.Error("audit export: csv stream aborted", "error", err)
+			logger.Error("audit export: csv stream aborted", "error", err)
 			return
 		}
 		cw.Flush()
