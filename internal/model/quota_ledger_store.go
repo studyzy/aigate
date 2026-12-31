@@ -253,6 +253,89 @@ func (s *Store) SettleQuotaReservation(ctx context.Context, id uint, usageID str
 	return true, nil
 }
 
+// ReservationActuals 描述单个预占按桶结算的实际用量。
+type ReservationActuals struct {
+	ID     uint
+	Actual map[QuotaBucketKey]int64
+}
+
+// SettleQuotaReservationsBatch 在调用方事务内批量结算预占：先以 SELECT ... FOR UPDATE 锁住并筛出
+// active/expired 的预占 ID，再一条 UPDATE 迁移主表状态，最后按 actualAmount 值分组批量写入明细。
+// 已 settled/released 或不存在的预占既不修改主表也不修改明细，且不出现在返回 map 中。
+func (s *Store) SettleQuotaReservationsBatch(ctx context.Context, items []ReservationActuals, usageID string, now time.Time) (map[uint]bool, error) {
+	out := make(map[uint]bool)
+	actualByID := make(map[uint]map[QuotaBucketKey]int64, len(items))
+	idList := make([]uint, 0, len(items))
+	for _, item := range items {
+		if item.ID == 0 {
+			continue
+		}
+		if _, seen := actualByID[item.ID]; !seen {
+			idList = append(idList, item.ID)
+		}
+		actualByID[item.ID] = item.Actual
+	}
+	if len(idList) == 0 {
+		return out, nil
+	}
+
+	db := s.db.WithContext(ctx)
+	var rows []QuotaReservation
+	if err := db.Model(&QuotaReservation{}).Select("id, status").
+		Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("id IN ?", idList).Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("lock quota reservations for settle: %w", err)
+	}
+	eligibleIDs := make([]uint, 0, len(rows))
+	for _, r := range rows {
+		if r.Status == QuotaReservationActive || r.Status == QuotaReservationExpired {
+			eligibleIDs = append(eligibleIDs, r.ID)
+		}
+	}
+	if len(eligibleIDs) == 0 {
+		return out, nil
+	}
+
+	now = now.UTC()
+	if err := db.Model(&QuotaReservation{}).
+		Where("id IN ? AND status IN ?", eligibleIDs, []string{QuotaReservationActive, QuotaReservationExpired}).
+		Updates(map[string]any{
+			"status":     QuotaReservationSettled,
+			"usage_id":   usageID,
+			"settled_at": now,
+			"updated_at": now,
+		}).Error; err != nil {
+		return nil, fmt.Errorf("settle quota reservations batch: %w", err)
+	}
+	for _, id := range eligibleIDs {
+		out[id] = true
+	}
+
+	var itemRows []QuotaReservationItem
+	if err := db.Where("reservation_id IN ?", eligibleIDs).Find(&itemRows).Error; err != nil {
+		return nil, fmt.Errorf("settle quota reservations batch: load items: %w", err)
+	}
+	groups := make(map[int64][]uint)
+	for _, itemRow := range itemRows {
+		amount := actualByID[itemRow.ReservationID][itemRow.BucketKey()]
+		groups[amount] = append(groups[amount], itemRow.ID)
+	}
+	amounts := make([]int64, 0, len(groups))
+	for amount := range groups {
+		amounts = append(amounts, amount)
+	}
+	sort.Slice(amounts, func(i, j int) bool { return amounts[i] < amounts[j] })
+	for _, amount := range amounts {
+		if err := db.Model(&QuotaReservationItem{}).
+			Where("reservation_id IN ?", eligibleIDs).
+			Where("id IN ?", groups[amount]).
+			Update("actual_amount", amount).Error; err != nil {
+			return nil, fmt.Errorf("update quota reservation items amount %d: %w", amount, err)
+		}
+	}
+	return out, nil
+}
+
 // ReleaseQuotaReservation 把 active 预占退回为 released；非 active 或不存在返回 false。
 func (s *Store) ReleaseQuotaReservation(ctx context.Context, id uint, now time.Time) (bool, error) {
 	now = now.UTC()

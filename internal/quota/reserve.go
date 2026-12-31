@@ -521,6 +521,7 @@ func SettleReservations(
 	if err := tx.LockQuotaBuckets(ctx, reservationBucketKeys(reservations)); err != nil {
 		return err
 	}
+	actuals := make([]model.ReservationActuals, 0, len(reservations))
 	for _, r := range reservations {
 		if r == nil {
 			continue
@@ -533,9 +534,10 @@ func SettleReservations(
 				actual[item.Bucket] = tokens
 			}
 		}
-		if _, err := tx.SettleQuotaReservation(ctx, r.ID, usageID, actual, now); err != nil {
-			return fmt.Errorf("settle quota reservation %d: %w", r.ID, err)
-		}
+		actuals = append(actuals, model.ReservationActuals{ID: r.ID, Actual: actual})
+	}
+	if _, err := tx.SettleQuotaReservationsBatch(ctx, actuals, usageID, now); err != nil {
+		return fmt.Errorf("settle quota reservations: %w", err)
 	}
 	return nil
 }
