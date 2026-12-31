@@ -284,6 +284,19 @@ describe("Drawer mask and unmount contract", () => {
     await waitFocusInOverlay(reopened);
     expect(screen.getByLabelText("draft field")).toHaveValue("");
   });
+
+  it("Drawer mounted with open=true focuses inside and closes on Escape", async () => {
+    const onClose = vi.fn();
+    render(
+      <Drawer open title="Initially open" onClose={onClose}>
+        <p>Body</p>
+      </Drawer>,
+    );
+    const drawer = await screen.findByRole("dialog", { name: "Initially open" });
+    await waitFocusInOverlay(drawer);
+    await pressEscape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("Overlay keyboard and cross-stack contract", () => {
@@ -327,6 +340,30 @@ describe("Overlay keyboard and cross-stack contract", () => {
     expect(dialogOnClose).toHaveBeenCalledTimes(1);
     expect(legacyOnClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "legacy-modal" })).toBeInTheDocument();
+  });
+
+  it("Escape dispatched on the legacy modal is yielded to the open new Dialog", async () => {
+    const legacyOnClose = vi.fn();
+    const dialogOnClose = vi.fn();
+    function LegacyModal() {
+      const ref = useModalA11y<HTMLDivElement>(true, legacyOnClose);
+      return <div ref={ref} role="dialog" aria-label="legacy-modal" tabIndex={-1}>legacy</div>;
+    }
+    render(
+      <>
+        <LegacyModal />
+        <Dialog open title="New dialog" ariaLabel="New dialog" onClose={dialogOnClose}>
+          <p>new body</p>
+        </Dialog>
+      </>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "New dialog" });
+    await waitFocusInOverlay(dialog);
+    const legacy = screen.getByRole("dialog", { name: "legacy-modal" });
+    legacy.focus();
+    fireEvent.keyDown(legacy, { key: "Escape", code: "Escape" });
+    expect(legacyOnClose).not.toHaveBeenCalled();
+    expect(dialogOnClose).not.toHaveBeenCalled();
   });
 
   it("Escape closes an open Drawer without exiting fullscreen", async () => {

@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button, Drawer as TdDrawer } from "tdesign-react";
 import { CloseIcon } from "tdesign-icons-react";
 
@@ -34,7 +34,13 @@ export function Drawer({
   ariaLabel,
 }: DrawerProps) {
   const { t } = useI18n();
-  const panelRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const [panelEl, setPanelEl] = useState<HTMLElement | null>(null);
+  // 稳定 ref 回调：TDesign Portal 在自身 effect 后才挂载 children，必须用回调 ref 感知面板真正挂载的时刻。
+  const setPanel = useCallback((el: HTMLElement | null) => {
+    panelRef.current = el;
+    setPanelEl((prev) => (prev === el ? prev : el));
+  }, []);
   // 同 Dialog：必须在捕获阶段记录按键前 Select 面板是否打开，否则 Select 关闭面板后冒泡阶段会误判。
   const selectPopupOpenAtKeyDown = useRef(false);
 
@@ -58,6 +64,15 @@ export function Drawer({
   useRestoreFocus(open, () => panelRef.current);
   useTdOverlayRegistration(open);
 
+  // TDesign Portal 在自己的 effect 后才渲染 children，且 Drawer 以 open=true 初始挂载时 CSSTransition 不触发 onEntered，
+  // 因此 useRestoreFocus 首次 effect 时 panelRef 仍为 null；面板挂载后补一次聚焦，保证初始打开也能聚焦并响应 Esc（Esc 监听在 .t-drawer 根）。
+  useEffect(() => {
+    if (!open || !panelEl) return;
+    const root = panelEl.closest<HTMLElement>(".t-drawer");
+    if (root && root.contains(document.activeElement)) return;
+    panelEl.focus();
+  }, [open, panelEl]);
+
   return (
     <TdDrawer
       visible={open}
@@ -76,7 +91,7 @@ export function Drawer({
       className="aigate-drawer"
     >
       <section
-        ref={panelRef}
+        ref={setPanel}
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel ?? title}
