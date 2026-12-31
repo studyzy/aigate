@@ -295,7 +295,8 @@ describe("SettingsPage", () => {
   it("saves a changed quota unit with the hint and keeps other general fields", async () => {
     renderPage();
     const unit = await screen.findByTestId("settings-quota-unit");
-    expect(inputOf("settings-quota-unit")).toHaveValue("Tokens");
+    // TDesign Select 的选中标签映射在 effect 中填充，首帧读到的是原始 value；等待标签渲染完成再断言。
+    await waitFor(() => expect(inputOf("settings-quota-unit")).toHaveValue("Tokens"));
     expect(
       screen.getByText("All budget rules must use this unit; clear all budget rules before switching"),
     ).toBeTruthy();

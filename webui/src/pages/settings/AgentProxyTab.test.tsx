@@ -147,8 +147,13 @@ describe("AgentProxyTab", () => {
     expect(api).toHaveBeenCalledWith("/admin/proxy/config");
     const hosts = screen.getAllByTestId("agent-proxy-host").map(inputOf);
     expect(hosts.map((input) => input.value)).toEqual(["api.anthropic.com", "registry.npmjs.org"]);
-    const actions = screen.getAllByTestId("agent-proxy-action").map(inputOf);
-    expect(actions.map((input) => input.value)).toEqual(["Inspect", "Tunnel"]);
+    // TDesign Select 的选中标签映射在 effect 中填充，首帧读到的是原始 value；等待标签渲染完成再断言。
+    await waitFor(() =>
+      expect(screen.getAllByTestId("agent-proxy-action").map(inputOf).map((input) => input.value)).toEqual([
+        "Inspect",
+        "Tunnel",
+      ]),
+    );
     // TDesign Select 的选项在弹层中，按标签选择验证 inspect/tunnel 两个选项均可用。
     await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[0], "Tunnel");
     await selectOptionIn(screen.getAllByTestId("agent-proxy-action")[0], "Inspect");

@@ -328,6 +328,9 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
 });
 
 test("edits billing calendar and currency rates", async ({ page, request }) => {
+  // 日历默认打开浏览器当前年份，刷新后也回到当前年份；测试固定用 2026 的日期，
+  // 因此把浏览器时钟固定在 2026，避免系统日期跨年后 reload 断言随年份漂移。
+  await page.clock.setFixedTime(new Date("2026-06-15T12:00:00Z"));
   await login(page);
 
   // 日历：把某天标记为节假日，刷新后保持。
@@ -335,8 +338,10 @@ test("edits billing calendar and currency rates", async ({ page, request }) => {
   await expect(page.getByRole("heading", { name: "Billing calendar" })).toBeVisible();
 
   // 固定用 2026 的日期：切换年份后按年取数据，刷新后仍停在该年。
+  // 日历默认打开当前年份；系统日期跨年后（例如 2027）需按显示年份与目标的差值选择上一/下一年。
   while ((await page.getByTestId("calendar-year").innerText()) !== "2026") {
-    await page.getByRole("button", { name: "Next year" }).click();
+    const shown = Number((await page.getByTestId("calendar-year").innerText()).trim());
+    await page.getByRole("button", { name: shown > 2026 ? "Previous year" : "Next year" }).click();
   }
 
   const holiday = page.getByTestId("calendar-day-2026-01-01");
