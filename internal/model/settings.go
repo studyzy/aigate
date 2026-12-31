@@ -153,8 +153,22 @@ const (
 	DefaultAutoRouterCooldownSeconds = 30
 )
 
-// GetSettings 读取全局设置（不存在时以默认值创建；并发首建冲突时回读）。
+// GetSettings 读取全局设置（不存在时以默认值创建；并发首建冲突时回读）；
+// 上下文挂载 WithRequestConfigCache 时在单次请求内去重。
 func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
+	if st, ok := lookupRequestCachedSettings(ctx, s); ok {
+		return st, nil
+	}
+	st, err := s.querySettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storeRequestCachedSettings(ctx, s, st)
+	return cloneCachedSettings(st), nil
+}
+
+// querySettings 实际查库读取全局设置。
+func (s *Store) querySettings(ctx context.Context) (*Setting, error) {
 	var st Setting
 	err := s.db.WithContext(ctx).First(&st, 1).Error
 	if err == nil {

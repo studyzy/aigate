@@ -426,11 +426,13 @@ func (h *Handler) RegisterBatchProviderAliases(mux *http.ServeMux) {
 	mux.HandleFunc("POST /{provider}/v1/batches/{batch_id}/cancel", h.handleCancelBatch)
 }
 
-// withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
-// 加载失败由使用方告警并按无组继承继续，不阻断请求。
+// withGroupTreeCache 挂载请求级组树懒加载缓存（使配额检查与限流共享同一次组树加载，
+// 加载失败由使用方告警并按无组继承继续，不阻断请求）以及 settings/user 请求内去重缓存。
 func (h *Handler) withGroupTreeCache(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		next(w, r.WithContext(model.WithGroupTreeCache(r.Context(), h.store)))
+		ctx := model.WithGroupTreeCache(r.Context(), h.store)
+		ctx = model.WithRequestConfigCache(ctx, h.store)
+		next(w, r.WithContext(ctx))
 	}
 }
 
