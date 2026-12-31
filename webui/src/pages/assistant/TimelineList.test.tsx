@@ -282,6 +282,34 @@ describe("TimelineList", () => {
     );
   });
 
+  it("suppresses the lost-secret hint after closing a secret that has no toolCallId", () => {
+    const onCloseSecret = vi.fn();
+    const item: TimelineItem = {
+      id: "tc-1",
+      kind: "tool_call",
+      run_id: "run-1",
+      tool_call_id: "call-1",
+      tool_name: "aigate_keys",
+      operation: "POST /admin/keys",
+      result: { token: "[REDACTED]", prefix: "sk-ag-" },
+      status: "completed",
+    };
+    const legacySecret = { key: "run-1:", runId: "run-1", values: { token: "sk-ag-LEGACY" } };
+    const lostHint = "The plaintext can no longer be shown. Reissue it if it was lost.";
+    const { rerender } = render(renderList([item], { secrets: [legacySecret], onCloseSecret }));
+    const card = within(screen.getByTestId("tool-call-call-1")).getByTestId("secret-once-card");
+    expect(card.textContent).toContain("sk-ag-LEGACY");
+    fireEvent.click(within(card).getByRole("button", { name: "Close and hide" }));
+    expect(onCloseSecret).toHaveBeenCalledWith("run-1:");
+
+    rerender(renderList([item], { secrets: [legacySecret], dismissedSecretKeys: new Set(["run-1:"]) }));
+    expect(screen.queryByTestId("secret-once-card")).toBeNull();
+    expect(screen.queryByText(lostHint)).toBeNull();
+
+    rerender(renderList([item], { secrets: [], dismissedSecretKeys: new Set(["run-1:"]) }));
+    expect(screen.queryByText(lostHint)).toBeNull();
+  });
+
   it("shows the lost-secret hint only when no secret card is present and the key is not dismissed", () => {
     const item: TimelineItem = {
       id: "tc-1",

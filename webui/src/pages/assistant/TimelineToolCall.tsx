@@ -173,12 +173,18 @@ export function TimelineToolCall({
   const args = renderValue(item.arguments);
   const result = renderValue(item.result);
   const itemKey = toolCallSecretKey(item);
+  // 卡片 key 可能是不带 toolCallId 的 `${runId}:`；关闭它时记录在 dismissedSecretKeys（卡也可能被移除），
+  // 因此卡片与丢失提示都要同时检查条目 key、当前卡片 key 与该 run 的无 toolCallId key。
+  const runKey = `${item.run_id ?? ""}:`;
   const secretDismissed = Boolean(
     dismissedSecretKeys.has(itemKey) || (secretCard && dismissedSecretKeys.has(secretCard.key)),
   );
   const showSecret = Boolean(secretCard && !secretDismissed);
   const showLostHint =
-    !showSecret && !dismissedSecretKeys.has(itemKey) && toolResultHidesSecret(item.operation, item.result);
+    !showSecret &&
+    !secretDismissed &&
+    !dismissedSecretKeys.has(runKey) &&
+    toolResultHidesSecret(item.operation, item.result);
   const approval = item.approval;
 
   return (
