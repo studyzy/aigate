@@ -292,18 +292,12 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	}
 	resolvedOpenAIBody["stream"] = isStream
 
-	qst, ok := h.admitQuota(w, r, key, resolved, resolvedOpenAIBody, KindChat)
+	// 配额与限流准入：句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, resolvedOpenAIBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled(r.Context())
-
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, resolvedOpenAIBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled(r.Context())
 
 	// 12. 护栏 pre_call：mask 或控制键剥离后重建 rawBody 与桥接 openAIBody。

@@ -361,21 +361,12 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	}
 	isStream, _ := reqBody["stream"].(bool)
 
-	// 配额准入（预占）：用定型后的 OpenAI 形状 body 估算，排在密钥限流准入与护栏 pre_call 之前。
-	qst, ok := h.admitQuota(w, r, key, resolved, openAIBody, KindChat)
+	// 配额与限流准入：用定型后的 OpenAI 形状 body 估算，排在护栏 pre_call 之前；句柄挂 ctx 供记账结算
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, openAIBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled(r.Context())
-
-	// 密钥限流准入（设计 §5.4a）：用 prepareForward 改写后的 OpenAI 形状 body 计算预留，
-	// 排在护栏 pre_call 之前；超限已写出 Anthropic 风格 429，直接返回。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, openAIBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled(r.Context())
 
 	// 7. 护栏 pre_call（设计 §5.2）：引擎为 nil 时原样返回，后续路径与接入前一致。

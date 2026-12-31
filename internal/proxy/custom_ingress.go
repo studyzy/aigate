@@ -320,18 +320,12 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 		RoutePath:        []uint{svc.ID},
 	}
 
-	qs, ok := h.admitQuota(w, r, key, resolved, map[string]any{}, KindCustom)
+	// 配额与限流准入：句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
+	r, qs, rst, ok := h.admitAndBind(w, r, key, resolved, map[string]any{}, KindCustom)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qs))
 	defer qs.refundUnsettled(r.Context())
-
-	rst, ok := h.admitKeyRateLimit(w, r, key, resolved, map[string]any{}, KindCustom)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), rst))
 	defer rst.refundUnsettled(r.Context())
 
 	price, ok, err := h.customPricingSnapshot(r.Context(), up.ID)

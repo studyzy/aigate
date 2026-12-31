@@ -212,21 +212,12 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if resolved.ModelType == model.ModelTypeResponses {
 		cleanPassthroughHistory(reqBody, resolved.Compat)
 	}
-	// 配额准入（预占）：排在 body 定型（兼容选项与密钥上限）之后、密钥限流准入与护栏 pre_call 之前。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindChat)
+	// 配额与限流准入：排在 body 定型之后、护栏 pre_call 与 background 分支之前；句柄挂 ctx 供记账结算
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled(r.Context())
-
-	// 密钥限流准入（设计 §5.4a）：排在 body 定型（兼容选项与密钥上限）之后、护栏 pre_call 与 background 分支
-	// 之前，background 请求同样必经；超限已写出 429，直接返回。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled(r.Context())
 
 	// 护栏 pre_call（设计 §5.3）：必须在 background 分支**之前**，且排在

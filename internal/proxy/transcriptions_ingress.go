@@ -191,20 +191,12 @@ func (h *Handler) handleTranscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 6. 配额准入（预占）：body 定型之后、限流准入之前。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindTranscription)
+	// 6. 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindTranscription)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled(r.Context())
-
-	// 7. 限流准入。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindTranscription)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled(r.Context())
 
 	// 8. 尾帧门：SSE 扣住最后一个完整事件直到记账成功；缓冲响应直通。

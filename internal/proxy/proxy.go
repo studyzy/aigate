@@ -491,22 +491,12 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	}
 	isStreaming, _ := reqBody["stream"].(bool)
 
-	// 配额准入（预占）：body 收敛之后、密钥限流准入与护栏 pre_call 之前。
-	// 成功后把预占句柄挂到请求 ctx 供记账结算；未结算的预占由 defer 全额释放。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindChat)
+	// 配额与限流准入：配额预占与密钥限流依次执行，句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled(r.Context())
-
-	// 密钥限流准入（设计 §5.4a）：用 prepareForward 收敛后的 reqBody 计算 TPM 预留，
-	// 排在护栏 pre_call 之前；超限已写出 429，直接返回。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
 	defer st.refundUnsettled(r.Context())
 
 	// 4. 护栏 pre_call（设计 §数据面调用顺序 第 4 步）：引擎为 nil 时原样返回，
