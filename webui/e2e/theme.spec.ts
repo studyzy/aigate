@@ -81,3 +81,23 @@ test("dark selected tab count keeps text contrast", async ({ page }) => {
   const ratio = (Math.max(lum(bg), lum(fg)) + 0.05) / (Math.min(lum(bg), lum(fg)) + 0.05);
   expect(ratio).toBeGreaterThanOrEqual(4.5);
 });
+
+test("header switches fit without overflowing at narrow and wide viewports", async ({ page }) => {
+  await login(page);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(0);
+    for (const id of ["lang-switch", "theme-switch"]) {
+      const wrapper = page.getByTestId(id);
+      const box = await wrapper.boundingBox();
+      const select = wrapper.locator(".t-select__wrap").first();
+      const sbox = await select.boundingBox();
+      expect(box).not.toBeNull();
+      expect(sbox).not.toBeNull();
+      expect(sbox!.x + sbox!.width).toBeLessThanOrEqual(box!.x + box!.width + 0.5);
+      const clipped = await select.locator("input").first().evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+      expect(clipped).toBe(false);
+    }
+  }
+});

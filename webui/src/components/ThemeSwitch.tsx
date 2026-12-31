@@ -13,19 +13,21 @@ export function ThemeSwitch() {
     { value: "dark", label: t("theme.dark") },
   ];
   return (
-    <div data-testid="theme-switch" className="w-[112px] sm:w-[128px]">
+    <div data-testid="theme-switch">
       <label className="flex items-center gap-1.5 text-sm text-slate-600 sm:gap-2">
         <span aria-hidden="true" data-switch-icon="theme" className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
           <SunnyIcon size={16} />
         </span>
         <span className="sr-only font-medium sm:not-sr-only">{t("theme.label")}</span>
-        <Select
-          value={pref}
-          options={options}
-          onChange={(value) => setTheme(value as Theme)}
-          popupProps={{ destroyOnClose: true }}
-          size="medium"
-        />
+        <div className="w-[98px] sm:w-[100px]">
+          <Select
+            value={pref}
+            options={options}
+            onChange={(value) => setTheme(value as Theme)}
+            popupProps={{ destroyOnClose: true }}
+            size="medium"
+          />
+        </div>
       </label>
     </div>
   );
