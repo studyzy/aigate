@@ -978,6 +978,29 @@ CREATE TABLE IF NOT EXISTS `memory_bindings` (
     UNIQUE KEY `uk_memory_bindings_api_key` (`api_key_id`, `deleted_at`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
+-- Per-user Memory Core identity mapping and provisioning lease: unique (user_id, deleted_at);
+-- memory_user_id stays non-unique because pending placeholder rows start with an empty string.
+CREATE TABLE IF NOT EXISTS `memory_user_mappings` (
+    `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`        BIGINT UNSIGNED NOT NULL,
+    `memory_user_id` VARCHAR(128)    NOT NULL DEFAULT '',
+    `team_id`        VARCHAR(128)    NOT NULL DEFAULT '',
+    `agent_id`       VARCHAR(128)    NOT NULL DEFAULT '',
+    `user_key_enc`   TEXT            NOT NULL,
+    `status`         VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    `lease_until`    DATETIME(3)     NULL,
+    `lease_token`    VARCHAR(64)     NOT NULL DEFAULT '',
+    `next_retry_at`  DATETIME(3)     NULL,
+    `last_error`     VARCHAR(512)    NOT NULL DEFAULT '',
+    `retry_count`    INT             NOT NULL DEFAULT 0,
+    `deleted_at`     DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    `created_at`     DATETIME(3)     NOT NULL,
+    `updated_at`     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_memory_user_mappings_user` (`user_id`, `deleted_at`),
+    KEY `idx_memory_user_mappings_status` (`status`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
 -- ai_model self edges: router_id (a model_type='down' row) to upstream_id (an up or down row),
 -- carrying ordering. The pair is unique among active rows; ordering is (priority, upstream_id).
 CREATE TABLE IF NOT EXISTS `ai_model_targets` (
