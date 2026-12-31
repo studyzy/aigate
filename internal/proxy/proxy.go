@@ -71,6 +71,10 @@ const (
 	// KindBatch 覆盖 /v1/batches 系列端点：不在候选阶段按协议族收窄，
 	// 拿到 Resolved 后再由入口的协议守卫判定（设计 §6.3）。
 	KindBatch
+	// KindSpeech 覆盖 /v1/audio/speech 语音合成入口：只保留 speech 协议族模型。
+	KindSpeech
+	// KindTranscription 覆盖 /v1/audio/transcriptions 语音转写入口：只保留 transcription 协议族模型。
+	KindTranscription
 )
 
 // isRealtimeKind 报告入口是否为 WebSocket 实时语音入口。

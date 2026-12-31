@@ -262,6 +262,10 @@ func GetProvider(modelType string) Provider {
 		// 重排协议只有 OpenAI 兼容实现（转发时拼 /rerank，供 Rerank 用）；
 		// rerank 入口守卫保证只有该协议会走到这里。
 		return &OpenAIProvider{}
+	case protocol.TypeOpenAISpeech, protocol.TypeOpenAITranscriptions:
+		// 语音合成/转写协议只有 OpenAI 兼容实现（转发时分别拼 /audio/speech 或 /audio/transcriptions）；
+		// 入口守卫保证只有对应协议会走到这里。
+		return &OpenAIProvider{}
 	case protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
 		// 实时协议只走 WebSocket 上游拨号；显式守卫避免回落 OpenAIProvider 静默发出 HTTP 请求。
 		return &realtimeNoHTTPProvider{}
