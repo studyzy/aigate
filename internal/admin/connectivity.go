@@ -64,6 +64,8 @@ type connectivityFailure struct {
 //   - 探测结果一律以 HTTP 200 返回，成功/失败体现在 body 的 ok 字段（探测失败不是接口调用失败）；
 //   - 仅「模型不存在」(404) 与「路径 id 非法」(400) 走统一错误体；
 //   - 实时协议族（openai-realtime / gemini-live）在 chat 兜底前早退：不向实时端点发对话请求；
+//   - 语音协议族（openai-speech / openai-transcriptions）在 chat 兜底前早退：不发任何探测请求，
+//     提示改走对应音频入口；
 //   - 出站请求复用 provider 的 SSRF 防护链，私网/回环是否放行由 -allow-private-upstreams 决定；
 //   - 上游密钥经 model.ResolveAPIKeyForModel 解析：只实时取引用凭据的首条 header 密钥，
 //     凭据不可用直接报错；解析失败属服务端配置问题，按 500 返回并输出日志，不作为探测结果。
@@ -101,6 +103,19 @@ func handleModelConnectivity(store *model.Store) http.HandlerFunc {
 				ErrorKind: connectivityNetworkUnreachable,
 				Message: fmt.Sprintf("connectivity probe is not supported for custom-passthrough protocol %q; "+
 					"no request was sent, verify the model through the custom API route", probeProtocol),
+			})
+			return
+		}
+		// 语音合成 / 语音转写没有可复用的探测路径：与实时 / 自定义协议一样在密钥解析之前早退，
+		// 不向 chat 端点发探测请求；无凭据的音频模型也得到「不支持探测」而非 500。
+		if family := provider.ProtocolFamily(probeProtocol); family == provider.FamilySpeech ||
+			family == provider.FamilyTranscription {
+			httpx.WriteJSON(w, http.StatusOK, connectivityFailure{
+				OK:        false,
+				ErrorKind: connectivityNetworkUnreachable,
+				Message: fmt.Sprintf("connectivity probe is not supported for %s protocol %q; "+
+					"no request was sent, verify the model through the corresponding audio endpoint",
+					family, probeProtocol),
 			})
 			return
 		}
