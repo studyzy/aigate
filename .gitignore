@@ -16,6 +16,9 @@ __pycache__/
 *.db-shm
 *.db-wal
 
+# 本机运行配置（可能包含敏感值，不提交）
+/etc/aigate.yaml
+
 # Editors / system
 .DS_Store
 .idea/

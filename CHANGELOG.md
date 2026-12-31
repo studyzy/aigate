@@ -417,6 +417,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Model output cap no longer shrinks budgets by estimated prompt length.**
+  Output-budget capping previously computed `min(max_output_tokens, context_window - estimated input - 4096)` (floor 1024).
+  Because input estimation divides byte length by 2, long sessions were heavily overestimated (e.g. ~285k real input tokens
+  estimated as >500k), so requests with ample context headroom had client `max_tokens` / `max_output_tokens` silently cut to
+  1024 (or a few thousand) and responses ended early with `max_tokens` / `max_output_tokens` truncation. Model-level capping
+  now only clamps client-supplied limits to `max_output_tokens`; whether input + output exceeds the context window is left
+  to the upstream's real tokenizer, which returns an explicit error.
+
 - **Routing decision frequency ignored inferred turns and client session headers.**
   `per_message` routing reused the cache only from `X-Conversation-ID` /
   `x-deepseek-harness-session-id` and `X-Conversation-Request-ID` or a newest-message heuristic,
