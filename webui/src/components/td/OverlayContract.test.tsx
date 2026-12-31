@@ -4,10 +4,14 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   return original;
 });
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { Select } from "tdesign-react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { pressEscape } from "@/test/tdesign";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog } from "./Dialog";
+import { Drawer } from "./Drawer";
 
 afterAll(() => { process.env.NODE_ENV = ORIGINAL_NODE_ENV; });
 afterEach(() => cleanup());
@@ -63,5 +67,117 @@ describe("Dialog adapter contract", () => {
     );
     const dialog = await screen.findByRole("alertdialog", { name: "Confirm" });
     expect(dialog).toContainElement(screen.getByRole("button", { name: "Cancel custom" }));
+  });
+});
+
+describe("ConfirmDialog and Drawer adapter contract", () => {
+  it("ConfirmDialog fires onCancel once per close action and blocks confirm when busy", async () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    const { unmount } = render(
+      <ConfirmDialog open title="Delete key" description="Cannot undo" danger busy onConfirm={onConfirm} onCancel={onCancel} />,
+    );
+    expect(screen.queryByRole("button", { name: /close/i })).toBeNull(); // 无 X
+    const dlg = await screen.findByRole("alertdialog", { name: "Delete key" });
+    await waitFocusInOverlay(dlg);
+
+    const confirmBtn = screen.getByRole("button", { name: "Confirm" });
+    expect(confirmBtn).toBeDisabled();
+    expect(confirmBtn.tagName).toBe("BUTTON");
+    expect(dlg).toContainElement(confirmBtn);
+
+    await pressEscape();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+    unmount();
+
+    render(<ConfirmDialog open title="Rotate key" onConfirm={onConfirm} onCancel={onCancel} />);
+    screen.getByRole("button", { name: "Cancel" }).click();
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("Drawer defaults to right role=dialog, stacks Escape with inner ConfirmDialog and restores trigger focus", async () => {
+    function NestedHarness() {
+      const [drawerOpen, setDrawerOpen] = useState(false);
+      const [confirmOpen, setConfirmOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setDrawerOpen(true)}>Open drawer trigger</button>
+          <Drawer
+            open={drawerOpen}
+            title="New model service"
+            onClose={() => setDrawerOpen(false)}
+            footer={<button type="button">Save drawer</button>}
+          >
+            <input aria-label="inner field" />
+            <button type="button" onClick={() => setConfirmOpen(true)}>Open inner confirm</button>
+          </Drawer>
+          <ConfirmDialog
+            open={confirmOpen}
+            title="Confirm inner"
+            onConfirm={() => setConfirmOpen(false)}
+            onCancel={() => setConfirmOpen(false)}
+          />
+        </>
+      );
+    }
+
+    render(<NestedHarness />);
+    const trigger = screen.getByRole("button", { name: "Open drawer trigger" });
+    trigger.focus(); // jsdom 的 click() 不会移动焦点；先聚焦才能验证 useRestoreFocus 归还
+    trigger.click();
+    const drawer = await screen.findByRole("dialog", { name: "New model service" });
+    expect(drawer).toContainElement(screen.getByRole("button", { name: "Save drawer" }));
+    await waitFocusInOverlay(drawer);
+    // 打开时 TDesign 注入滚动锁 <style>（preventScrollThrough=true 生效）；关闭后约 150ms 移除
+    await waitFor(() =>
+      expect(/overflow-y\s*:\s*hidden/.test(Array.from(document.querySelectorAll("style")).map((s) => s.textContent ?? "").join(""))).toBe(true),
+    );
+
+    screen.getByRole("button", { name: "Open inner confirm" }).click();
+    const innerDlg = await screen.findByRole("alertdialog", { name: "Confirm inner" });
+    await waitFocusInOverlay(innerDlg);
+
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Confirm inner" })).toBeNull(), { timeout: 3000 });
+    expect(screen.getByRole("dialog", { name: "New model service" })).toBeInTheDocument();
+
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "New model service" })).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    // TDesign 通过注入 <style> 文本锁滚动（不是写 body.style.overflow），关闭后约 150ms 移除；
+    // 不能用 body.style.overflow 的恒真断言冒充验证。
+    await waitFor(() =>
+      expect(/overflow-y\s*:\s*hidden/.test(Array.from(document.querySelectorAll("style")).map((s) => s.textContent ?? "").join("\n"))).toBe(false),
+    );
+  });
+
+  it("Drawer supports left mobile menu placement with headerVisible=false and padded=false", async () => {
+    render(
+      <Drawer open title="Mobile menu" placement="left" size="240px" headerVisible={false} padded={false} closeOnOverlayClick={true} onClose={() => {}}>
+        <button type="button">Menu item</button>
+      </Drawer>,
+    );
+    const menu = await screen.findByRole("dialog", { name: "Mobile menu" });
+    expect(menu).toContainElement(screen.getByRole("button", { name: "Menu item" }));
+  });
+
+  it("Esc closes an open Select panel inside Drawer without closing Drawer", async () => {
+    render(
+      <Drawer open title="Filter drawer" onClose={() => {}}>
+        <label>
+          <span>Status</span>
+          <Select popupProps={{ destroyOnClose: true }} options={[{ label: "Alpha", value: "a" }]} value="a" />
+        </label>
+      </Drawer>,
+    );
+    await screen.findByRole("dialog", { name: "Filter drawer" });
+    const input = screen.getByLabelText("Status");
+    fireEvent.mouseDown(input);
+    fireEvent.click(input);
+    await waitFor(() => expect(document.querySelectorAll("li.t-select-option").length).toBeGreaterThan(0));
+    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
+    await waitFor(() => expect(document.querySelectorAll("li.t-select-option").length).toBe(0));
+    expect(screen.getByRole("dialog", { name: "Filter drawer" })).toBeInTheDocument();
   });
 });
