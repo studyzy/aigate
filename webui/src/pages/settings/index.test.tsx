@@ -143,11 +143,14 @@ async function openTab(name: string) {
 }
 
 // TDesign Input 的 data-testid 落在外层 wrapper 上，断言/取值需取内部真实 input。
-function inputOf(testId: string): HTMLInputElement {
-  const root = screen.getByTestId(testId);
+function inputIn(root: HTMLElement): HTMLInputElement {
   const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
-  if (!input) throw new Error("input not found: " + testId);
+  if (!input) throw new Error("input not found");
   return input as HTMLInputElement;
+}
+
+function inputOf(testId: string): HTMLInputElement {
+  return inputIn(screen.getByTestId(testId));
 }
 
 // CheckboxField 的 testId 落在容器 div 上，真实 checkbox 在其内部。
@@ -655,9 +658,9 @@ describe("SettingsPage", () => {
 
     fireEvent.click(screen.getByTestId("agent-identify-add"));
     const patterns = screen.getAllByTestId("agent-identify-pattern");
-    fireEvent.change(patterns[patterns.length - 1], { target: { value: "^hermes" } });
+    await changeInput(patterns[patterns.length - 1], "^hermes");
     const names = screen.getAllByTestId("agent-identify-name");
-    fireEvent.change(names[names.length - 1], { target: { value: "hermes" } });
+    await changeInput(names[names.length - 1], "hermes");
 
     fireEvent.click(saveRules);
 
@@ -729,17 +732,15 @@ describe("SettingsPage", () => {
     expect(screen.getByText("Working Directory Rules")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-workdir-row")).toHaveLength(1);
 
-    const agent = screen.getByTestId("agent-workdir-agent") as HTMLInputElement;
-    expect(agent.value).toBe("codex");
-    expect((screen.getByTestId("agent-workdir-pattern") as HTMLInputElement).value).toBe(
-      "<cwd>([^<]+)</cwd>",
-    );
-    const listId = agent.getAttribute("list");
-    expect(listId).toBeTruthy();
-    const options = [...(document.getElementById(listId ?? "")?.querySelectorAll("option") ?? [])].map(
-      (option) => option.getAttribute("value"),
-    );
-    expect(options).toEqual(["openclaw"]);
+    expect(inputOf("agent-workdir-agent").value).toBe("codex");
+    expect(inputOf("agent-workdir-pattern").value).toBe("<cwd>([^<]+)</cwd>");
+    await changeInput(screen.getByTestId("agent-workdir-agent"), "");
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll(".t-select__list .t-select-option")).map((el) =>
+        (el.textContent ?? "").trim(),
+      );
+      expect(options).toEqual(["openclaw"]);
+    });
     expect(screen.getByTestId("agent-workdir-add")).toBeTruthy();
   });
 
@@ -765,10 +766,8 @@ describe("SettingsPage", () => {
     renderPage("/settings?tab=agent-identification");
     const save = await screen.findByTestId("agent-workdir-save");
     fireEvent.click(screen.getByTestId("agent-workdir-add"));
-    fireEvent.change(screen.getByTestId("agent-workdir-agent"), { target: { value: "codex" } });
-    fireEvent.change(screen.getByTestId("agent-workdir-pattern"), {
-      target: { value: "<cwd>([^<]+)</cwd>" },
-    });
+    await changeInput(screen.getByTestId("agent-workdir-agent"), "codex");
+    await changeInput(screen.getByTestId("agent-workdir-pattern"), "<cwd>([^<]+)</cwd>");
     fireEvent.click(save);
 
     await waitFor(() => expect(putBodies).toHaveLength(1));
@@ -777,8 +776,8 @@ describe("SettingsPage", () => {
       { agent: "codex", pattern: "<cwd>([^<]+)</cwd>" },
     ]);
     await waitFor(() => expect(screen.getAllByTestId("agent-workdir-row")).toHaveLength(2));
-    expect((screen.getAllByTestId("agent-workdir-agent")[0] as HTMLInputElement).value).toBe("codex");
-    expect((screen.getAllByTestId("agent-workdir-agent")[1] as HTMLInputElement).value).toBe("kilo-code");
+    expect(inputIn(screen.getAllByTestId("agent-workdir-agent")[0]).value).toBe("codex");
+    expect(inputIn(screen.getAllByTestId("agent-workdir-agent")[1]).value).toBe("kilo-code");
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(putBodies).toHaveLength(1);
   });
@@ -802,8 +801,8 @@ describe("SettingsPage", () => {
     renderPage("/settings?tab=agent-identification");
     const save = await screen.findByTestId("agent-workdir-save");
     fireEvent.click(screen.getByTestId("agent-workdir-add"));
-    fireEvent.change(screen.getByTestId("agent-workdir-agent"), { target: { value: "codex" } });
-    fireEvent.change(screen.getByTestId("agent-workdir-pattern"), { target: { value: "<cwd>" } });
+    await changeInput(screen.getByTestId("agent-workdir-agent"), "codex");
+    await changeInput(screen.getByTestId("agent-workdir-pattern"), "<cwd>");
     fireEvent.click(save);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -811,8 +810,8 @@ describe("SettingsPage", () => {
     );
     expect(screen.queryByText("Saved")).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId("agent-workdir-row")).toHaveLength(1));
-    expect((screen.getByTestId("agent-workdir-agent") as HTMLInputElement).value).toBe("codex");
-    expect((screen.getByTestId("agent-workdir-pattern") as HTMLInputElement).value).toBe("<cwd>");
+    expect(inputOf("agent-workdir-agent").value).toBe("codex");
+    expect(inputOf("agent-workdir-pattern").value).toBe("<cwd>");
   });
 
 
@@ -830,23 +829,21 @@ describe("SettingsPage", () => {
     expect(screen.getByText("Session Identification Rules")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-session-row")).toHaveLength(2);
 
-    const agent = screen.getAllByTestId("agent-session-agent")[0] as HTMLInputElement;
-    expect(agent.value).toBe("opencode");
-    expect((screen.getAllByTestId("agent-session-header")[0] as HTMLInputElement).value).toBe(
-      "x-opencode-session-id",
-    );
-    expect((screen.getAllByTestId("agent-session-parent-header")[0] as HTMLInputElement).value).toBe(
+    expect(inputIn(screen.getAllByTestId("agent-session-agent")[0]).value).toBe("opencode");
+    expect(inputIn(screen.getAllByTestId("agent-session-header")[0]).value).toBe("x-opencode-session-id");
+    expect(inputIn(screen.getAllByTestId("agent-session-parent-header")[0]).value).toBe(
       "x-opencode-parent-session-id",
     );
-    expect((screen.getAllByTestId("agent-session-parent-header")[1] as HTMLInputElement).value).toBe(
+    expect(inputIn(screen.getAllByTestId("agent-session-parent-header")[1]).value).toBe(
       "x-parent-session-id",
     );
-    const listId = agent.getAttribute("list");
-    expect(listId).toBeTruthy();
-    const options = [...(document.getElementById(listId ?? "")?.querySelectorAll("option") ?? [])].map(
-      (option) => option.getAttribute("value"),
-    );
-    expect(options).toEqual(["openclaw"]);
+    await changeInput(screen.getAllByTestId("agent-session-agent")[0], "");
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll(".t-select__list .t-select-option")).map((el) =>
+        (el.textContent ?? "").trim(),
+      );
+      expect(options).toEqual(["openclaw"]);
+    });
   });
 
   it("saves only session_identify_rules, supports reordering and refreshes the draft from the response", async () => {
@@ -871,17 +868,11 @@ describe("SettingsPage", () => {
     renderPage("/settings?tab=session-identification");
     const save = await screen.findByTestId("agent-session-save");
     fireEvent.click(screen.getByTestId("agent-session-add"));
-    fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
-    fireEvent.change(screen.getByTestId("agent-session-header"), {
-      target: { value: "x-opencode-session-id" },
-    });
-    fireEvent.change(screen.getByTestId("agent-session-parent-header"), {
-      target: { value: "x-opencode-parent-session-id" },
-    });
+    await changeInput(screen.getByTestId("agent-session-agent"), "opencode");
+    await changeInput(screen.getByTestId("agent-session-header"), "x-opencode-session-id");
+    await changeInput(screen.getByTestId("agent-session-parent-header"), "x-opencode-parent-session-id");
     fireEvent.click(screen.getByTestId("agent-session-add"));
-    fireEvent.change(screen.getAllByTestId("agent-session-parent-header")[1], {
-      target: { value: "x-parent-session-id" },
-    });
+    await changeInput(screen.getAllByTestId("agent-session-parent-header")[1], "x-parent-session-id");
     fireEvent.click(screen.getAllByTestId("agent-session-up")[1]);
     fireEvent.click(save);
 
@@ -892,12 +883,10 @@ describe("SettingsPage", () => {
       { agent: "opencode", header: "x-opencode-session-id", parent_header: "x-opencode-parent-session-id" },
     ]);
     await waitFor(() => expect(screen.getAllByTestId("agent-session-row")).toHaveLength(2));
-    expect((screen.getAllByTestId("agent-session-parent-header")[0] as HTMLInputElement).value).toBe(
+    expect(inputIn(screen.getAllByTestId("agent-session-parent-header")[0]).value).toBe(
       "x-parent-session-id",
     );
-    expect((screen.getAllByTestId("agent-session-header")[1]) as HTMLInputElement).toHaveValue(
-      "x-opencode-session-id",
-    );
+    expect(inputIn(screen.getAllByTestId("agent-session-header")[1])).toHaveValue("x-opencode-session-id");
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
     expect(putBodies).toHaveLength(1);
   });
@@ -921,7 +910,7 @@ describe("SettingsPage", () => {
     renderPage("/settings?tab=session-identification");
     const save = await screen.findByTestId("agent-session-save");
     fireEvent.click(screen.getByTestId("agent-session-add"));
-    fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
+    await changeInput(screen.getByTestId("agent-session-agent"), "opencode");
     fireEvent.click(save);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
@@ -929,7 +918,7 @@ describe("SettingsPage", () => {
     );
     expect(screen.queryByText("Saved")).toBeNull();
     await waitFor(() => expect(screen.getAllByTestId("agent-session-row")).toHaveLength(1));
-    expect((screen.getByTestId("agent-session-agent") as HTMLInputElement).value).toBe("opencode");
+    expect(inputOf("agent-session-agent").value).toBe("opencode");
   });
 
   it("AgentIdentificationTab gates rule editor while settings GET is pending and saves loaded rules (not []) after resolve", async () => {
@@ -1130,7 +1119,7 @@ describe("SettingsPage", () => {
     renderAgentTab();
     await screen.findAllByTestId("agent-identify-rule-row");
 
-    fireEvent.change(screen.getByTestId("agent-identify-name"), { target: { value: "" } });
+    await changeInput(screen.getByTestId("agent-identify-name"), "");
     expect(screen.queryByTestId("agent-identify-icon")).toBeNull();
     expect(screen.getByTestId("agent-identify-icon-placeholder")).toBeInTheDocument();
 

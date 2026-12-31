@@ -17,6 +17,7 @@ import { en } from "@/i18n/en";
 import { zhCN } from "@/i18n/zh-CN";
 import { api } from "@/lib/api";
 import { setLocale } from "@/lib/format";
+import { changeInput } from "@/test/tdesign";
 
 import { AgentUASamplesTable } from "./AgentUASamplesTable";
 
@@ -139,17 +140,17 @@ describe("AgentUASamplesTable", () => {
 
   it("filters rows by raw User-Agent and by agent name", async () => {
     renderTable();
-    const search = (await screen.findByTestId("agent-ua-samples-search")) as HTMLInputElement;
+    await screen.findByTestId("agent-ua-samples-search");
 
-    fireEvent.change(search, { target: { value: "CURL" } });
+    await changeInput(screen.getByTestId("agent-ua-samples-search"), "CURL");
     expect(screen.getAllByTestId("agent-ua-samples-row")).toHaveLength(1);
     expect(screen.getByTestId("agent-ua-samples-ua")).toHaveTextContent("curl/8.5.0");
 
-    fireEvent.change(search, { target: { value: "codex" } });
+    await changeInput(screen.getByTestId("agent-ua-samples-search"), "codex");
     expect(screen.getAllByTestId("agent-ua-samples-row")).toHaveLength(1);
     expect(screen.getByTestId("agent-ua-samples-ua")).toHaveTextContent("Codex/0.9 agent-sdk");
 
-    fireEvent.change(search, { target: { value: "nothing-matches" } });
+    await changeInput(screen.getByTestId("agent-ua-samples-search"), "nothing-matches");
     expect(screen.getByTestId("agent-ua-samples-empty")).toHaveTextContent(
       en["settings.agentUASamplesNoMatch"],
     );

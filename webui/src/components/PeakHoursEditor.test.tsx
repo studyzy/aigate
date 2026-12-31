@@ -13,6 +13,7 @@ import { useState } from "react";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import { setLang } from "@/i18n";
+import { changeTime, selectOptionIn } from "@/test/tdesign";
 
 import { parsePeakHours, PeakHoursEditor, serializePeakHours } from "./PeakHoursEditor";
 
@@ -36,6 +37,14 @@ function current(): { timezone: string; windows: Record<string, unknown>[] } {
   return JSON.parse(screen.getByTestId("value").textContent ?? "{}");
 }
 
+// TDesign Checkbox 的 data-testid 落在根 label 上，真实 input 在其内部。
+function checkboxOf(testId: string): HTMLInputElement {
+  const root = screen.getByTestId(testId);
+  const input = root.matches('input[type="checkbox"]') ? root : root.querySelector('input[type="checkbox"]');
+  if (!input) throw new Error("checkbox not found: " + testId);
+  return input as HTMLInputElement;
+}
+
 describe("PeakHoursEditor", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -49,7 +58,7 @@ describe("PeakHoursEditor", () => {
     const raw = '{"timezone":"UTC","windows":[{"workdays":true,"start":"09:00","end":"12:00"}]}';
     renderEditor(raw);
 
-    expect(screen.getByTestId("peak-window-0-workdays")).toBeChecked();
+    expect(checkboxOf("peak-window-0-workdays")).toBeChecked();
     for (const day of WEEKDAYS) {
       const checkbox = screen.getByLabelText(day);
       expect(checkbox).toBeDisabled();
@@ -71,8 +80,8 @@ describe("PeakHoursEditor", () => {
     expect(screen.getByLabelText("Sat")).not.toBeChecked();
     expect(screen.getByLabelText("Sun")).not.toBeChecked();
 
-    fireEvent.click(screen.getByTestId("peak-window-0-workdays"));
-    expect(screen.getByTestId("peak-window-0-workdays")).toBeChecked();
+    fireEvent.click(checkboxOf("peak-window-0-workdays"));
+    expect(checkboxOf("peak-window-0-workdays")).toBeChecked();
     for (const day of WEEKDAYS) {
       const checkbox = screen.getByLabelText(day);
       expect(checkbox).toBeDisabled();
@@ -86,8 +95,8 @@ describe("PeakHoursEditor", () => {
   it("enables weekday selection after unchecking workdays and serializes selected days only", () => {
     renderEditor('{"timezone":"UTC","windows":[{"workdays":true,"start":"09:00","end":"12:00"}]}');
 
-    fireEvent.click(screen.getByTestId("peak-window-0-workdays"));
-    expect(screen.getByTestId("peak-window-0-workdays")).not.toBeChecked();
+    fireEvent.click(checkboxOf("peak-window-0-workdays"));
+    expect(checkboxOf("peak-window-0-workdays")).not.toBeChecked();
     for (const day of WEEKDAYS) {
       const checkbox = screen.getByLabelText(day);
       expect(checkbox).toBeEnabled();
@@ -103,15 +112,12 @@ describe("PeakHoursEditor", () => {
     expect(value).not.toContain('"workdays"');
   });
 
-  it("keeps timezone, start and end editable on a workday window", () => {
+  it("keeps timezone, start and end editable on a workday window", async () => {
     renderEditor('{"timezone":"UTC","windows":[{"workdays":true,"start":"09:00","end":"12:00"}]}');
 
-    fireEvent.change(screen.getByTestId("peak-timezone"), { target: { value: "Asia/Shanghai" } });
-    const window = screen.getByTestId("peak-window-0");
-    const times = Array.from(window.querySelectorAll<HTMLInputElement>('input[type="time"]'));
-    expect(times).toHaveLength(2);
-    fireEvent.change(times[0], { target: { value: "08:30" } });
-    fireEvent.change(times[1], { target: { value: "11:00" } });
+    await selectOptionIn(screen.getByTestId("peak-timezone"), "Asia/Shanghai");
+    await changeTime("Start", "08:30");
+    await changeTime("End", "11:00");
 
     expect(current()).toEqual({
       timezone: "Asia/Shanghai",

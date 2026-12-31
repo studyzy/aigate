@@ -16,6 +16,7 @@ import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { zhCN } from "@/i18n/zh-CN";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { AgentIdentifyTester } from "./AgentIdentifyTester";
 
@@ -66,13 +67,15 @@ describe("AgentIdentifyTester", () => {
     vi.mocked(api).mockResolvedValueOnce(matchedResponse);
     renderTester();
 
-    expect(screen.getByTestId("agent-identify-test-use-draft")).toBeChecked();
-    fireEvent.change(screen.getByTestId("agent-identify-test-headers"), {
-      target: { value: "User-Agent: curl/8.0\nX-Target: http://example.com:8080/x" },
-    });
-    fireEvent.change(screen.getByTestId("agent-identify-test-prompt"), {
-      target: { value: "You are a personal assistant running inside OpenClaw v1" },
-    });
+    expect(screen.getByRole("checkbox", { name: zhCN["agentIdentify.useDraftRules"] })).toBeChecked();
+    await changeInput(
+      screen.getByTestId("agent-identify-test-headers"),
+      "User-Agent: curl/8.0\nX-Target: http://example.com:8080/x",
+    );
+    await changeInput(
+      screen.getByTestId("agent-identify-test-prompt"),
+      "You are a personal assistant running inside OpenClaw v1",
+    );
     fireEvent.click(screen.getByTestId("agent-identify-test-run"));
 
     expect(await screen.findByTestId("agent-identify-test-agent")).toHaveTextContent("openclaw");
@@ -91,10 +94,10 @@ describe("AgentIdentifyTester", () => {
     vi.mocked(api).mockResolvedValueOnce(matchedResponse);
     renderTester();
 
-    const toggle = screen.getByTestId("agent-identify-test-use-draft");
+    const toggle = screen.getByRole("checkbox", { name: zhCN["agentIdentify.useDraftRules"] });
     fireEvent.click(toggle);
     expect(toggle).not.toBeChecked();
-    fireEvent.change(screen.getByTestId("agent-identify-test-headers"), { target: { value: "User-Agent: x" } });
+    await changeInput(screen.getByTestId("agent-identify-test-headers"), "User-Agent: x");
     fireEvent.click(screen.getByTestId("agent-identify-test-run"));
 
     await screen.findByTestId("agent-identify-test-agent");
@@ -155,9 +158,7 @@ describe("AgentIdentifyTester", () => {
   it("shows 1-based line error without calling api when header input is malformed", async () => {
     renderTester();
 
-    fireEvent.change(screen.getByTestId("agent-identify-test-headers"), {
-      target: { value: "User-Agent: ok\n\nBadHeaderLine" },
-    });
+    await changeInput(screen.getByTestId("agent-identify-test-headers"), "User-Agent: ok\n\nBadHeaderLine");
     fireEvent.click(screen.getByTestId("agent-identify-test-run"));
 
     expect(await screen.findByTestId("agent-identify-test-error")).toHaveTextContent(

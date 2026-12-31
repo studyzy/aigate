@@ -1,3 +1,5 @@
+import { Checkbox } from "tdesign-react";
+
 import type { ID, ServiceModel } from "@/api/types";
 import { useI18n } from "@/i18n";
 
@@ -29,17 +31,15 @@ export function ModelScopeField({
       ) : (
         <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-line p-2">
           {models.map((model) => (
-            <label key={model.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                aria-label={model.name}
-                data-testid={testIdPrefix + "-" + model.id}
+            <div key={model.id} className="flex items-center gap-2 text-sm">
+              <Checkbox
                 checked={value.includes(model.id)}
                 onChange={() => toggle(model.id)}
+                label={model.display_name || model.name}
+                data-testid={testIdPrefix + "-" + model.id}
               />
-              <span>{model.display_name || model.name}</span>
               {model.enabled === false ? <span className="text-xs text-slate-500">{t("common.disabled")}</span> : null}
-            </label>
+            </div>
           ))}
         </div>
       )}

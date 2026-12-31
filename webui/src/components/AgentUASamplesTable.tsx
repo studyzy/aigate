@@ -1,12 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Input, Table, type TableProps } from "tdesign-react";
 
 import type { AgentUASample, AgentUASamplesResponse } from "@/api/types";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatNumber } from "@/lib/format";
 
-import { Badge, Button, EmptyState, ErrorText, Input, Spinner } from "./ui/primitives";
+import { Badge, EmptyState, ErrorText, Spinner } from "./ui/primitives";
 
 // 三种分类结果与状态徽标一一对应：显式规则命中 / 默认前缀回退 / 未匹配。
 const KIND_KEYS = {
@@ -36,30 +37,91 @@ export function AgentUASamplesTable() {
   const rows = samples.filter((sample) => matches(sample, search));
   const message = query.error instanceof Error ? query.error.message : String(query.error ?? "");
 
+  const columns: TableProps<AgentUASample>["columns"] = [
+    {
+      colKey: "user_agent",
+      title: t("settings.agentUASamplesColumnUA"),
+      cell: ({ row }) => (
+        <span
+          className="block max-w-[320px] truncate font-mono text-xs"
+          title={`${row.user_agent}\n${t("settings.agentUASamplesFirstSeen", { date: formatDateTime(row.first_seen_at) })}`}
+          data-testid="agent-ua-samples-ua"
+        >
+          {row.user_agent}
+        </span>
+      ),
+    },
+    {
+      colKey: "request_count",
+      title: t("settings.agentUASamplesColumnCount"),
+      cell: ({ row }) => (
+        <span className="tabular-nums" data-testid="agent-ua-samples-count">
+          {formatNumber(row.request_count)}
+        </span>
+      ),
+    },
+    {
+      colKey: "last_seen_at",
+      title: t("settings.agentUASamplesColumnLastSeen"),
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap" data-testid="agent-ua-samples-last-seen">
+          {formatDateTime(row.last_seen_at)}
+        </span>
+      ),
+    },
+    {
+      colKey: "agent",
+      title: t("settings.agentUASamplesColumnAgent"),
+      cell: ({ row }) => <span data-testid="agent-ua-samples-agent">{row.agent || "—"}</span>,
+    },
+    {
+      colKey: "status",
+      title: t("settings.agentUASamplesColumnStatus"),
+      cell: ({ row }) => (
+        <span data-testid="agent-ua-samples-status">
+          <Badge tone={KIND_TONES[row.match_kind]}>{t(KIND_KEYS[row.match_kind])}</Badge>
+        </span>
+      ),
+    },
+    {
+      colKey: "rule",
+      title: t("settings.agentUASamplesColumnRule"),
+      cell: ({ row }) => (
+        <span className="tabular-nums" data-testid="agent-ua-samples-rule">
+          {/* 界面用 1-based 编号，接口的 matched_rule_index 是 0-based。 */}
+          {row.match_kind === "rule" ? `#${row.matched_rule_index + 1}` : "—"}
+        </span>
+      ),
+    },
+  ];
+
   return (
     <div className="mt-4 rounded-2xl border border-line bg-surface p-5 shadow-card" data-testid="agent-ua-samples">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm font-medium text-slate-700">{t("settings.agentUASamples")}</div>
         <Button
-          variant="secondary"
-          size="sm"
+          theme="default"
+          variant="outline"
+          size="small"
           onClick={() => void query.refetch()}
           disabled={query.isFetching}
+          tag="button"
           data-testid="agent-ua-samples-refresh"
         >
           {t("settings.agentUASamplesRefresh")}
         </Button>
       </div>
       <p className="mb-3 mt-1 text-xs leading-relaxed text-slate-500">{t("settings.agentUASamplesHint")}</p>
-      <div className="mb-3 max-w-sm">
-        <Input
-          type="search"
-          value={search}
-          placeholder={t("settings.agentUASamplesSearch")}
-          aria-label={t("settings.agentUASamplesSearch")}
-          onChange={(e) => setSearch(e.target.value)}
-          data-testid="agent-ua-samples-search"
-        />
+      <div className="mb-3 max-w-sm" data-testid="agent-ua-samples-search">
+        <label>
+          <span className="sr-only">{t("settings.agentUASamplesSearch")}</span>
+          <Input
+            type="search"
+            value={search}
+            placeholder={t("settings.agentUASamplesSearch")}
+            onChange={(value) => setSearch(value)}
+          />
+        </label>
       </div>
       {query.isError ? (
         <div data-testid="agent-ua-samples-error">
@@ -72,50 +134,13 @@ export function AgentUASamplesTable() {
           <EmptyState title={t(samples.length > 0 ? "settings.agentUASamplesNoMatch" : "settings.agentUASamplesEmpty")} />
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-line">
-          <table className="min-w-full divide-y divide-line text-sm">
-            <thead className="bg-surface-muted/70 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              <tr>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnUA")}</th>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnCount")}</th>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnLastSeen")}</th>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnAgent")}</th>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnStatus")}</th>
-                <th scope="col" className="px-4 py-3">{t("settings.agentUASamplesColumnRule")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {rows.map((sample) => (
-                <tr key={sample.user_agent} className="transition-colors hover:bg-surface-hover/70" data-testid="agent-ua-samples-row">
-                  <td className="max-w-[320px] px-4 py-3 align-middle">
-                    <span
-                      className="block truncate font-mono text-xs"
-                      title={`${sample.user_agent}\n${t("settings.agentUASamplesFirstSeen", { date: formatDateTime(sample.first_seen_at) })}`}
-                      data-testid="agent-ua-samples-ua"
-                    >
-                      {sample.user_agent}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 align-middle tabular-nums" data-testid="agent-ua-samples-count">
-                    {formatNumber(sample.request_count)}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 align-middle" data-testid="agent-ua-samples-last-seen">
-                    {formatDateTime(sample.last_seen_at)}
-                  </td>
-                  <td className="px-4 py-3 align-middle" data-testid="agent-ua-samples-agent">
-                    {sample.agent || "—"}
-                  </td>
-                  <td className="px-4 py-3 align-middle" data-testid="agent-ua-samples-status">
-                    <Badge tone={KIND_TONES[sample.match_kind]}>{t(KIND_KEYS[sample.match_kind])}</Badge>
-                  </td>
-                  <td className="px-4 py-3 align-middle tabular-nums" data-testid="agent-ua-samples-rule">
-                    {/* 界面用 1-based 编号，接口的 matched_rule_index 是 0-based。 */}
-                    {sample.match_kind === "rule" ? `#${sample.matched_rule_index + 1}` : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="aigate-table overflow-x-auto rounded-xl border border-line">
+          <Table
+            columns={columns}
+            data={rows}
+            rowKey="user_agent"
+            rowAttributes={() => ({ "data-testid": "agent-ua-samples-row" })}
+          />
         </div>
       )}
     </div>

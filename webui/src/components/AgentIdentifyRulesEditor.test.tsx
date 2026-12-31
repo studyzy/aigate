@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import type { AgentIdentifyRule } from "@/api/types";
 import { setLang } from "@/i18n";
 import { zhCN } from "@/i18n/zh-CN";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { AgentIdentifyRulesEditor } from "./AgentIdentifyRulesEditor";
 
@@ -76,7 +77,7 @@ describe("AgentIdentifyRulesEditor", () => {
     setLang("zh-CN");
   });
 
-  it("shows header input only for header rules and clears header when switching to system_prompt", () => {
+  it("shows header input only for header rules and clears header when switching to system_prompt", async () => {
     const initial: AgentIdentifyRule[] = [
       { source: "header", header: "User-Agent", pattern: "^codex" },
       { source: "system_prompt", pattern: "^You are", name: "openclaw" },
@@ -87,10 +88,10 @@ describe("AgentIdentifyRulesEditor", () => {
     expect(screen.getAllByTestId("agent-identify-rule-row")).toHaveLength(2);
     expect(screen.getAllByTestId("agent-identify-index").map((el) => el.textContent)).toEqual(["1", "2"]);
     expect(screen.getAllByTestId("agent-identify-header")).toHaveLength(1);
-    expect(screen.getAllByTestId("agent-identify-pattern")[0]).toHaveClass("font-mono");
+    expect(screen.getAllByTestId("agent-identify-pattern")[0]).toHaveClass("[&_.t-input]:font-mono");
 
-    const sources = screen.getAllByTestId("agent-identify-source") as HTMLSelectElement[];
-    fireEvent.change(sources[0], { target: { value: "system_prompt" } });
+    const sources = screen.getAllByTestId("agent-identify-source");
+    await selectOptionIn(sources[0], zhCN["agentIdentify.sourcePrompt"]);
 
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0][0] as AgentIdentifyRule[];
@@ -98,27 +99,30 @@ describe("AgentIdentifyRulesEditor", () => {
     expect(next[0].header ?? "").toBe("");
     expect(screen.queryAllByTestId("agent-identify-header")).toHaveLength(0);
 
-    fireEvent.change(screen.getAllByTestId("agent-identify-source")[1], { target: { value: "header" } });
+    await selectOptionIn(screen.getAllByTestId("agent-identify-source")[1], zhCN["agentIdentify.sourceHeader"]);
     expect(onChange).toHaveBeenLastCalledWith([
       expect.objectContaining({ source: "system_prompt" }),
       expect.objectContaining({ source: "header" }),
     ]);
   });
 
-  it("edits header, pattern and provides common header suggestions via datalist", () => {
+  it("edits header, pattern and provides common header suggestions via autocomplete", async () => {
     const onChange = vi.fn();
     render(<Controlled initial={[catchAll]} onChange={onChange} />);
 
     const headerInput = screen.getByTestId("agent-identify-header");
-    const listId = headerInput.getAttribute("list");
-    expect(listId).toBeTruthy();
-    const options = Array.from(document.querySelectorAll(`datalist[id="${listId}"] option`)).map((o) => o.getAttribute("value"));
-    expect(options).toEqual(expect.arrayContaining(["User-Agent", "X-Agent", "X-Client-Name"]));
+    await changeInput(headerInput, "");
+    await waitFor(() => {
+      const options = Array.from(document.querySelectorAll(".t-select__list .t-select-option")).map((el) =>
+        (el.textContent ?? "").trim(),
+      );
+      expect(options).toEqual(expect.arrayContaining(["User-Agent", "X-Agent", "X-Client-Name"]));
+    });
 
-    fireEvent.change(headerInput, { target: { value: "X-Agent" } });
+    await changeInput(headerInput, "X-Agent");
     expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ header: "X-Agent" })]);
 
-    fireEvent.change(screen.getByTestId("agent-identify-pattern"), { target: { value: "^hermes" } });
+    await changeInput(screen.getByTestId("agent-identify-pattern"), "^hermes");
     expect(onChange).toHaveBeenLastCalledWith([expect.objectContaining({ pattern: "^hermes" })]);
   });
 
@@ -161,18 +165,18 @@ describe("AgentIdentifyRulesEditor", () => {
     expect(screen.queryByTestId("agent-identify-add-hermes")).toBeNull();
   });
 
-  it("keeps non-empty name and omits name key when cleared", () => {
+  it("keeps non-empty name and omits name key when cleared", async () => {
     const initial: AgentIdentifyRule[] = [{ source: "header", header: "User-Agent", pattern: "^(codex)" }];
     const onChange = vi.fn();
     render(<Controlled initial={initial} onChange={onChange} />);
 
     const nameInput = screen.getByTestId("agent-identify-name");
-    fireEvent.change(nameInput, { target: { value: "myagent" } });
+    await changeInput(nameInput, "myagent");
     let last = (onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[])[0];
     expect(last.name).toBe("myagent");
     expect(screen.getByTestId("agent-identify-icon")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId("agent-identify-name"), { target: { value: "" } });
+    await changeInput(screen.getByTestId("agent-identify-name"), "");
     last = (onChange.mock.calls.at(-1)![0] as AgentIdentifyRule[])[0];
     expect("name" in last).toBe(false);
     expect(last).toEqual({ source: "header", header: "User-Agent", pattern: "^(codex)" });

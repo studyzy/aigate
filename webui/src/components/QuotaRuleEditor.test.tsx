@@ -11,6 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuotaUnit } from "@/api/types";
 import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
+import { changeInput } from "@/test/tdesign";
 
 import { QuotaRuleEditor } from "./QuotaRuleEditor";
 
@@ -46,7 +47,7 @@ describe("QuotaRuleEditor", () => {
     setLang("en");
   });
 
-  it("uses the global cost unit without a per-rule unit selector and preserves custom window fields", () => {
+  it("uses the global cost unit without a per-rule unit selector and preserves custom window fields", async () => {
     const onChange = vi.fn();
     render(
       <Controlled
@@ -59,14 +60,14 @@ describe("QuotaRuleEditor", () => {
     expect(screen.queryByLabelText("Unit")).toBeNull();
     expect(screen.getByTestId("quota-rule-unit").textContent).toBe("Amount");
 
-    fireEvent.change(screen.getByLabelText(/Soft limit/), { target: { value: "80" } });
+    await changeInput(/Soft limit/, "80");
 
     expect(JSON.parse(String(onChange.mock.calls.at(-1)?.[0]))).toEqual([
       { mode: "custom", limit: 100, unit: "cost", soft_limit: 80, start: 1, end: 2, refresh: "daily" },
     ]);
   });
 
-  it("drops stale cost units when the global unit is token", () => {
+  it("drops stale cost units when the global unit is token", async () => {
     const onChange = vi.fn();
     render(
       <Controlled
@@ -76,7 +77,7 @@ describe("QuotaRuleEditor", () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText(/^Limit/), { target: { value: "150" } });
+    await changeInput(/^Limit/, "150");
 
     expect(JSON.parse(String(onChange.mock.calls.at(-1)?.[0]))).toEqual([{ mode: "day", limit: 150 }]);
   });
@@ -113,7 +114,7 @@ describe("QuotaRuleEditor", () => {
     expect(screen.getByTestId("quota-rule-unit").textContent).toContain("Token");
   });
 
-  it("removes the soft limit instead of writing zero when cleared", () => {
+  it("removes the soft limit instead of writing zero when cleared", async () => {
     const onChange = vi.fn();
     render(
       <Controlled
@@ -122,7 +123,7 @@ describe("QuotaRuleEditor", () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText(/Soft limit/), { target: { value: "" } });
+    await changeInput(/Soft limit/, "");
 
     expect(JSON.parse(String(onChange.mock.calls.at(-1)?.[0]))).toEqual([{ mode: "day", limit: 100 }]);
   });

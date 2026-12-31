@@ -1,8 +1,8 @@
-import { useId } from "react";
+import { AutoComplete, Button, Input, Select } from "tdesign-react";
 
 import type { AgentIdentifyRule } from "@/api/types";
 import { AgentIconPicker } from "@/components/AgentIconPicker";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 const COMMON_HEADERS = ["User-Agent", "X-Agent", "X-Client-Name", "X-OpenClaw-Client"];
@@ -24,7 +24,6 @@ export function AgentIdentifyRulesEditor({
   saving?: boolean;
 }) {
   const { t } = useI18n();
-  const headerListId = useId();
   const nameCounts = new Map<string, number>();
   for (const rule of value) {
     const nameKey = (rule.name ?? "").trim().toLowerCase();
@@ -87,12 +86,6 @@ export function AgentIdentifyRulesEditor({
         <p className="mt-0.5 text-xs text-slate-500">{t("agentIdentify.nameHint")}</p>
       </div>
 
-      <datalist id={headerListId}>
-        {COMMON_HEADERS.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-
       {value.length === 0 ? <p className="text-xs text-slate-500">{t("agentIdentify.emptyRules")}</p> : null}
       {value.map((rule, index) => {
         const isHeader = rule.source !== "system_prompt";
@@ -108,43 +101,44 @@ export function AgentIdentifyRulesEditor({
             </span>
             <div className="min-w-[9rem]">
               <Field label={t("agentIdentify.source")}>
-                <Select
-                  value={rule.source}
-                  onChange={(e) => setSource(index, e.target.value as AgentIdentifyRule["source"])}
-                  data-testid="agent-identify-source"
-                >
-                  <option value="header">{t("agentIdentify.sourceHeader")}</option>
-                  <option value="system_prompt">{t("agentIdentify.sourcePrompt")}</option>
-                </Select>
+                <div data-testid="agent-identify-source">
+                  <Select
+                    value={rule.source}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "header", label: t("agentIdentify.sourceHeader") },
+                      { value: "system_prompt", label: t("agentIdentify.sourcePrompt") },
+                    ]}
+                    onChange={(value) => setSource(index, value as AgentIdentifyRule["source"])}
+                  />
+                </div>
               </Field>
             </div>
             {isHeader ? (
               <div className="min-w-[11rem] flex-1">
                 <Field label={t("agentIdentify.headerName")}>
-                  <Input
-                    value={rule.header ?? ""}
-                    list={headerListId}
-                    onChange={(e) => setHeader(index, e.target.value)}
-                    data-testid="agent-identify-header"
-                  />
+                  <div data-testid="agent-identify-header">
+                    <AutoComplete
+                      value={rule.header ?? ""}
+                      options={COMMON_HEADERS}
+                      onChange={(value) => setHeader(index, value)}
+                    />
+                  </div>
                 </Field>
               </div>
             ) : null}
             <div className="min-w-[16rem] flex-[2]">
               <Field label={t("agentIdentify.pattern")}>
-                <Input
-                  value={rule.pattern}
-                  onChange={(e) => setPattern(index, e.target.value)}
-                  className="font-mono"
-                  data-testid="agent-identify-pattern"
-                />
+                <div className="[&_.t-input]:font-mono" data-testid="agent-identify-pattern">
+                  <Input value={rule.pattern} onChange={(value) => setPattern(index, value)} />
+                </div>
               </Field>
             </div>
             <div className="min-w-[10rem] flex-1">
               <Field label={t("agentIdentify.name")}>
                 <Input
                   value={rule.name ?? ""}
-                  onChange={(e) => setName(index, e.target.value)}
+                  onChange={(value) => setName(index, value)}
                   data-testid="agent-identify-name"
                 />
               </Field>
@@ -176,27 +170,33 @@ export function AgentIdentifyRulesEditor({
             </div>
             <div className="flex items-center gap-1">
               <Button
-                variant="secondary"
-                size="sm"
+                theme="default"
+                variant="outline"
+                size="small"
                 onClick={() => move(index, -1)}
                 disabled={index === 0}
+                tag="button"
                 aria-label={t("agentIdentify.moveUp")}
                 data-testid="agent-identify-up"
               >
                 ▲
               </Button>
               <Button
-                variant="secondary"
-                size="sm"
+                theme="default"
+                variant="outline"
+                size="small"
                 onClick={() => move(index, 1)}
                 disabled={index === value.length - 1}
+                tag="button"
                 aria-label={t("agentIdentify.moveDown")}
                 data-testid="agent-identify-down"
               >
                 ▼
               </Button>
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
+                size="small"
                 onClick={() => onChange(value.filter((_, i) => i !== index))}
                 aria-label={t("common.delete")}
                 data-testid="agent-identify-remove"
@@ -210,14 +210,22 @@ export function AgentIdentifyRulesEditor({
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() => onChange([...value, { source: "header", header: "User-Agent", pattern: "" }])}
           data-testid="agent-identify-add"
         >
           {t("agentIdentify.addRule")}
         </Button>
         {onSave ? (
-          <Button className="ml-auto" onClick={onSave} disabled={saving} data-testid="agent-identify-save">
+          <Button
+            theme="primary"
+            className="ml-auto"
+            onClick={onSave}
+            disabled={saving}
+            tag="button"
+            data-testid="agent-identify-save"
+          >
             {saving ? t("common.loading") : t("agentIdentify.saveRules")}
           </Button>
         ) : null}

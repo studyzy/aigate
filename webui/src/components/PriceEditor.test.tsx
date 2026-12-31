@@ -16,6 +16,7 @@ import type { PriceBase, PriceRate, ProviderModel, ProviderModelPrice } from "@/
 import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
 import { ToastProvider } from "@/components/ui/Toast";
+import { changeInput, clickCheckbox, selectOptionIn } from "@/test/tdesign";
 
 import { PriceEditor } from "./PriceEditor";
 
@@ -143,6 +144,14 @@ function postBody(pattern: RegExp): Record<string, unknown> {
   return JSON.parse(String(call?.[1]?.body ?? "{}")) as Record<string, unknown>;
 }
 
+// TDesign Input 的 data-testid 落在外层 wrapper 上，断言/取值需取内部真实 input。
+function inputOf(testId: string): HTMLInputElement {
+  const root = screen.getByTestId(testId);
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found: " + testId);
+  return input as HTMLInputElement;
+}
+
 describe("PriceEditor", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -167,10 +176,10 @@ describe("PriceEditor", () => {
     expect(screen.getByTestId("price-base-cache_write")).toBeInTheDocument();
     expect(container.querySelector('[data-testid^="price-rate-"]')).toBeNull();
 
-    fireEvent.change(input, { target: { value: "0.075" } });
-    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "4" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_read"), { target: { value: "0.015" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_write"), { target: { value: "0.05" } });
+    await changeInput(input, "0.075");
+    await changeInput(screen.getByTestId("price-base-output"), "4");
+    await changeInput(screen.getByTestId("price-base-cache_read"), "0.015");
+    await changeInput(screen.getByTestId("price-base-cache_write"), "0.05");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -193,7 +202,7 @@ describe("PriceEditor", () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-base-input");
 
-    fireEvent.change(screen.getByTestId("price-peak-output"), { target: { value: "8" } });
+    await changeInput(screen.getByTestId("price-peak-output"), "8");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -208,9 +217,9 @@ describe("PriceEditor", () => {
     await screen.findByTestId("price-base-input");
 
     fireEvent.click(screen.getByTestId("price-tier-add"));
-    fireEvent.change(screen.getByTestId("price-tier-0-threshold"), { target: { value: "128000" } });
-    fireEvent.change(screen.getByTestId("price-tier-0-base-input"), { target: { value: "2" } });
-    fireEvent.change(screen.getByTestId("price-tier-0-peak-output"), { target: { value: "3" } });
+    await changeInput(screen.getByTestId("price-tier-0-threshold"), "128000");
+    await changeInput(screen.getByTestId("price-tier-0-base-input"), "2");
+    await changeInput(screen.getByTestId("price-tier-0-peak-output"), "3");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -229,8 +238,8 @@ describe("PriceEditor", () => {
 
     fireEvent.click(screen.getByTestId("price-tier-add"));
     fireEvent.click(screen.getByTestId("price-tier-add"));
-    fireEvent.change(screen.getByTestId("price-tier-0-threshold"), { target: { value: "128000" } });
-    fireEvent.change(screen.getByTestId("price-tier-1-threshold"), { target: { value: "128000" } });
+    await changeInput(screen.getByTestId("price-tier-0-threshold"), "128000");
+    await changeInput(screen.getByTestId("price-tier-1-threshold"), "128000");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     expect(await screen.findByText(translate("en", "price.tier.invalid"))).toBeInTheDocument();
@@ -240,18 +249,16 @@ describe("PriceEditor", () => {
   it("hides the peak column when the switch is off and restores entered values", async () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-base-input");
-    const peak = screen.getByTestId("price-peak-output");
-    fireEvent.change(peak, { target: { value: "7" } });
+    await changeInput(screen.getByTestId("price-peak-output"), "7");
 
-    const toggle = screen.getByTestId("price-peak-pricing");
-    fireEvent.click(toggle);
+    await clickCheckbox("Enable peak/off-peak pricing");
     expect(screen.queryByTestId("price-peak-output")).toBeNull();
     expect(screen.getByTestId("price-peak-disabled-hint")).toHaveTextContent(
       translate("en", "price.peakDisabledRatesHint"),
     );
 
-    fireEvent.click(toggle);
-    expect((screen.getByTestId("price-peak-output") as HTMLInputElement).value).toBe("7");
+    await clickCheckbox("Enable peak/off-peak pricing");
+    expect(inputOf("price-peak-output").value).toBe("7");
   });
 
   it("corrects a snapshot prefilled with peak rows, blocks delete, and reports recalculated rows", async () => {
@@ -271,19 +278,19 @@ describe("PriceEditor", () => {
     fireEvent.click(correctButton);
     expect(screen.getByTestId("price-submit-correct")).toBeInTheDocument();
     expect(screen.queryByTestId("price-submit-append")).toBeNull();
-    const effective = screen.getByTestId("price-effective-at") as HTMLInputElement;
+    const effective = inputOf("price-effective-at");
     expect(effective.readOnly).toBe(true);
-    const currency = screen.getByTestId("price-currency-readonly") as HTMLInputElement;
+    const currency = inputOf("price-currency-readonly");
     expect(currency.readOnly).toBe(true);
     expect(currency.value).toBe("CNY");
-    expect((screen.getByTestId("price-base-output") as HTMLInputElement).value).toBe("4");
-    expect((screen.getByTestId("price-peak-output") as HTMLInputElement).value).toBe("8");
+    expect(inputOf("price-base-output").value).toBe("4");
+    expect(inputOf("price-peak-output").value).toBe("8");
 
-    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "2" } });
+    await changeInput(screen.getByTestId("price-base-output"), "2");
     fireEvent.click(screen.getByTestId("price-submit-correct"));
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm).toHaveTextContent(translate("en", "price.correctConfirm"));
-    expect(within(confirm).getByRole("button", { name: "Confirm" })).toHaveClass("bg-red-600");
+    expect(within(confirm).getByRole("button", { name: "Confirm" })).toHaveClass("t-button--theme-danger");
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/)).toHaveLength(0);
 
     fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
@@ -322,7 +329,7 @@ describe("PriceEditor", () => {
     await screen.findByTestId("price-base-input");
 
     fireEvent.click(screen.getByTestId("price-row-correct-7"));
-    expect((screen.getByTestId("peak-timezone") as HTMLSelectElement).value).toBe("Asia/Shanghai");
+    await waitFor(() => expect(inputOf("peak-timezone")).toHaveValue("Asia/Shanghai"));
     expect(screen.queryByTestId("price-peak-output")).toBeNull();
     fireEvent.click(screen.getByTestId("price-submit-correct"));
     const confirm = await screen.findByRole("alertdialog");
@@ -354,7 +361,7 @@ describe("PriceEditor", () => {
   it("asks for confirmation before submitting when the base tier cache write price is zero", async () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-base-input");
-    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "1" } });
+    await changeInput(screen.getByTestId("price-base-input"), "1");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     const dialog = await screen.findByRole("alertdialog");
@@ -394,9 +401,9 @@ describe("PriceEditor", () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-row-correct-7");
 
-    fireEvent.click(screen.getByTestId("price-peak-pricing"));
+    await clickCheckbox("Enable peak/off-peak pricing");
     fireEvent.click(screen.getByTestId("price-row-correct-7"));
-    expect((screen.getByTestId("price-base-input") as HTMLInputElement).value).toBe("0.1");
+    expect(inputOf("price-base-input").value).toBe("0.1");
 
     fireEvent.click(screen.getByTestId("price-submit-correct"));
     const confirm = await screen.findByRole("alertdialog");
@@ -425,11 +432,11 @@ describe("PriceEditor", () => {
     renderEditor(makeModel({ enable_peak_pricing: false }));
     await screen.findByTestId("price-base-input");
 
-    fireEvent.click(screen.getByTestId("price-peak-pricing"));
-    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "0.075" } });
-    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "4" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_read"), { target: { value: "0.015" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_write"), { target: { value: "0.05" } });
+    await clickCheckbox("Enable peak/off-peak pricing");
+    await changeInput(screen.getByTestId("price-base-input"), "0.075");
+    await changeInput(screen.getByTestId("price-base-output"), "4");
+    await changeInput(screen.getByTestId("price-base-cache_read"), "0.015");
+    await changeInput(screen.getByTestId("price-base-cache_write"), "0.05");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("PUT", /^\/admin\/provider-model-groups\/1$/)).toHaveLength(1));
@@ -451,7 +458,7 @@ describe("PriceEditor", () => {
     renderEditor(makeModel({ enable_peak_pricing: false }));
     await screen.findByTestId("price-base-input");
 
-    fireEvent.click(screen.getByTestId("price-peak-pricing"));
+    await clickCheckbox("Enable peak/off-peak pricing");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     expect((await screen.findAllByText("settings rejected")).length).toBeGreaterThan(0);
@@ -460,8 +467,8 @@ describe("PriceEditor", () => {
 
   it("renders custom pricing fields and submits a per_call payload without token fields", async () => {
     renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
-    const mode = (await screen.findByTestId("price-pricing-mode")) as HTMLSelectElement;
-    expect(mode.value).toBe("per_call");
+    await screen.findByTestId("price-pricing-mode");
+    await waitFor(() => expect(inputOf("price-pricing-mode")).toHaveValue("Per call"));
     expect(screen.getByTestId("price-unit-price")).toBeInTheDocument();
     expect(screen.queryByTestId("price-usage-field")).toBeNull();
     expect(screen.queryByTestId("price-usage-aggregate")).toBeNull();
@@ -472,7 +479,7 @@ describe("PriceEditor", () => {
     expect(screen.queryByTestId("price-tier-add")).toBeNull();
     expect(screen.queryByTestId("peak-timezone")).toBeNull();
 
-    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "1000000000" } });
+    await changeInput(screen.getByTestId("price-unit-price"), "1000000000");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -492,12 +499,13 @@ describe("PriceEditor", () => {
 
   it("submits a field payload with field path and aggregation when field pricing is selected", async () => {
     renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
-    fireEvent.change(await screen.findByTestId("price-pricing-mode"), { target: { value: "field" } });
-    const aggregate = screen.getByTestId("price-usage-aggregate") as HTMLSelectElement;
-    expect(aggregate.value).toBe("last");
-    fireEvent.change(screen.getByTestId("price-usage-field"), { target: { value: "usage.total_tokens" } });
-    fireEvent.change(aggregate, { target: { value: "sum" } });
-    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "250" } });
+    await screen.findByTestId("price-pricing-mode");
+    await selectOptionIn(screen.getByTestId("price-pricing-mode"), "By field");
+    await screen.findByTestId("price-usage-aggregate");
+    await waitFor(() => expect(inputOf("price-usage-aggregate")).toHaveValue("Last value"));
+    await changeInput(screen.getByTestId("price-usage-field"), "usage.total_tokens");
+    await selectOptionIn(screen.getByTestId("price-usage-aggregate"), "Sum");
+    await changeInput(screen.getByTestId("price-unit-price"), "250");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -526,24 +534,24 @@ describe("PriceEditor", () => {
       }),
     ];
     renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
-    const mode = (await screen.findByTestId("price-pricing-mode")) as HTMLSelectElement;
-    await waitFor(() => expect(mode.value).toBe("field"));
-    expect((screen.getByTestId("price-unit-price") as HTMLInputElement).value).toBe("125");
-    expect((screen.getByTestId("price-usage-field") as HTMLInputElement).value).toBe("data.credits");
-    expect((screen.getByTestId("price-usage-aggregate") as HTMLSelectElement).value).toBe("sum");
+    await screen.findByTestId("price-pricing-mode");
+    await waitFor(() => expect(inputOf("price-pricing-mode")).toHaveValue("By field"));
+    expect(inputOf("price-unit-price").value).toBe("125");
+    expect(inputOf("price-usage-field").value).toBe("data.credits");
+    await waitFor(() => expect(inputOf("price-usage-aggregate")).toHaveValue("Sum"));
     expect(screen.getByTestId("price-row-custom")).toBeInTheDocument();
     expect(screen.queryByTestId("price-row-correct-8")).toBeNull();
   });
 
   it("rejects an invalid custom unit price and missing field path without posting", async () => {
     renderEditor(makeModel({ protocol_types: ["custom-passthrough"] }));
-    fireEvent.change(await screen.findByTestId("price-unit-price"), { target: { value: "1.5" } });
+    await changeInput(await screen.findByTestId("price-unit-price"), "1.5");
     fireEvent.click(screen.getByTestId("price-submit-append"));
     expect(await screen.findByText(translate("en", "price.custom.unitInvalid"))).toBeInTheDocument();
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
 
-    fireEvent.change(screen.getByTestId("price-unit-price"), { target: { value: "10" } });
-    fireEvent.change(screen.getByTestId("price-pricing-mode"), { target: { value: "field" } });
+    await changeInput(screen.getByTestId("price-unit-price"), "10");
+    await selectOptionIn(screen.getByTestId("price-pricing-mode"), "By field");
     fireEvent.click(screen.getByTestId("price-submit-append"));
     expect(await screen.findByText(translate("en", "price.custom.fieldRequired"))).toBeInTheDocument();
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);
@@ -561,12 +569,12 @@ describe("PriceEditor", () => {
       output_second_nanos: "40000",
     };
     for (const [key, value] of Object.entries(audioValues)) {
-      fireEvent.change(screen.getByTestId("price-base-" + key), { target: { value } });
+      await changeInput(screen.getByTestId("price-base-" + key), value);
     }
-    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "0" } });
-    fireEvent.change(screen.getByTestId("price-base-output"), { target: { value: "4" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_read"), { target: { value: "0" } });
-    fireEvent.change(screen.getByTestId("price-base-cache_write"), { target: { value: "0" } });
+    await changeInput(screen.getByTestId("price-base-input"), "0");
+    await changeInput(screen.getByTestId("price-base-output"), "4");
+    await changeInput(screen.getByTestId("price-base-cache_read"), "0");
+    await changeInput(screen.getByTestId("price-base-cache_write"), "0");
     fireEvent.click(screen.getByTestId("price-submit-append"));
 
     await waitFor(() => expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(1));
@@ -597,9 +605,9 @@ describe("PriceEditor", () => {
     const correctButton = await screen.findByTestId("price-row-correct-7");
     expect(screen.getByTestId("price-row-audio")).toHaveTextContent("0.00001");
     fireEvent.click(correctButton);
-    expect((screen.getByTestId("price-base-input_character_nanos") as HTMLInputElement).value).toBe("10000");
-    expect((screen.getByTestId("price-base-output_audio_nanos") as HTMLInputElement).value).toBe("12000000");
-    fireEvent.change(screen.getByTestId("price-base-output_audio_nanos"), { target: { value: "24000000" } });
+    expect(inputOf("price-base-input_character_nanos").value).toBe("10000");
+    expect(inputOf("price-base-output_audio_nanos").value).toBe("12000000");
+    await changeInput(screen.getByTestId("price-base-output_audio_nanos"), "24000000");
     fireEvent.click(screen.getByTestId("price-submit-correct"));
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
@@ -629,10 +637,10 @@ describe("PriceEditor", () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-row-correct-7");
     await waitFor(() =>
-      expect((screen.getByTestId("price-base-input_character_nanos") as HTMLInputElement).value).toBe(""),
+      expect(inputOf("price-base-input_character_nanos").value).toBe(""),
     );
     fireEvent.click(screen.getByTestId("price-row-correct-7"));
-    expect((screen.getByTestId("price-base-output_audio_nanos") as HTMLInputElement).value).toBe("");
+    expect(inputOf("price-base-output_audio_nanos").value).toBe("");
     fireEvent.click(screen.getByTestId("price-submit-correct"));
     const confirm = await screen.findByRole("alertdialog");
     fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
@@ -646,7 +654,7 @@ describe("PriceEditor", () => {
 	it("rejects an invalid audio base price without posting", async () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-base-input");
-    fireEvent.change(screen.getByTestId("price-base-input_character_nanos"), { target: { value: "1.5" } });
+    await changeInput(screen.getByTestId("price-base-input_character_nanos"), "1.5");
     fireEvent.click(screen.getByTestId("price-submit-append"));
     expect(await screen.findByText(translate("en", "price.audio.invalid"))).toBeInTheDocument();
     expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices$/)).toHaveLength(0);

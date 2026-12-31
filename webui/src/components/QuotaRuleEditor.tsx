@@ -1,6 +1,9 @@
+import { Button, DatePicker, Input, Select } from "tdesign-react";
+
 import type { QuotaRule, QuotaUnit } from "@/api/types";
 import { useMe } from "@/components/MeContext";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { useI18n } from "@/i18n";
 import { parseQuotaRules } from "@/lib/quotaRules";
 
@@ -60,21 +63,22 @@ export function QuotaRuleEditor({
             <Field label={t("quota.mode")}>
               <Select
                 value={rule.mode}
-                onChange={(e) => update(index, { mode: e.target.value as QuotaRule["mode"] })}
-              >
-                <option value="day">{t("quota.mode.day")}</option>
-                <option value="month">{t("quota.mode.month")}</option>
-                <option value="year">{t("quota.mode.year")}</option>
-                <option value="custom">{t("quota.mode.custom")}</option>
-              </Select>
+                popupProps={{ destroyOnClose: true }}
+                options={[
+                  { value: "day", label: t("quota.mode.day") },
+                  { value: "month", label: t("quota.mode.month") },
+                  { value: "year", label: t("quota.mode.year") },
+                  { value: "custom", label: t("quota.mode.custom") },
+                ]}
+                onChange={(value) => update(index, { mode: value as QuotaRule["mode"] })}
+              />
             </Field>
             <Field label={t("quota.limit")} hint={detailed ? t("quota.limitHint") : undefined}>
               <div className="flex items-center gap-2">
                 <Input
                   type="number"
-                  min={detailed ? -1 : 0}
-                  value={rule.limit}
-                  onChange={(e) => update(index, { limit: Number(e.target.value) })}
+                  value={String(rule.limit)}
+                  onChange={(value) => update(index, { limit: Number(value) })}
                 />
                 <span data-testid="quota-rule-unit" className="shrink-0 text-xs text-slate-500">
                   {t(unit === "cost" ? "quota.unit.cost" : "quota.unit.token")}
@@ -82,7 +86,12 @@ export function QuotaRuleEditor({
               </div>
             </Field>
             <div className="flex items-end">
-              <Button variant="danger-ghost" onClick={() => commit(rules.filter((_, i) => i !== index))}>
+              <Button
+                theme="danger"
+                variant="text"
+                size="small"
+                onClick={() => commit(rules.filter((_, i) => i !== index))}
+              >
                 {t("common.delete")}
               </Button>
             </div>
@@ -91,11 +100,10 @@ export function QuotaRuleEditor({
             <Field label={t("quota.softLimit")} hint={t("quota.softLimitHint")}>
               <Input
                 type="number"
-                min={0}
-                value={rule.soft_limit ?? ""}
-                onChange={(e) =>
+                value={rule.soft_limit === undefined ? "" : String(rule.soft_limit)}
+                onChange={(value) =>
                   update(index, {
-                    soft_limit: e.target.value === "" ? undefined : Number(e.target.value),
+                    soft_limit: value === "" ? undefined : Number(value),
                   } as Partial<QuotaRule>)
                 }
               />
@@ -104,35 +112,45 @@ export function QuotaRuleEditor({
           {rule.mode === "custom" ? (
             <div className="flex gap-2">
               <Field label={t("quota.start")}>
-                <Input
-                  type="date"
-                  value={toISO(rule.start)}
-                  onChange={(e) => update(index, { start: fromISO(e.target.value) })}
+                <DatePicker
+                  mode="date"
+                  allowInput
+                  needConfirm={false}
+                  clearable
+                  format="YYYY-MM-DD"
+                  value={toPickerText("date", toISO(rule.start))}
+                  onChange={(value) => update(index, { start: fromISO(fromPickerValue("date", value)) })}
                 />
               </Field>
               <Field label={t("quota.end")}>
-                <Input
-                  type="date"
-                  value={toISO(rule.end)}
-                  onChange={(e) => update(index, { end: fromISO(e.target.value) })}
+                <DatePicker
+                  mode="date"
+                  allowInput
+                  needConfirm={false}
+                  clearable
+                  format="YYYY-MM-DD"
+                  value={toPickerText("date", toISO(rule.end))}
+                  onChange={(value) => update(index, { end: fromISO(fromPickerValue("date", value)) })}
                 />
               </Field>
               <Field label={t("quota.refresh")}>
                 <Select
                   value={rule.refresh ?? "none"}
-                  onChange={(e) => update(index, { refresh: e.target.value as QuotaRule["refresh"] })}
-                >
-                  <option value="daily">{t("quota.refresh.daily")}</option>
-                  <option value="monthly">{t("quota.refresh.monthly")}</option>
-                  <option value="yearly">{t("quota.refresh.yearly")}</option>
-                  <option value="none">{t("quota.refresh.none")}</option>
-                </Select>
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: "daily", label: t("quota.refresh.daily") },
+                    { value: "monthly", label: t("quota.refresh.monthly") },
+                    { value: "yearly", label: t("quota.refresh.yearly") },
+                    { value: "none", label: t("quota.refresh.none") },
+                  ]}
+                  onChange={(value) => update(index, { refresh: value as QuotaRule["refresh"] })}
+                />
               </Field>
             </div>
           ) : null}
         </div>
       ))}
-      <Button variant="secondary" onClick={() => commit([...rules, { mode: "day", limit: -1 }])}>
+      <Button theme="default" variant="outline" onClick={() => commit([...rules, { mode: "day", limit: -1 }])}>
         {t("quota.add")}
       </Button>
     </div>

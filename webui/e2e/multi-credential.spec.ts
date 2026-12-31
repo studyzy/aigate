@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, createCredential, login } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, createCredential, login } from "./helpers";
 
 test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price", async ({ page, request }) => {
   const headers = { Authorization: "Bearer " + ADMIN_TOKEN };
@@ -51,7 +51,7 @@ test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price",
 
   await page.getByTestId("model-row-mc-model-a").getByRole("button", { name: "Prices" }).click();
   const priceDrawer = page.getByRole("dialog", { name: "Prices" });
-  await priceDrawer.getByTestId("price-currency-select").selectOption("USD");
+  await chooseSelect(page, { testId: "price-currency-select" }, "USD");
   const saved = page.waitForResponse(
     (res) =>
       res.request().method() === "PUT" &&
@@ -62,7 +62,7 @@ test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price",
   await saved;
 
   // 真正追加一份价目快照：组内两个凭据变体必须共享同一份当前价目。
-  await priceDrawer.getByTestId("price-base-output").fill("8");
+  await priceDrawer.getByTestId("price-base-output").locator("input").fill("8");
   const priceAdded = page.waitForResponse(
     (res) =>
       res.request().method() === "POST" &&
@@ -72,7 +72,7 @@ test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price",
   );
   await priceDrawer.getByTestId("price-submit-append").click();
   await priceAdded;
-  await page.keyboard.press("Escape");
+  await priceDrawer.press("Escape");
   await expect(priceDrawer).toHaveCount(0);
 
   const after = await request.get("/admin/provider-models", { headers });

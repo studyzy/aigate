@@ -1,7 +1,7 @@
-import { useId } from "react";
+import { AutoComplete, Button, Input } from "tdesign-react";
 
 import type { AgentSessionRule } from "@/api/types";
-import { Button, Field, Input } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 /** SessionIdentifyRulesEditor 按顺序编辑会话识别规则（Agent 作用域 + 会话/父会话请求头），支持增删与移动。 */
@@ -19,7 +19,6 @@ export function SessionIdentifyRulesEditor({
   suggestedAgents?: string[];
 }) {
   const { t } = useI18n();
-  const agentListId = useId();
 
   function updateRule(index: number, nextRule: AgentSessionRule) {
     onChange(value.map((rule, i) => (i === index ? nextRule : rule)));
@@ -41,12 +40,6 @@ export function SessionIdentifyRulesEditor({
         <p className="mt-0.5 text-xs text-slate-500">{t("agentSession.agentHint")}</p>
       </div>
 
-      <datalist id={agentListId}>
-        {suggestedAgents.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-
       {value.length === 0 ? <p className="text-xs text-slate-500">{t("agentSession.emptyRules")}</p> : null}
       {value.map((rule, index) => (
         <div
@@ -59,57 +52,64 @@ export function SessionIdentifyRulesEditor({
           </span>
           <div className="min-w-[10rem] flex-1">
             <Field label={t("agentSession.agent")}>
-              <Input
-                value={rule.agent ?? ""}
-                list={agentListId}
-                onChange={(event) => updateRule(index, { ...rule, agent: event.target.value })}
-                data-testid="agent-session-agent"
-              />
+              <div data-testid="agent-session-agent">
+                <AutoComplete
+                  value={rule.agent ?? ""}
+                  options={suggestedAgents}
+                  onChange={(value) => updateRule(index, { ...rule, agent: value })}
+                />
+              </div>
             </Field>
           </div>
           <div className="min-w-[14rem] flex-1">
             <Field label={t("agentSession.header")}>
-              <Input
-                value={rule.header ?? ""}
-                onChange={(event) => updateRule(index, { ...rule, header: event.target.value })}
-                className="font-mono"
-                data-testid="agent-session-header"
-              />
+              <div className="[&_.t-input]:font-mono" data-testid="agent-session-header">
+                <Input
+                  value={rule.header ?? ""}
+                  onChange={(value) => updateRule(index, { ...rule, header: value })}
+                />
+              </div>
             </Field>
           </div>
           <div className="min-w-[14rem] flex-1">
             <Field label={t("agentSession.parentHeader")}>
-              <Input
-                value={rule.parent_header ?? ""}
-                onChange={(event) => updateRule(index, { ...rule, parent_header: event.target.value })}
-                className="font-mono"
-                data-testid="agent-session-parent-header"
-              />
+              <div className="[&_.t-input]:font-mono" data-testid="agent-session-parent-header">
+                <Input
+                  value={rule.parent_header ?? ""}
+                  onChange={(value) => updateRule(index, { ...rule, parent_header: value })}
+                />
+              </div>
             </Field>
           </div>
           <div className="flex items-center gap-1">
             <Button
-              variant="secondary"
-              size="sm"
+              theme="default"
+              variant="outline"
+              size="small"
               onClick={() => move(index, -1)}
               disabled={index === 0}
+              tag="button"
               aria-label={t("agentSession.moveUp")}
               data-testid="agent-session-up"
             >
               ▲
             </Button>
             <Button
-              variant="secondary"
-              size="sm"
+              theme="default"
+              variant="outline"
+              size="small"
               onClick={() => move(index, 1)}
               disabled={index === value.length - 1}
+              tag="button"
               aria-label={t("agentSession.moveDown")}
               data-testid="agent-session-down"
             >
               ▼
             </Button>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
+              size="small"
               onClick={() => onChange(value.filter((_, i) => i !== index))}
               aria-label={t("common.delete")}
               data-testid="agent-session-remove"
@@ -122,14 +122,22 @@ export function SessionIdentifyRulesEditor({
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() => onChange([...value, { agent: "", header: "", parent_header: "" }])}
           data-testid="agent-session-add"
         >
           {t("agentSession.addRule")}
         </Button>
         {onSave ? (
-          <Button className="ml-auto" onClick={onSave} disabled={saving} data-testid="agent-session-save">
+          <Button
+            theme="primary"
+            className="ml-auto"
+            onClick={onSave}
+            disabled={saving}
+            tag="button"
+            data-testid="agent-session-save"
+          >
             {saving ? t("common.loading") : t("agentSession.saveRules")}
           </Button>
         ) : null}

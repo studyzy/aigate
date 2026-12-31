@@ -1,7 +1,7 @@
-import { useId } from "react";
+import { AutoComplete, Button, Input } from "tdesign-react";
 
 import type { AgentWorkdirRule } from "@/api/types";
-import { Button, Field, Input } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 /** AgentWorkdirRulesEditor 按顺序编辑工作目录提取规则（Agent 规范名 + 含唯一捕获组的正则），支持增删行。 */
@@ -19,7 +19,6 @@ export function AgentWorkdirRulesEditor({
   suggestedAgents?: string[];
 }) {
   const { t } = useI18n();
-  const agentListId = useId();
 
   function updateRule(index: number, nextRule: AgentWorkdirRule) {
     onChange(value.map((rule, i) => (i === index ? nextRule : rule)));
@@ -33,12 +32,6 @@ export function AgentWorkdirRulesEditor({
         <p className="mt-0.5 text-xs text-slate-500">{t("agentWorkdir.agentHint")}</p>
       </div>
 
-      <datalist id={agentListId}>
-        {suggestedAgents.map((name) => (
-          <option key={name} value={name} />
-        ))}
-      </datalist>
-
       {value.length === 0 ? <p className="text-xs text-slate-500">{t("agentWorkdir.emptyRules")}</p> : null}
       {value.map((rule, index) => (
         <div
@@ -51,26 +44,29 @@ export function AgentWorkdirRulesEditor({
           </span>
           <div className="min-w-[12rem] flex-1">
             <Field label={t("agentWorkdir.agent")}>
-              <Input
-                value={rule.agent}
-                list={agentListId}
-                onChange={(event) => updateRule(index, { ...rule, agent: event.target.value })}
-                data-testid="agent-workdir-agent"
-              />
+              <div data-testid="agent-workdir-agent">
+                <AutoComplete
+                  value={rule.agent}
+                  options={suggestedAgents}
+                  onChange={(value) => updateRule(index, { ...rule, agent: value })}
+                />
+              </div>
             </Field>
           </div>
           <div className="min-w-[18rem] flex-[2]">
             <Field label={t("agentWorkdir.pattern")}>
-              <Input
-                value={rule.pattern}
-                onChange={(event) => updateRule(index, { ...rule, pattern: event.target.value })}
-                className="font-mono"
-                data-testid="agent-workdir-pattern"
-              />
+              <div className="[&_.t-input]:font-mono" data-testid="agent-workdir-pattern">
+                <Input
+                  value={rule.pattern}
+                  onChange={(value) => updateRule(index, { ...rule, pattern: value })}
+                />
+              </div>
             </Field>
           </div>
           <Button
-            variant="danger-ghost"
+            theme="danger"
+            variant="text"
+            size="small"
             onClick={() => onChange(value.filter((_, i) => i !== index))}
             aria-label={t("common.delete")}
             data-testid="agent-workdir-remove"
@@ -82,14 +78,22 @@ export function AgentWorkdirRulesEditor({
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() => onChange([...value, { agent: "", pattern: "" }])}
           data-testid="agent-workdir-add"
         >
           {t("agentWorkdir.addRule")}
         </Button>
         {onSave ? (
-          <Button className="ml-auto" onClick={onSave} disabled={saving} data-testid="agent-workdir-save">
+          <Button
+            theme="primary"
+            className="ml-auto"
+            onClick={onSave}
+            disabled={saving}
+            tag="button"
+            data-testid="agent-workdir-save"
+          >
             {saving ? t("common.loading") : t("agentWorkdir.saveRules")}
           </Button>
         ) : null}

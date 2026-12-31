@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Checkbox, DatePicker, Input, Select } from "tdesign-react";
 
 import type {
   CustomPriceInput,
@@ -10,10 +11,13 @@ import type {
   ProviderModel,
   ProviderModelPrice,
 } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, EmptyState, ErrorText, Field, Input, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, ErrorText, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
@@ -494,7 +498,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       open
       title={t("price.title", { model: model.model_name })}
       onClose={onClose}
-      footer={<Button variant="secondary" onClick={onClose}>{t("common.close")}</Button>}
+      footer={<Button theme="default" variant="outline" onClick={onClose}>{t("common.close")}</Button>}
     >
       {query.isError ? (
         <QueryError error={query.error} onRetry={() => void query.refetch()} />
@@ -505,39 +509,38 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
           <section className="space-y-3 rounded-lg border border-line bg-surface-muted/60 p-3">
             <div className="text-sm font-medium text-slate-700">{t("price.settings")}</div>
             <Field label={t("price.currency")} hint={t("price.currencyHint")}>
-              <Select
-                value={customCurrency ? CURRENCY_CUSTOM : currency}
-                onChange={(e) => {
-                  if (e.target.value === CURRENCY_CUSTOM) {
-                    setCustomCurrency(true);
+              <div data-testid="price-currency-select">
+                <Select
+                  value={customCurrency ? CURRENCY_CUSTOM : currency}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: "", label: t("price.currency.none") },
+                    ...CURRENCY_OPTIONS.map((code) => ({ value: code, label: code })),
+                    { value: CURRENCY_CUSTOM, label: t("price.currency.custom") },
+                  ]}
+                  onChange={(value) => {
+                    if (value === CURRENCY_CUSTOM) {
+                      setCustomCurrency(true);
+                      setSettingsDirty(true);
+                      return;
+                    }
+                    setCustomCurrency(false);
+                    setCurrency(String(value ?? ""));
                     setSettingsDirty(true);
-                    return;
-                  }
-                  setCustomCurrency(false);
-                  setCurrency(e.target.value);
-                  setSettingsDirty(true);
-                }}
-                data-testid="price-currency-select"
-              >
-                <option value="">{t("price.currency.none")}</option>
-                {CURRENCY_OPTIONS.map((code) => (
-                  <option key={code} value={code}>
-                    {code}
-                  </option>
-                ))}
-                <option value={CURRENCY_CUSTOM}>{t("price.currency.custom")}</option>
-              </Select>
+                  }}
+                />
+              </div>
             </Field>
             {customCurrency ? (
               <Field label={t("price.currencyCode")}>
                 <Input
                   value={currency}
-                  onChange={(e) => {
-                    setCurrency(e.target.value);
+                  onChange={(value) => {
+                    setCurrency(value);
                     setSettingsDirty(true);
                   }}
                   placeholder="CNY"
-                  maxLength={3}
+                  maxlength={3}
                   data-testid="price-currency-input"
                 />
               </Field>
@@ -546,42 +549,42 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
               <p className="text-xs text-slate-500">{t("price.custom.hint")}</p>
             ) : (
               <>
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={peakPricing}
-                    onChange={(e) => {
-                      setPeakPricing(e.target.checked);
-                      setSettingsDirty(true);
-                    }}
-                    data-testid="price-peak-pricing"
-                  />
-                  {t("price.enablePeakPricing")}
-                </label>
+                <Checkbox
+                  checked={peakPricing}
+                  onChange={(checked) => {
+                    setPeakPricing(checked);
+                    setSettingsDirty(true);
+                  }}
+                  label={t("price.enablePeakPricing")}
+                  data-testid="price-peak-pricing"
+                />
                 <p className="text-xs text-slate-500">{t("price.enablePeakPricingHint")}</p>
                 {peakEnabled ? null : (
                   <p className="text-xs text-amber-700" data-testid="price-peak-disabled-hint">
                     {t("price.peakDisabledRatesHint")}
                   </p>
                 )}
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={upstreamCost}
-                    onChange={(e) => {
-                      setUpstreamCost(e.target.checked);
-                      setSettingsDirty(true);
-                    }}
-                    data-testid="price-upstream-cost"
-                  />
-                  {t("price.useUpstreamCost")}
-                </label>
+                <Checkbox
+                  checked={upstreamCost}
+                  onChange={(checked) => {
+                    setUpstreamCost(checked);
+                    setSettingsDirty(true);
+                  }}
+                  label={t("price.useUpstreamCost")}
+                  data-testid="price-upstream-cost"
+                />
                 <p className="text-xs text-slate-500">{t("price.useUpstreamCostHint")}</p>
                 <p className="text-xs text-slate-500">{t("price.settingsHint")}</p>
               </>
             )}
             {settingsError ? <ErrorText>{settingsError}</ErrorText> : null}
-            <Button variant="secondary" onClick={() => void saveSettings()} disabled={savingSettings}>
+            <Button
+              theme="default"
+              variant="outline"
+              onClick={() => void saveSettings()}
+              disabled={savingSettings}
+              tag="button"
+            >
               {t("price.saveSettings")}
             </Button>
           </section>
@@ -613,18 +616,24 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                         <div className="flex items-center gap-1">
                           {custom ? null : (
                             <Button
-                              variant="ghost"
+                              theme="default"
+                              variant="text"
+                              size="small"
                               onClick={() => startCorrect(price)}
                               disabled={busy}
+                              tag="button"
                               data-testid={"price-row-correct-" + price.id}
                             >
                               {t("price.correct")}
                             </Button>
                           )}
                           <Button
-                            variant="danger-ghost"
+                            theme="danger"
+                            variant="text"
+                            size="small"
                             onClick={() => setDeleting(price)}
                             disabled={busy || blocked || editingPrice !== null}
+                            tag="button"
                             title={blocked ? t("price.deleteBlocked") : undefined}
                             aria-describedby={blocked ? blockedID : undefined}
                             data-testid={"price-row-delete-" + price.id}
@@ -662,7 +671,14 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                 {editingPrice ? t("price.correctTitle") : t("price.appendTitle")}
               </div>
               {editingPrice ? (
-                <Button variant="ghost" onClick={cancelCorrect} disabled={busy}>
+                <Button
+                  theme="default"
+                  variant="text"
+                  size="small"
+                  onClick={cancelCorrect}
+                  disabled={busy}
+                  tag="button"
+                >
                   {t("common.cancel")}
                 </Button>
               ) : null}
@@ -689,11 +705,14 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                   <span>{t("price.currencyFromSettings")}</span>
                 </div>
                 <Field label={t("price.effectiveAt")}>
-                  <Input
-                    type="datetime-local"
-                    value={effectiveAt}
-                    onChange={(e) => setEffectiveAt(e.target.value)}
-                    data-testid="price-effective-at"
+                  <DatePicker
+                    enableTimePicker
+                    allowInput
+                    needConfirm={false}
+                    clearable
+                    format="YYYY-MM-DD HH:mm"
+                    value={toPickerText("datetime-local", effectiveAt)}
+                    onChange={(value) => setEffectiveAt(fromPickerValue("datetime-local", value))}
                   />
                 </Field>
               </>
@@ -702,21 +721,23 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
             {custom ? (
               <>
                 <Field label={t("price.custom.pricingMode")}>
-                  <Select
-                    value={customMode}
-                    onChange={(e) => setCustomMode(e.target.value === "field" ? "field" : "per_call")}
-                    data-testid="price-pricing-mode"
-                  >
-                    <option value="per_call">{t("price.custom.pricingMode.perCall")}</option>
-                    <option value="field">{t("price.custom.pricingMode.field")}</option>
-                  </Select>
+                  <div data-testid="price-pricing-mode">
+                    <Select
+                      value={customMode}
+                      popupProps={{ destroyOnClose: true }}
+                      options={[
+                        { value: "per_call", label: t("price.custom.pricingMode.perCall") },
+                        { value: "field", label: t("price.custom.pricingMode.field") },
+                      ]}
+                      onChange={(value) => setCustomMode(value === "field" ? "field" : "per_call")}
+                    />
+                  </div>
                 </Field>
                 <Field label={t("price.custom.unitPrice")} hint={t("price.custom.unitPriceHint")}>
                   <Input
                     type="text"
-                    inputMode="numeric"
                     value={unitPrice}
-                    onChange={(e) => setUnitPrice(e.target.value)}
+                    onChange={(value) => setUnitPrice(value)}
                     data-testid="price-unit-price"
                   />
                 </Field>
@@ -725,20 +746,23 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                     <Field label={t("price.custom.usageField")} hint={t("price.custom.usageFieldHint")}>
                       <Input
                         value={usageField}
-                        onChange={(e) => setUsageField(e.target.value)}
+                        onChange={(value) => setUsageField(value)}
                         placeholder="usage.total_tokens"
                         data-testid="price-usage-field"
                       />
                     </Field>
                     <Field label={t("price.custom.usageAggregate")}>
-                      <Select
-                        value={usageAggregate}
-                        onChange={(e) => setUsageAggregate(e.target.value === "sum" ? "sum" : "last")}
-                        data-testid="price-usage-aggregate"
-                      >
-                        <option value="last">{t("price.custom.aggregate.last")}</option>
-                        <option value="sum">{t("price.custom.aggregate.sum")}</option>
-                      </Select>
+                      <div data-testid="price-usage-aggregate">
+                        <Select
+                          value={usageAggregate}
+                          popupProps={{ destroyOnClose: true }}
+                          options={[
+                            { value: "last", label: t("price.custom.aggregate.last") },
+                            { value: "sum", label: t("price.custom.aggregate.sum") },
+                          ]}
+                          onChange={(value) => setUsageAggregate(value === "sum" ? "sum" : "last")}
+                        />
+                      </div>
                     </Field>
                   </>
                 ) : null}
@@ -755,9 +779,8 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                     <Field key={key} label={key} hint={t(hint)}>
                       <Input
                         type="text"
-                        inputMode="numeric"
                         value={audioBase[key]}
-                        onChange={(e) => setAudioBase((prev) => ({ ...prev, [key]: e.target.value }))}
+                        onChange={(value) => setAudioBase((prev) => ({ ...prev, [key]: value }))}
                         data-testid={"price-base-" + key}
                       />
                     </Field>
@@ -775,11 +798,23 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
 
             {error ? <ErrorText>{error}</ErrorText> : null}
             {editingPrice ? (
-              <Button onClick={() => void submit()} disabled={busy} data-testid="price-submit-correct">
+              <Button
+                theme="primary"
+                onClick={() => void submit()}
+                disabled={busy}
+                tag="button"
+                data-testid="price-submit-correct"
+              >
                 {t("price.correct")}
               </Button>
             ) : (
-              <Button onClick={() => void submit()} disabled={busy} data-testid="price-submit-append">
+              <Button
+                theme="primary"
+                onClick={() => void submit()}
+                disabled={busy}
+                tag="button"
+                data-testid="price-submit-append"
+              >
                 {t("price.add")}
               </Button>
             )}

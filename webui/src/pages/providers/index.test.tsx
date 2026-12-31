@@ -21,6 +21,7 @@ import type {
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { ProvidersPage } from "./index";
 
@@ -653,7 +654,7 @@ describe("ProvidersPage", () => {
     });
 
     fireEvent.click(await within(drawer).findByTestId("price-row-correct-99"));
-    fireEvent.change(within(drawer).getByTestId("price-base-output"), { target: { value: "2" } });
+    await changeInput(within(drawer).getByTestId("price-base-output"), "2");
     fireEvent.click(within(drawer).getByTestId("price-submit-correct"));
     const correctConfirm = await screen.findByRole("alertdialog", { name: "Correct and recalculate history" });
     fireEvent.click(within(correctConfirm).getByRole("button", { name: "Confirm" }));

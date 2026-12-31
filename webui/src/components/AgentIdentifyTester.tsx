@@ -1,15 +1,14 @@
 import { useState } from "react";
+import { Button, Textarea } from "tdesign-react";
 
 import type { AgentIdentifyRule, AgentIdentifyTestRequest, AgentIdentifyTestResponse } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
-import { Button, Field, Switch } from "@/components/ui/primitives";
+import { CheckboxField } from "@/components/td/CheckboxField";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseHeaderLines } from "@/lib/agentTestInput";
 import { resolveAgentIcon, resolveConfiguredIcon } from "@/lib/brandIcons";
-
-const textareaClass =
-  "w-full rounded-lg border border-line bg-surface px-3 py-2 font-mono text-xs text-slate-900 shadow-sm outline-none placeholder:text-slate-500 focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20";
 
 /** AgentIdentifyTester 用请求头与系统提示词片段试算识别规则（不写线上配置、不写审计）。 */
 export function AgentIdentifyTester({ draftRules }: { draftRules: AgentIdentifyRule[] }) {
@@ -57,36 +56,40 @@ export function AgentIdentifyTester({ draftRules }: { draftRules: AgentIdentifyR
       </div>
 
       <Field label={t("agentIdentify.testHeaders")}>
-        <textarea
+        <Textarea
           rows={4}
-          className={textareaClass}
+          className="[&_.t-textarea__inner]:font-mono"
           value={headersText}
-          onChange={(e) => setHeadersText(e.target.value)}
+          onChange={(value) => setHeadersText(String(value))}
           placeholder={"User-Agent: OpenClaw/1.0"}
           data-testid="agent-identify-test-headers"
         />
       </Field>
 
       <Field label={t("agentIdentify.testPrompt")}>
-        <textarea
+        <Textarea
           rows={3}
-          className={textareaClass}
+          className="[&_.t-textarea__inner]:font-mono"
           value={promptText}
-          onChange={(e) => setPromptText(e.target.value)}
+          onChange={(value) => setPromptText(String(value))}
           data-testid="agent-identify-test-prompt"
         />
       </Field>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
-          <Switch
-            checked={useDraft}
-            onChange={(e) => setUseDraft(e.target.checked)}
-            data-testid="agent-identify-test-use-draft"
-          />
-          <span>{t("agentIdentify.useDraftRules")}</span>
-        </label>
-        <Button onClick={() => void runTest()} disabled={loading} data-testid="agent-identify-test-run">
+        <CheckboxField
+          label={t("agentIdentify.useDraftRules")}
+          checked={useDraft}
+          onChange={(checked) => setUseDraft(checked)}
+          testId="agent-identify-test-use-draft"
+        />
+        <Button
+          theme="primary"
+          onClick={() => void runTest()}
+          disabled={loading}
+          tag="button"
+          data-testid="agent-identify-test-run"
+        >
           {loading ? t("common.loading") : t("agentIdentify.runTest")}
         </Button>
       </div>

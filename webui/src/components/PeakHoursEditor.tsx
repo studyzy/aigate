@@ -1,5 +1,8 @@
+import { Button, Checkbox, Select, TimePicker } from "tdesign-react";
+
 import type { PeakSchedule, PeakWindow } from "@/api/types";
-import { Button, Field, Input } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 
@@ -107,19 +110,17 @@ export function PeakHoursEditor({ value, onChange }: { value: string; onChange: 
   return (
     <div className="space-y-2">
       <Field label={t("peak.timezone")}>
-        <select
-          className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-          value={schedule.timezone}
-          onChange={(e) => commit({ ...schedule, timezone: e.target.value })}
-          data-testid="peak-timezone"
-        >
-          <option value="">{t("peak.timezone.none")}</option>
-          {TIMEZONES.map((zone) => (
-            <option key={zone} value={zone}>
-              {zone}
-            </option>
-          ))}
-        </select>
+        <div data-testid="peak-timezone">
+          <Select
+            value={schedule.timezone}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "", label: t("peak.timezone.none") },
+              ...TIMEZONES.map((zone) => ({ value: zone, label: zone })),
+            ]}
+            onChange={(value) => commit({ ...schedule, timezone: String(value ?? "") })}
+          />
+        </div>
       </Field>
 
       {schedule.windows.length === 0 ? <p className="text-xs text-slate-500">{t("peak.empty")}</p> : null}
@@ -127,40 +128,52 @@ export function PeakHoursEditor({ value, onChange }: { value: string; onChange: 
       {schedule.windows.map((window, index) => (
         <div key={index} className="space-y-2 rounded-lg border border-line p-3" data-testid={"peak-window-" + index}>
           <div className="flex flex-wrap gap-1">
-            <label className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs">
-              <input
-                type="checkbox"
+            <div className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs">
+              <Checkbox
                 checked={window.workdays === true}
                 onChange={() => toggleWorkdays(index)}
+                label={t("peak.workdays")}
                 data-testid={"peak-window-" + index + "-workdays"}
               />
-              {t("peak.workdays")}
-            </label>
+            </div>
             {DAYS.map((day) => (
-              <label
+              <div
                 key={day.value}
                 className="flex items-center gap-1 rounded-md border border-line px-2 py-1 text-xs"
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={window.workdays !== true && (window.days ?? []).includes(day.value)}
                   disabled={window.workdays === true}
                   onChange={() => toggleDay(index, day.value)}
+                  label={t(day.key)}
                 />
-                {t(day.key)}
-              </label>
+              </div>
             ))}
           </div>
           <div className="flex gap-2">
             <Field label={t("peak.start")}>
-              <Input type="time" value={window.start} onChange={(e) => update(index, { start: e.target.value })} />
+              <TimePicker
+                format="HH:mm"
+                allowInput
+                clearable
+                value={toPickerText("time", window.start)}
+                onChange={(value) => update(index, { start: fromPickerValue("time", value) })}
+              />
             </Field>
             <Field label={t("peak.end")}>
-              <Input type="time" value={window.end} onChange={(e) => update(index, { end: e.target.value })} />
+              <TimePicker
+                format="HH:mm"
+                allowInput
+                clearable
+                value={toPickerText("time", window.end)}
+                onChange={(value) => update(index, { end: fromPickerValue("time", value) })}
+              />
             </Field>
             <div className="flex items-end">
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
+                size="small"
                 onClick={() => commit({ ...schedule, windows: schedule.windows.filter((_, i) => i !== index) })}
               >
                 {t("common.delete")}
@@ -174,7 +187,7 @@ export function PeakHoursEditor({ value, onChange }: { value: string; onChange: 
       {needsTimezone ? <p className="text-xs text-red-600 dark:text-red-400">{t("peak.timezoneRequired")}</p> : null}
       {emptyWindow ? <p className="text-xs text-red-600 dark:text-red-400">{t("peak.daysRequired")}</p> : null}
 
-      <Button variant="secondary" onClick={addWindow}>
+      <Button theme="default" variant="outline" onClick={addWindow}>
         {t("peak.addWindow")}
       </Button>
     </div>

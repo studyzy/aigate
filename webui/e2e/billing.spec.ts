@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, login, seed } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, clickCheckbox, fillDateTime, fillTime, login, seed } from "./helpers";
 
 // 计费配置的用户路径：模型币种/峰谷开关 → 价目抽屉（四行计费项 × 基础价/高峰价、上下文档位 + 峰谷时段）→
 // 调价（追加快照不回溯）→ 纠错（修正并重算历史）→ 被引用快照禁用删除 → 日历 → 汇率。
@@ -85,9 +85,12 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
   await expect(priceDrawer).toBeVisible();
   await expect(priceDrawer.getByText("No prices yet")).toBeVisible();
 
-  await priceDrawer.getByTestId("price-currency-select").selectOption("CNY");
-  await priceDrawer.getByTestId("price-peak-pricing").check();
-  await priceDrawer.getByTestId("price-upstream-cost").uncheck();
+  await chooseSelect(page, { testId: "price-currency-select" }, "CNY");
+  await clickCheckbox(priceDrawer, "Enable peak/off-peak pricing");
+  const upstreamCost = priceDrawer.getByRole("checkbox", { name: "Prefer the cost reported by upstream" });
+  if (await upstreamCost.isChecked()) {
+    await clickCheckbox(priceDrawer, "Prefer the cost reported by upstream");
+  }
   const [settingsResp] = await Promise.all([
     page.waitForResponse(
       (res) => res.url().endsWith("/admin/provider-model-groups/" + modelID) && res.request().method() === "PUT",
@@ -97,31 +100,33 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
   expect(settingsResp.ok()).toBeTruthy();
 
   // 开关是模型级配置，重开抽屉后必须保持。
-  await page.keyboard.press("Escape");
+  await priceDrawer.press("Escape");
   await expect(priceDrawer).toHaveCount(0);
   await modelRow.getByRole("button", { name: "Prices" }).click();
-  await expect(priceDrawer.getByTestId("price-currency-select")).toHaveValue("CNY");
-  await expect(priceDrawer.getByTestId("price-peak-pricing")).toBeChecked();
-  await expect(priceDrawer.getByTestId("price-upstream-cost")).not.toBeChecked();
+  await expect(priceDrawer.getByTestId("price-currency-select").locator("input").first()).toHaveValue("CNY");
+  await expect(priceDrawer.getByRole("checkbox", { name: "Enable peak/off-peak pricing" })).toBeChecked();
+  await expect(
+    priceDrawer.getByRole("checkbox", { name: "Prefer the cost reported by upstream" }),
+  ).not.toBeChecked();
 
   // 四行计费项按币种单位录入，提交时换算成纳元十进制字符串。
   await expect(priceDrawer.getByTestId("price-base-input")).toBeVisible();
-  await priceDrawer.getByTestId("price-base-input").fill("0.075");
-  await priceDrawer.getByTestId("price-base-output").fill("4");
-  await priceDrawer.getByTestId("price-base-cache_read").fill("0.015");
-  await priceDrawer.getByTestId("price-base-cache_write").fill("0.05");
+  await priceDrawer.getByTestId("price-base-input").locator("input").fill("0.075");
+  await priceDrawer.getByTestId("price-base-output").locator("input").fill("4");
+  await priceDrawer.getByTestId("price-base-cache_read").locator("input").fill("0.015");
+  await priceDrawer.getByTestId("price-base-cache_write").locator("input").fill("0.05");
 
   // 峰谷时段：时区 + 一个工作日窗口。
-  await priceDrawer.getByTestId("peak-timezone").selectOption("Asia/Shanghai");
+  await chooseSelect(page, { testId: "peak-timezone" }, "Asia/Shanghai");
   await priceDrawer.getByRole("button", { name: "Add window" }).click();
   const peakWindow = priceDrawer.getByTestId("peak-window-0");
-  await peakWindow.getByRole("checkbox", { name: "Mon" }).check();
-  await peakWindow.getByRole("checkbox", { name: "Fri" }).check();
-  await peakWindow.getByLabel("Start").fill("09:00");
-  await peakWindow.getByLabel("End").fill("12:00");
+  await clickCheckbox(peakWindow, "Mon");
+  await clickCheckbox(peakWindow, "Fri");
+  await fillTime(peakWindow, "Start", "09:00");
+  await fillTime(peakWindow, "End", "12:00");
 
   // 高峰价：输出 8，与基础价 4 的差额折算成一条 output/peak 扩展费率。
-  await priceDrawer.getByTestId("price-peak-output").fill("8");
+  await priceDrawer.getByTestId("price-peak-output").locator("input").fill("8");
 
   const [appendReq] = await Promise.all([
     page.waitForRequest(
@@ -221,8 +226,8 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
     .toBeGreaterThan(0);
 
   // 调价：追加一条未来生效的新快照（输出 4 → 5），旧快照不受影响。
-  await priceDrawer.getByTestId("price-base-output").fill("5");
-  await priceDrawer.getByTestId("price-effective-at").fill("2099-01-01T00:00");
+  await priceDrawer.getByTestId("price-base-output").locator("input").fill("5");
+  await fillDateTime(priceDrawer, "Effective at", "2099-01-01 00:00");
   const [appendAgainReq] = await Promise.all([
     page.waitForRequest(
       (req) => req.url().endsWith("/admin/provider-model-groups/" + modelID + "/prices") && req.method() === "POST",
@@ -263,12 +268,12 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
   await priceDrawer.getByTestId("price-row-correct-" + firstPriceID).click();
   await expect(priceDrawer.getByTestId("price-submit-correct")).toBeVisible();
   await expect(priceDrawer.getByTestId("price-row-delete-" + secondPriceID)).toBeDisabled();
-  await expect(priceDrawer.getByTestId("price-effective-at")).toHaveJSProperty("readOnly", true);
-  await expect(priceDrawer.getByTestId("price-currency-readonly")).toHaveJSProperty("readOnly", true);
-  await expect(priceDrawer.getByTestId("price-currency-readonly")).toHaveValue("CNY");
-  await expect(priceDrawer.getByTestId("price-base-output")).toHaveValue("4");
-  await expect(priceDrawer.getByTestId("price-peak-output")).toHaveValue("8");
-  await priceDrawer.getByTestId("price-base-output").fill("2");
+  await expect(priceDrawer.getByTestId("price-effective-at").locator("input")).toHaveJSProperty("readOnly", true);
+  await expect(priceDrawer.getByTestId("price-currency-readonly").locator("input")).toHaveJSProperty("readOnly", true);
+  await expect(priceDrawer.getByTestId("price-currency-readonly").locator("input")).toHaveValue("CNY");
+  await expect(priceDrawer.getByTestId("price-base-output").locator("input")).toHaveValue("4");
+  await expect(priceDrawer.getByTestId("price-peak-output").locator("input")).toHaveValue("8");
+  await priceDrawer.getByTestId("price-base-output").locator("input").fill("2");
   await priceDrawer.getByTestId("price-submit-correct").click();
   const correctDialog = page.getByRole("alertdialog");
   await expect(correctDialog).toContainText("All historical computed usage matched to it will be recalculated");

@@ -13,9 +13,18 @@ import { useState } from "react";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
+import { changeInput } from "@/test/tdesign";
 
 import { PriceTierEditor } from "./PriceTierEditor";
 import type { TierDraft } from "./priceTiers";
+
+// TDesign Input 的 data-testid 落在外层 wrapper 上，断言/取值需取内部真实 input。
+function inputOf(testId: string): HTMLInputElement {
+  const root = screen.getByTestId(testId);
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found: " + testId);
+  return input as HTMLInputElement;
+}
 
 function emptyValues(): Record<"input" | "output" | "cache_read" | "cache_write", string> {
   return { input: "", output: "", cache_read: "", cache_write: "" };
@@ -69,25 +78,25 @@ describe("PriceTierEditor", () => {
     expect(container.querySelector('[data-testid^="price-peak-"]')).toBeNull();
   });
 
-  it("shows peak inputs and falls back to the same tier base price as placeholder", () => {
+  it("shows peak inputs and falls back to the same tier base price as placeholder", async () => {
     render(<Harness initial={[makeDraft({ base: emptyValues() })]} peakEnabled />);
     expect(screen.getByTestId("price-peak-input")).toBeInTheDocument();
     expect(screen.getByTestId("price-peak-output")).toBeInTheDocument();
-    expect(screen.getByTestId("price-peak-input")).toHaveAttribute("placeholder", "");
-    fireEvent.change(screen.getByTestId("price-base-input"), { target: { value: "1" } });
-    expect(screen.getByTestId("price-peak-input")).toHaveAttribute("placeholder", "1");
+    expect(inputOf("price-peak-input")).toHaveAttribute("placeholder", "");
+    await changeInput(screen.getByTestId("price-base-input"), "1");
+    expect(inputOf("price-peak-input")).toHaveAttribute("placeholder", "1");
   });
 
-  it("adds a tier, edits threshold and prices, then removes it", () => {
+  it("adds a tier, edits threshold and prices, then removes it", async () => {
     const onChange = vi.fn();
     render(<Harness initial={[makeDraft()]} peakEnabled onChange={onChange} />);
 
     fireEvent.click(screen.getByTestId("price-tier-add"));
     expect(screen.getByTestId("price-tier-0-threshold")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId("price-tier-0-threshold"), { target: { value: "128000" } });
-    fireEvent.change(screen.getByTestId("price-tier-0-base-input"), { target: { value: "2" } });
-    fireEvent.change(screen.getByTestId("price-tier-0-peak-output"), { target: { value: "3" } });
+    await changeInput(screen.getByTestId("price-tier-0-threshold"), "128000");
+    await changeInput(screen.getByTestId("price-tier-0-base-input"), "2");
+    await changeInput(screen.getByTestId("price-tier-0-peak-output"), "3");
 
     expect(onChange).toHaveBeenLastCalledWith([
       { threshold: "0", base: { input: "1", output: "2", cache_read: "0", cache_write: "0" }, peak: emptyValues() },
@@ -115,7 +124,7 @@ describe("PriceTierEditor", () => {
         peakEnabled
       />,
     );
-    expect(screen.getByTestId("price-tier-0-peak-output")).toHaveAttribute("placeholder", "4");
-    expect(screen.getByTestId("price-tier-0-base-output")).toHaveAttribute("placeholder", "2");
+    expect(inputOf("price-tier-0-peak-output")).toHaveAttribute("placeholder", "4");
+    expect(inputOf("price-tier-0-base-output")).toHaveAttribute("placeholder", "2");
   });
 });

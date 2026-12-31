@@ -1,4 +1,6 @@
-import { Button, Field, Input } from "@/components/ui/primitives";
+import { Button, Input } from "tdesign-react";
+
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { nanosToInput } from "@/lib/nanos";
@@ -60,16 +62,18 @@ export function PriceTierEditor({ tiers, onChange, peakEnabled, currency }: Pric
   }
 
   function renderColumn(index: number, column: TierColumn, component: PriceComponent) {
+    const label =
+      t(COMPONENT_LABELS[component]) + " " + t(column === "base" ? "price.basePrice" : "price.peakPrice");
     return (
-      <Input
-        type="text"
-        inputMode="decimal"
-        aria-label={t(COMPONENT_LABELS[component]) + " " + t(column === "base" ? "price.basePrice" : "price.peakPrice")}
-        value={current[index][column][component]}
-        placeholder={placeholderAt(index, column, component)}
-        onChange={(e) => setValue(index, column, component, e.target.value)}
-        data-testid={(index === 0 ? "price-" : "price-tier-" + (index - 1) + "-") + column + "-" + component}
-      />
+      <label>
+        <span className="sr-only">{label}</span>
+        <Input
+          value={current[index][column][component]}
+          placeholder={placeholderAt(index, column, component)}
+          onChange={(value) => setValue(index, column, component, value)}
+          data-testid={(index === 0 ? "price-" : "price-tier-" + (index - 1) + "-") + column + "-" + component}
+        />
+      </label>
     );
   }
 
@@ -100,9 +104,8 @@ export function PriceTierEditor({ tiers, onChange, peakEnabled, currency }: Pric
             <Field label={t("price.tier.threshold")}>
               <Input
                 type="text"
-                inputMode="numeric"
                 value={tier.threshold}
-                onChange={(e) => setThreshold(tierIndex, e.target.value)}
+                onChange={(value) => setThreshold(tierIndex, value)}
                 data-testid={id + "-threshold"}
               />
             </Field>
@@ -114,7 +117,9 @@ export function PriceTierEditor({ tiers, onChange, peakEnabled, currency }: Pric
               </div>
             ))}
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
+              size="small"
               onClick={() => onChange(current.filter((_, i) => i !== tierIndex))}
               data-testid={id + "-remove"}
             >
@@ -125,7 +130,12 @@ export function PriceTierEditor({ tiers, onChange, peakEnabled, currency }: Pric
       })}
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" onClick={() => onChange([...current, emptyTier()])} data-testid="price-tier-add">
+        <Button
+          theme="default"
+          variant="outline"
+          onClick={() => onChange([...current, emptyTier()])}
+          data-testid="price-tier-add"
+        >
           {t("price.tier.add")}
         </Button>
       </div>
