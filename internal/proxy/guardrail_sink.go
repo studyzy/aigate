@@ -39,11 +39,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // sseRollbackHeaders 是 buffer 阻断时必须回滚的响应头（设计 §响应侧接入点）。
@@ -217,7 +217,7 @@ func (s *guardrailSink) Write(p []byte) (int, error) {
 		wasOverflow := s.acc.Overflow()
 		_, _ = s.acc.Write(p)
 		if !wasOverflow && s.acc.Overflow() {
-			slog.Error("guardrail stream accumulator overflow, text accumulation truncated",
+			logger.Error("guardrail stream accumulator overflow, text accumulation truncated",
 				"request_id", s.meta.RequestID, "route", s.meta.Route,
 				"limit_bytes", guardrail.GuardrailStreamBufferMaxBytes)
 		}
@@ -276,7 +276,7 @@ func (s *guardrailSink) degradeToObserve() {
 	s.mode = guardrail.StreamModeObserve
 	s.streamBuffer = false
 	s.buffer = false
-	slog.Error("guardrail stream buffer overflow, degraded to observe",
+	logger.Error("guardrail stream buffer overflow, degraded to observe",
 		"request_id", s.meta.RequestID, "route", s.meta.Route,
 		"limit_bytes", guardrail.GuardrailStreamBufferMaxBytes)
 	if s.headerSent {
@@ -356,7 +356,7 @@ func (s *guardrailSink) Commit(makeSurface func([]byte) (guardrail.Surface, erro
 
 	surface, err := makeSurface(s.buf.Bytes())
 	if err != nil {
-		slog.Error("guardrail response surface build failed",
+		logger.Error("guardrail response surface build failed",
 			"error", err, "request_id", s.meta.RequestID, "route", s.meta.Route)
 		emitGuardrailEngineError(metaForResponse(s.meta), err)
 		finalStatus = http.StatusInternalServerError
@@ -378,7 +378,7 @@ func (s *guardrailSink) Commit(makeSurface func([]byte) (guardrail.Surface, erro
 	dec, err := s.eng.After(s.context(), surface, meta)
 	if err != nil {
 		status, typ, message := guardrailErrorResponse(err)
-		slog.Error("guardrail post_call failed",
+		logger.Error("guardrail post_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route)
 		emitGuardrailEngineError(meta, err)
 		finalStatus = status
@@ -412,7 +412,7 @@ func (s *guardrailSink) Commit(makeSurface func([]byte) (guardrail.Surface, erro
 		})
 	case guardrail.ActionMask:
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("guardrail response rewrite rejected",
+			logger.Error("guardrail response rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEngineError(meta, err)
 			finalStatus = http.StatusInternalServerError
@@ -425,7 +425,7 @@ func (s *guardrailSink) Commit(makeSurface func([]byte) (guardrail.Surface, erro
 		}
 		body, err := surface.Bytes()
 		if err != nil {
-			slog.Error("guardrail response encode failed",
+			logger.Error("guardrail response encode failed",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEngineError(meta, err)
 			finalStatus = http.StatusInternalServerError
@@ -458,7 +458,7 @@ func (s *guardrailSink) commitStream() (int, error) {
 	if s.rewriter != nil && !s.aborted {
 		if tail := s.rewriter.Finish(); len(tail) > 0 {
 			if err := s.writeOut(tail); err != nil {
-				slog.Warn("guardrail detokenize tail write failed",
+				logger.Warn("guardrail detokenize tail write failed",
 					"error", err, "request_id", s.meta.RequestID, "route", s.meta.Route)
 			}
 		}
@@ -487,7 +487,7 @@ func (s *guardrailSink) commitStream() (int, error) {
 		dec, err := s.eng.After(s.context(), surface, meta)
 		if err != nil {
 			status, typ, message := guardrailErrorResponse(err)
-			slog.Error("guardrail streaming buffer post_call failed",
+			logger.Error("guardrail streaming buffer post_call failed",
 				"error", err, "request_id", meta.RequestID, "route", meta.Route)
 			emitGuardrailEngineError(meta, err)
 			finalStatus = status
@@ -524,7 +524,7 @@ func (s *guardrailSink) commitStream() (int, error) {
 	// 也绝不写 X-AIGate-Guardrail-Outcome（判据是入口是否 buffer，不是 Decision）。
 	dec, err := s.eng.Observe(s.context(), surface, meta)
 	if err != nil {
-		slog.Error("guardrail streaming observe failed",
+		logger.Error("guardrail streaming observe failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route)
 		emitGuardrailEngineError(meta, err)
 		s.release()
@@ -601,7 +601,7 @@ func (s *streamSurface) ApplyMessages(rows []guardrail.Message) error {
 // （降级循环当前的实际顺序）。前者若清空缓冲会吞掉错误体，是 Task 20 的陷阱。
 func (s *guardrailSink) Abort(err error) {
 	if err != nil {
-		slog.Debug("guardrail sink aborted",
+		logger.Debug("guardrail sink aborted",
 			"error", err, "request_id", s.meta.RequestID, "route", s.meta.Route)
 	}
 	s.aborted = true
@@ -665,7 +665,7 @@ func (s *guardrailSink) block(dec *guardrail.Decision) {
 	s.buf.Reset()
 	if s.headerSent {
 		// 已下发字节后无法改判（流式直通走不到这里，防御性记一条）。
-		slog.Error("guardrail block requested after response was sent",
+		logger.Error("guardrail block requested after response was sent",
 			"request_id", s.meta.RequestID, "route", s.meta.Route)
 		return
 	}
@@ -685,7 +685,7 @@ func (s *guardrailSink) block(dec *guardrail.Decision) {
 func (s *guardrailSink) fail(status int, typ, message string) {
 	s.buf.Reset()
 	if s.headerSent {
-		slog.Error("guardrail failure after response was sent",
+		logger.Error("guardrail failure after response was sent",
 			"request_id", s.meta.RequestID, "route", s.meta.Route, "status", status)
 		return
 	}
@@ -723,7 +723,7 @@ func (s *guardrailSink) writeOutcomeHeader(action guardrail.Action) {
 
 // warnDroppedRewrite 在流式 buffer 下丢弃改写时只告警一次（observe 的同类告警在引擎里）。
 func (s *guardrailSink) warnDroppedRewrite(dec *guardrail.Decision) {
-	slog.Warn("guardrail mask rewrite dropped in streaming block_only mode",
+	logger.Warn("guardrail mask rewrite dropped in streaming block_only mode",
 		"guardrail", firstGuardrailName(dec), "kind", firstGuardrailKind(dec),
 		"stage", string(guardrail.EventPostCall),
 		"request_id", s.meta.RequestID, "model", s.meta.Model, "dropped_rewrite", true)

@@ -15,8 +15,9 @@ package provider
 
 import (
 	"encoding/json"
-	"log/slog"
 	"sync"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // RealtimeUsageMode 选择 gemini-live 上游 usageMetadata 的解析口径。
@@ -113,7 +114,7 @@ func (a *RealtimeUsageAccumulator) ObserveOpenAI(frame []byte) {
 
 	var parsed openAIUsageFrame
 	if err := json.Unmarshal(frame, &parsed); err != nil {
-		slog.Debug("realtime usage frame ignored", slog.String("protocol", "openai-realtime"), slog.String("reason", "invalid json"))
+		logger.Debug("realtime usage frame ignored", "protocol", "openai-realtime", "reason", "invalid json")
 		return
 	}
 	if parsed.Type != "response.done" || parsed.Response.Usage == nil {
@@ -134,7 +135,7 @@ func (a *RealtimeUsageAccumulator) ObserveGemini(frame []byte) {
 
 	var parsed realtimeGeminiFrame
 	if err := json.Unmarshal(frame, &parsed); err != nil {
-		slog.Debug("realtime usage frame ignored", slog.String("protocol", "gemini-live"), slog.String("reason", "invalid json"))
+		logger.Debug("realtime usage frame ignored", "protocol", "gemini-live", "reason", "invalid json")
 		return
 	}
 	usage, hasUsage := parsed.usage()

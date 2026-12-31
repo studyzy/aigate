@@ -495,7 +495,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 | Gemini 字段 | 直通（`gemini-generate-content` 上游） | 桥接（非 Gemini chat 上游） |
 |------|------|------|
-| `maxOutputTokens`（兼容 `max_output_tokens`） | **只压不增**：密钥 `max_tokens` 上限大于 0 时恒写入该上限（即使客户端未给）；客户端已提供有效 `maxOutputTokens > 0` 时，再与目标输出预算上限取较小值。**从不默认塞 4096**；客户端未给且密钥无上限时不写入、也不因模型自身输出上限主动补齐。 | 数值大于 0 时写 `max_tokens`（兼容 `max_output_tokens`）；未给时不写，随后由统一参数收敛（密钥上限与模型上限）处理。 |
+| `maxOutputTokens`（兼容 `max_output_tokens`） | **只压不增**：只按密钥 `max_tokens` 上限收敛——密钥 `max_tokens` 上限大于 0 时恒写入该上限（即使客户端未给）；客户端已提供有效 `maxOutputTokens > 0` 时，高于该上限则压到该上限。**从不默认塞 4096**；客户端未给且密钥无上限时不写入任何值。 | 数值大于 0 时写 `max_tokens`（兼容 `max_output_tokens`）；未给时不写，随后只按密钥 `max_tokens` 上限收敛（模型声明不参与）。 |
 | `temperature` | 原样透传 | 转为 `temperature` |
 | `topP`（兼容 `top_p`） | 原样透传 | 转为 `top_p`（`topK` 忽略） |
 | `stopSequences` | 原样透传 | 非空数组时转为 `stop`（空数组 `[]` 忽略） |
@@ -510,7 +510,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 | 选中上游候选协议 | 路径 | 行为 |
 |------|------|------|
-| `gemini-generate-content` | **同协议原生直通** | 入站 Gemini body 原样转发到上游 `<url>/models/<上游 model_id>:generateContent`（流式为 `:streamGenerateContent?alt=sse`；上游 base 去尾部斜杠，上游 `model_id` 剥除 `models/` 前缀），**只按需收敛 `generationConfig.maxOutputTokens`**，其余字段（`thoughtSignature`、`sessionId`、`parametersJsonSchema`、`functionDeclarations`、内置工具 `googleSearch` 等、未知字段）原样保留。上游 2xx 响应（JSON / SSE）原样回传（非流式不改 `modelVersion`；流式 SSE 持续读到上游 EOF，不因提前看到 `finishReason` 截断尾随元数据帧）。 |
+| `gemini-generate-content` | **同协议原生直通** | 入站 Gemini body 原样转发到上游 `<url>/models/<上游 model_id>:generateContent`（流式为 `:streamGenerateContent?alt=sse`；上游 base 去尾部斜杠，上游 `model_id` 剥除 `models/` 前缀），**只按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`**，其余字段（`thoughtSignature`、`sessionId`、`parametersJsonSchema`、`functionDeclarations`、内置工具 `googleSearch` 等、未知字段）原样保留。上游 2xx 响应（JSON / SSE）原样回传（非流式不改 `modelVersion`；流式 SSE 持续读到上游 EOF，不因提前看到 `finishReason` 截断尾随元数据帧）。 |
 | `openai-completions` / `anthropic-messages` / `openai-responses` | **跨协议桥接** | Gemini 请求转为 OpenAI chat 请求，经现有 Provider 发往上游，再把 OpenAI 响应/SSE 回译为 Gemini 格式（Responses 与 Anthropic 上游由现有 Provider 内部完成 chat 与各自协议之间的桥接）。 |
 
 直通请求头与出站规则：
@@ -1192,7 +1192,7 @@ response.output_item.added
 | `repair_history` | bool | `openai-responses` 模型：直通前修复历史——去掉其他上游格式或前缀与类型不符的 item id（会话中途切换模型后严格上游会拒绝）、修复或丢弃非法工具参数、重命名重复 `call_id`、丢弃 `__unknown_tool__` 占位调用、展开被序列化为 `[{type=text, text=…}]` 的助手文本。`messages` 路线恒做这些修复，并额外丢弃未配对的调用/结果。 |
 | `max_retries` | integer | 全部数据面路线：**向客户端写出任何字节之前**，对连接失败、`429`、`5xx`、`529` 的重试次数（0–5，退避 1 秒、3 秒）。请求体可重放；被放弃的响应体会读空并关闭。`4xx` 永不重试。 |
 | `stream_idle_timeout_seconds` | integer | `messages` 路线：两次上游 SSE 事件之间允许的最长静默（0–3600，`0` 不限）；超时以 `response.failed` 结束。 |
-| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
+| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
 | `breaker_threshold` | integer | **60 秒窗口内**连续多少次可用性失败后打开该模型的熔断（0–100，`0` 表示不熔断）。熔断打开期间该模型完全不参与转发（含 fallback 候选）。一次成功、距上次失败超过 60 秒的失败、以及冷却期结束都会清零计数（因此每天失败两次的模型不会被熔断，持续挂掉的上游在冷却后仍能得到探测）。 |
 | `breaker_cooldown_seconds` | integer | 熔断打开后的冷却时长（0–3600；配置了 `breaker_threshold` 时默认 30）。必须与 `breaker_threshold` 同时配置。 |
 | `drop_tool_fields` | object | `openai-responses` 模型：直通前按工具 `type` 删除工具定义上的字段（`namespace` 内的子工具同样处理），键为工具类型，值为字段名数组（各 1–32 项，最多 32 种类型，不得删除 `type`）。客户端常给托管工具带上新版协议字段，按旧 schema 严格校验的上游会以 `unknown field` 拒绝整次请求，例如 HaiHub DeepSeek 对 Codex 的 `web_search.search_content_types`：`{"web_search":["search_content_types"]}`。 |
@@ -2165,7 +2165,7 @@ key 已被占用时由既有目的地实例接管该行并保留旧实例、记�
 | `enabled` | bool | |
 | `currency` | string | ISO 4217 三位字母；`""` 清除计价币种。改动后立即失效该模型的计价缓存，且不改写已记账的历史行。 |
 | `context_window` | integer | `>= 0`。 |
-| `max_output_tokens` | integer | `>= 0`；`0` 清除模型级上限（密钥级上限仍生效）。 |
+| `max_output_tokens` | integer | `>= 0`；纯能力声明，经 `/v1/models` 下发，不参与转发（输出长度只由密钥级 `max_tokens` 限制），`0` 表示未配置。 |
 | `supports_image` | bool | |
 | `effort_levels` | string[] | 整体替换；`[]` 清除。校验同创建。 |
 | `enable_peak_pricing` | bool | |
@@ -3469,41 +3469,46 @@ API Key 作用域填入会话键（同一首条消息的不同会话会合并）
 （见下）。辅助请求、有状态 Responses、非 chat 入口或没有计入用户消息的请求按 `single` 处理且不派生
 会话。
 
-DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
-`session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
-`prompt_cache_key`；推断时忽略 DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
+DSH 请求的会话标识按 `settings.session_identify_rules` 解析（默认顺序：全局 `X-Aigate-Session-Id`、
+`X-Conversation-Id`；DSH `X-Deepseek-Harness-Session-Id`；通用兜底 `X-Session-Id`、`Session-Id`、
+`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`），最后请求体
+`prompt_cache_key`；DSH 父会话头为 `X-Deepseek-Harness-Subagent-Parent-Session-Id`。推断时忽略
+DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
 新增真人提问，或满足条件（非紧跟带工具调用的 assistant 之后）的 DSH 通知 / 代理消息会改变序列，
 工具续跑保持同一序列；DSH 的会话标题、摘要修复、压缩摘要等辅助请求按 `single` 处理。
 
-omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
-`x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
-`x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
+omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识按 `settings.session_identify_rules` 解析
+（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；omp `X-Litellm-Session-Id`；通用兜底
+`X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、
+`X-Opencode-Session`），最后请求体 `prompt_cache_key`。推断时忽略 omp 渲染在
 `user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
 `<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，按计入的
 用户消息序列分组（新增真人提问——含用户工作期间的插话——会改变序列，工具续跑保持同一序列）；
 只有注入/辅助消息的请求按 `single` 处理。
 
-pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
-`session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
-`prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
+pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识按 `settings.session_identify_rules` 解析
+（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`，无 pi 专用规则，随后通用兜底
+`X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、
+`X-Opencode-Session`），最后请求体 `prompt_cache_key`。推断时忽略
 注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
 `[End of prior conversation context. ...]` 标记之后的真实提问，按计入的用户消息序列分组（新增
 真人提问会改变序列，工具续跑保持同一序列）；下一条指令预测与上下文摘要等辅助请求按 `single`
 处理。
 
 Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识按
-`settings.session_identify_rules` 解析（子代理场景默认优先 `x-claude-code-agent-id`，其次
-`x-claude-code-session-id` 等），其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
+`settings.session_identify_rules` 解析（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；
+Claude 仅 `X-Claude-Code-Session-Id`，无默认 Claude 父会话规则；通用兜底 `X-Session-Id`、
+`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`），
+其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
 （也接受对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`；轮次键基于该会话标识
 与计入用户消息序列生成。推断时忽略 Claude Code 的本地斜杠命令及其输出、`Tool loaded.`、
 transcript 包装与注入的 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑
 保持同一序列）；会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
 
-Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识取 `x-session-id`，其次
-`x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
-`x-client-request-id` / `x-kilocode-taskid`，最后请求体 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略合成的
+Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识按 `settings.session_identify_rules`
+解析（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；通用兜底 `X-Session-Id`、
+`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`；
+最后 kilo-code `X-Kilocode-Taskid`），最后请求体 `prompt_cache_key`。推断时忽略合成的
 `<environment_details>` 块、`<system-reminder>` 块以及最大步数提示、后台任务续跑等内部注入的
 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑保持同一序列）；会话标题
 生成、上下文压缩与对话摘要等辅助请求按 `single` 处理。
@@ -3969,8 +3974,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
 后重启不会重新写入，恒为数组。
 `settings.session_identify_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认会话识别
-种子规则（既有客户端会话头、opencode 会话头与父会话头，以及 `X-Parent-Session-Id` 通用兜底，见下文
-「会话识别规则」）；显式保存 `[]` 后重启不会重新写入，恒为数组。
+种子规则（17 条：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude `X-Claude-Code-Session-Id`；
+Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；OpenCode 会话/父会话；
+kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规则」）；显式保存 `[]` 后重启不会重新
+写入，恒为数组。启动时若已存规则与旧 41 条默认种子语义等价，会自动替换为新 17 条默认；管理员自定义
+规则或显式 `[]` 不动。
 
 除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认 `oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
@@ -4023,47 +4031,23 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
   "session_identify_rules": [
+    {"header": "X-Aigate-Session-Id"},
     {"header": "X-Conversation-Id"},
-    {"header": "X-Deepseek-Harness-Session-Id"},
-    {"agent": "codex", "header": "Thread-Id"},
-    {"agent": "codex", "header": "Session-Id"},
-    {"agent": "codex", "header": "Session_id"},
-    {"agent": "codex", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Litellm-Session-Id"},
-    {"agent": "omp", "header": "X-Session-Id"},
-    {"agent": "omp", "header": "Session-Id"},
-    {"agent": "omp", "header": "Session_id"},
-    {"agent": "omp", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "omp", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "header": "Session-Id"},
-    {"agent": "dsh", "header": "Session_id"},
-    {"agent": "dsh", "header": "X-Client-Request-Id"},
-    {"agent": "dsh", "header": "X-Session-Id"},
-    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
     {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "pi", "header": "X-Session-Id"},
-    {"agent": "pi", "header": "Session-Id"},
-    {"agent": "pi", "header": "Session_id"},
-    {"agent": "pi", "header": "X-Client-Request-Id"},
-    {"agent": "pi", "header": "X-Session-Affinity"},
-    {"agent": "pi", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Session-Id"},
-    {"agent": "kilo-code", "header": "X-Session-Affinity"},
-    {"agent": "kilo-code", "header": "Session-Id"},
-    {"agent": "kilo-code", "header": "Session_id"},
-    {"agent": "kilo-code", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
-    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "dsh", "header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
     {"agent": "opencode", "header": "X-Opencode-Session-Id"},
     {"agent": "opencode", "header": "X-Session-Affinity"},
-    {"agent": "opencode", "header": "X-Session-Id"},
-    {"agent": "opencode", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
     {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
-    {"parent_header": "X-Parent-Session-Id"}
+    {"header": "X-Session-Id"},
+    {"header": "Session-Id"},
+    {"header": "Session_id"},
+    {"header": "X-Client-Request-Id"},
+    {"header": "X-Session-Affinity"},
+    {"header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -4343,7 +4327,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **Agent 识别先行**：chat / Anthropic / Responses 入口在写入会话与轮次前完成完整 Agent 识别（含系统提示词惰性匹配），会话规则按该 Agent 作用域筛选；`agent` 为空的规则对所有 Agent 生效。
 - **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
 - **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
-- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
+- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 17 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。17 条默认依次为：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude 仅 `X-Claude-Code-Session-Id`；Codex `Thread-Id`；DSH 会话头 `X-Deepseek-Harness-Session-Id` 与父会话头 `X-Deepseek-Harness-Subagent-Parent-Session-Id`；omp `X-Litellm-Session-Id`；OpenCode 会话头 `X-Opencode-Session-Id`、`X-Session-Affinity` 与父会话头 `X-Opencode-Parent-Session-Id`；底部通用兜底 `X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`；以及 kilo-code `X-Kilocode-Taskid`。启动时若已存规则与旧 41 条默认种子解析后语义等价（`DecodeSessionRules` 规范化比较，含顺序/Agent/头名，忽略头名大小写、字段顺序与空白），会自动替换为新 17 条默认；管理员自定义规则或显式 `[]` 不动。
 - **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。显式会话缺失时，chat 轮次推断成功会派生 `aigate-auto:` 会话并写入 `sessions`（见 `/admin/usage/turns`）。
 
 `sessions` 表与合并迁移：
@@ -5340,8 +5324,10 @@ decisions > realtime > speech > transcription > passthrough > chat（含 `passth
 
 **路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。会话与轮次
 判定复用与用量记账同源的每请求结果（见上文「会话识别规则」与轮次接口）：会话标识由
-`settings.session_identify_rules` 及文档化的请求体兜底解析（`X-Conversation-ID`、
-`x-deepseek-harness-session-id`、各客户端会话头或 `prompt_cache_key`）；`per_message` 的轮次键
+`settings.session_identify_rules`（默认种子：全局 `X-Aigate-Session-Id` / `X-Conversation-Id`、
+各客户端会话头，随后通用头兜底 `X-Session-Id`、`Session-Id`、`Session_id`、
+`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`）与文档化的请求体兜底
+（Claude metadata `session_id`、Codex 元数据或 `prompt_cache_key`）解析；`per_message` 的轮次键
 取 `X-Conversation-Request-ID`、客户端轮次 ID（如 Codex `turn_id`）或计入用户消息序列推断
 （与 `/admin/usage/turns` 的 `inferred` 分组一致：工具续跑保持同一轮，新增真人提问开启新轮）。
 `every_request` 每次请求都跑策略；`per_session` 每个显式会话只跑一次，后续请求复用缓存的候选

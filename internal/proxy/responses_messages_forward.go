@@ -28,12 +28,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/routemetrics"
@@ -126,7 +126,7 @@ func (h *Handler) forwardViaMessages(
 		writeResponsesError(w, http.StatusBadRequest, run.convertErr.Error())
 		return attemptOutcome{committed: true}
 	case run.connectErr != nil:
-		slog.Error("messages upstream connect error", "error", run.connectErr, "model", resolved.ModelID)
+		logger.Error("messages upstream connect error", "error", run.connectErr, "model", resolved.ModelID)
 		failure := classifyUpstreamError(ctx, 0, run.connectErr)
 		if failure.retryable && !committed {
 			// 首字节之前的连接失败：交给调用方决定是否换模型（不记账——没有任何计费依据）。
@@ -237,7 +237,7 @@ func (h *Handler) persistMessagesState(
 	}
 	body, err := json.Marshal(conv.terminal)
 	if err != nil {
-		slog.Error("marshal messages terminal response failed", "error", err, "response_id", respID)
+		logger.Error("marshal messages terminal response failed", "error", err, "response_id", respID)
 		return
 	}
 	items := buildResponsesItemsSnapshot(reqBody, conv.sortedOutput())
@@ -349,7 +349,7 @@ func (h *Handler) runMessagesStream(
 				am.finish(outcome)
 				signatureRetried = true
 				opts.stripAllThinking = true
-				slog.Warn("messages upstream rejected thinking signature, retrying without history thinking",
+				logger.Warn("messages upstream rejected thinking signature, retrying without history thinking",
 					"model", resolved.ModelID)
 				continue
 			}
@@ -371,7 +371,7 @@ func (h *Handler) runMessagesStream(
 		am.finish(outcome)
 		if retry && ctx.Err() == nil && earlyEOFRetries < compat.MaxRetries && sleepCtx(ctx, time.Second) {
 			earlyEOFRetries++
-			slog.Warn("messages upstream stream broke before content, retrying",
+			logger.Warn("messages upstream stream broke before content, retrying",
 				"model", resolved.ModelID, "attempt", earlyEOFRetries, "max_retries", compat.MaxRetries)
 			continue
 		}
@@ -381,7 +381,7 @@ func (h *Handler) runMessagesStream(
 			sink(conv.interrupt("upstream stream ended before any content"))
 		}
 		if conversion.thinkingDropped > 0 || conversion.imagesMoved > 0 {
-			slog.Debug("messages conversion adjusted history", "thinking_kept", conversion.thinkingKept,
+			logger.Debug("messages conversion adjusted history", "thinking_kept", conversion.thinkingKept,
 				"thinking_dropped", conversion.thinkingDropped, "images_moved", conversion.imagesMoved)
 		}
 		return &messagesStreamRun{conv: conv}
@@ -462,7 +462,7 @@ func (h *Handler) pumpMessagesStream(
 		message = "request cancelled"
 	case scanner.Err() != nil:
 		// 原始读错误可能包含上游地址等内部细节，只写服务端日志，客户端只看到固定文案。
-		slog.Error("messages upstream stream read error", "error", scanner.Err(), "response_id", conv.meta.ID)
+		logger.Error("messages upstream stream read error", "error", scanner.Err(), "response_id", conv.meta.ID)
 		message = msgUpstreamStreamReadError
 	}
 	emit(conv.interrupt(message))

@@ -28,7 +28,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sort"
 	"strings"
@@ -38,6 +37,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -392,7 +392,7 @@ func newGuardrailRequestID() string {
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand 失败极罕见：退化为空串，运行记录按空 request_id 落库，
 		// 不因为审计 ID 缺失而阻断数据面。
-		slog.Error("generate guardrail request id failed", "error", err)
+		logger.Error("generate guardrail request id failed", "error", err)
 		return ""
 	}
 	return hex.EncodeToString(b[:])
@@ -443,7 +443,7 @@ func sessionIDFrom(r *http.Request, body map[string]any) string {
 	// 规范化口径与 httpx.CleanSessionID 共用（仅保持头 → metadata 两段，不新增会话头兜底）。
 	id := httpx.CleanSessionID(raw)
 	if id == "" {
-		slog.Warn("guardrail session id too long, falling back to request scope", "length", len(raw))
+		logger.Warn("guardrail session id too long, falling back to request scope", "length", len(raw))
 		return ""
 	}
 	return id
@@ -641,7 +641,7 @@ func (h *Handler) runChatPreCall(
 	dec, err := h.guardrails.Before(ctx, surface, meta)
 	if err != nil {
 		status, typ, message := guardrailErrorResponse(err)
-		slog.Warn("guardrail pre_call failed",
+		logger.Warn("guardrail pre_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
 		emitGuardrailEngineError(meta, err)
 		if writeOutcome {
@@ -680,7 +680,7 @@ func (h *Handler) runChatPreCall(
 	// 未脱敏内容会被直送上游。这一支与 post_call 侧（guardrail_sink.go 的
 	// ActionError 分支）必须对称。
 	if dec != nil && dec.Action == guardrail.ActionError {
-		slog.Warn("guardrail pre_call unavailable, failing closed",
+		logger.Warn("guardrail pre_call unavailable, failing closed",
 			"request_id", meta.RequestID, "route", meta.Route,
 			"guardrail", firstGuardrailName(dec))
 		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
@@ -704,7 +704,7 @@ func (h *Handler) runChatPreCall(
 
 	if dec != nil && dec.Action == guardrail.ActionMask {
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("guardrail pre_call rewrite rejected",
+			logger.Error("guardrail pre_call rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -860,7 +860,7 @@ func (h *Handler) logUsageDeferred(
 		return nil
 	}
 	if err := h.logUsage(ctx, key, resolved, usage, statusCode, start); err != nil {
-		slog.Warn("record usage failed", "error", err)
+		logger.Warn("record usage failed", "error", err)
 		return err
 	}
 	return nil

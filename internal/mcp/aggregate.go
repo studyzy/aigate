@@ -17,10 +17,11 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -169,7 +170,7 @@ func buildListToolsResult(tools []*mcp.Tool, outcomes map[string]string) *mcp.Li
 	if len(tools) > maxCatalogTools {
 		res.Tools = tools[:maxCatalogTools]
 		res.Meta = mcp.Meta{metaTruncated: true}
-		slog.Warn("MCP 工具目录超过上限，已截断", "limit", maxCatalogTools, "total", len(tools))
+		logger.Warn("MCP 工具目录超过上限，已截断", "limit", maxCatalogTools, "total", len(tools))
 	}
 	if len(outcomes) > 0 {
 		if res.Meta == nil {

@@ -32,7 +32,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -40,6 +39,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
@@ -68,15 +68,15 @@ func (p *ForwardProxy) serveForwardTLS(conn net.Conn, br *bufio.Reader, host str
 		},
 	})
 	if err := tlsConn.SetDeadline(time.Now().Add(forwardTLSHandshakeTimeout)); err != nil {
-		slog.Warn("forward proxy set tls handshake deadline failed", "error", err, "host", host)
+		logger.Warn("forward proxy set tls handshake deadline failed", "error", err, "host", host)
 	}
 	if err := tlsConn.Handshake(); err != nil {
-		slog.Warn("forward proxy tls handshake failed", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		logger.Warn("forward proxy tls handshake failed", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 		_ = tlsConn.Close()
 		return
 	}
 	if err := tlsConn.SetDeadline(time.Time{}); err != nil {
-		slog.Warn("forward proxy clear tls handshake deadline failed", "error", err, "host", host)
+		logger.Warn("forward proxy clear tls handshake deadline failed", "error", err, "host", host)
 	}
 
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,11 +93,11 @@ func (p *ForwardProxy) serveForwardTLS(conn net.Conn, br *bufio.Reader, host str
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: forwardInnerReadHeaderTimeout,
-		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
+		ErrorLog:          logger.NewStdLogger(logger.LevelWarn),
 	}
 	listener := newForwardSingleConnListener(tlsConn)
 	if err := srv.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, http.ErrServerClosed) {
-		slog.Warn("forward proxy inner server stopped", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		logger.Warn("forward proxy inner server stopped", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 	}
 	_ = tlsConn.Close()
 }
@@ -172,7 +172,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 		}
 		bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, p.maxBodyBytes+1))
 		if err != nil {
-			slog.Warn("forward proxy read request body failed", "error", err, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+			logger.Warn("forward proxy read request body failed", "error", err, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 			writeForwardProtocolError(w, route, http.StatusInternalServerError, forwardErrInternal, msgInternalError)
 			return
 		}
@@ -202,7 +202,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 	}
 	outReq, err := http.NewRequestWithContext(r.Context(), r.Method, outURL.String(), bodyReader)
 	if err != nil {
-		slog.Warn("forward proxy build upstream request failed", "error", forwardSanitizeError(err), "host", host, "path", r.URL.Path, "user_id", id.UserID)
+		logger.Warn("forward proxy build upstream request failed", "error", forwardSanitizeError(err), "host", host, "path", r.URL.Path, "user_id", id.UserID)
 		if inference {
 			writeForwardProtocolError(w, route, http.StatusInternalServerError, forwardErrInternal, msgInternalError)
 		} else {
@@ -225,7 +225,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		slog.Warn("forward proxy upstream request failed", "error", forwardSanitizeError(err), "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		logger.Warn("forward proxy upstream request failed", "error", forwardSanitizeError(err), "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 		if inference {
 			writeForwardProtocolError(w, route, http.StatusBadGateway, forwardErrUpstream, msgForwardUpstreamFailed)
 		} else {
@@ -234,7 +234,7 @@ func (p *ForwardProxy) handleForwardInnerRequest(w http.ResponseWriter, r *http.
 		return
 	}
 	if resp == nil {
-		slog.Warn("forward proxy upstream returned nil response", "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		logger.Warn("forward proxy upstream returned nil response", "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 		if inference {
 			writeForwardProtocolError(w, route, http.StatusBadGateway, forwardErrUpstream, msgForwardUpstreamFailed)
 		} else {
@@ -261,7 +261,7 @@ func (p *ForwardProxy) forwardStreamResponse(w http.ResponseWriter, body io.Read
 		n, readErr := body.Read(buf)
 		if n > 0 {
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
-				slog.Warn("forward proxy write response failed", "error", writeErr, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+				logger.Warn("forward proxy write response failed", "error", writeErr, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 				return
 			}
 			if flusher != nil {
@@ -270,7 +270,7 @@ func (p *ForwardProxy) forwardStreamResponse(w http.ResponseWriter, body io.Read
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
-				slog.Warn("forward proxy read upstream response failed", "error", readErr, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+				logger.Warn("forward proxy read upstream response failed", "error", readErr, "host", host, "method", r.Method, "path", r.URL.Path, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 			}
 			return
 		}

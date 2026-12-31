@@ -18,12 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -153,7 +153,7 @@ func (t *authTransport) secretItems(ctx context.Context) ([]model.SecretItem, er
 	}
 	cred, err := t.store.GetCredentialByID(ctx, t.srv.CredentialID)
 	if err != nil {
-		slog.Warn("MCP 上游凭据加载失败", "server_id", t.srv.ID,
+		logger.Warn("MCP 上游凭据加载失败", "server_id", t.srv.ID,
 			"credential_id", t.srv.CredentialID, "error", err)
 		return nil, fmt.Errorf("load mcp upstream credential: %w", errUpstreamCredential)
 	}
@@ -162,7 +162,7 @@ func (t *authTransport) secretItems(ctx context.Context) ([]model.SecretItem, er
 	}
 	items, err := cred.GetSecrets()
 	if err != nil {
-		slog.Error("MCP 上游凭据解密失败", "server_id", t.srv.ID,
+		logger.Error("MCP 上游凭据解密失败", "server_id", t.srv.ID,
 			"credential_id", cred.ID, "error", err)
 		return nil, fmt.Errorf("decrypt mcp upstream credential: %w", errUpstreamCredential)
 	}

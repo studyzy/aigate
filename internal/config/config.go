@@ -26,6 +26,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/mcp"
 )
 
@@ -42,6 +43,15 @@ const maxRetentionDays = 36500
 // maxRequestBodyMB 是 -max-request-body-mb 的上界（MiB）。
 // 请求体整块读入内存，内存占用约等于「上限 × 并发请求数」，因此不允许配置成无上限。
 const maxRequestBodyMB = 1024
+
+// 日志轮转参数的合法范围（与 internal/logger 的 Options 校验共用同一边界口径）：
+// log-max-size-mb 0 = 关闭内置轮转，否则 1..maxLogSizeMB；log-max-backups 0..maxLogBackups；
+// log-max-age-days 0 = 不按天清理，否则 1..maxLogAgeDays。
+const (
+	maxLogSizeMB  = 10240
+	maxLogBackups = 100
+	maxLogAgeDays = 3650
+)
 
 const (
 	// DBTypeSQLite 本地开发/体验用的嵌入式数据库。
@@ -100,6 +110,14 @@ type Config struct {
 	MasterKey                    string        `mapstructure:"master-key"`                      // 主密钥（64 位 hex 或 base64，解码后 32 字节）；空 = 禁用加密（仅 -dev 允许）
 	PreviousMasterKey            string        `mapstructure:"previous-master-key"`             // 轮换期间的旧主密钥（-previous-master-key / AIGATE_PREVIOUS_MASTER_KEY）；需同时有主密钥
 	MigrateEncrypt               bool          `mapstructure:"migrate-encrypt"`                 // 启动开关：把存量明文密钥类字段加密后退出（需主密钥）
+	LogLevel                     string        `mapstructure:"log-level"`                       // 进程日志级别（-log-level / AIGATE_LOG_LEVEL，默认 "info"；可选 debug | info | warn | error）
+	LogFormat                    string        `mapstructure:"log-format"`                      // 进程日志格式（-log-format / AIGATE_LOG_FORMAT，默认 "text"；可选 text | json）
+	LogFile                      string        `mapstructure:"log-file"`                        // 日志文件路径（-log-file / AIGATE_LOG_FILE，默认空 = 不写文件；非空时同时写 stderr 与文件）
+	LogConsole                   bool          `mapstructure:"log-console"`                     // 是否写 stderr（-log-console / AIGATE_LOG_CONSOLE，默认 true；false 时必须配置 log-file）
+	LogAddSource                 bool          `mapstructure:"log-add-source"`                  // 是否输出调用点 source（-log-add-source / AIGATE_LOG_ADD_SOURCE，默认 true）
+	LogMaxSizeMB                 int           `mapstructure:"log-max-size-mb"`                 // 单文件轮转大小上限 MiB（-log-max-size-mb / AIGATE_LOG_MAX_SIZE_MB，默认 100；0 = 关闭内置轮转，否则 1..10240）
+	LogMaxBackups                int           `mapstructure:"log-max-backups"`                 // 轮转保留旧文件数（-log-max-backups / AIGATE_LOG_MAX_BACKUPS，默认 3；0..100，0 = 丢弃旧文件）
+	LogMaxAgeDays                int           `mapstructure:"log-max-age-days"`                // 备份按天清理阈值（-log-max-age-days / AIGATE_LOG_MAX_AGE_DAYS，默认 0 = 不清理；1..3650）
 	RequestLog                   string        `mapstructure:"request-log"`                     // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
 	RequestLogConfig             string        `mapstructure:"request-log-config"`              // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
 	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`         // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
@@ -201,6 +219,29 @@ func (c *Config) validate() error {
 	}
 	if c.QuotaExceededStatus != 429 && c.QuotaExceededStatus != 403 {
 		return fmt.Errorf("quota-exceeded-status must be 429 or 403")
+	}
+	// 进程日志配置：级别/格式复用 logger 的枚举解析（与 Configure 期同一判定），非法值启动期拒绝，
+	// 禁止静默归一；log-file 的非普通文件检查留给 logger.Configure（启动期同样拒绝，但依赖文件系统状态）。
+	if _, err := logger.ParseLevel(c.LogLevel); err != nil {
+		return fmt.Errorf("log-level: %w", err)
+	}
+	if _, err := logger.ParseFormat(c.LogFormat); err != nil {
+		return fmt.Errorf("log-format: %w", err)
+	}
+	if c.LogFile != "" && strings.TrimSpace(c.LogFile) == "" {
+		return fmt.Errorf("log-file must be a non-empty path")
+	}
+	if !c.LogConsole && c.LogFile == "" {
+		return fmt.Errorf("log-console=false requires log-file")
+	}
+	if c.LogMaxSizeMB < 0 || c.LogMaxSizeMB > maxLogSizeMB {
+		return fmt.Errorf("log-max-size-mb must be between 0 and %d", maxLogSizeMB)
+	}
+	if c.LogMaxBackups < 0 || c.LogMaxBackups > maxLogBackups {
+		return fmt.Errorf("log-max-backups must be between 0 and %d", maxLogBackups)
+	}
+	if c.LogMaxAgeDays < 0 || c.LogMaxAgeDays > maxLogAgeDays {
+		return fmt.Errorf("log-max-age-days must be between 0 and %d", maxLogAgeDays)
 	}
 	// 请求日志三项配置：非法值一律在启动期拒绝，禁止静默归一（design：请求日志插件能力）。
 	if c.RequestLog == "" {

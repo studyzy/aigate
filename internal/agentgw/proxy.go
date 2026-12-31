@@ -20,7 +20,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,6 +27,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
@@ -160,7 +160,7 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 
 	client, err := g.rpcHTTPClient(agent)
 	if err != nil {
-		slog.Error("Agent RPC 客户端准备失败", "agent", agent.Name, "error", err)
+		logger.Error("Agent RPC 客户端准备失败", "agent", agent.Name, "error", err)
 		audit.StatusCode = http.StatusBadGateway
 		audit.ErrorKind = ErrorKindUpstreamUnreachable
 		writeRPCError(w, http.StatusBadGateway, id, rpcErrInternal, "upstream unavailable")
@@ -168,7 +168,7 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 	}
 	upReq, err := http.NewRequestWithContext(upstreamCtx, http.MethodPost, agent.JSONRPCURL, bytes.NewReader(body))
 	if err != nil {
-		slog.Error("Agent RPC 请求构造失败", "agent", agent.Name, "error", err)
+		logger.Error("Agent RPC 请求构造失败", "agent", agent.Name, "error", err)
 		audit.StatusCode = http.StatusBadGateway
 		audit.ErrorKind = ErrorKindUpstreamUnreachable
 		writeRPCError(w, http.StatusBadGateway, id, rpcErrInternal, "upstream unavailable")
@@ -190,7 +190,7 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 	// 规范化为 Major.Minor 后显式转发，空头按 0.3 补齐，patch 段不参与协商。
 	upReq.Header.Set("A2A-Version", declaredVersion)
 	if err := g.applyAgentCredential(upReq, agent); err != nil {
-		slog.Error("Agent 上游凭据注入失败", "agent", agent.Name, "error", err)
+		logger.Error("Agent 上游凭据注入失败", "agent", agent.Name, "error", err)
 		audit.StatusCode = http.StatusBadGateway
 		audit.ErrorKind = ErrorKindUpstreamUnreachable
 		writeRPCError(w, http.StatusBadGateway, id, rpcErrInternal, "upstream unavailable")
@@ -208,7 +208,7 @@ func (g *Gateway) handleAgentRPC(w http.ResponseWriter, r *http.Request) {
 			audit.ErrorKind = ErrorKindUpstreamTimeout
 			writeRPCError(w, http.StatusGatewayTimeout, id, rpcErrInternal, "upstream timeout")
 		default:
-			slog.Warn("Agent RPC 上游不可达", "agent", agent.Name, "error", err)
+			logger.Warn("Agent RPC 上游不可达", "agent", agent.Name, "error", err)
 			audit.StatusCode = http.StatusBadGateway
 			audit.ErrorKind = ErrorKindUpstreamUnreachable
 			writeRPCError(w, http.StatusBadGateway, id, rpcErrInternal, "upstream unavailable")

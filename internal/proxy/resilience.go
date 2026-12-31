@@ -26,8 +26,8 @@ package proxy
 //  1. 只能发生在**首字节写出之前**。流式响应一旦写出 response.created（或任何增量），
 //     换模型会产生第二个 created，客户端的 SSE 状态机随即坏掉。因此本层的判据一律是
 //     「尚未向 ResponseWriter 写出任何字节」，而不是「上游是否返回了 200」。
-//  2. fallback 目标必须放得下同一份历史。切到 context_window 更小的模型时，同样的历史会立刻
-//     触发上下文超限——所以候选要按窗口过滤，而不是盲目按候选集顺序取下一个。
+//  2. fallback 目标不按模型声明的 context_window 过滤。context_window 只是对外元数据，
+//     候选按候选集顺序取下一个，是否放得下由上游自行裁决。
 //  3. 4xx 一律不 fallback。400001 / context_length_exceeded / invalid_request_error 说明请求本身
 //     有问题，换模型救不了，只会把真正的缺陷掩盖成「偶尔换了个模型」。
 //
@@ -36,13 +36,12 @@ package proxy
 import (
 	"context"
 	"errors"
-	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -267,15 +266,11 @@ type fallbackChain struct {
 
 // buildFallbackChain 组装候选链。
 //
-// 过滤规则（两条都会让「切过去立刻失败」，所以宁可不切）：
-//   - 决策协议模型（openai-decisions / systemone）不能作为 chat/messages 的上游；
-//   - context_window 已配置且小于本次输入估算的模型：同一份历史放不下。
-//
-// 窗口取的是候选自己声明的值：Resolved.ContextWindow 与 Candidate.ContextWindow 来自同一条
-// ai_model 行（MatchTargets 已 SELECT context_window），两处口径必然一致。
+// 过滤规则：协议族与 primary 不一致的候选会被跳过（例如决策协议模型不能作为 chat/messages
+// 的上游），切过去只会立刻失败；模型声明的 context_window 只是对外元数据，不参与过滤。
 //
 // primary 永远在链上（它已经通过了配额与解析），fallback 只在其后追加。
-func buildFallbackChain(primary *model.Resolved, fallbacks []*model.Resolved, inputTokens int) fallbackChain {
+func buildFallbackChain(primary *model.Resolved, fallbacks []*model.Resolved) fallbackChain {
 	chain := fallbackChain{targets: []*model.Resolved{primary}}
 	for _, fb := range fallbacks {
 		if fb == nil || fb.ProviderModelID == primary.ProviderModelID {
@@ -284,14 +279,6 @@ func buildFallbackChain(primary *model.Resolved, fallbacks []*model.Resolved, in
 		if provider.ProtocolFamily(fb.ModelType) != provider.ProtocolFamily(primary.ModelType) {
 			chain.skipped = append(chain.skipped, fallbackCandidate{
 				resolved: fb, reason: "protocol family mismatch",
-			})
-			continue
-		}
-		// 窗口未知（0）时不做判断：宁可切过去试一次，也不要因为「没配窗口」而放弃降级。
-		if fb.ContextWindow > 0 && inputTokens > 0 && inputTokens >= fb.ContextWindow {
-			chain.skipped = append(chain.skipped, fallbackCandidate{
-				resolved: fb,
-				reason:   fmt.Sprintf("context window %d smaller than input estimate %d", fb.ContextWindow, inputTokens),
 			})
 			continue
 		}
@@ -347,7 +334,7 @@ func (h *Handler) resolveFallbacks(
 			var err error
 			candidates, err = h.store.MatchTargets(ctx, routerID)
 			if err != nil {
-				slog.Warn("resolve fallback candidate list failed, skipping downstream level",
+				logger.Warn("resolve fallback candidate list failed, skipping downstream level",
 					"error", err, "downstream_id", routerID,
 					"service_model_id", primary.ServiceModelID)
 				continue
@@ -372,7 +359,7 @@ func (h *Handler) resolveFallbacks(
 				}
 				down, err := h.store.GetAIModelByID(ctx, c.DownstreamID)
 				if err != nil {
-					slog.Warn("resolve fallback downstream candidate failed, skipping",
+					logger.Warn("resolve fallback downstream candidate failed, skipping",
 						"error", err, "downstream_id", c.DownstreamID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -381,12 +368,12 @@ func (h *Handler) resolveFallbacks(
 				sub, _, rerr := h.resolveRouter(ctx, nil, key, reqBody, kind, desiredProtocol, down, level+1, nextPath)
 				if rerr != nil {
 					if errors.Is(rerr, errQuotaUnavailable) {
-						slog.Warn("resolve fallback downstream candidate failed on usage accounting",
+						logger.Warn("resolve fallback downstream candidate failed on usage accounting",
 							"error", rerr, "downstream_id", c.DownstreamID,
 							"service_model_id", primary.ServiceModelID)
 						return nil, rerr
 					}
-					slog.Warn("resolve fallback downstream candidate failed, skipping",
+					logger.Warn("resolve fallback downstream candidate failed, skipping",
 						"error", rerr, "downstream_id", c.DownstreamID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -395,7 +382,7 @@ func (h *Handler) resolveFallbacks(
 			} else {
 				leaf, err := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID, desiredProtocol)
 				if err != nil {
-					slog.Warn("resolve fallback candidate failed", "error", err,
+					logger.Warn("resolve fallback candidate failed", "error", err,
 						"provider_model_id", c.ProviderModelID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -469,7 +456,7 @@ func (h *Handler) observeAttempt(resolved *model.Resolved, outcome attemptOutcom
 	case outcome.failure != nil && outcome.failure.retryable:
 		if h.modelBreakers.RecordFailure(resolved.ProviderModelID,
 			resolved.Compat.BreakerThreshold, time.Duration(resolved.Compat.BreakerCooldownSeconds)*time.Second) {
-			slog.Warn("model circuit breaker opened",
+			logger.Warn("model circuit breaker opened",
 				"provider_model_id", resolved.ProviderModelID, "model", resolved.ModelID,
 				"threshold", resolved.Compat.BreakerThreshold,
 				"cooldown_seconds", resolved.Compat.BreakerCooldownSeconds)

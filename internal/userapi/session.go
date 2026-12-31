@@ -15,7 +15,6 @@ package userapi
 
 import (
 	"context"
-	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
@@ -148,7 +148,7 @@ func issueUserSession(w http.ResponseWriter, r *http.Request, store *model.Store
 	now := time.Now()
 	if err := store.DeleteExpiredUserSessions(r.Context(), now); err != nil {
 		// 过期会话清理是尽力而为，失败不阻塞登录。
-		slog.Warn("delete expired user sessions failed", "error", err)
+		logger.Warn("delete expired user sessions failed", "error", err)
 	}
 	token, tokenHash, csrf, err := auth.NewSessionCredentials()
 	if err != nil {
@@ -191,7 +191,7 @@ func allowLogin(ctx context.Context, limiter ratelimit.Limiter, ip, account stri
 	}
 	decision, err := limiter.Reserve(ctx, scopes, 0, time.Now())
 	if err != nil {
-		slog.Warn("login rate limit check failed", "error", err)
+		logger.Warn("login rate limit check failed", "error", err)
 		return true, 0
 	}
 	if decision.Allowed {

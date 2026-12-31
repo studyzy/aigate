@@ -18,10 +18,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -87,13 +87,13 @@ func processClaimedOutboxRows(ctx context.Context, store *model.Store, rows []mo
 			continue
 		}
 		if errors.Is(rowErr, model.ErrUsageOutboxConflict) {
-			slog.Warn("usage outbox row already completed by another worker, discarding stale claim",
+			logger.Warn("usage outbox row already completed by another worker, discarding stale claim",
 				"outbox_id", row.ID, "usage_id", row.UsageID, "attempts", row.Attempts)
 			continue
 		}
 		if markErr := markOutboxFailed(ctx, store, row, now, rowErr); markErr != nil {
 			if errors.Is(markErr, model.ErrUsageOutboxConflict) {
-				slog.Warn("usage outbox row completed by another worker before failure was recorded",
+				logger.Warn("usage outbox row completed by another worker before failure was recorded",
 					"outbox_id", row.ID, "usage_id", row.UsageID, "attempts", row.Attempts, "error", rowErr)
 				continue
 			}
@@ -102,11 +102,11 @@ func processClaimedOutboxRows(ctx context.Context, store *model.Store, rows []mo
 		lastErr = rowErr
 		if row.Attempts >= OutboxMaxAttempts {
 			dead++
-			slog.Error("usage outbox row dead-lettered",
+			logger.Error("usage outbox row dead-lettered",
 				"outbox_id", row.ID, "usage_id", row.UsageID, "attempts", row.Attempts, "error", rowErr)
 			continue
 		}
-		slog.Warn("usage outbox row failed, scheduled retry",
+		logger.Warn("usage outbox row failed, scheduled retry",
 			"outbox_id", row.ID, "usage_id", row.UsageID, "attempts", row.Attempts, "error", rowErr)
 	}
 	return processed, dead, lastErr
@@ -284,7 +284,7 @@ func (w *Worker) loop() {
 // processOnce 处理一批到期 outbox，失败只记告警；ctx 已取消（正在停止）时不输出误导性错误日志。
 func (w *Worker) processOnce(now time.Time) {
 	if _, _, err := ProcessOutboxOnce(w.ctx, w.store, now); err != nil && w.ctx.Err() == nil {
-		slog.Warn("process usage outbox failed", "error", err)
+		logger.Warn("process usage outbox failed", "error", err)
 	}
 }
 
@@ -301,7 +301,7 @@ func (w *Worker) tick(ticks *int, lastMaintenance *time.Time) {
 		*lastMaintenance = now
 		*ticks = 0
 		if err := RunMaintenanceOnce(w.ctx, w.store, now); err != nil && w.ctx.Err() == nil {
-			slog.Warn("run usage maintenance failed", "error", err)
+			logger.Warn("run usage maintenance failed", "error", err)
 		}
 	}
 }

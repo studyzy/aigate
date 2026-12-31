@@ -22,12 +22,12 @@
 package userapi
 
 import (
-	"log/slog"
 	"net/http"
 
 	"github.com/tencentcloud/aigate/internal/agentua"
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/ratelimit"
 )
@@ -106,7 +106,7 @@ func currentUser(w http.ResponseWriter, r *http.Request) (*model.User, bool) {
 
 // writeInternalError 统一处理用户面内部错误：详细原因记日志，对外只返回通用文案。
 func writeInternalError(w http.ResponseWriter, err error) {
-	slog.Error("user api internal error", "error", err)
+	logger.Error("user api internal error", "error", err)
 	httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 }
 

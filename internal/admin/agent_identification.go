@@ -17,12 +17,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/agentua"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -103,7 +103,7 @@ func handleUpdateAgentProfiles(store *model.Store, agentUA *agentua.Engine) http
 
 		if agentUA != nil {
 			if err := agentUA.Reload(r.Context()); err != nil {
-				slog.Error("agent profiles reload failed after admin write", "error", err)
+				logger.Error("agent profiles reload failed after admin write", "error", err)
 				httpx.WriteError(w, http.StatusInternalServerError,
 					"settings saved, but this instance failed to reload agent profiles: "+err.Error())
 				return

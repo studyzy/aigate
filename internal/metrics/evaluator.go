@@ -15,12 +15,12 @@ package metrics
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // 评估循环周期与延迟规则使用的分位。
@@ -90,7 +90,7 @@ func NewEvaluator(c *Collector, rules []Rule, agg AlertAggregator, instance stri
 	for _, r := range rules {
 		// 本期窗口没有模型归属维度；带模型过滤的规则不允许静默进入评估。
 		if r.Model != "" || r.ProviderModel != "" {
-			slog.Warn("alert rule rejected: model filter is not supported", "rule", r.Name)
+			logger.Warn("alert rule rejected: model filter is not supported", "rule", r.Name)
 			continue
 		}
 		accepted = append(accepted, r)
@@ -152,7 +152,7 @@ func (e *Evaluator) Stop(ctx context.Context) {
 		select {
 		case <-e.done:
 		case <-ctx.Done():
-			slog.Warn("alert evaluator stop timed out", "error", ctx.Err())
+			logger.Warn("alert evaluator stop timed out", "error", ctx.Err())
 		}
 	})
 }
@@ -196,7 +196,7 @@ func (e *Evaluator) evaluate() {
 	}
 }
 
-// snapshot 先上报本地窗口再读集群级窗口；任一 Redis 失败均 slog.Warn 并回落到本地快照。
+// snapshot 先上报本地窗口再读集群级窗口；任一 Redis 失败均 logger.Warn 并回落到本地快照。
 func (e *Evaluator) snapshot() WindowSnapshot {
 	if e.agg == nil {
 		return e.collector.Window()
@@ -204,12 +204,12 @@ func (e *Evaluator) snapshot() WindowSnapshot {
 	local := e.collector.Window()
 	if err := e.agg.Publish(e.ctx, local); err != nil {
 		// 上报失败时 Fleet 里必然缺少本实例窗口，集群数据会被稀释；直接回落本地窗口。
-		slog.Warn("publish alert window failed; falling back to local window", "error", err)
+		logger.Warn("publish alert window failed; falling back to local window", "error", err)
 		return local
 	}
 	fleet, err := e.agg.Fleet(e.ctx)
 	if err != nil {
-		slog.Warn("read fleet alert window failed; falling back to local window", "error", err)
+		logger.Warn("read fleet alert window failed; falling back to local window", "error", err)
 		return local
 	}
 	return fleet
@@ -222,7 +222,7 @@ func (e *Evaluator) owns(r Rule) bool {
 	}
 	ok, err := e.agg.Acquire(e.ctx, r.Name, r.Cooldown)
 	if err != nil {
-		slog.Warn("alert leader election failed; falling back to local state machine", "rule", r.Name, "error", err)
+		logger.Warn("alert leader election failed; falling back to local state machine", "rule", r.Name, "error", err)
 		return true
 	}
 	return ok
@@ -256,7 +256,7 @@ func (e *Evaluator) advance(r Rule, hit bool, value float64, now time.Time) {
 		return
 	}
 	if !e.owns(r) {
-		slog.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
+		logger.Debug("alert state machine skipped: another instance holds the leader lock", "rule", r.Name)
 		return
 	}
 	if typ := e.transition(r, hit, now); typ != "" {
@@ -308,7 +308,7 @@ func (e *Evaluator) evaluateSlow(r Rule, now time.Time) {
 		return
 	}
 	if !e.owns(r) {
-		slog.Debug("alert state machine skipped: another instance holds the leader lock; keeping slow hit", "rule", r.Name)
+		logger.Debug("alert state machine skipped: another instance holds the leader lock; keeping slow hit", "rule", r.Name)
 		return
 	}
 	hit = hits.Swap(nil)
@@ -382,7 +382,7 @@ func (e *Evaluator) fire(r Rule, typ string, value float64, at time.Time) {
 	// 通知失败只记 warn，不影响指标更新、事件投递或后续评估。
 	if e.notifier != nil {
 		if err := e.notifier.NotifyAlert(e.ctx, typ, payload); err != nil {
-			slog.Warn("alert notification failed", "rule", r.Name, "error", err)
+			logger.Warn("alert notification failed", "rule", r.Name, "error", err)
 		}
 	}
 }

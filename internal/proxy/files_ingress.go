@@ -21,7 +21,6 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
@@ -29,6 +28,7 @@ import (
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -114,7 +114,7 @@ func (h *Handler) resolveFilesUpstream(w http.ResponseWriter, r *http.Request) (
 	}
 	rows, err := h.store.ListEnabledUpModelsByProvider(r.Context(), providerName)
 	if err != nil {
-		slog.Error("files upstream lookup failed", "error", err, "provider", providerName)
+		logger.Error("files upstream lookup failed", "error", err, "provider", providerName)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return filesUpstream{}, false
 	}
@@ -132,7 +132,7 @@ func (h *Handler) resolveFilesUpstream(w http.ResponseWriter, r *http.Request) (
 	}
 	parsed, err := url.Parse(provider.NormalizeChatBaseURL(rep.URL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		slog.Warn("files upstream base url invalid", "error", err, "provider", providerName)
+		logger.Warn("files upstream base url invalid", "error", err, "provider", providerName)
 		httpx.WriteError(w, http.StatusBadRequest, msgFilesUnknownProvider)
 		return filesUpstream{}, false
 	}
@@ -141,10 +141,10 @@ func (h *Handler) resolveFilesUpstream(w http.ResponseWriter, r *http.Request) (
 	apiKey, err := model.ResolveAPIKeyForModel(r.Context(), h.store, rep)
 	if err != nil {
 		if errors.Is(err, model.ErrCredentialUnavailable) {
-			slog.Warn("files upstream credential unavailable", "error", err, "provider", providerName)
+			logger.Warn("files upstream credential unavailable", "error", err, "provider", providerName)
 			httpx.WriteError(w, http.StatusBadGateway, msgFilesCredentialUnavailable)
 		} else {
-			slog.Error("files upstream credential lookup failed", "error", err, "provider", providerName)
+			logger.Error("files upstream credential lookup failed", "error", err, "provider", providerName)
 			httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		}
 		return filesUpstream{}, false
@@ -161,7 +161,7 @@ func (h *Handler) forwardFiles(w http.ResponseWriter, r *http.Request, up filesU
 	}
 	req, err := http.NewRequestWithContext(r.Context(), spec.method, target, body)
 	if err != nil {
-		slog.Error("files upstream request build failed", "error", err, "method", spec.method)
+		logger.Error("files upstream request build failed", "error", err, "method", spec.method)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
@@ -173,7 +173,7 @@ func (h *Handler) forwardFiles(w http.ResponseWriter, r *http.Request, up filesU
 	}
 	resp, err := provider.DoSSRFProtectedRequest(req, 0)
 	if err != nil {
-		slog.Error("files upstream request error", "error", err, "method", spec.method)
+		logger.Error("files upstream request error", "error", err, "method", spec.method)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
@@ -208,7 +208,7 @@ func copyFilesResponse(w http.ResponseWriter, resp *http.Response) {
 		dst = filesFlushWriter{ResponseWriter: w, flusher: flusher}
 	}
 	if _, err := io.Copy(dst, resp.Body); err != nil {
-		slog.Warn("files response copy failed", "status", resp.StatusCode)
+		logger.Warn("files response copy failed", "status", resp.StatusCode)
 	}
 }
 

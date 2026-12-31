@@ -20,11 +20,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
@@ -607,9 +607,9 @@ func responsesStreamToChat(w http.ResponseWriter, flusher http.Flusher, r io.Rea
 		}
 		// 上游流没有终止事件时必须告警：否则调用方会把「截断/失败」当作成功，
 		// 用量静默记 0（这正是 extractResponsesUsage 要防的情形）。
-		slog.Warn("responses upstream stream ended without terminal event",
-			slog.String("message_id", state.messageID),
-			slog.Bool("usage_seen", state.usageSeen),
+		logger.Warn("responses upstream stream ended without terminal event",
+			"message_id", state.messageID,
+			"usage_seen", state.usageSeen,
 		)
 	}
 

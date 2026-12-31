@@ -19,13 +19,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -384,7 +385,7 @@ func (s *Store) BackfillAutoServiceModels(ctx context.Context) (int, error) {
 					created++
 				}
 				if res.Skipped {
-					slog.Warn("auto service model backfill skipped: name key already taken",
+					logger.Warn("auto service model backfill skipped: name key already taken",
 						"provider", k.provider, "model_id", k.modelID)
 				}
 			}
@@ -454,7 +455,7 @@ func (s *Store) CreateProviderModelWithAutoServiceModel(
 				return err
 			}
 			if res.Skipped {
-				slog.Warn("auto service model skipped: name key already taken",
+				logger.Warn("auto service model skipped: name key already taken",
 					"provider", m.Provider, "model_id", m.ModelID)
 			}
 			return nil
@@ -494,7 +495,7 @@ func ensureAutoServiceModelGroupByKeyTx(tx *gorm.DB, provider, modelID string) e
 		return err
 	}
 	if res.Skipped {
-		slog.Warn("auto service model skipped: name key already taken",
+		logger.Warn("auto service model skipped: name key already taken",
 			"provider", provider, "model_id", modelID)
 	}
 	return nil
@@ -556,7 +557,7 @@ func syncAutoServiceModelAfterRenameTx(
 	switch {
 	case clashErr == nil:
 		// 新 key 已被其他自动实例占用：不覆盖，旧实例保留；本行改挂目的地实例。
-		slog.Warn("auto service model key not migrated: new key already taken",
+		logger.Warn("auto service model key not migrated: new key already taken",
 			"router_id", oldSvc.ID, "provider", newProvider, "model_id", newModelID)
 		if err := deleteAutoTargetsForProviderModelTx(tx, rowID); err != nil {
 			return err
@@ -615,7 +616,7 @@ func deleteEmptyAutoServiceModelTx(tx *gorm.DB, routerIDs []uint) ([]uint, error
 			return nil, fmt.Errorf("count incoming targets for auto service model %d: %w", routerID, err)
 		}
 		if incoming > 0 {
-			slog.Warn("auto service model kept: still targeted by other routers",
+			logger.Warn("auto service model kept: still targeted by other routers",
 				"router_id", routerID, "incoming", incoming)
 			continue
 		}

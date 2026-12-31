@@ -17,13 +17,13 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/queryparams"
 )
@@ -225,7 +225,7 @@ func exportUsageCSV(w http.ResponseWriter, r *http.Request, store *model.Store, 
 	w.Header().Set("Content-Disposition", `attachment; filename="usage-export.csv"`)
 	cw := csv.NewWriter(w)
 	if err := cw.Write(usageExportCSVColumns); err != nil {
-		slog.Error("usage export: write csv header failed", "error", err)
+		logger.Error("usage export: write csv header failed", "error", err)
 		return
 	}
 	err := store.ExportUsageLogs(r.Context(), f, usageExportBatch, func(rows []model.LLMUsageLog) error {
@@ -258,7 +258,7 @@ func exportUsageCSV(w http.ResponseWriter, r *http.Request, store *model.Store, 
 		return cw.Error()
 	})
 	if err != nil {
-		slog.Error("usage export: csv stream aborted", "error", err)
+		logger.Error("usage export: csv stream aborted", "error", err)
 		return
 	}
 	cw.Flush()
@@ -299,7 +299,7 @@ func exportUsageJSON(
 		return nil
 	})
 	if err != nil {
-		slog.Error("usage export: json stream aborted", "error", err)
+		logger.Error("usage export: json stream aborted", "error", err)
 		return
 	}
 	_, _ = io.WriteString(w, `]}`)

@@ -32,9 +32,10 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 type retryBudgetKey struct{}
@@ -164,7 +165,7 @@ func sendWithRetry(
 		if !ok {
 			// 请求体不可重放：不能再发一次（重发等于把一个空 body 交给上游）。
 			// 本轮响应尚未被读空/关闭，原样交回调用方（含完整错误体）。
-			slog.WarnContext(ctx, "upstream request body is not replayable, retry aborted",
+			logger.WarnContext(ctx, "upstream request body is not replayable, retry aborted",
 				"attempt", attempt+1)
 			return resp, err
 		}
@@ -179,7 +180,7 @@ func sendWithRetry(
 		if !sleepCtx(ctx, RetryBackoff(attempt)) {
 			return nil, ctx.Err()
 		}
-		slog.WarnContext(ctx, "upstream attempt failed, retrying",
+		logger.WarnContext(ctx, "upstream attempt failed, retrying",
 			"attempt", attempt+1, "max_retries", maxRetries, "status", status, "error", err)
 		attemptReq = cloned
 	}

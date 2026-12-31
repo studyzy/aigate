@@ -33,7 +33,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -42,6 +41,7 @@ import (
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 	"trpc.group/trpc-go/trpc-agent-go/session"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -438,7 +438,7 @@ func assistantHistoryMessages(rows []model.AssistantSessionEvent, lenient bool) 
 		var evt event.Event
 		if err := json.Unmarshal([]byte(row.Event), &evt); err != nil {
 			if lenient {
-				slog.Warn("skip corrupt assistant session event for preview",
+				logger.Warn("skip corrupt assistant session event for preview",
 					"session_id", row.SessionID, "event_id", row.ID)
 				continue
 			}

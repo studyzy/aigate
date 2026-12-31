@@ -16,9 +16,10 @@ package routecache
 import (
 	"context"
 	"errors"
-	"log/slog"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // redisCache 是多实例共享的 Redis 实现；读失败 fail-open 视为未命中，
@@ -34,7 +35,7 @@ func (r *redisCache) Get(ctx context.Context, serviceModelID uint, sessionKey st
 		return "", false
 	}
 	if err != nil {
-		slog.Warn("routecache: read decision failed; failing open", "service_model_id", serviceModelID, "error", err)
+		logger.Warn("routecache: read decision failed; failing open", "service_model_id", serviceModelID, "error", err)
 		return "", false
 	}
 	return val, true
@@ -43,7 +44,7 @@ func (r *redisCache) Get(ctx context.Context, serviceModelID uint, sessionKey st
 // Set 写入/刷新决策缓存（SET ... EX ttl）；错误只告警不返回。
 func (r *redisCache) Set(ctx context.Context, serviceModelID uint, sessionKey, candidateKey string) {
 	if err := r.client.Set(ctx, key(serviceModelID, sessionKey), candidateKey, ttl).Err(); err != nil {
-		slog.Warn("routecache: write decision failed; ignoring", "service_model_id", serviceModelID, "error", err)
+		logger.Warn("routecache: write decision failed; ignoring", "service_model_id", serviceModelID, "error", err)
 	}
 }
 
@@ -54,7 +55,7 @@ func (r *redisCache) GetTurn(ctx context.Context, serviceModelID uint, sessionKe
 		return "", false
 	}
 	if err != nil {
-		slog.Warn("routecache: read turn failed; failing open", "service_model_id", serviceModelID, "error", err)
+		logger.Warn("routecache: read turn failed; failing open", "service_model_id", serviceModelID, "error", err)
 		return "", false
 	}
 	return val, true
@@ -63,7 +64,7 @@ func (r *redisCache) GetTurn(ctx context.Context, serviceModelID uint, sessionKe
 // SetTurn 写入/刷新轮次记录（SET ... EX ttl）；错误只告警不返回。
 func (r *redisCache) SetTurn(ctx context.Context, serviceModelID uint, sessionKey, turnRequestID string) {
 	if err := r.client.Set(ctx, turnKey(serviceModelID, sessionKey), turnRequestID, ttl).Err(); err != nil {
-		slog.Warn("routecache: write turn failed; ignoring", "service_model_id", serviceModelID, "error", err)
+		logger.Warn("routecache: write turn failed; ignoring", "service_model_id", serviceModelID, "error", err)
 	}
 }
 

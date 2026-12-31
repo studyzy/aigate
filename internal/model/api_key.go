@@ -91,10 +91,9 @@ type Candidate struct {
 	Currency     string
 	Priority     int
 	// Tier 是候选边上的层级标签（为空串表示未标注层级）。
-	Tier          string
-	ContextWindow int
-	RPMLimit      int
-	TPMLimit      int
+	Tier     string
+	RPMLimit int
+	TPMLimit int
 }
 
 // Resolved 是一次数据面请求解析出的目标模型。
@@ -118,11 +117,6 @@ type Resolved struct {
 	// 选定候选后由数据面在发起尝试前检查。
 	RPMLimit int
 	TPMLimit int
-	// ContextWindow 模型上下文窗口（token，0 表示未配置）：用于把 max_output_tokens
-	// 压到「输入估算 + 输出 ≤ 窗口」的安全范围内。
-	ContextWindow int
-	// MaxOutputTokens 模型单次输出上限（0 表示未配置）。
-	MaxOutputTokens int
 	// Compat 模型级兼容选项（零值表示不做适配）。
 	Compat CompatOptions
 	// Candidates 是本次请求的候选集（按 (priority, upstream_id) 排序），
@@ -542,8 +536,6 @@ func (s *Store) resolvedFromProviderModel(ctx context.Context, m AIModel, desire
 		CustomHTTPHeaders: m.GetCustomHTTPHeaders(),
 		RPMLimit:          m.RPMLimit,
 		TPMLimit:          m.TPMLimit,
-		ContextWindow:     m.ContextWindow,
-		MaxOutputTokens:   m.MaxOutputTokens,
 		Compat:            m.GetCompatOptions(),
 	}, nil
 }

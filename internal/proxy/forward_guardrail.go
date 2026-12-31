@@ -23,13 +23,13 @@ package proxy
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // forwardGeminiRoute 是 Gemini 生成入口的护栏路由标识。
@@ -231,7 +231,7 @@ func applyForwardGuardrails(
 	dec, err := eng.Before(r.Context(), surface, meta)
 	if err != nil {
 		status, _, message := guardrailErrorResponse(err)
-		slog.Warn("forward guardrail pre_call failed",
+		logger.Warn("forward guardrail pre_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
 		emitGuardrailEngineError(meta, err)
 		setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
@@ -261,7 +261,7 @@ func applyForwardGuardrails(
 		writeForwardProtocolError(w, route, http.StatusBadRequest, forwardErrGuardrailBlock, guardrailBlockedMessage(dec))
 		return nil, false
 	case guardrail.ActionError:
-		slog.Warn("forward guardrail pre_call unavailable, failing closed",
+		logger.Warn("forward guardrail pre_call unavailable, failing closed",
 			"request_id", meta.RequestID, "route", meta.Route,
 			"guardrail", firstGuardrailName(dec))
 		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
@@ -276,7 +276,7 @@ func applyForwardGuardrails(
 		return nil, false
 	case guardrail.ActionMask:
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("forward guardrail pre_call rewrite rejected",
+			logger.Error("forward guardrail pre_call rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -288,7 +288,7 @@ func applyForwardGuardrails(
 		}
 		rewritten, err := json.Marshal(parsed)
 		if err != nil {
-			slog.Error("forward guardrail pre_call body marshal failed",
+			logger.Error("forward guardrail pre_call body marshal failed",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),

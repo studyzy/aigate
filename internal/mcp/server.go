@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -33,6 +32,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 	"github.com/tencentcloud/aigate/internal/version"
@@ -288,7 +288,7 @@ func (g *Gateway) handleListTools(ctx context.Context, req mcp.Request) (mcp.Res
 	res, err := g.aggregateCatalog(ctx, scope, entries, shared)
 	if err != nil {
 		// 只记结构化字段，不记原始 err（数据库错误也不进客户端文案）。
-		slog.Warn("MCP 工具目录聚合失败", "key_id", scope.KeyID, "outcome", catalogOutcome(err))
+		logger.Warn("MCP 工具目录聚合失败", "key_id", scope.KeyID, "outcome", catalogOutcome(err))
 		return nil, internalRPCError(msgMCPAggregateFailed)
 	}
 	return res, nil
@@ -354,7 +354,7 @@ func (g *Gateway) handleCallTool(ctx context.Context, req mcp.Request) (mcp.Resu
 	}
 	grants, err := g.keyToolGrants(ctx, scope)
 	if err != nil {
-		slog.Warn("MCP 密钥工具授权读取失败", "key_id", scope.KeyID, "outcome", catalogOutcome(err))
+		logger.Warn("MCP 密钥工具授权读取失败", "key_id", scope.KeyID, "outcome", catalogOutcome(err))
 		audit.ErrorKind = ErrorKindUpstreamError
 		return nil, internalRPCError(msgMCPAggregateFailed)
 	}
@@ -381,7 +381,7 @@ func (g *Gateway) handleCallTool(ctx context.Context, req mcp.Request) (mcp.Resu
 	// 其 ctx 被长期监视）；单次 RPC 另有 context 超时。
 	_, session, err := connectUpstream(ctx, srv, g.store)
 	if err != nil {
-		slog.Warn("MCP 工具调用上游连接失败", "server_id", srv.ID,
+		logger.Warn("MCP 工具调用上游连接失败", "server_id", srv.ID,
 			"server_name", srv.Name, "outcome", catalogOutcome(err))
 		audit.ErrorKind = connectErrorKind(err)
 		return nil, callUpstreamError(srv, err)
@@ -395,7 +395,7 @@ func (g *Gateway) handleCallTool(ctx context.Context, req mcp.Request) (mcp.Resu
 	}
 	res, err := session.CallTool(rpcCtx, &mcp.CallToolParams{Name: bare, Arguments: args})
 	if err != nil {
-		slog.Warn("MCP 工具调用上游失败", "server_id", srv.ID,
+		logger.Warn("MCP 工具调用上游失败", "server_id", srv.ID,
 			"server_name", srv.Name, "outcome", catalogOutcome(err))
 		audit.ErrorKind = callErrorKind(err)
 		return nil, callUpstreamError(srv, err)

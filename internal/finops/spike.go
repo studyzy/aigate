@@ -17,13 +17,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math/big"
 	"strconv"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -70,7 +70,7 @@ func spikeAlertKey(scopeType string, scopeID uint) string {
 func (e *Evaluator) evaluateSpike(ctx context.Context, now time.Time, st *model.Setting) {
 	targets, err := e.spikeTargets(ctx, now, st)
 	if err != nil {
-		slog.Warn("finops spike evaluation: enumerate targets failed", "error", err)
+		logger.Warn("finops spike evaluation: enumerate targets failed", "error", err)
 		return
 	}
 
@@ -81,7 +81,7 @@ func (e *Evaluator) evaluateSpike(ctx context.Context, now time.Time, st *model.
 
 	states, err := e.store.ListFinOpsAlertStates(ctx, model.FinOpsAlertTypeSpike)
 	if err != nil {
-		slog.Warn("finops spike evaluation: list alert states failed", "error", err)
+		logger.Warn("finops spike evaluation: list alert states failed", "error", err)
 	} else {
 		for _, row := range states {
 			if _, ok := valid[row.AlertKey]; ok {
@@ -222,7 +222,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 	hit := spikeHit(t.targetNanos, t.baseSumNanos, t.multiplier, t.minAmount)
 	state, err := e.store.GetFinOpsAlertState(ctx, t.alertKey)
 	if err != nil {
-		slog.Warn("finops spike evaluation: get alert state failed", "alert_key", t.alertKey, "error", err)
+		logger.Warn("finops spike evaluation: get alert state failed", "alert_key", t.alertKey, "error", err)
 		return
 	}
 
@@ -234,7 +234,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 		payload := t.payload(now, st.PlatformCurrency)
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			slog.Warn("finops spike evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops spike evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		metricDay := t.metricDay
@@ -249,7 +249,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 			TriggerPayload: string(encoded),
 		})
 		if err != nil {
-			slog.Warn("finops spike evaluation: insert alert state failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops spike evaluation: insert alert state failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		if !inserted {
@@ -264,7 +264,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 				if err := e.store.UpdateFinOpsAlertState(ctx, t.alertKey, map[string]any{
 					"metric_date": t.metricDay,
 				}); err != nil {
-					slog.Warn("finops spike evaluation: advance metric date failed", "alert_key", t.alertKey, "error", err)
+					logger.Warn("finops spike evaluation: advance metric date failed", "alert_key", t.alertKey, "error", err)
 				}
 			}
 			return
@@ -275,7 +275,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 			"metric_date": t.metricDay,
 		})
 		if err != nil {
-			slog.Warn("finops spike evaluation: resolve alert failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops spike evaluation: resolve alert failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		if !ok {
@@ -292,14 +292,14 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 			if err := e.store.UpdateFinOpsAlertState(ctx, t.alertKey, map[string]any{
 				"metric_date": t.metricDay,
 			}); err != nil {
-				slog.Warn("finops spike evaluation: advance resolved metric date failed", "alert_key", t.alertKey, "error", err)
+				logger.Warn("finops spike evaluation: advance resolved metric date failed", "alert_key", t.alertKey, "error", err)
 			}
 			return
 		}
 		payload := t.payload(now, st.PlatformCurrency)
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			slog.Warn("finops spike evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops spike evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		ok, err := e.store.UpdateFinOpsAlertStateIfState(ctx, t.alertKey, model.FinOpsStateResolved, map[string]any{
@@ -310,7 +310,7 @@ func (e *Evaluator) evaluateSpikeTarget(ctx context.Context, now time.Time, st *
 			"resolved_at":     nil,
 		})
 		if err != nil {
-			slog.Warn("finops spike evaluation: reopen alert failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops spike evaluation: reopen alert failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		if !ok {
@@ -334,7 +334,7 @@ func (e *Evaluator) cleanupSpikeState(ctx context.Context, row model.FinOpsAlert
 			"resolved_at": now.UTC(),
 		})
 		if err != nil {
-			slog.Warn("finops spike cleanup: resolve state failed", "alert_key", row.AlertKey, "error", err)
+			logger.Warn("finops spike cleanup: resolve state failed", "alert_key", row.AlertKey, "error", err)
 			return
 		}
 		if !ok {
@@ -346,7 +346,7 @@ func (e *Evaluator) cleanupSpikeState(ctx context.Context, row model.FinOpsAlert
 		return
 	}
 	if err := e.store.DeleteFinOpsAlertState(ctx, row.AlertKey); err != nil {
-		slog.Warn("finops spike cleanup: delete state failed", "alert_key", row.AlertKey, "error", err)
+		logger.Warn("finops spike cleanup: delete state failed", "alert_key", row.AlertKey, "error", err)
 	}
 }
 

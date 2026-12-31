@@ -24,11 +24,11 @@ package agentcontext
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -125,7 +125,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 		row := &rows[i]
 		cfg, err := ParseConfig(row.Config)
 		if err != nil {
-			slog.Warn("跳过无效的 Agent 上下文策略", "id", row.ID, "agent", row.Agent, "error", err)
+			logger.Warn("跳过无效的 Agent 上下文策略", "id", row.ID, "agent", row.Agent, "error", err)
 			continue
 		}
 		p := &policy{enabled: row.Enabled, config: cfg}
@@ -203,7 +203,7 @@ func (e *Engine) refreshLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if err := e.Reload(ctx); err != nil {
-				slog.Warn("Agent 上下文策略快照刷新失败，保留旧快照", "error", err)
+				logger.Warn("Agent 上下文策略快照刷新失败，保留旧快照", "error", err)
 			}
 		case <-ctx.Done():
 			return

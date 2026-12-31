@@ -21,13 +21,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -167,7 +167,7 @@ func (h *Handler) runRealtimeSession(
 				start = sess.Start
 			}
 		}
-		slog.Info("realtime session stopped",
+		logger.Info("realtime session stopped",
 			"error_category", stop.category, "close_code", int(stop.code),
 			"key_id", keyID, "duration_ms", time.Since(start).Milliseconds())
 	}
@@ -327,7 +327,7 @@ func realtimePump(
 				err := realtimeWriteFrames(ctx, to, opts.bridge.UpstreamClosed())
 				opts.writeMu.Unlock()
 				if err != nil {
-					slog.Debug("realtime bridge upstream close event not delivered", "error", err)
+					logger.Debug("realtime bridge upstream close event not delivered", "error", err)
 				}
 			}
 			stops <- realtimeClassifyRead(readErr, opts.upstreamSide)
@@ -533,13 +533,13 @@ func realtimeClose(conn *websocket.Conn, ingress IngressKind, code websocket.Sta
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), realtimeCloseWriteTimeout)
 			if err := conn.Write(ctx, websocket.MessageText, frame); err != nil {
-				slog.Debug("realtime close event not delivered", "error_category", "close_event", "error", err)
+				logger.Debug("realtime close event not delivered", "error_category", "close_event", "error", err)
 			}
 			cancel()
 		}
 	}
 	if err := conn.Close(code, realtimeCloseReason(code)); err != nil {
-		slog.Debug("realtime close handshake failed", "close_code", int(code), "error", err)
+		logger.Debug("realtime close handshake failed", "close_code", int(code), "error", err)
 	}
 	_ = conn.CloseNow()
 }

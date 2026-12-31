@@ -205,7 +205,7 @@ func TestGeminiPassthroughFidelityAndMaxTokens(t *testing.T) {
 		})
 	}
 
-	// 模型声明 MaxOutputTokens 只压客户端已给的 maxOutputTokens，客户端未给时不主动补齐。
+	// 模型声明仅作能力声明，不压客户端值也不补齐。
 	mCap := newProviderModel("gem-cap-only", e.upstream.URL+"/v1beta")
 	mCap.Protocols = []string{model.ModelTypeGemini}
 	mCap.MaxOutputTokens = 100
@@ -219,8 +219,8 @@ func TestGeminiPassthroughFidelityAndMaxTokens(t *testing.T) {
 	mu.Lock()
 	gcCap1 := calls[len(calls)-1].body["generationConfig"].(map[string]any)
 	mu.Unlock()
-	if gcCap1["maxOutputTokens"].(float64) != 100 {
-		t.Fatalf("模型 MaxOutputTokens=100 应压低客户端 500 到 100，实际: %v", gcCap1)
+	if gcCap1["maxOutputTokens"].(float64) != 500 {
+		t.Fatalf("模型声明仅作能力声明，客户端 500 应保持，实际: %v", gcCap1)
 	}
 
 	rCap2 := gemPost(t, e, "/v1beta/models/gem-cap-only:generateContent",

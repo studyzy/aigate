@@ -297,6 +297,19 @@ func (s *Store) SeedSessionIdentifyRules(ctx context.Context, raw string) (bool,
 	return res.RowsAffected > 0, nil
 }
 
+// ReplaceSessionIdentifyRulesIfEqual 仅在 session_identify_rules 等于 oldRaw 时替换为 newRaw（CAS）；
+// 返回是否真的替换（并发已改动或值不等时返回 false）。
+func (s *Store) ReplaceSessionIdentifyRulesIfEqual(ctx context.Context, oldRaw, newRaw string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND session_identify_rules = ?", 1, oldRaw).Updates(map[string]any{"session_identify_rules": newRaw})
+	if res.Error != nil {
+		return false, fmt.Errorf("replace session_identify_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // SaveProxyCAIfEmpty 仅在 proxy_ca_cert 与 proxy_ca_key 均为空串（CA 尚未生成）时写入；
 // 条件更新保证多实例并发首次启动只生成一张 CA，返回是否真的写入。
 func (s *Store) SaveProxyCAIfEmpty(ctx context.Context, certPEM, sealedKey string) (bool, error) {

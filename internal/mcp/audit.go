@@ -18,13 +18,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -87,7 +87,7 @@ func (w *CallWriter) Start() {
 			for entry := range w.ch {
 				if err := w.store.InsertMCPToolCall(ctx, &entry); err != nil {
 					// 只记元数据；数据库错误链不外传，更不进客户端响应。
-					slog.Error("MCP 工具调用审计落库失败", "tool_name", entry.ToolName,
+					logger.Error("MCP 工具调用审计落库失败", "tool_name", entry.ToolName,
 						"error_kind", entry.ErrorKind, "error", err)
 				}
 			}
@@ -107,7 +107,7 @@ func (w *CallWriter) Submit(entry model.MCPToolCall) {
 	case w.ch <- entry:
 	default:
 		n := w.dropped.Add(1)
-		slog.Warn("MCP 审计队列已满，丢弃一行", "dropped_total", n)
+		logger.Warn("MCP 审计队列已满，丢弃一行", "dropped_total", n)
 	}
 }
 
@@ -168,11 +168,11 @@ func (w *CallWriter) pruneOnce(ctx context.Context, retention time.Duration) {
 	before := time.Now().UTC().Add(-retention)
 	n, err := w.store.DeleteMCPToolCallsBefore(pruneCtx, before)
 	if err != nil {
-		slog.Warn("MCP 审计行清理失败", "retention", retention.String(), "error", err)
+		logger.Warn("MCP 审计行清理失败", "retention", retention.String(), "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("MCP 审计行清理完成", "rows", n, "retention", retention.String())
+		logger.Info("MCP 审计行清理完成", "rows", n, "retention", retention.String())
 	}
 }
 

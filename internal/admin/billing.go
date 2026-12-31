@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -27,6 +26,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/customusage"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
@@ -617,21 +617,21 @@ func handleCorrectModelPrice(store *model.Store, src *billing.StoreSource) http.
 			priceCorrectionAuditChanges(ownerSnap, peakHours, base, rates)...)
 		resynced, err := billing.ResyncPriceUsage(r.Context(), store, id, res.PeakHoursChanged)
 		if err != nil {
-			slog.Warn("resync price usage after correction failed", "price_id", id, "error", err)
+			logger.Warn("resync price usage after correction failed", "price_id", id, "error", err)
 			resynced = 0
 		}
 		// 纠错已提交，提交后的读操作失败不能返回 500（否则客户端会认为纠错未生效）；
 		// 快照读失败时用已知请求值兜底构造响应。
 		var snap model.PriceSnapshot
 		if loaded, loadErr := store.GetProviderModelPriceSnapshot(r.Context(), id); loadErr != nil {
-			slog.Warn("load price snapshot after correction failed", "price_id", id, "error", loadErr)
+			logger.Warn("load price snapshot after correction failed", "price_id", id, "error", loadErr)
 			snap = fallbackCorrectionSnapshot(owner, id, peakHours, base, rates)
 		} else {
 			snap = loaded
 		}
 		var usageCount int64
 		if counts, countErr := store.CountUsageLogsByPriceIDs(r.Context(), []uint{id}); countErr != nil {
-			slog.Warn("count price usage after correction failed", "price_id", id, "error", countErr)
+			logger.Warn("count price usage after correction failed", "price_id", id, "error", countErr)
 		} else {
 			usageCount = counts[id]
 		}

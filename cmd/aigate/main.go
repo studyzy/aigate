@@ -19,7 +19,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -47,6 +46,7 @@ import (
 	_ "github.com/tencentcloud/aigate/internal/guardrail/keyword"   // 空导入：init() 注册 keyword kind，Start 加载快照前必须完成
 	_ "github.com/tencentcloud/aigate/internal/guardrail/llmjudge"  // 空导入：init() 注册 llm_judge kind
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/mcp"
 	"github.com/tencentcloud/aigate/internal/memory"
 	"github.com/tencentcloud/aigate/internal/metrics"
@@ -67,7 +67,7 @@ import (
 
 func main() {
 	if err := run(); err != nil {
-		slog.Error("gateway exited with error", "error", err)
+		logger.Error("gateway exited with error", "error", err)
 		os.Exit(1)
 	}
 }
@@ -120,6 +120,24 @@ func run() error {
 		return err
 	}
 
+	// 日志输出：按配置初始化进程级 logger；失败时拒绝启动，此时错误仍由旧默认 logger 输出。
+	level, err := logger.ParseLevel(cfg.LogLevel)
+	if err != nil {
+		return fmt.Errorf("log-level: %w", err)
+	}
+	if err := logger.Configure(logger.Options{
+		Level:      level,
+		Format:     cfg.LogFormat,
+		File:       cfg.LogFile,
+		Console:    cfg.LogConsole,
+		AddSource:  cfg.LogAddSource,
+		MaxSizeMB:  cfg.LogMaxSizeMB,
+		MaxBackups: cfg.LogMaxBackups,
+		MaxAgeDays: cfg.LogMaxAgeDays,
+	}); err != nil {
+		return fmt.Errorf("configure logger: %w", err)
+	}
+
 	loc, err := cfg.Location()
 	if err != nil {
 		return err
@@ -137,7 +155,7 @@ func run() error {
 		return err
 	}
 	if !crypto.Enabled() {
-		slog.Warn(
+		logger.Warn(
 			"AIGATE_MASTER_KEY is not configured: credential secrets and upstream api keys will be " +
 				"stored in plaintext; set -master-key or AIGATE_MASTER_KEY to enable encryption",
 		)
@@ -172,7 +190,7 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("migrate encrypt: %w", err)
 		}
-		slog.Info("encryption migration finished", "migrated", migrated, "skipped", skipped, "failed", failed)
+		logger.Info("encryption migration finished", "migrated", migrated, "skipped", skipped, "failed", failed)
 		fmt.Printf("encryption migration finished: migrated=%d skipped=%d failed=%d\n", migrated, skipped, failed)
 		if failed > 0 {
 			return fmt.Errorf("encryption migration incomplete: %d rows failed to encrypt", failed)
@@ -186,19 +204,19 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("resolve quota unit: %w", err)
 	}
-	slog.Info("quota unit ready", "quota_unit", unit)
+	logger.Info("quota unit ready", "quota_unit", unit)
 
 	// 存量上游模型组一次性回填自动路由实例；失败仅告警，下次启动重试。
 	if created, err := store.BackfillAutoServiceModels(context.Background()); err != nil {
-		slog.Warn("auto service model backfill failed; will retry next start", "error", err)
+		logger.Warn("auto service model backfill failed; will retry next start", "error", err)
 	} else if created > 0 {
-		slog.Info("auto service model backfill created service models", "count", created)
+		logger.Info("auto service model backfill created service models", "count", created)
 	}
 	// 旧 session_workdirs 与历史用量会话一次性迁移到 sessions；失败仅告警，下次启动重试。
 	if migrated, err := store.BackfillSessions(context.Background()); err != nil {
-		slog.Warn("session backfill failed; will retry on next start", "error", err)
+		logger.Warn("session backfill failed; will retry on next start", "error", err)
 	} else if migrated > 0 {
-		slog.Info("session backfill migrated sessions", "count", migrated)
+		logger.Info("session backfill migrated sessions", "count", migrated)
 	}
 
 	boot, err := bootstrapAdmin(context.Background(), store, cfg.InitAdminToken)
@@ -310,10 +328,10 @@ func run() error {
 	// 启动日志只报告邮件是否可用；读取失败按未配置处理，绝不打印 SMTP 密码。
 	smtpCfg, err := store.GetSMTPSettings(context.Background())
 	if err != nil {
-		slog.Warn("notification smtp settings unavailable; treating email as unconfigured", "error", err)
+		logger.Warn("notification smtp settings unavailable; treating email as unconfigured", "error", err)
 		smtpCfg = nil
 	}
-	slog.Info("notification email state", "smtp_configured", notify.SMTPConfigured(smtpCfg))
+	logger.Info("notification email state", "smtp_configured", notify.SMTPConfigured(smtpCfg))
 
 	// 请求日志插件：装载原始配置（可能含 ES 凭据，绝不打印）、按名选择实现、启动异步写入器。
 	// none 与其它实现走同一条 Open 路径；未知实现名由 Open 附上可用实现清单后拒绝启动。
@@ -416,11 +434,11 @@ func run() error {
 		redisClient = redis.NewClient(opts)
 		pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		if err := redisClient.Ping(pingCtx).Err(); err != nil {
-			slog.Warn("redis ping failed; shared rate-limit/routing state will fail open until redis recovers", "error", err)
+			logger.Warn("redis ping failed; shared rate-limit/routing state will fail open until redis recovers", "error", err)
 		}
 		cancel()
 	} else {
-		slog.Info("redis is not configured; alert evaluation runs in single-instance mode")
+		logger.Info("redis is not configured; alert evaluation runs in single-instance mode")
 	}
 	// 告警聚合器：client 为 nil 时 NewAggregator 返回 nil 指针，若直接赋给接口参数会得到
 	// 「非 nil 接口持有 nil 指针」，评估器会误判为集群模式，故仅在有 Redis 时装配。
@@ -442,7 +460,7 @@ func run() error {
 	finopsEval.SetNotifier(notifySvc)
 	finopsEval.Start()
 	addCleanup(func(ctx context.Context) { finopsEval.Stop(ctx) })
-	slog.Info("finops cost alert evaluator started")
+	logger.Info("finops cost alert evaluator started")
 	// 可逆令牌化的映射存储：未配主密钥时 NewWithClient 返回 nil（tokenize 全量降级为
 	// 不可逆 mask）；单实例且未配 Redis 时回退内存实现并告警。注入后 Reload 一次，
 	// 让本次加载的快照条目拿到 vault（引擎首次 Start 早于此处）。
@@ -454,7 +472,7 @@ func run() error {
 		}
 		defer func() {
 			if err := vault.Close(); err != nil {
-				slog.Warn("tokenvault close failed", "error", err)
+				logger.Warn("tokenvault close failed", "error", err)
 			}
 		}()
 	}
@@ -462,7 +480,7 @@ func run() error {
 	if redisClient != nil {
 		rl = ratelimit.NewWithClient(redisClient)
 	} else {
-		slog.Warn("redis is not configured; rate limits are enforced per instance only")
+		logger.Warn("redis is not configured; rate limits are enforced per instance only")
 		rl = ratelimit.NewMemory()
 	}
 	defer rl.Close()
@@ -534,10 +552,10 @@ func run() error {
 	}
 	addCleanup(func(ctx context.Context) {
 		if err := gw.Close(ctx); err != nil {
-			slog.Warn("mcp gateway close incomplete", "error", err)
+			logger.Warn("mcp gateway close incomplete", "error", err)
 		}
 		if err := agw.Stop(ctx); err != nil {
-			slog.Warn("agent gateway stop incomplete", "error", err)
+			logger.Warn("agent gateway stop incomplete", "error", err)
 		}
 	})
 	// 管理助手：工具目录、受限工具 mux 与运行时。
@@ -565,7 +583,7 @@ func run() error {
 	// 启动一次性恢复：上次进程异常退出遗留的 running 运行/过期审批在监听前处理。
 	recoverCtx, cancelRecover := context.WithTimeout(context.Background(), assistantStartupRecoveryTimeout)
 	if err := rt.Service.RecoverStale(recoverCtx); err != nil {
-		slog.Warn("assistant startup recovery incomplete", "error", err)
+		logger.Warn("assistant startup recovery incomplete", "error", err)
 	}
 	cancelRecover()
 	stopAssistantCleanup := assistant.StartCleanupLoop(context.Background(), rt.Service, assistantCleanupInterval)
@@ -632,7 +650,7 @@ func run() error {
 	// 缓冲至少为 2：主 server 与代理 server 任一监听失败都需能投递而不阻塞。
 	errCh := make(chan error, 2)
 	go func() {
-		slog.Info(
+		logger.Info(
 			"gateway listening",
 			"addr",
 			cfg.Addr,
@@ -671,7 +689,7 @@ func run() error {
 	// 代理监听与主 server 并行启动：任一监听失败都按启动失败处理（同一 errCh）。
 	if proxySrv != nil {
 		go func() {
-			slog.Info("agent proxy listening", "addr", cfg.ProxyAddr)
+			logger.Info("agent proxy listening", "addr", cfg.ProxyAddr)
 			if err := proxySrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				errCh <- err
 			}
@@ -690,18 +708,18 @@ func run() error {
 	// 优雅停机：停新请求 → 关闭 MCP 下游会话并排空审计队列 → 排空请求日志与回调事件 →
 	// 停告警与成本告警评估循环 → 卸载事件投递器 → 卸载通知服务并等待邮件 worker 退出 →
 	// 排空护栏运行记录、停止用量派生投影 worker 并排空事件队列（共用同一 10s 停机预算）→ 退出。
-	slog.Info("shutting down")
+	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// 助手清理循环先停；随后取消在途运行并等待生命周期收尾（done 事件促使 SSE handler 结束），
 	// 之后 srv.Shutdown 才能在预算内排空 HTTP 请求（顺序反了会等 SSE 超时）。
 	stopAssistantCleanup()
 	if err := rt.Service.Shutdown(shutdownCtx); err != nil {
-		slog.Warn("assistant service shutdown incomplete", "error", err)
+		logger.Warn("assistant service shutdown incomplete", "error", err)
 	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		// 仍有在途请求（如长流式连接）未结束：超时后放行，由进程退出终止。
-		slog.Warn("http server shutdown incomplete", "error", err)
+		logger.Warn("http server shutdown incomplete", "error", err)
 	}
 	// 代理监听在 srv.Shutdown 之后、同一 10s 停机预算内关闭；失败仅告警。
 	// 代理会 hijack CONNECT 连接，Shutdown 只关闭监听与空闲连接，因此在同一预算内再同步 Close 一次，
@@ -709,18 +727,18 @@ func run() error {
 	if proxySrv != nil {
 		if err := proxySrv.Shutdown(shutdownCtx); err != nil {
 			// 仍有未 hijack 的在途请求或连接未结束：超时后放行，由进程退出终止。
-			slog.Warn("agent proxy shutdown incomplete", "error", err)
+			logger.Warn("agent proxy shutdown incomplete", "error", err)
 		}
 		agentProxy.Close()
 	}
 	// 关闭 MCP 下游会话并排空审计队列：与其余 Stop 共用同一 10s 停机预算；
 	// 未启用时只构造了空骨架，仍走同一条排空路径。
 	if err := gw.Close(shutdownCtx); err != nil {
-		slog.Warn("mcp gateway close incomplete", "error", err)
+		logger.Warn("mcp gateway close incomplete", "error", err)
 	}
 	// 停止 Agent 调用审计写入器并等待排空；与其余 Stop 共用同一 10s 停机预算。
 	if err := agw.Stop(shutdownCtx); err != nil {
-		slog.Warn("agent gateway stop incomplete", "error", err)
+		logger.Warn("agent gateway stop incomplete", "error", err)
 	}
 	// 排空请求日志：与其余 Stop 共用同一 10s 停机预算；plugin.Close() 由 writer.Stop 负责。
 	writer.Stop(shutdownCtx)
@@ -748,7 +766,7 @@ func run() error {
 	if memoryDispatcher != nil {
 		memoryDropped = memoryDispatcher.Dropped()
 	}
-	slog.Info("stopped",
+	logger.Info("stopped",
 		"webhook_dropped", dispatcher.Dropped(),
 		"request_log_dropped", writer.Dropped(),
 		"callback_dropped", callbackDispatcher.Dropped(),
@@ -787,10 +805,10 @@ const guardrailRunPruneInterval = time.Hour
 // 错误只记 Warn，不中断其余 shutdown 步骤。
 func stopGuardrail(ctx context.Context, eng *guardrail.Engine) {
 	if err := eng.LoggingDispatcher().Stop(ctx); err != nil {
-		slog.Warn("guardrail logging dispatcher drain incomplete", "error", err)
+		logger.Warn("guardrail logging dispatcher drain incomplete", "error", err)
 	}
 	if err := eng.Stop(ctx); err != nil {
-		slog.Warn("guardrail engine stop incomplete", "error", err)
+		logger.Warn("guardrail engine stop incomplete", "error", err)
 	}
 }
 
@@ -809,7 +827,7 @@ func startGuardrailRunRetention(store *model.Store, retention time.Duration) fun
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	// 启动即清一次（覆盖停机期间累积的旧记录），不依赖 goroutine 的调度时序；
-	// 形态照 event/dispatcher.go 的 pruneLoop（周期清理 + 失败只 slog.Warn）。
+	// 形态照 event/dispatcher.go 的 pruneLoop（周期清理 + 失败只 logger.Warn）。
 	pruneGuardrailRuns(ctx, store, retention)
 	go func() {
 		defer close(done)
@@ -829,7 +847,7 @@ func startGuardrailRunRetention(store *model.Store, retention time.Duration) fun
 		select {
 		case <-done:
 		case <-time.After(guardrailRunPruneStopTimeout):
-			slog.Warn("guardrail run retention loop did not stop in time")
+			logger.Warn("guardrail run retention loop did not stop in time")
 		}
 	}
 }
@@ -839,11 +857,11 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 	before := time.Now().UTC().Add(-retention)
 	n, err := store.DeleteGuardrailRunsBefore(ctx, before)
 	if err != nil {
-		slog.Warn("prune guardrail runs failed", "error", err)
+		logger.Warn("prune guardrail runs failed", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("pruned guardrail runs", "rows", n, "retention", retention.String())
+		logger.Info("pruned guardrail runs", "rows", n, "retention", retention.String())
 	}
 }
 
@@ -943,7 +961,7 @@ func registerMCPGateway(
 	gw.SetInProcHandler(mux)
 	// 内置记录先行 ensure，失败只告警不阻断启动；同名 manual 行存在时 ensure 会跳过。
 	if err := mcp.EnsureBuiltinMCPServer(ctx, store); err != nil {
-		slog.Warn("ensure builtin MCP server failed; continuing startup", "error", err)
+		logger.Warn("ensure builtin MCP server failed; continuing startup", "error", err)
 	}
 	if err := gw.ReloadRegistry(ctx); err != nil {
 		return nil, fmt.Errorf("initialize mcp gateway: %w", err)
@@ -959,7 +977,7 @@ func registerMCPGateway(
 			// gw.Start 已拉起审计写入器与注册表刷新；错误路径必须就地关闭，
 			// 否则调用方拿不到 gw 句柄，无法排空已缓冲的审计行。
 			if closeErr := gw.Close(ctx); closeErr != nil {
-				slog.Warn("mcp gateway close incomplete", "error", closeErr)
+				logger.Warn("mcp gateway close incomplete", "error", closeErr)
 			}
 			return nil, fmt.Errorf("initialize agent gateway: %w", err)
 		}
@@ -991,25 +1009,25 @@ func syncStartupMCPManifest(ctx context.Context, gw *mcp.Gateway, cfg *config.Co
 	// 清单是受信配置：先校验权限/属主/符号链接再有界读，畸形清单只记结构化错误并跳过同步。
 	data, err := source.ReadManifest(cfg.MCPOpenAPIManifest)
 	if err != nil {
-		slog.Warn("startup OpenAPI manifest is unreadable", "reason", "manifest_read", "error", err)
+		logger.Warn("startup OpenAPI manifest is unreadable", "reason", "manifest_read", "error", err)
 		return
 	}
 	sources, err := mcp.ParseManifest(data)
 	if err != nil {
-		slog.Warn("startup OpenAPI manifest is invalid", "reason", "manifest_parse", "error", err)
+		logger.Warn("startup OpenAPI manifest is invalid", "reason", "manifest_parse", "error", err)
 		return
 	}
 	// actor=system/startup 的进程内首次同步会删除 manifest 行的旧密钥授权（关闭停机窗口）。
 	result, err := gw.SyncManifest(ctx, sources, "system/startup")
 	if err != nil {
-		slog.Warn("startup OpenAPI manifest sync failed", "reason", "sync_failed", "error", err)
+		logger.Warn("startup OpenAPI manifest sync failed", "reason", "sync_failed", "error", err)
 		// Warn 已发且结果不可用：不再打 "sync finished"，避免日志被误读为同步成功。
 		return
 	}
 	for _, message := range result.Errors {
-		slog.Warn("startup OpenAPI manifest source skipped", "reason", "source_skipped", "message", message)
+		logger.Warn("startup OpenAPI manifest source skipped", "reason", "source_skipped", "message", message)
 	}
-	slog.Info("startup OpenAPI manifest sync finished", "declared", len(sources),
+	logger.Info("startup OpenAPI manifest sync finished", "declared", len(sources),
 		"created", result.Created, "updated", result.Updated,
 		"disabled", result.Disabled, "skipped", result.Skipped)
 }
@@ -1026,7 +1044,7 @@ func bootstrapAdmin(ctx context.Context, store *model.Store, initToken string) (
 	}
 	if n > 0 {
 		if initToken != "" {
-			slog.Info("admin already exists, -init-admin-token ignored")
+			logger.Info("admin already exists, -init-admin-token ignored")
 		}
 		return bootstrapExisting, nil
 	}
@@ -1052,9 +1070,9 @@ func bootstrapAdmin(ctx context.Context, store *model.Store, initToken string) (
 	}
 	if generated {
 		fmt.Printf("initial admin token (shown once): %s\n", token)
-		slog.Info("bootstrap admin created", "token", "generated")
+		logger.Info("bootstrap admin created", "token", "generated")
 		return bootstrapGenerated, nil
 	}
-	slog.Info("bootstrap admin created", "token", "from -init-admin-token")
+	logger.Info("bootstrap admin created", "token", "from -init-admin-token")
 	return bootstrapConfigured, nil
 }

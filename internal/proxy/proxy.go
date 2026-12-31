@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,6 +34,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/guardrail/preset"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/memory"
 	"github.com/tencentcloud/aigate/internal/metrics"
 	"github.com/tencentcloud/aigate/internal/model"
@@ -306,7 +306,7 @@ func (h *Handler) fetchRuntime(
 		usage, err := h.rateLimiter.Snapshot(uctx, scopes, time.Now())
 		cancel()
 		if err != nil {
-			slog.Warn("routing usage snapshot failed; using zero usage", "error", err)
+			logger.Warn("routing usage snapshot failed; using zero usage", "error", err)
 		} else {
 			for _, id := range ids {
 				rt := out[id]
@@ -526,7 +526,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	if err := sink.Commit(newChatResponseSurface); err != nil && errors.Is(err, errQuotaUnavailable) {
 		if isStreaming {
 			// 流式已无法改写状态码：尾帧门已 abort 成功终态，这里只记录。
-			slog.Warn("deferred usage accounting failed on stream", "error", err)
+			logger.Warn("deferred usage accounting failed on stream", "error", err)
 		} else {
 			h.writeUsageRecordError(w, r, err)
 		}
@@ -598,9 +598,9 @@ func (h *Handler) forwardChatWithFallback(
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
 
-		// 换模型必须重新按目标模型收敛输出预算与 body：不同模型的窗口与上限不同，
-		// 沿用上一个模型的 body 会让上游直接 400。主模型被熔断跳过时，第一次尝试就是兜底模型，
-		// 判据是「是不是主模型」而不是循环次数，否则 body 仍按主模型收敛，切过去立刻 400。
+		// 换模型必须重新改写 model 并保持密钥级上限：沿用上一个模型的 body 会让新上游
+		// 收到错误的模型名。主模型被熔断跳过时，第一次尝试就是兜底模型，
+		// 判据是「是不是主模型」而不是循环次数，否则 body 仍按主模型改写，切过去立刻出错。
 		body := modifiedBody
 		if isFallbackTarget(primary, target) {
 			body = h.rewriteBodyForTarget(reqBody, key, target)
@@ -620,7 +620,7 @@ func (h *Handler) forwardChatWithFallback(
 			// 否则落到循环外统一记录一次，避免最后一次失败被 RecordFailure 记两遍。
 			if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 				h.observeAttempt(target, outcome)
-				slog.Warn("chat upstream unavailable, falling back",
+				logger.Warn("chat upstream unavailable, falling back",
 					"model", target.ModelID, "status", outcome.failure.status,
 					"error", outcome.failure.err, "attempt", attempt)
 				if st != nil {
@@ -650,7 +650,7 @@ func (h *Handler) forwardChatWithFallback(
 		outcome, result, statusCode := h.chatAttempt(attemptCtx, key, target, p, body, customHeaders, start)
 		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 			h.observeAttempt(target, outcome)
-			slog.Warn("chat upstream unavailable, falling back",
+			logger.Warn("chat upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -661,7 +661,7 @@ func (h *Handler) forwardChatWithFallback(
 		h.observeAttempt(target, outcome)
 		if outcome.err != nil {
 			// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-			slog.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
+			logger.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
 			// 记账完整性：上游已回包但响应体读取中断（截断）时，这次请求确实被消耗掉了，必须落库。
 			// 完全无响应（连接/DNS 失败）没有任何计费依据，不记。
 			if isUpstreamBodyReadError(outcome.err) {
@@ -748,7 +748,7 @@ func (h *Handler) chatStreamAttempt(
 		if sw.wrote {
 			// 已经写出过内容：只能收尾，不能换模型；本轮上游已产生消耗，必须按失败记账，
 			// 失败终态不得在无记账时释放（尾帧门只在记账成功时放行成功终态）。
-			slog.Error("upstream stream error after output", "error", err, "model", target.ModelID)
+			logger.Error("upstream stream error after output", "error", err, "model", target.ModelID)
 			var usage *provider.Usage
 			if result != nil {
 				usage = result.Usage
@@ -756,7 +756,7 @@ func (h *Handler) chatStreamAttempt(
 			h.logUsageDeferred(ctx, w, key, target, usage, http.StatusBadGateway, start)
 			return attemptOutcome{committed: true, failure: &failure, err: err}, true
 		}
-		slog.Error("upstream stream error", "error", err, "model", target.ModelID)
+		logger.Error("upstream stream error", "error", err, "model", target.ModelID)
 		return attemptOutcome{failure: &failure, err: err}, false
 	}
 	var usage *provider.Usage
@@ -817,21 +817,20 @@ func (h *Handler) fallbackChainFor(
 	if err != nil {
 		return fallbackChain{}, err
 	}
-	chain := buildFallbackChain(primary, targets, estimateInputTokens(reqBody))
+	chain := buildFallbackChain(primary, targets)
 	for _, skipped := range chain.skipped {
-		slog.Info("fallback candidate skipped",
+		logger.Info("fallback candidate skipped",
 			"model", skipped.resolved.ModelID, "reason", skipped.reason)
 	}
 	return chain, nil
 }
 
-// rewriteBodyForTarget 按目标模型重新收敛输出预算并改写 model 字段。
+// rewriteBodyForTarget 改写 model 并保持密钥级上限。
 //
-// 换模型不能沿用上一个模型的 body：不同模型的 context_window / max_output_tokens 不同，
+// 换模型不能沿用上一个模型的 model 字段：不同模型的 model 名不同，
 // 原样下发会让新上游直接 400（正是 fallback 要避免的「切过去立刻失败」）。
 func (h *Handler) rewriteBodyForTarget(reqBody map[string]any, key *model.APIKey, target *model.Resolved) []byte {
 	enforceMaxTokens(reqBody, key.MaxTokens)
-	capOutputBudgetByModel(reqBody, target)
 	reqBody["model"] = target.ModelID
 	body, err := json.Marshal(reqBody)
 	if err != nil {
@@ -878,11 +877,8 @@ func (h *Handler) prepareForward(
 		return nil, nil, false
 	}
 
-	// 强制 max_tokens 上限，并把上游 model 名替换为绑定的原始 ID。
+	// 改写 model 并保持密钥级上限：把上游 model 名替换为绑定的原始 ID。
 	enforceMaxTokens(reqBody, key.MaxTokens)
-	// 模型声明的输出/上下文上限同样是约束：客户端自报的 max_tokens 常常大于上游真实能力，
-	// 原样下发会被上游 400。这里在密钥级上限之后再收紧一次（只压低，不放大）。
-	capOutputBudgetByModel(reqBody, res)
 	reqBody["model"] = res.ModelID
 	modifiedBody, err := json.Marshal(reqBody)
 	if err != nil {
@@ -949,7 +945,7 @@ func (h *Handler) resolveCore(
 		case errors.Is(err, model.ErrNoUsableTarget):
 			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgNoUsableTarget}
 		default:
-			slog.Error("lookup service model failed", "error", err, "key_id", key.ID)
+			logger.Error("lookup service model failed", "error", err, "key_id", key.ID)
 			return nil, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError}
 		}
 	}
@@ -967,10 +963,10 @@ func (h *Handler) resolveCore(
 			return nil, &admissionFailure{Status: http.StatusBadRequest, Message: msgRoutingDepth}
 		case errors.Is(rerr, errQuotaUnavailable):
 			// 路由判定调用的同步记账失败：基础设施错误按 503 失败，不能继续处理请求。
-			slog.Error("record routing usage failed", "error", rerr, "key_id", key.ID)
+			logger.Error("record routing usage failed", "error", rerr, "key_id", key.ID)
 			return nil, &admissionFailure{Status: http.StatusServiceUnavailable, Message: msgQuotaUnavailable}
 		default:
-			slog.Error("resolve routing candidate failed", "error", rerr, "key_id", key.ID)
+			logger.Error("resolve routing candidate failed", "error", rerr, "key_id", key.ID)
 			return nil, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError}
 		}
 	}
@@ -1015,7 +1011,7 @@ func (h *Handler) resolveRouter(
 	}
 	strategy, err := StrategyByName(router.RoutingStrategy)
 	if err != nil {
-		slog.Error("service model references an unknown strategy",
+		logger.Error("service model references an unknown strategy",
 			"error", err, "service_model_id", router.ID, "strategy", router.RoutingStrategy)
 		return nil, "", errRoutingConfig
 	}
@@ -1059,7 +1055,7 @@ func (h *Handler) resolveRouter(
 		res.Candidates = candidates
 	}
 
-	slog.Debug("service model routing decision",
+	logger.Debug("service model routing decision",
 		"key_id", keyLogID(key), "service_model_id", router.ID, "provider_model_id", res.ProviderModelID,
 		"cause", result.Cause, "down_cause", string(innerCause), "model", res.ModelID, "depth", depth)
 	return res, autoCause(result.Cause), nil
@@ -1105,7 +1101,7 @@ func (h *Handler) resolveCandidateOrder(
 			}
 			down, derr := h.store.GetAIModelByID(ctx, c.DownstreamID)
 			if derr != nil {
-				slog.Error("load downstream routing candidate failed",
+				logger.Error("load downstream routing candidate failed",
 					"error", derr, "service_model_id", router.ID, "downstream_id", c.DownstreamID)
 				return nil, "", derr
 			}
@@ -1123,7 +1119,7 @@ func (h *Handler) resolveCandidateOrder(
 				if errors.Is(rerr, model.ErrNoUsableTarget) {
 					skippedNoTarget = true
 				}
-				slog.Warn("downstream candidate unresolvable, advancing to next candidate",
+				logger.Warn("downstream candidate unresolvable, advancing to next candidate",
 					"error", rerr, "service_model_id", router.ID, "downstream_id", c.DownstreamID)
 				continue
 			}
@@ -1134,20 +1130,20 @@ func (h *Handler) resolveCandidateOrder(
 			return candidateRes, "", nil
 		}
 		if errors.Is(rerr, model.ErrCredentialUnavailable) {
-			slog.Warn("candidate credential unavailable, advancing to next candidate",
+			logger.Warn("candidate credential unavailable, advancing to next candidate",
 				"error", rerr, "service_model_id", router.ID, "provider_model_id", c.ProviderModelID)
 			continue
 		}
-		slog.Error("resolve routing candidate failed",
+		logger.Error("resolve routing candidate failed",
 			"error", rerr, "service_model_id", router.ID, "provider_model_id", c.ProviderModelID)
 		return nil, "", rerr
 	}
 	if skippedNoTarget {
-		slog.Warn("all routing candidates have no usable target or credential",
+		logger.Warn("all routing candidates have no usable target or credential",
 			"service_model_id", router.ID, "key_id", keyLogID(key))
 		return nil, "", model.ErrNoUsableTarget
 	}
-	slog.Error("all routing candidates have unavailable credentials",
+	logger.Error("all routing candidates have unavailable credentials",
 		"service_model_id", router.ID, "key_id", keyLogID(key))
 	return nil, "", model.ErrCredentialUnavailable
 }
@@ -1298,12 +1294,12 @@ func modelAliases(id string, m model.AIModel, mode string) map[string]any {
 func (h *Handler) listVisibleServiceModels(ctx context.Context, key *model.APIKey) ([]model.AIModel, map[uint][]string, error) {
 	allowed, restricted, err := h.store.EffectiveAllowedModelIDs(ctx, key.UserID, key.GroupID)
 	if err != nil {
-		slog.Error("resolve allowed models failed", "error", err, "key_id", key.ID)
+		logger.Error("resolve allowed models failed", "error", err, "key_id", key.ID)
 		return nil, nil, err
 	}
 	all, err := h.store.HasAllModelsBinding(ctx, key.ID)
 	if err != nil {
-		slog.Error("check all models binding failed", "error", err, "key_id", key.ID)
+		logger.Error("check all models binding failed", "error", err, "key_id", key.ID)
 		return nil, nil, err
 	}
 	var infos []model.AIModel
@@ -1311,7 +1307,7 @@ func (h *Handler) listVisibleServiceModels(ctx context.Context, key *model.APIKe
 		// 通配绑定可见所有已启用的下游名，含未来新增的。
 		rows, err := h.store.ListServiceModels(ctx)
 		if err != nil {
-			slog.Error("list service models failed", "error", err, "key_id", key.ID)
+			logger.Error("list service models failed", "error", err, "key_id", key.ID)
 			return nil, nil, err
 		}
 		for _, m := range rows {
@@ -1322,7 +1318,7 @@ func (h *Handler) listVisibleServiceModels(ctx context.Context, key *model.APIKe
 	} else {
 		infos, err = h.store.ListKeyServiceModels(ctx, key.ID, true)
 		if err != nil {
-			slog.Error("list key service models failed", "error", err, "key_id", key.ID)
+			logger.Error("list key service models failed", "error", err, "key_id", key.ID)
 			return nil, nil, err
 		}
 	}
@@ -1344,7 +1340,7 @@ func (h *Handler) listVisibleServiceModels(ctx context.Context, key *model.APIKe
 	}
 	protocols, err := h.store.ServiceModelProtocols(ctx, ids)
 	if err != nil {
-		slog.Error("list service model protocols failed", "error", err, "key_id", key.ID)
+		logger.Error("list service model protocols failed", "error", err, "key_id", key.ID)
 		return nil, nil, err
 	}
 	return infos, protocols, nil
@@ -1684,7 +1680,7 @@ func (h *Handler) logUsageWithGate(
 // 按当前入口协议包装（Gemini / Anthropic / Responses / 统一 OpenAI 错误体）。
 // 调用方必须在写出任何成功响应之前调用；失败响应不泄漏上游响应体。
 func (h *Handler) writeUsageRecordError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.Error("record usage failed", "error", err)
+	logger.Error("record usage failed", "error", err)
 	h.writeIngressError(w, r, http.StatusServiceUnavailable, msgQuotaUnavailable)
 }
 
@@ -1868,7 +1864,7 @@ func extractCustomHeaders(r *http.Request, configured map[string]string) map[str
 		if v := r.Header.Get(key); v != "" && v == configured[key] {
 			result[http.CanonicalHeaderKey(key)] = v
 		} else {
-			slog.Warn("custom header value mismatch, passthrough disabled", "header", key)
+			logger.Warn("custom header value mismatch, passthrough disabled", "header", key)
 			return nil
 		}
 	}

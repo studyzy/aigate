@@ -24,12 +24,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -438,14 +439,14 @@ func (i *Injector) Apply(route string, body map[string]any, apiKeyID uint, sessi
 	}
 	text, err := i.loadContext(apiKeyID, ids)
 	if err != nil {
-		slog.Warn("memory: read memory context failed",
+		logger.Warn("memory: read memory context failed",
 			"api_key_id", apiKeyID, "session_id", sessionID, "error", err)
 	}
 	if text == "" {
 		return false
 	}
 	if !AppendSystem(route, body, text) {
-		slog.Warn("memory: append memory context to request failed",
+		logger.Warn("memory: append memory context to request failed",
 			"api_key_id", apiKeyID, "route", route)
 		return false
 	}
@@ -457,7 +458,7 @@ func (i *Injector) warnUnboundOnce(apiKeyID uint) {
 	if _, loaded := i.warned.LoadOrStore(apiKeyID, struct{}{}); loaded {
 		return
 	}
-	slog.Warn("memory: api key has no enabled binding, skipping context injection", "api_key_id", apiKeyID)
+	logger.Warn("memory: api key has no enabled binding, skipping context injection", "api_key_id", apiKeyID)
 }
 
 // loadContext 按绑定+会话缓存取上下文；未命中时经单飞拉取一次。

@@ -28,7 +28,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +37,8 @@ import (
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	tcerr "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/errors"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -665,7 +666,7 @@ func (p *clsPlugin) Search(ctx context.Context, q Query) (Page, error) {
 			// 让四个正文/头字段尽快脱离 scope，符合 Row「列表不回带正文」的契约。
 			doc, err := decodeCLSDoc(*r.LogJson)
 			if err != nil {
-				slog.Warn("skip invalid cls log record", "error", err)
+				logger.Warn("skip invalid cls log record", "error", err)
 				continue
 			}
 			out.Rows = append(out.Rows, doc.toRow())
@@ -754,7 +755,7 @@ func (p *clsPlugin) Get(ctx context.Context, id string) (*Entry, error) {
 		}
 		doc, err := decodeCLSDoc(*r.LogJson)
 		if err != nil {
-			slog.Warn("skip invalid cls log record", "error", err)
+			logger.Warn("skip invalid cls log record", "error", err)
 			continue
 		}
 		// 只认记录自身的 id：缺 id 或解码失败的记录不得被伪装成命中。

@@ -14,16 +14,16 @@
 package admin
 
 import (
-	"log/slog"
 	"net/http"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // writeInternalError 统一处理管理面内部错误：详细原因记日志，对外只返回通用文案（不回显底层错误细节）。
 func writeInternalError(w http.ResponseWriter, err error) {
-	slog.Error("admin api internal error", "error", err)
+	logger.Error("admin api internal error", "error", err)
 	httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 }
 

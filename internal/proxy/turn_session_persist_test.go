@@ -73,6 +73,7 @@ func TestUsageSessions_InferredRequestRecorded(t *testing.T) {
 		{"role": "user", "content": "hi"},
 	}
 	resp := e.postChat(t, token, chatMessagesBody(t, msgs), map[string]string{
+		"User-Agent":                    "deepseek-harness/0.4.0",
 		"x-deepseek-harness-session-id": "sess-infer",
 	})
 	assertStatus(t, resp, http.StatusOK)

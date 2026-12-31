@@ -16,10 +16,10 @@ package billing
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -171,7 +171,7 @@ func (s *StoreSource) Prices(ctx context.Context, modelID uint) ([]DatedPrice, e
 		sched, perr := ParsePeakSchedule(p.PeakHours)
 		if perr != nil {
 			if _, warned := s.warnOnce.LoadOrStore(modelID, struct{}{}); !warned {
-				slog.Warn("invalid peak_hours, billing peak price until fixed",
+				logger.Warn("invalid peak_hours, billing peak price until fixed",
 					"provider_model_id", modelID, "price_id", p.ID, "error", perr)
 			}
 			sched = PeakSchedule{}

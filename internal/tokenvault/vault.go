@@ -24,12 +24,12 @@ package tokenvault
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // KeyPrefix 是 Redis key 命名空间，对齐 aigate:rl:。
@@ -101,11 +101,11 @@ var ErrInvalidScope = errors.New("tokenvault: invalid scope")
 //     （单实例语义，进程重启即丢）。
 func NewWithClient(c *redis.Client) Store {
 	if !crypto.Enabled() {
-		slog.Warn("master key is not configured; reversible tokenization is disabled and tokenize rules degrade to irreversible masking")
+		logger.Warn("master key is not configured; reversible tokenization is disabled and tokenize rules degrade to irreversible masking")
 		return nil
 	}
 	if c == nil {
-		slog.Warn("redis is not configured; reversible tokenization mappings are shared within this instance only")
+		logger.Warn("redis is not configured; reversible tokenization mappings are shared within this instance only")
 		return newMemoryStore()
 	}
 	return newRedisStore(c)

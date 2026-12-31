@@ -15,10 +15,10 @@ package proxy
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -33,7 +33,7 @@ func rejectExpiredKey(ctx context.Context, store *model.Store, key *model.APIKey
 	}
 	first, err := store.MarkKeyExpiredIfFirst(ctx, key.ID, now.UTC())
 	if err != nil {
-		slog.Warn("mark key expired failed", "key_id", key.ID, "error", err)
+		logger.Warn("mark key expired failed", "key_id", key.ID, "error", err)
 		return true
 	}
 	if first {

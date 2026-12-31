@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -34,6 +33,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/tencentcloud/aigate/internal/auth"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -300,10 +300,10 @@ func logLocalCall(audit *model.MCPToolCall, srv *Server, op *OpenAPIOperation, s
 	// 2xx 也可能在正文读取失败后落到错误 kind，日志级别必须跟随审计归类。
 	if status == 0 || audit.ErrorKind != ErrorKindSuccess ||
 		status < http.StatusOK || status >= http.StatusMultipleChoices {
-		slog.Warn("OpenAPI 组工具本地调用失败", fields...)
+		logger.Warn("OpenAPI 组工具本地调用失败", fields...)
 		return
 	}
-	slog.Info("OpenAPI 组工具本地调用完成", fields...)
+	logger.Info("OpenAPI 组工具本地调用完成", fields...)
 }
 
 // localAuditName 把 operation 记进既有字符串字段：<Prefix>-<group>/<operation>。

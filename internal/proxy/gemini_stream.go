@@ -18,9 +18,10 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // geminiPendingTool 缓存单个 tool_calls index 的分片，参数收全后随终止帧统一发出。
@@ -192,7 +193,7 @@ func (t *geminiIngressStreamTranslator) finishWith(fr string) {
 		}
 		args, okArgs := geminiArgsObject(pt.args.String())
 		if !okArgs {
-			slog.Warn("gemini bridge: incomplete or non-object tool arguments, fallback to empty args", "tool_name", pt.name)
+			logger.Warn("gemini bridge: incomplete or non-object tool arguments, fallback to empty args", "tool_name", pt.name)
 		}
 		fc := map[string]any{
 			"name": pt.name,
@@ -467,7 +468,7 @@ func (w *sseToJSONArrayWriter) flushEvent() {
 		return
 	}
 	if !json.Valid([]byte(dataStr)) {
-		slog.Warn("gemini ingress: skip non-JSON SSE data frame when converting to JSON array", "bytes", len(dataStr))
+		logger.Warn("gemini ingress: skip non-JSON SSE data frame when converting to JSON array", "bytes", len(dataStr))
 		return
 	}
 	if !w.headerOut {

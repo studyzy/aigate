@@ -24,12 +24,12 @@ package proxy
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -157,7 +157,7 @@ func (h *Handler) recordRealtimeUsage(sess *realtimeSession, statusCode int) err
 		// 独立告警：与常规错误日志区分，携带 token 维度供运维对账（不记密钥/帧体）。
 		// 同一事务失败不会产生 pending outbox 行，settleOnce 也禁止会话内重试，
 		// 这条告警就是「已消耗 token 未落账本」的唯一可见补偿。
-		slog.Error("realtime usage loss alert",
+		logger.Error("realtime usage loss alert",
 			"error_category", "realtime_usage_record_failed",
 			"alert", "realtime_usage_loss",
 			"session_id", sess.ID, "key_id", keyLogID(sess.Key), "usage_id", usageID,
@@ -183,7 +183,7 @@ func (h *Handler) settleRealtimeSession(sess *realtimeSession, statusCode int) {
 		if err := h.recordRealtimeUsage(sess, statusCode); err != nil {
 			// 独立告警已在 recordRealtimeUsage 内发出；这里显式处理错误（不吞掉），
 			// 只补一条结算失败状态日志，不重复告警、不做会话内重试。
-			slog.Warn("realtime usage settlement not persisted",
+			logger.Warn("realtime usage settlement not persisted",
 				"error_category", "realtime_usage_settlement_failed",
 				"session_id", sess.ID, "key_id", keyLogID(sess.Key), "error", err)
 		}

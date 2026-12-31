@@ -1643,7 +1643,7 @@ paths:
 
         候选与上游路径：候选选择完全按服务模型路由策略（与 `/v1/messages` 一致），选中候选的协议决定转发方式：
         - `gemini-generate-content` 上游：原生直通，原样保留 `contents`、`systemInstruction`、`tools`（含 `parametersJsonSchema` 与内置工具）、`toolConfig`、`sessionId` 与未知字段，
-          仅按需收敛 `generationConfig.maxOutputTokens`（密钥 `max_tokens` 上限恒生效；模型输出上限只在客户端已提供 `maxOutputTokens` 时叠加），`generationConfig.candidateCount` 与原生文件/媒体 part 原样透传。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
+          只按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`（模型 `max_output_tokens` 仅为声明，不参与），`generationConfig.candidateCount` 与原生文件/媒体 part 原样透传。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
         - 其它 chat 上游（`openai-completions` / `anthropic-messages` / `openai-responses`）：经 OpenAI chat 桥接。网关桥接路径要求 `candidateCount <= 1` 且 `contents` 转换后存在非 system 消息，否则返回 400 `INVALID_ARGUMENT`。
           降级项：忽略 Google 内置工具（如 `googleSearch`、`codeExecution`）；不生成也不上传 `thoughtSignature`；忽略非图片 `inlineData`/`fileData` part（图片转 `image_url`）；
           流式 `tool_calls` 增量参数拼成完整 JSON 对象后一次性作为 `functionCall` 发出（`args` 恒为完整 JSON object）。
@@ -6374,8 +6374,11 @@ paths:
         服务启动会写入默认 3 条种子规则（`codex`、`kilo-code`、`dsh`；该字段没有旧列可迁移）；
         响应返回已存储的规则，显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`（恒为数组）。
         会话识别规则字段 `session_identify_rules`：`settings.session_identify_rules` 列尚未初始化（空串）时，
-        服务启动会写入默认种子（既有客户端会话头、opencode 会话头与 DSH/OpenCode/Claude Code 父会话头，
-        以及 `X-Parent-Session-Id` 通用兜底）；显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`。
+        服务启动会写入默认 17 条种子规则（全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude
+        `X-Claude-Code-Session-Id`；Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；
+        OpenCode 会话/父会话；kilo-code `X-Kilocode-Taskid`；底部通用兜底）；显式清空（`[]`）后重启不会
+        重新写入，未初始化时返回 `[]`。启动时若已存规则与旧 41 条默认种子语义等价，会自动替换为新 17 条
+        默认；管理员自定义规则或显式 `[]` 不动。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
         SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
@@ -9857,7 +9860,7 @@ components:
       type: object
       description: |
         Gemini `GenerateContentRequest` 对象。模型名与流式开关由 URL 决定，body 不需要 `model` 或 `stream` 字段。
-        同协议直通路径仅按需收敛 `generationConfig.maxOutputTokens`，其余字段原样保留；
+        同协议直通路径仅按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`，其余字段原样保留；
         跨协议桥接路径按桥接映射表转换已知字段，未知顶层字段忽略（不拒绝）。
       properties:
         contents:
@@ -13987,8 +13990,10 @@ components:
             $ref: '#/components/schemas/AgentSessionRule'
           description: |
             会话与父会话识别规则（按 Agent 作用域绑定 HTTP 请求头）。服务启动时若列尚未初始化会写入默认
-            种子（覆盖既有客户端会话头与 opencode 会话头，并含 DSH/OpenCode/Claude Code 父会话头与通用
-            `X-Parent-Session-Id` 兜底）；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
+            17 条种子（全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude `X-Claude-Code-Session-Id`；
+            Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；OpenCode 会话/父会话；kilo-code
+            `X-Kilocode-Taskid`；底部通用兜底）；启动时若已存规则与旧 41 条默认语义等价会自动替换为新默认，
+            管理员自定义规则或显式 `[]` 不动；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
             null 数组。会话标识与父会话标识写入 `sessions` 表，会话页归属与元数据以该表为准。
         smtp_host:
           type: string

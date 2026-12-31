@@ -19,12 +19,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"reflect"
 	"sort"
 	"strings"
 	"sync"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -121,27 +121,27 @@ func loadRegistrySnapshot(ctx context.Context, store *model.Store) (*registrySna
 	for i := range rows {
 		srv, err := serverFromModel(&rows[i])
 		if err != nil {
-			slog.Error("跳过无法解码的 MCP 服务器", "id", rows[i].ID, "name", rows[i].Name, "error", err)
+			logger.Error("跳过无法解码的 MCP 服务器", "id", rows[i].ID, "name", rows[i].Name, "error", err)
 			continue
 		}
 		// 前缀由写库时分配且带唯一索引；历史数据或并发写入造成重名时，后加载者跳过且不覆盖。
 		if srv.Prefix == "" {
-			slog.Error("跳过前缀为空的 MCP 服务器", "id", srv.ID, "name", srv.Name)
+			logger.Error("跳过前缀为空的 MCP 服务器", "id", srv.ID, "name", srv.Name)
 			continue
 		}
 		if existing, ok := snap.byPrefix[srv.Prefix]; ok {
-			slog.Error("MCP 服务器前缀冲突，跳过后来者", "prefix", srv.Prefix,
+			logger.Error("MCP 服务器前缀冲突，跳过后来者", "prefix", srv.Prefix,
 				"name", srv.Name, "id", srv.ID, "existing_id", existing.ID)
 			continue
 		}
 		if existing, ok := snap.byName[srv.Name]; ok {
-			slog.Error("MCP 服务器名称冲突，跳过后来者", "name", srv.Name,
+			logger.Error("MCP 服务器名称冲突，跳过后来者", "name", srv.Name,
 				"id", srv.ID, "existing_id", existing.ID)
 			continue
 		}
 		if srv.Alias != "" {
 			if existing, ok := snap.byName[srv.Alias]; ok {
-				slog.Error("MCP 服务器别名冲突，跳过后来者", "alias", srv.Alias,
+				logger.Error("MCP 服务器别名冲突，跳过后来者", "alias", srv.Alias,
 					"name", srv.Name, "id", srv.ID, "existing_id", existing.ID)
 				continue
 			}

@@ -20,9 +20,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // geminiFinishReasons 把 Gemini 的 finishReason 映射为 OpenAI 的 finish_reason。
@@ -179,7 +180,7 @@ func geminiToOpenAIForModel(resp []byte, model string) ([]byte, *Usage, error) {
 		}},
 	}
 	if len(pendingSigs) > 0 {
-		slog.Debug("gemini response has unconsumed thought signatures", "count", len(pendingSigs))
+		logger.Debug("gemini response has unconsumed thought signatures", "count", len(pendingSigs))
 	}
 	if u := gr.UsageMetadata.usage(); u != nil {
 		usageMap := map[string]any{

@@ -68,7 +68,7 @@ const (
 
 	// maxDetailReasonRunes 是 blocked_reason 进入 Verdict.Reason 前的字符上限。
 	// 该文本来自不可信外部服务，可能回显会话原文；引擎还会再截断一次，
-	// 这里先截断，保证 slog 日志侧也拿不到超长文本。
+	// 这里先截断，保证 logger 日志侧也拿不到超长文本。
 	maxDetailReasonRunes = 1024
 
 	// hardFailActionPrefix 是「响应不可应用」的裁决通道。

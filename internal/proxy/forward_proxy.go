@@ -33,7 +33,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -43,6 +42,7 @@ import (
 
 	"github.com/tencentcloud/aigate/internal/dto"
 	"github.com/tencentcloud/aigate/internal/guardrail"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -192,7 +192,7 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ok = false
 	}
 	if !ok {
-		slog.Info("forward proxy connect denied", "reason", "invalid_target", "user_id", key.UserID, "api_key_id", key.ID)
+		logger.Info("forward proxy connect denied", "reason", "invalid_target", "user_id", key.UserID, "api_key_id", key.ID)
 		w.Header().Set("Connection", "close")
 		writeForwardGenericError(w, http.StatusBadRequest, msgForwardInvalidTarget)
 		return
@@ -200,7 +200,7 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	action, ok := p.lookupForwardHostPolicy(r.Context(), host)
 	if !ok {
-		slog.Info("forward proxy connect denied", "reason", "host_not_allowed", "host", host, "user_id", key.UserID, "api_key_id", key.ID)
+		logger.Info("forward proxy connect denied", "reason", "host_not_allowed", "host", host, "user_id", key.UserID, "api_key_id", key.ID)
 		w.Header().Set("Connection", "close")
 		writeForwardGenericError(w, http.StatusForbidden, msgForwardHostNotAllowed)
 		return
@@ -212,7 +212,7 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		GroupID:  key.GroupID,
 		KeyHash:  key.ProxyTokenHash,
 	}
-	slog.Info("forward proxy connect allowed", "host", host, "action", action, "user_id", key.UserID, "api_key_id", key.ID)
+	logger.Info("forward proxy connect allowed", "host", host, "action", action, "user_id", key.UserID, "api_key_id", key.ID)
 
 	switch action {
 	case dto.ProxyActionTunnel:
@@ -231,21 +231,21 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *ForwardProxy) authenticate(r *http.Request) (*model.APIKey, bool) {
 	token, ok := parseForwardProxyToken(r.Header.Get("Proxy-Authorization"))
 	if !ok {
-		slog.Info("forward proxy connect denied", "reason", "proxy_auth_missing_or_invalid")
+		logger.Info("forward proxy connect denied", "reason", "proxy_auth_missing_or_invalid")
 		return nil, false
 	}
 	ctx := r.Context()
 	key, err := p.store.GetAPIKeyByTokenHash(ctx, model.HashToken(token))
 	if err != nil {
-		slog.Info("forward proxy connect denied", "reason", "proxy_key_not_found")
+		logger.Info("forward proxy connect denied", "reason", "proxy_key_not_found")
 		return nil, false
 	}
 	if !key.Enabled {
-		slog.Info("forward proxy connect denied", "reason", "proxy_key_disabled", "api_key_id", key.ID, "user_id", key.UserID)
+		logger.Info("forward proxy connect denied", "reason", "proxy_key_disabled", "api_key_id", key.ID, "user_id", key.UserID)
 		return nil, false
 	}
 	if rejectExpiredKey(ctx, p.store, key, p.now()) {
-		slog.Info("forward proxy connect denied", "reason", "proxy_key_expired", "api_key_id", key.ID, "user_id", key.UserID)
+		logger.Info("forward proxy connect denied", "reason", "proxy_key_expired", "api_key_id", key.ID, "user_id", key.UserID)
 		return nil, false
 	}
 	return key, true
@@ -301,12 +301,12 @@ func parseForwardConnectHost(authority string) (string, bool) {
 func (p *ForwardProxy) lookupForwardHostPolicy(ctx context.Context, host string) (string, bool) {
 	st, err := p.store.GetSettings(ctx)
 	if err != nil {
-		slog.Error("forward proxy load host policy failed", "error", err, "host", host)
+		logger.Error("forward proxy load host policy failed", "error", err, "host", host)
 		return "", false
 	}
 	rules, err := dto.DecodeProxyHosts(st.ProxyHosts)
 	if err != nil {
-		slog.Error("forward proxy decode host policy failed", "error", err, "host", host)
+		logger.Error("forward proxy decode host policy failed", "error", err, "host", host)
 		return "", false
 	}
 	for _, rule := range rules {
@@ -322,7 +322,7 @@ func (p *ForwardProxy) lookupForwardHostPolicy(ctx context.Context, host string)
 func (p *ForwardProxy) serveForwardTunnel(w http.ResponseWriter, r *http.Request, host string, id forwardIdentity) {
 	upstream, err := p.dial(r.Context(), "tcp", net.JoinHostPort(host, forwardConnectPort))
 	if err != nil {
-		slog.Warn("forward proxy tunnel dial failed", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+		logger.Warn("forward proxy tunnel dial failed", "error", err, "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 		w.Header().Set("Connection", "close")
 		writeForwardGenericError(w, http.StatusBadGateway, msgForwardUpstreamFailed)
 		return
@@ -375,7 +375,7 @@ func (p *ForwardProxy) serveForwardTunnel(w http.ResponseWriter, r *http.Request
 	_ = upstream.Close()
 	_ = clientConn.Close()
 	<-errc
-	slog.Info("forward proxy tunnel closed", "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
+	logger.Info("forward proxy tunnel closed", "host", host, "user_id", id.UserID, "api_key_id", id.APIKeyID)
 }
 
 // serveForwardInspect 执行 inspect 分支：hijack 后回 200，再交给 TLS 终结服务。

@@ -17,10 +17,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // ErrMasterKeyNotConfigured 表示未配置主密钥，重加密迁移无法执行。
@@ -140,7 +140,7 @@ func reencryptColumn[T any, ID comparable](
 		newValue, changed, migrateErr := migrateSecretValue(valueOf(row))
 		if migrateErr != nil {
 			failed++
-			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", migrateErr)
+			logger.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", migrateErr)
 			continue
 		}
 		if !changed {
@@ -151,7 +151,7 @@ func reencryptColumn[T any, ID comparable](
 			idOf(row), valueOf(row), newValue)
 		if updateErr != nil {
 			failed++
-			slog.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", updateErr)
+			logger.Warn("encryption migration failed", "table", table, "id", idOf(row), "error", updateErr)
 			continue
 		}
 		if !updated {

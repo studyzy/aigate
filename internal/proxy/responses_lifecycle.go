@@ -29,11 +29,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -106,7 +106,7 @@ func (h *Handler) handleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 	}
 	deleted, err := deleteResponseStateIfStatus(h.store, r.Context(), row.ID, terminalResponseStatuses...)
 	if err != nil {
-		slog.Error("delete response state failed", "error", err, "response_id", row.ID)
+		logger.Error("delete response state failed", "error", err, "response_id", row.ID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
@@ -118,7 +118,7 @@ func (h *Handler) handleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 			writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 			return
 		case err != nil:
-			slog.Error("reload response state failed", "error", err, "response_id", row.ID)
+			logger.Error("reload response state failed", "error", err, "response_id", row.ID)
 			writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 			return
 		case !isTerminalResponseStatus(current.Status):
@@ -131,7 +131,7 @@ func (h *Handler) handleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 		// 仍未命中才是并发删除抢先，按「已不存在」处理。
 		retried, err := deleteResponseStateIfStatus(h.store, r.Context(), row.ID, terminalResponseStatuses...)
 		if err != nil {
-			slog.Error("retry delete response state failed", "error", err, "response_id", row.ID)
+			logger.Error("retry delete response state failed", "error", err, "response_id", row.ID)
 			writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 			return
 		}
@@ -173,7 +173,7 @@ func (h *Handler) handleCancelResponse(w http.ResponseWriter, r *http.Request) {
 		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return
 	default:
-		slog.Error("cancel response state failed", "error", err, "response_id", row.ID)
+		logger.Error("cancel response state failed", "error", err, "response_id", row.ID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
@@ -185,7 +185,7 @@ func (h *Handler) handleCancelResponse(w http.ResponseWriter, r *http.Request) {
 	// 顺序不能颠倒——先中断再写状态会留下「上游已停、行仍是 in_progress」的窗口，
 	// 那期间的后台收尾会按普通失败写入 failed。
 	if h.abortBackgroundRun(row.ID) {
-		slog.Info("aborted in-flight background upstream request", "response_id", row.ID)
+		logger.Info("aborted in-flight background upstream request", "response_id", row.ID)
 	}
 	httpx.WriteJSON(w, http.StatusOK, cancelResponseObject(current, row))
 }
@@ -228,13 +228,13 @@ func (h *Handler) loadOwnedResponseStateByID(
 		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return nil, false
 	default:
-		slog.Error("load response state failed", "error", err, "response_id", id)
+		logger.Error("load response state failed", "error", err, "response_id", id)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return nil, false
 	}
 	// 归属失配走与「不存在」相同的出口；日志不记录该行属于谁（避免运维侧出现影子信息）。
 	if row.OwnerUserID != key.UserID {
-		slog.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID,
+		logger.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID,
 			"endpoint", r.Method+" "+r.URL.Path)
 		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return nil, false

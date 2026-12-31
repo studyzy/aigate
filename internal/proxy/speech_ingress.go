@@ -23,7 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"net/http"
 	"strings"
 	"time"
@@ -94,7 +94,7 @@ func speechInputCharacters(input, providerName string) int {
 func (h *Handler) currentSpeechPrice(ctx context.Context, providerModelID uint) (model.AIModelPrice, bool) {
 	snapshots, err := h.store.ListProviderModelPriceSnapshots(ctx, providerModelID)
 	if err != nil {
-		slog.Warn("load speech price snapshot failed",
+		logger.Warn("load speech price snapshot failed",
 			"error", err, "provider_model_id", providerModelID)
 		return model.AIModelPrice{}, false
 	}
@@ -278,7 +278,7 @@ func (h *Handler) forwardSpeech(
 		outcome, result, statusCode := h.speechAttempt(attemptCtx, target, p, body, customHeaders, w, flusher, opts)
 		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 			h.observeAttempt(target, outcome)
-			slog.Warn("speech upstream unavailable, falling back",
+			logger.Warn("speech upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -293,7 +293,7 @@ func (h *Handler) forwardSpeech(
 			return
 		}
 		if outcome.err != nil {
-			slog.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
+			logger.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
 			if isUpstreamBodyReadError(outcome.err) {
 				if lerr := h.logUsage(ctx, key, target, nil, http.StatusInternalServerError, start); lerr != nil {
 					h.writeUsageRecordError(w, r, lerr)
@@ -340,11 +340,11 @@ func (h *Handler) finishStreamedSpeech(
 	}
 	usage.InputCharacters = speechInputCharacters(input, target.Provider)
 	if streamErr != nil {
-		slog.Error("upstream speech stream error after output", "error", streamErr, "model", target.ModelID)
+		logger.Error("upstream speech stream error after output", "error", streamErr, "model", target.ModelID)
 	}
 	if lerr := h.logUsage(ctx, key, target, usage, http.StatusOK, start); lerr != nil {
 		// 已发出 200 响应无法返回 503：按实时会话同类显式偏差记独立告警，供运维对账。
-		slog.Error("audio usage loss alert",
+		logger.Error("audio usage loss alert",
 			"error_category", "audio_usage_record_failed",
 			"alert", "audio_usage_loss",
 			"provider_model_id", target.ProviderModelID,

@@ -25,12 +25,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
@@ -257,7 +257,7 @@ func captureMiddleware(next http.Handler, sink Sink, maxRequestBodyBytes int64, 
 		original := r.Body
 		prefix, err := io.ReadAll(io.LimitReader(original, maxRequestBodyBytes+1))
 		if err != nil {
-			slog.Warn("request log: read request body prefix failed", "error", err)
+			logger.Warn("request log: read request body prefix failed", "error", err)
 		}
 		r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(prefix), original))
 
@@ -271,6 +271,7 @@ func captureMiddleware(next http.Handler, sink Sink, maxRequestBodyBytes int64, 
 		pmRec := &providerModelRecorder{}
 		ctx = withProviderModelRecorder(ctx, pmRec)
 		ctx = WithRequestID(ctx, id)
+		ctx = logger.WithField(ctx, "request_id", id)
 		ctx = withInternalLog(ctx, &internalLog{
 			sink:                sink,
 			apiKeyHash:          apiKeyHash,
@@ -357,7 +358,7 @@ func NewRequestID() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand 在 Go 1.24 下实际不会返回错误；万一发生仍返回合法 32 位 hex。
-		slog.Warn("request log: generate request id failed", "error", err)
+		logger.Warn("request log: generate request id failed", "error", err)
 	}
 	return hex.EncodeToString(b[:])
 }
@@ -411,7 +412,7 @@ func filterHeaders(h http.Header) string {
 	b, err := json.Marshal(kept)
 	if err != nil {
 		// map[string][]string 的 json.Marshal 不会失败；保底返回空对象，不影响数据面。
-		slog.Warn("request log: marshal headers failed", "error", err)
+		logger.Warn("request log: marshal headers failed", "error", err)
 		return "{}"
 	}
 	return string(b)

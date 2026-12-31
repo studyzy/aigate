@@ -22,12 +22,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"sync/atomic"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/metrics"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/quota"
@@ -157,7 +157,7 @@ func clampNonNegative(v int64) int64 {
 func newUsageID() string {
 	var buf [32]byte
 	if _, err := rand.Read(buf[:]); err != nil {
-		slog.Warn("generate usage id with crypto/rand failed, using timestamp fallback", "error", err)
+		logger.Warn("generate usage id with crypto/rand failed, using timestamp fallback", "error", err)
 		seq := usageIDFallbackSeq.Add(1)
 		return fmt.Sprintf("%032x%032x", uint64(time.Now().UTC().UnixNano()), seq)
 	}
@@ -182,7 +182,7 @@ func (r *Recorder) bill(ctx context.Context, entry *model.LLMUsageLog) {
 		InputAudioSeconds:     entry.InputAudioSeconds,
 	})
 	if err != nil {
-		slog.Warn("usage billing failed, storing zero cost",
+		logger.Warn("usage billing failed, storing zero cost",
 			"error", err, "provider_model_id", entry.ProviderModelID, "api_key_id", entry.APIKeyID)
 	}
 	// 失败时 Result 可能部分有效：保留引擎已算出的模型币种金额，平台金额按结果取值。
@@ -201,7 +201,7 @@ func (r *Recorder) bill(ctx context.Context, entry *model.LLMUsageLog) {
 		entry.PricingSource = model.PricingSourceComputed
 	}
 	if res.VendorNanos == math.MaxInt64 || res.PlatformNanos == math.MaxInt64 {
-		slog.Warn("usage billing saturated",
+		logger.Warn("usage billing saturated",
 			"vendor_nanos", res.VendorNanos, "platform_nanos", res.PlatformNanos,
 			"provider_model_id", entry.ProviderModelID, "api_key_id", entry.APIKeyID)
 	}

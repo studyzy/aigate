@@ -32,11 +32,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -150,11 +150,11 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 			// 入口形状或跨协议字段在本地转换阶段就被拒绝：上游请求根本没发出，
 			// 不能按 502 记账，也不能计入上游健康度/熔断。
 			outcome = attemptHealthOutcome(http.StatusBadRequest, err, false, r.Context())
-			slog.Warn("decision request rejected before upstream", "error", err, "model", resolved.ModelID)
+			logger.Warn("decision request rejected before upstream", "error", err, "model", resolved.ModelID)
 			h.writeDecisionBadRequest(w, kind, err)
 			return
 		}
-		slog.Error("decision upstream error", "error", err, "model", resolved.ModelID)
+		logger.Error("decision upstream error", "error", err, "model", resolved.ModelID)
 		// 非流式：先同步记账成功再写响应。
 		if lerr := h.logDecisionUsage(r.Context(), key, resolved, nil, http.StatusBadGateway, start); lerr != nil {
 			h.writeUsageRecordError(w, r, lerr)
@@ -177,7 +177,7 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 	}
 	out, err := encodeDecisionResponse(kind, result.Resp)
 	if err != nil {
-		slog.Error("encode decision response failed", "error", err, "model", resolved.ModelID)
+		logger.Error("encode decision response failed", "error", err, "model", resolved.ModelID)
 		if lerr := h.logDecisionUsage(r.Context(), key, resolved, result.Resp, http.StatusBadGateway, start); lerr != nil {
 			h.writeUsageRecordError(w, r, lerr)
 			return

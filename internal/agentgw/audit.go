@@ -17,11 +17,11 @@ package agentgw
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -84,7 +84,7 @@ func (w *CallWriter) Start() {
 			for entry := range w.ch {
 				if err := w.store.InsertAgentCall(ctx, &entry); err != nil {
 					// 只记元数据；数据库错误链不外传。
-					slog.Error("Agent 调用审计落库失败", "agent", entry.AgentName,
+					logger.Error("Agent 调用审计落库失败", "agent", entry.AgentName,
 						"method", entry.Method, "error_kind", entry.ErrorKind, "error", err)
 				}
 			}
@@ -104,7 +104,7 @@ func (w *CallWriter) Submit(call model.AgentCall) {
 	case w.ch <- call:
 	default:
 		n := w.dropped.Add(1)
-		slog.Warn("Agent 审计队列已满，丢弃一行", "dropped_total", n)
+		logger.Warn("Agent 审计队列已满，丢弃一行", "dropped_total", n)
 	}
 }
 
@@ -165,10 +165,10 @@ func (w *CallWriter) pruneOnce(ctx context.Context, retention time.Duration) {
 	before := time.Now().UTC().Add(-retention)
 	n, err := w.store.DeleteAgentCallsBefore(pruneCtx, before)
 	if err != nil {
-		slog.Warn("Agent 审计行清理失败", "retention", retention.String(), "error", err)
+		logger.Warn("Agent 审计行清理失败", "retention", retention.String(), "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("Agent 审计行清理完成", "rows", n, "retention", retention.String())
+		logger.Info("Agent 审计行清理完成", "rows", n, "retention", retention.String())
 	}
 }

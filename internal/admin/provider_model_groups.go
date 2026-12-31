@@ -17,13 +17,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -525,7 +525,7 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 		// 但后续响应绝不能因刷新/组装失败再返回 500。
 		refreshed, rerr := store.ListProviderModelGroup(r.Context(), id)
 		if rerr != nil {
-			slog.Warn("refresh model group after price correction failed", "model_id", id, "error", rerr)
+			logger.Warn("refresh model group after price correction failed", "model_id", id, "error", rerr)
 		} else {
 			groupRows = refreshed
 		}
@@ -542,14 +542,14 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 		for _, pid := range res.PriceIDs {
 			n, err := billing.ResyncPriceUsage(r.Context(), store, pid, res.PeakHoursChanged[pid])
 			if err != nil {
-				slog.Warn("resync price usage after group correction failed", "price_id", pid, "error", err)
+				logger.Warn("resync price usage after group correction failed", "price_id", pid, "error", err)
 				continue
 			}
 			resynced += n
 		}
 		out, err := toModelResponsesWithPrice(r, store, groupRows)
 		if err != nil {
-			slog.Warn("build model responses after group price correction failed", "model_id", id, "error", err)
+			logger.Warn("build model responses after group price correction failed", "model_id", id, "error", err)
 			out = make([]modelResponse, 0, len(groupRows))
 			for i := range groupRows {
 				out = append(out, toModelResponse(&groupRows[i]))

@@ -24,12 +24,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -514,7 +515,7 @@ func (p *esPlugin) Write(ctx context.Context, entries []Entry) error {
 		if bulkResp.Errors {
 			// 只告警、不返回错误、不重试；把首条 item.error 的截断摘要带进结构化字段，
 			// 避免 _bulk 的逐条失败原因被完全丢弃（I2）。
-			slog.Warn("es bulk write reported item errors",
+			logger.Warn("es bulk write reported item errors",
 				"entries", len(entries),
 				"first_error", esBulkErrorDetail(bulkResp.Items))
 		}

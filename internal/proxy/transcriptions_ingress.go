@@ -24,8 +24,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"io"
-	"log/slog"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -280,7 +280,7 @@ func (h *Handler) forwardTranscriptions(
 		)
 		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 			h.observeAttempt(target, outcome)
-			slog.Warn("transcription upstream unavailable, falling back",
+			logger.Warn("transcription upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -300,7 +300,7 @@ func (h *Handler) forwardTranscriptions(
 				httpx.WriteError(w, http.StatusBadRequest, msgInvalidMultipart)
 				return
 			}
-			slog.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
+			logger.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
 			if isUpstreamBodyReadError(outcome.err) {
 				if lerr := h.logUsage(ctx, key, target, nil, http.StatusInternalServerError, start); lerr != nil {
 					h.writeUsageRecordError(w, r, lerr)
@@ -368,12 +368,12 @@ func (h *Handler) finishStreamedTranscription(
 	}
 	usage = applyUploadedAudioSeconds(usage, uploadedSeconds)
 	if streamErr != nil {
-		slog.Error("upstream transcription stream error after output",
+		logger.Error("upstream transcription stream error after output",
 			"error", streamErr, "model", target.ModelID)
 	}
 	if lerr := h.logUsage(ctx, key, target, usage, http.StatusOK, start); lerr != nil {
 		// 已发出 200 响应无法返回 503：按实时会话同类显式偏差记独立告警，供运维对账。
-		slog.Error("audio usage loss alert",
+		logger.Error("audio usage loss alert",
 			"error_category", "audio_usage_record_failed",
 			"alert", "audio_usage_loss",
 			"provider_model_id", target.ProviderModelID,

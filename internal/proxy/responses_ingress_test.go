@@ -1485,9 +1485,9 @@ func TestResponsesIngress_ResponsesPassthroughNeverInjectsChatMaxTokens(t *testi
 			wantOutput: nil,
 		},
 		{
-			name:       "over-reported client budget is tightened to the model limit",
+			name:       "client budget is passed through unchanged despite the model declaration",
 			raw:        `{"model":"deepseek-flash","input":"hi","max_output_tokens":1024000}`,
-			wantOutput: float64(65535),
+			wantOutput: float64(1024000),
 		},
 	}
 	for _, tc := range tests {

@@ -22,11 +22,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strings"
 
 	"trpc.group/trpc-go/trpc-agent-go/plugin"
 	"trpc.group/trpc-go/trpc-agent-go/tool"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // GatePluginName 是闸门插件在框架 Runner 中的稳定唯一名称。
@@ -92,7 +93,7 @@ func (g *GatePlugin) BeforeTool(ctx context.Context, args *tool.BeforeToolArgs) 
 		return gateDeniedResult(approvalGateRunContextMissing), nil
 	}
 	if g.catalog == nil {
-		slog.WarnContext(ctx, "assistant approval gate is not configured", "run_id", info.RunID, "session_id", info.SessionID)
+		logger.WarnContext(ctx, "assistant approval gate is not configured", "run_id", info.RunID, "session_id", info.SessionID)
 		return gateDeniedResult(approvalGateNotConfigured), nil
 	}
 	inv := g.parseInvocation(args)
@@ -112,7 +113,7 @@ func (g *GatePlugin) BeforeTool(ctx context.Context, args *tool.BeforeToolArgs) 
 		return nil, nil
 	}
 	if g.approvals == nil {
-		slog.WarnContext(ctx, "assistant approval gate is not configured", "run_id", info.RunID, "operation", meta.ID)
+		logger.WarnContext(ctx, "assistant approval gate is not configured", "run_id", info.RunID, "operation", meta.ID)
 		if g.executor != nil {
 			g.executor.RecordRejection(ctx, inv, ApprovalAuditOutcomeDenied, "")
 		}
@@ -130,7 +131,7 @@ func (g *GatePlugin) BeforeTool(ctx context.Context, args *tool.BeforeToolArgs) 
 		if errors.Is(err, ErrApprovalTooLarge) {
 			message = approvalMessageTooLarge
 		}
-		slog.WarnContext(ctx, "assistant approval request failed",
+		logger.WarnContext(ctx, "assistant approval request failed",
 			"run_id", info.RunID, "session_id", info.SessionID, "operation", meta.ID)
 		if g.executor != nil {
 			g.executor.RecordRejection(ctx, inv, ApprovalAuditOutcomeDenied, "")

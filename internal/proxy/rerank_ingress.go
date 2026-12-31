@@ -23,13 +23,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/callback"
 	"github.com/tencentcloud/aigate/internal/httpx"
 	"github.com/tencentcloud/aigate/internal/jsonx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/routemetrics"
@@ -155,7 +155,7 @@ func (h *Handler) forwardRerank(
 		outcome, result, statusCode := h.rerankAttempt(attemptCtx, target, p, originalBody, customHeaders)
 		if outcome.shouldFallback() && h.nextFallbackTarget(chain, tried) != nil {
 			h.observeAttempt(target, outcome)
-			slog.Warn("rerank upstream unavailable, falling back",
+			logger.Warn("rerank upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -169,7 +169,7 @@ func (h *Handler) forwardRerank(
 				httpx.WriteError(w, http.StatusBadRequest, msgInvalidJSON)
 				return
 			}
-			slog.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
+			logger.Error("upstream request error", "error", outcome.err, "model", target.ModelID)
 			if isUpstreamBodyReadError(outcome.err) {
 				if lerr := h.logUsage(ctx, key, target, nil, http.StatusInternalServerError, start); lerr != nil {
 					h.writeUsageRecordError(w, r, lerr)

@@ -16,9 +16,9 @@ package model
 import (
 	"context"
 	"fmt"
-	"log/slog"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // RotateResult 汇总一次密文轮换的结果。
@@ -133,7 +133,7 @@ func rotateSecretColumn[T any, ID comparable](
 		newValue, changed, reencryptErr := crypto.Reencrypt(oldValue)
 		if reencryptErr != nil {
 			result.Unrecoverable++
-			slog.Warn("secret rotation skipped unrecoverable value",
+			logger.Warn("secret rotation skipped unrecoverable value",
 				"table", table, "id", id, "error", reencryptErr)
 			continue
 		}
@@ -144,7 +144,7 @@ func rotateSecretColumn[T any, ID comparable](
 		updated, updateErr := updateSecretIfUnchanged(ctx, store, table, column, id, oldValue, newValue)
 		if updateErr != nil {
 			result.Failed++
-			slog.Warn("secret rotation update failed",
+			logger.Warn("secret rotation update failed",
 				"table", table, "id", id, "error", updateErr)
 			continue
 		}

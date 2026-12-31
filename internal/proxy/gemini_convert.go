@@ -22,8 +22,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"strconv"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // bridgeFrag 是消息重排前的中间片段；origSeq 为片段在原始列表中的序号。
@@ -81,7 +83,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 	for _, item := range contents {
 		cm, ok := item.(map[string]any)
 		if !ok {
-			slog.Debug("gemini bridge: skipping non-object content item")
+			logger.Debug("gemini bridge: skipping non-object content item")
 			continue
 		}
 		role := "user"
@@ -137,7 +139,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 				if strings.HasPrefix(mime, "image/") && data != "" {
 					mediaParts = append(mediaParts, gemBridgeImageURLPart("data:"+mime+";base64,"+data))
 				} else {
-					slog.Warn("gemini bridge: skipping non-image or empty inlineData part", "mime_type", mime)
+					logger.Warn("gemini bridge: skipping non-image or empty inlineData part", "mime_type", mime)
 				}
 			}
 			if fd, ok := gemBridgeFirstMap(p, "fileData", "file_data"); ok {
@@ -148,7 +150,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 					// 直接透传图片 URL，绝不主动下载远端内容。
 					mediaParts = append(mediaParts, gemBridgeImageURLPart(uri))
 				} else {
-					slog.Warn("gemini bridge: skipping unsupported fileData part", "mime_type", mime)
+					logger.Warn("gemini bridge: skipping unsupported fileData part", "mime_type", mime)
 				}
 			}
 		}
@@ -217,7 +219,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 			}
 			appendFrag(m, "", false)
 		} else {
-			slog.Debug("gemini bridge: skipping content with no convertible parts", "role", role)
+			logger.Debug("gemini bridge: skipping content with no convertible parts", "role", role)
 		}
 	}
 
@@ -382,7 +384,7 @@ func gemBridgeResolveToolFrags(frags []bridgeFrag) {
 		}
 		if id, _ := f.msg["tool_call_id"].(string); id != "" {
 			if consumed[id] || !gemBridgePrecedingAssistantsHaveCall(frags, i, id) {
-				slog.Debug("gemini bridge: converting orphan functionResponse to user text", "tool_call_id", id, "tool_name", f.toolName)
+				logger.Debug("gemini bridge: converting orphan functionResponse to user text", "tool_call_id", id, "tool_name", f.toolName)
 				toUserText(f)
 				continue
 			}
@@ -413,7 +415,7 @@ func gemBridgeResolveToolFrags(frags []bridgeFrag) {
 			}
 		}
 		if found == "" {
-			slog.Debug("gemini bridge: converting unmatched functionResponse to user text", "tool_name", f.toolName)
+			logger.Debug("gemini bridge: converting unmatched functionResponse to user text", "tool_name", f.toolName)
 			toUserText(f)
 			continue
 		}
@@ -545,13 +547,43 @@ func gemBridgeWarnUnpairedCalls(msgs []map[string]any) {
 		for _, c := range calls {
 			id, _ := c["id"].(string)
 			if id != "" && !present[id] {
-				slog.Warn("gemini bridge: tool_call has no matching tool result message", "tool_call_id", id)
+				logger.Warn("gemini bridge: tool_call has no matching tool result message", "tool_call_id", id)
 			}
 		}
 	}
 }
 
-// gemBridgeTools 只转换 functionDeclarations，schema 原样保留不做清洗。
+// gemSchemaInt64Keys 是 Gemini Schema 中 protojson 编码为十进制字符串的 int64 约束字段。
+var gemSchemaInt64Keys = map[string]bool{
+	"maxItems": true, "minItems": true,
+	"maxProperties": true, "minProperties": true,
+	"maxLength": true, "minLength": true,
+}
+
+// gemBridgeNormalizeSchemaInts 原地修正 protojson 把 int64 编成字符串的值（如 "maxItems":"12"），
+// 避免桥接到 OpenAI / vLLM 上游时因 JSON Schema 元校验失败被拒；仅处理字段名匹配项，不动 enum 等字符串值。
+func gemBridgeNormalizeSchemaInts(v any) {
+	switch node := v.(type) {
+	case map[string]any:
+		for k, val := range node {
+			if gemSchemaInt64Keys[k] {
+				if s, ok := val.(string); ok {
+					if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+						node[k] = n
+					}
+				}
+				continue
+			}
+			gemBridgeNormalizeSchemaInts(val)
+		}
+	case []any:
+		for _, item := range node {
+			gemBridgeNormalizeSchemaInts(item)
+		}
+	}
+}
+
+// gemBridgeTools 只转换 functionDeclarations；parametersJsonSchema 原样保留，parameters 仅归一化 int64 字符串约束。
 func gemBridgeTools(v any) []map[string]any {
 	arr, _ := v.([]any)
 	tools := make([]map[string]any, 0)
@@ -563,7 +595,7 @@ func gemBridgeTools(v any) []map[string]any {
 		decls, ok := tm["functionDeclarations"].([]any)
 		if !ok {
 			if len(tm) > 0 {
-				slog.Debug("gemini bridge: ignoring non-functionDeclarations builtin tool entry")
+				logger.Debug("gemini bridge: ignoring non-functionDeclarations builtin tool entry")
 			}
 			continue
 		}
@@ -578,7 +610,10 @@ func gemBridgeTools(v any) []map[string]any {
 				fn["description"] = desc
 			}
 			params := map[string]any{"type": "object", "properties": map[string]any{}}
-			if p, ok := gemBridgeFirstMap(d, "parametersJsonSchema", "parameters_json_schema", "parameters"); ok {
+			if p, ok := gemBridgeFirstMap(d, "parametersJsonSchema", "parameters_json_schema"); ok {
+				params = p
+			} else if p, ok := gemBridgeFirstMap(d, "parameters"); ok {
+				gemBridgeNormalizeSchemaInts(p)
 				params = p
 			}
 			fn["parameters"] = params
