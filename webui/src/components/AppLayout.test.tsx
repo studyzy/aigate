@@ -144,6 +144,31 @@ describe("AppLayout", () => {
     expect(container.querySelector('[data-testid="build-info"]')).toBeNull();
   });
 
+  it("opens the mobile navigation drawer as a dialog and closes it from a nav link", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch());
+
+    renderLayout();
+    const menu = await screen.findByRole("button", {
+      name: translate("en", "nav.menu"),
+    });
+    expect(menu.tagName).toBe("BUTTON");
+    expect(menu).toHaveAttribute("type", "button");
+    expect(menu).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(menu);
+    const dialog = await screen.findByRole("dialog", {
+      name: translate("en", "nav.menu"),
+    });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(within(dialog).getByRole("link", { name: translate("en", "nav.dashboard") }));
+    await waitFor(() => expect(menu).toHaveAttribute("aria-expanded", "false"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("shows the unread badge and opens the notifications page from the bell", async () => {
     setLang("en");
     setToken("test-token");

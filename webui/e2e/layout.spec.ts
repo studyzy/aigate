@@ -73,11 +73,15 @@ test("opens the navigation drawer on a narrow viewport", async ({ page }) => {
   await expect(page.locator("aside")).toBeHidden();
 
   await page.getByRole("button", { name: "Menu" }).click();
+  const drawer = page.getByRole("dialog", { name: "Menu" });
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toHaveAttribute("aria-label", "Menu");
   await expect(page.getByRole("link", { name: "Providers", exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Providers", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Providers" })).toBeVisible();
   await expect(page.locator("aside")).toBeHidden();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("opens a drawer as a dialog and closes it with Escape", async ({ page }) => {

@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { LogoutIcon, MenuFoldIcon, MenuIcon, MenuUnfoldIcon } from "tdesign-icons-react";
+import { Button } from "tdesign-react";
 
 import type { NotificationList } from "@/api/types";
 import logoMark from "@/assets/logo-mark.svg";
@@ -19,7 +21,7 @@ import {
   DEFAULT_SIDEBAR_FEATURES,
   type SidebarFeatures,
 } from "./sidebarNav";
-import { useModalA11y } from "./ui/useModalA11y";
+import { Drawer } from "./td/Drawer";
 import { LangSwitch } from "./LangSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { clearCSRFToken, clearToken } from "@/lib/session";
@@ -170,38 +172,6 @@ export function SidebarNavLinks({
     </nav>
   );
 }
-function PanelIcon() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <rect x="2.5" y="3.5" width="15" height="13" rx="2" />
-      <path d="M7.5 3.5v13" />
-    </svg>
-  );
-}
-function HamburgerIcon() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-4 w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-    >
-      <path d="M3 5.5h14M3 10h14M3 14.5h14" />
-    </svg>
-  );
-}
 // NotificationBell 轮询未读通知数，作为进入个人通知页的入口。
 function NotificationBell() {
   const { t } = useI18n();
@@ -213,10 +183,12 @@ function NotificationBell() {
   });
   const unread = data?.unread_count ?? 0;
   return (
-    <button
-      type="button"
+    <Button
+      theme="default"
+      variant="text"
       aria-label={t("notification.bell")}
-      className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-8 sm:w-8"
+      className="relative"
+      style={{ width: 32, height: 32, padding: 0 }}
       onClick={() => navigate("/my/notifications")}
     >
       <NavIcon name="notifications" />
@@ -228,7 +200,7 @@ function NotificationBell() {
           {unread > 99 ? "99+" : unread}
         </span>
       ) : null}
-    </button>
+    </Button>
   );
 }
 export function AppLayout() {
@@ -247,7 +219,6 @@ export function AppLayout() {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? "collapsed" : "open");
   }, [collapsed]);
   const closeMobile = () => setMobileOpen(false);
-  const mobileRef = useModalA11y<HTMLDivElement>(mobileOpen, closeMobile);
 
   async function signOut() {
     try {
@@ -292,52 +263,54 @@ export function AppLayout() {
         )}
       </aside>
 
-      {mobileOpen ? (
-        <div className="fixed inset-0 z-40 flex md:hidden">
-          <aside
-            ref={mobileRef}
-            role="dialog"
-            aria-modal="true"
-            aria-label={t("nav.menu")}
-            tabIndex={-1}
-            className="flex min-h-0 w-60 shrink-0 flex-col border-r border-line bg-surface shadow-pop outline-none"
-          >
-            <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
-              <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
-            </div>
-            <SidebarNavLinks onNavigate={closeMobile} role={role} />
-            <div className="shrink-0">
-              <BuildInfoBadge />
-            </div>
-          </aside>
-          <div
-            aria-hidden="true"
-            className="flex-1 bg-scrim/35 backdrop-blur-[2px] dark:bg-scrim/60"
-            onClick={closeMobile}
-          />
+      <Drawer
+        open={mobileOpen}
+        title={t("nav.menu")}
+        ariaLabel={t("nav.menu")}
+        placement="left"
+        size="240px"
+        padded={false}
+        headerVisible={false}
+        closeOnOverlayClick={true}
+        onClose={closeMobile}
+      >
+        <div className="flex h-full flex-col bg-surface">
+          <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
+            <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
+          </div>
+          <SidebarNavLinks onNavigate={closeMobile} role={role} />
+          <div className="shrink-0">
+            <BuildInfoBadge />
+          </div>
         </div>
-      ) : null}
+      </Drawer>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-line bg-surface/90 px-2 backdrop-blur sm:gap-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label={t("nav.menu")}
-              aria-expanded={mobileOpen}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-9 sm:w-9 md:hidden"
-              onClick={() => setMobileOpen(true)}
-            >
-              <HamburgerIcon />
-            </button>
-            <button
-              type="button"
-              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-              className="hidden h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 md:inline-flex"
-              onClick={() => setCollapsed((v) => !v)}
-            >
-              <PanelIcon />
-            </button>
+            <span className="inline-flex md:hidden">
+              <Button
+                theme="default"
+                variant="text"
+                aria-label={t("nav.menu")}
+                aria-expanded={mobileOpen}
+                style={{ width: 36, height: 36, padding: 0 }}
+                onClick={() => setMobileOpen(true)}
+              >
+                <MenuIcon />
+              </Button>
+            </span>
+            <span className="hidden md:inline-flex">
+              <Button
+                theme="default"
+                variant="text"
+                aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+                style={{ width: 36, height: 36, padding: 0 }}
+                onClick={() => setCollapsed((v) => !v)}
+              >
+                {collapsed ? <MenuUnfoldIcon /> : <MenuFoldIcon />}
+              </Button>
+            </span>
             <div className="ml-2 hidden min-w-0 items-center sm:flex">
               <span className="truncate text-sm font-medium text-slate-700">{pageLabel}</span>
             </div>
@@ -348,16 +321,15 @@ export function AppLayout() {
             <ThemeSwitch />
             <span className="hidden h-5 w-px bg-line lg:block" aria-hidden="true" />
             <NotificationBell />
-            <button
-              type="button"
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg px-2 text-sm text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 sm:h-8 sm:px-2.5"
+            <Button
+              theme="default"
+              variant="text"
+              aria-label={t("nav.logout")}
               onClick={() => void signOut()}
+              icon={<LogoutIcon />}
             >
-              <svg viewBox="0 0 20 20" aria-hidden="true" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M8.2 16.5H5.8A1.5 1.5 0 0 1 4.3 15V5A1.5 1.5 0 0 1 5.8 3.5h2.4M12.8 6.8 16 10l-3.2 3.2M16 10H8.2" />
-              </svg>
               <span className="hidden sm:inline">{t("nav.logout")}</span>
-            </button>
+            </Button>
           </div>
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto">
