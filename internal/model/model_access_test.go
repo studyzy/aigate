@@ -133,6 +133,10 @@ func TestGroupAllowedModelIDs(t *testing.T) {
 		ParentGroupID:   root.ID,
 		AllowedModelIDs: model.ModelIDList{2, 3},
 	})
+	inheriting := mustCreateGroup(t, store, &model.Group{
+		Name:          "inheriting",
+		ParentGroupID: root.ID,
+	})
 	leaf := mustCreateGroup(t, store, &model.Group{
 		Name:               "leaf",
 		ParentGroupID:      child.ID,
@@ -152,6 +156,7 @@ func TestGroupAllowedModelIDs(t *testing.T) {
 	}{
 		{name: "root cap and allocation", group: root.ID, want: []uint{2, 3}, limits: true},
 		{name: "child inherits root layers", group: child.ID, want: []uint{2, 3}, limits: true},
+		{name: "unset child inherits parent group", group: inheriting.ID, want: []uint{2, 3}, limits: true},
 		{name: "leaf narrows with own cap and allocation", group: leaf.ID, want: []uint{3}, limits: true},
 		{name: "unknown group unrestricted", group: 999999, want: []uint{}, limits: false},
 	} {
@@ -225,8 +230,17 @@ func TestEffectiveAllowedModelIDs(t *testing.T) {
 		ParentGroupID:   scoped.ID,
 		AllowedModelIDs: model.ModelIDList{2},
 	})
+	parentScoped := mustCreateGroup(t, store, &model.Group{
+		Name:            "parent-scoped",
+		AllowedModelIDs: model.ModelIDList{1, 2},
+	})
+	leafUnset := mustCreateGroup(t, store, &model.Group{
+		Name:          "leaf-unset",
+		ParentGroupID: parentScoped.ID,
+	})
 
 	openUser := mustCreateUserWithAllowedModels(t, store, "open-user", nil)
+	leafUser := mustCreateUserWithAllowedModels(t, store, "leaf-user", nil)
 	userScoped := mustCreateUserWithAllowedModels(t, store, "scoped-user", model.ModelIDList{3, 4, 5})
 	userDisjoint := mustCreateUserWithAllowedModels(t, store, "disjoint-user", model.ModelIDList{9})
 	userNarrow := mustCreateUserWithAllowedModels(t, store, "narrow-user", model.ModelIDList{2, 5})
@@ -239,6 +253,7 @@ func TestEffectiveAllowedModelIDs(t *testing.T) {
 		restricted bool
 	}{
 		{name: "open group open user", owner: openUser.ID, group: open.ID, want: []uint{}, restricted: false},
+		{name: "unset group falls back to parent group", owner: leafUser.ID, group: leafUnset.ID, want: []uint{1, 2}, restricted: true},
 		{name: "open group user list applies", owner: userScoped.ID, group: open.ID, want: []uint{3, 4, 5}, restricted: true},
 		{name: "group narrows user list", owner: userScoped.ID, group: scoped.ID, want: []uint{3, 4}, restricted: true},
 		{name: "disjoint user list yields empty set", owner: userDisjoint.ID, group: scoped.ID, want: []uint{}, restricted: true},

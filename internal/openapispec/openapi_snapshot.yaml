@@ -8540,10 +8540,10 @@ paths:
         `project_admin` 带 `?project_id=` 时以已绑定项目为所有者，Key 的 `user_id` / `group_id`
         使用项目行；其余校验与个人密钥相同。
         校验顺序：数量上限（`settings.user_key_limit`，默认 5；`0` = 不限，超限 400
-        `key limit reached (limit N)`）→ 通配绑定（`service_model_id: 0` 只允许管理面设置，
-        自助接口以 403 `model not available for this user` 拒绝）→ 模型范围（只能绑定该成员有效白名单内的
+        `key limit reached (limit N)`）→ 模型范围（正 ID 只能绑定该成员有效白名单内的
         落地服务模型：属主 `users.allowed_model_ids` 与有效分组白名单的交集，所有层为空时允许任意未删除的下游模型（无论是否启用）；
-        越界 400）→ MCP 授权范围（只能选该用户名下已有密钥已授予的服务器与工具并集，
+        `[{service_model_id: 0}]` 单独表示「所有模型」，运行时按属主有效允许模型集合收窄；
+        每项必须显式提供 `service_model_id`；越界 400）→ MCP 授权范围（只能选该用户名下已有密钥已授予的服务器与工具并集，
         否则 403 `mcp server not available for this user` / `mcp tool not available for this user`）
         → Agent 授权范围（`agents` 只能选该用户名下已有密钥已授予的 Agent 并集，越界 403
         `agent not available for this user`）
@@ -11519,7 +11519,8 @@ components:
             已启用下游服务模型（含以后新增的），不能与正 ID 混用或重复。混用返回 400
             `service_model_id 0 must be exclusive`，重复返回 400
             `duplicate service model binding: service_model_id N`（含 `N=0`）。
-            自助密钥接口不接受 `0`，返回 403 `model not available for this user`。
+            自助密钥接口同样接受 `0`（运行时按属主有效允许模型集合收窄），但自助接口的每个绑定项
+            必须显式提供 `service_model_id`，缺失返回 400 `service_model_id is required`。
       required: [service_model_id]
 
     KeyCreateRequest:
@@ -15921,13 +15922,15 @@ components:
       description: |
         自助密钥创建。模型白名单按属主的 `users.allowed_model_ids` 与有效分组白名单
         （`allowed_model_ids_cap ∩ allowed_model_ids` 沿活跃祖先链）的交集判定；任一层为空表示不限制，
-        所有层都为空时可绑定任意未删除的下游服务模型（无论是否启用）。`bindings` 中的每个下游服务模型
-        (`service_model_id`) 都必须在该有效白名单内（否则 400 `model not available for this user`）。
+        所有层都为空时可绑定任意未删除的下游服务模型（无论是否启用）；成员未设置则落在所在组，组未设置则
+        沿活跃祖先链回退到 Parent 组。`bindings` 中的每个正下游服务模型 (`service_model_id`) 都必须在该有效白名单内
+        （否则 400 `model not available for this user`）；`[{service_model_id: 0}]` 单独表示「所有模型」，
+        运行时按属主有效允许模型集合收窄（含以后新增的模型）。每项必须显式提供 `service_model_id`，
+        缺失返回 400 `service_model_id is required`；`0` 与正 ID 混用或重复按绑定规则返回 400。
         `mcp_servers` 同样只能在
         「该用户名下已有密钥已授予的服务器与工具并集」内，超出即 403。
         `agents` 同样只能在「该用户名下已有密钥已授予的 Agent 并集」内，超出即 403。
-        通配绑定（`service_model_id: 0`）不扩大模型范围，自助接口也不接受它：
-        返回 403 `model not available for this user`。白名单存在但交集为空时返回
+        白名单存在但交集为空时返回
         400 `no available models, please contact an administrator`。
       properties:
         name:
@@ -15938,7 +15941,7 @@ components:
           description: 请求侧上限；`<= 0` 表示不封顶
         bindings:
           type: array
-          description: '只接受用户范围内的正 ID；`service_model_id: 0` 返回 403 `model not available for this user`'
+          description: '正 ID 须在属主有效范围内；`[{service_model_id: 0}]` 单独表示所有模型（运行时按属主有效允许集合收窄）；每项必须显式提供 `service_model_id`'
           items:
             $ref: '#/components/schemas/BindingRequest'
         mcp_servers:
@@ -15955,7 +15958,7 @@ components:
       type: object
       description: |
         局部更新；`bindings` / `mcp_servers` / `agents` 出现时整体替换并重新做模型/MCP/Agent 范围校验。
-        `bindings` 不接受通配 `service_model_id: 0`：返回 403 `model not available for this user`。
+        `bindings` 支持 `[{service_model_id: 0}]` 单独表示「所有模型」（规则同创建）；每项必须显式提供 `service_model_id`。
       properties:
         name:
           type: string
@@ -15965,7 +15968,7 @@ components:
           type: boolean
         bindings:
           type: array
-          description: '出现时整体替换；`service_model_id: 0` 返回 403 `model not available for this user`'
+          description: '出现时整体替换；支持 `[{service_model_id: 0}]` 单独表示所有模型，规则同创建'
           items:
             $ref: '#/components/schemas/BindingRequest'
         mcp_servers:

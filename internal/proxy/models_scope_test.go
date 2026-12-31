@@ -62,3 +62,55 @@ func TestModelsScope_FiltersByAllowedModels(t *testing.T) {
 		}
 	})
 }
+
+// TestModelsScope_WildcardFollowsOwnerFallback 钉住自助「所有模型」密钥的可见集合：
+// 成员未配置 → 所在组未配置 → 继承 Parent 组；成员配置过则按成员白名单收窄。
+func TestModelsScope_WildcardFollowsOwnerFallback(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	a := mustCreateServiceModel(t, e.store, "fallback-a")
+	b := mustCreateServiceModel(t, e.store, "fallback-b")
+	parent := &model.Group{Name: "fallback-parent", AllowedModelIDs: model.ModelIDList{a.ID}}
+	if err := e.store.CreateGroup(ctx(), parent); err != nil {
+		t.Fatalf("create parent group: %v", err)
+	}
+	child := &model.Group{Name: "fallback-child", ParentGroupID: parent.ID}
+	if err := e.store.CreateGroup(ctx(), child); err != nil {
+		t.Fatalf("create child group: %v", err)
+	}
+
+	idSet := func(entries []map[string]any) map[string]bool {
+		out := make(map[string]bool, len(entries))
+		for _, entry := range entries {
+			id, _ := entry["id"].(string)
+			out[id] = true
+		}
+		return out
+	}
+
+	t.Run("inherits parent group when user and group unset", func(t *testing.T) {
+		owner := mustCreateUser(t, e.store, "fallback-owner")
+		key, token := mustCreateKeyWithGroup(t, e.store, owner.ID, child.ID, 0)
+		mustBindServiceModels(t, e.store, key.ID, 0)
+		ids := idSet(listModelEntries(t, e, token))
+		if !ids["fallback-a"] || ids["fallback-b"] || len(ids) != 1 {
+			t.Fatalf("ids = %v, want only fallback-a (parent group scope)", ids)
+		}
+	})
+
+	t.Run("user allowlist narrows all models key", func(t *testing.T) {
+		owner := mustCreateUser(t, e.store, "fallback-owner-user")
+		if _, err := e.store.UpdateUser(ctx(), owner.ID, map[string]any{
+			"allowed_model_ids": model.ModelIDList{b.ID},
+		}); err != nil {
+			t.Fatalf("set user allowed models: %v", err)
+		}
+		key, token := mustCreateKeyWithGroup(t, e.store, owner.ID, 0, 0)
+		mustBindServiceModels(t, e.store, key.ID, 0)
+		ids := idSet(listModelEntries(t, e, token))
+		if !ids["fallback-b"] || ids["fallback-a"] || len(ids) != 1 {
+			t.Fatalf("ids = %v, want only fallback-b (user scope)", ids)
+		}
+	})
+}
