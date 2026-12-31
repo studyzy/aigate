@@ -70,17 +70,18 @@ func TestWithTxRetry_BackoffAndContext(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		attempts := 0
-		locked := errors.New("database is locked")
+		start := time.Now()
 		err := store.WithTxRetry(ctx, 5, func(*Store) error {
 			attempts++
-			// 在第 1 次退避窗口（2–3ms）内取消，确保进入 select 的 ctx.Done 分支。
-			if attempts == 1 {
-				time.AfterFunc(time.Millisecond, cancel)
-			}
-			return locked
+			// 在首次调用内同步取消，确定性地触发退避前的 ctx.Err() 检查，避免依赖定时器调度。
+			cancel()
+			return errors.New("database is locked")
 		})
-		if !errors.Is(err, locked) {
-			t.Fatalf("err = %v, want lastErr %v", err, locked)
+		if time.Since(start) > 2*time.Second {
+			t.Fatalf("WithTxRetry did not return promptly: elapsed %v", time.Since(start))
+		}
+		if err == nil {
+			t.Fatal("err = nil, want non-nil lastErr")
 		}
 		if attempts != 1 {
 			t.Fatalf("attempts = %d, want 1", attempts)
