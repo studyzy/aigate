@@ -21,6 +21,7 @@
 | openclaw | openclaw.svg | OpenClaw | https://github.com/openclaw/openclaw/blob/main/apps/linux/src-tauri/icons/icon.svg |
 | hermes | hermes.svg | Hermes Agent (Nous Research) | https://github.com/NousResearch/hermes-agent/blob/main/assets/nous-girl-black.svg |
 | antigravity | antigravity.svg | Google Antigravity | https://asvg.app/assets/svg/google-antigravity/google-antigravity-logomark-color.svg |
+| charm-crush | charm-crush.svg | Charm Crush | https://github.com/charmbracelet/crush/blob/main/internal/oauth/callback/heartbit.svg |
 | openai | openai.svg | openai | https://asvg.app/assets/svg/openai/openai-logomark-mono.svg |
 | chatgpt | chatgpt.svg | chatgpt | https://asvg.app/assets/svg/chatgpt/chatgpt-logomark-mono.svg |
 | anthropic | anthropic.svg | anthropic | https://asvg.app/assets/svg/anthropic/anthropic-logomark-mono.svg |
@@ -75,3 +76,5 @@
 `openclaw.svg` 取自 OpenClaw 官方仓库 `apps/linux/src-tauri/icons/icon.svg`（MIT 许可），`hermes.svg` 取自 Nous Research 官方仓库 `assets/nous-girl-black.svg`（MIT 许可）；两者均原样入仓、未修改文件内容，品牌名称与图形归各权利人所有。
 
 `groq.svg`、`togetherai.svg`、`fireworks.svg`、`openrouter.svg` 取自各品牌官网公开的官方 Logo SVG，原样入仓、未修改文件内容；品牌名称与图形归各权利人所有。
+
+`charm-crush.svg` 取自 Crush 官方仓库 `internal/oauth/callback/heartbit.svg`（Crush 官方像素爱心图标），原样入仓、未修改文件内容。`qwencode`（Qwen Code）的官方标识与 Qwen 品牌标志一致，默认映射复用 `qwen.svg`。
