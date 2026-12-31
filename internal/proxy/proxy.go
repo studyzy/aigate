@@ -410,6 +410,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 不走 chat 解析与 Agent 识别），由 handler 自己完成鉴权、路由、准入、透传与记账。
 	mux.HandleFunc("/custom/{name}", h.withGroupTreeCache(h.handleCustomPassthrough))
 	mux.HandleFunc("/custom/{name}/{rest...}", h.withGroupTreeCache(h.handleCustomPassthrough))
+	// Tools API 代理：只注册 2 条规范模式，只挂请求级组树缓存；供应商前缀形式由根兜底
+	// HandleToolsPrefixed 分派（首段通配与 /admin/ 等子树模式互斥，无法同 mux 注册）。
+	mux.HandleFunc("POST /v1/tools/search", h.withGroupTreeCache(h.handleToolsSearch))
+	mux.HandleFunc("POST /v1/tools/fetch", h.withGroupTreeCache(h.handleToolsFetch))
 }
 
 // RegisterBatchProviderAliases 把供应商前缀的批处理别名注册到独立 mux：首段通配的

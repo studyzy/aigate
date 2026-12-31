@@ -528,8 +528,8 @@ func newEnvWithBuilder(
 	}
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
 	handler.Register(mux)
-	// 与生产装配一致：供应商前缀批处理别名走独立 mux，Files 前缀由 HandleFilesPrefixed 分派，
-	// 二者都在根兜底 handler 中按匹配结果分发，其余路径 404。
+	// 与生产装配一致：供应商前缀批处理别名走独立 mux，Files 与 Tools 前缀分别由
+	// HandleFilesPrefixed / HandleToolsPrefixed 分派，都在根兜底 handler 中按匹配结果分发，其余路径 404。
 	batchAliases := http.NewServeMux()
 	handler.RegisterBatchProviderAliases(batchAliases)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -537,9 +537,13 @@ func newEnvWithBuilder(
 			batchAliases.ServeHTTP(w, r)
 			return
 		}
-		if !handler.HandleFilesPrefixed(w, r) {
-			http.NotFound(w, r)
+		if handler.HandleFilesPrefixed(w, r) {
+			return
 		}
+		if handler.HandleToolsPrefixed(w, r) {
+			return
+		}
+		http.NotFound(w, r)
 	})
 	var gateway http.Handler = mux
 	for i := len(middleware) - 1; i >= 0; i-- {
