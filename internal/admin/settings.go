@@ -21,12 +21,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
-	"net/url"
 	"strings"
 
 	"github.com/tencentcloud/aigate/internal/agentua"
 	"github.com/tencentcloud/aigate/internal/billing"
-	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/httpx"
 	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
@@ -132,20 +130,6 @@ type settingsResponse struct {
 	AgentWorkdirRules []agentua.WorkdirRule `json:"agent_workdir_rules"`
 	// SessionIdentifyRules 会话与父会话识别规则（按 Agent 作用域绑定请求头）；未初始化时以空数组返回。
 	SessionIdentifyRules []agentua.SessionRule `json:"session_identify_rules"`
-	// SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。
-	SMTPHost        string `json:"smtp_host"`
-	SMTPPort        int    `json:"smtp_port"`
-	SMTPUsername    string `json:"smtp_username"`
-	SMTPPasswordSet bool   `json:"smtp_password_set"`
-	SMTPFrom        string `json:"smtp_from"`
-	SMTPSecurity    string `json:"smtp_security"`
-	PublicBaseURL   string `json:"public_base_url"`
-	// OIDC 单点登录配置；oidc_client_secret 只写不读，仅暴露是否已设置。
-	OIDCEnabled         bool   `json:"oidc_enabled"`
-	OIDCIssuerURL       string `json:"oidc_issuer_url"`
-	OIDCClientID        string `json:"oidc_client_id"`
-	OIDCClientSecretSet bool   `json:"oidc_client_secret_set"`
-	OIDCDisplayName     string `json:"oidc_display_name"`
 	// 成本告警配置：开关、预算消耗阈值（百分比）、消耗突增倍数与最小金额门槛。
 	CostAlertEnabled         bool    `json:"cost_alert_enabled"`
 	CostBurnThresholdPercent int     `json:"cost_burn_threshold_percent"`
@@ -175,24 +159,11 @@ type settingsUpdateRequest struct {
 	// AgentIdentifyRules 新版完整识别规则 JSON 数组；非 nil 时优先于旧字段 AgentUARules。
 	AgentIdentifyRules json.RawMessage `json:"agent_identify_rules"`
 	// AgentUARules 旧版兼容字段，仅接受 User-Agent header 规则；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
-	AgentUARules  json.RawMessage `json:"agent_ua_rules"`
-	SMTPHost      *string         `json:"smtp_host"`
-	SMTPPort      *int            `json:"smtp_port"`
-	SMTPUsername  *string         `json:"smtp_username"`
-	SMTPPassword  *string         `json:"smtp_password"`
-	SMTPFrom      *string         `json:"smtp_from"`
-	SMTPSecurity  *string         `json:"smtp_security"`
-	PublicBaseURL *string         `json:"public_base_url"`
+	AgentUARules json.RawMessage `json:"agent_ua_rules"`
 	// AgentWorkdirRules 工作目录规则 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
 	AgentWorkdirRules json.RawMessage `json:"agent_workdir_rules"`
 	// SessionIdentifyRules 会话识别规则 JSON 数组；RawMessage 用于区分「未传」（nil）与显式 null（"null"）。
 	SessionIdentifyRules json.RawMessage `json:"session_identify_rules"`
-	// OIDC 单点登录配置；指针用于区分「未传」与零值。
-	OIDCEnabled      *bool   `json:"oidc_enabled"`
-	OIDCIssuerURL    *string `json:"oidc_issuer_url"`
-	OIDCClientID     *string `json:"oidc_client_id"`
-	OIDCClientSecret *string `json:"oidc_client_secret"`
-	OIDCDisplayName  *string `json:"oidc_display_name"`
 	// 成本告警配置；指针用于区分「未传」与零值。
 	CostAlertEnabled         *bool    `json:"cost_alert_enabled"`
 	CostBurnThresholdPercent *int     `json:"cost_burn_threshold_percent"`
@@ -212,8 +183,8 @@ func handleGetSettings(store *model.Store) http.HandlerFunc {
 			return
 		}
 		if !scope.all {
-			// 直接从原始设置行组装精简响应：不经过完整响应，避免泄露 SMTP、
-			// agent_ua_rules、public_base_url 等其它全局设置；存量空单位按 token 回退。
+			// 直接从原始设置行组装精简响应：不经过完整响应，避免泄露 agent_ua_rules
+			// 等其它全局设置；存量空单位按 token 回退。
 			httpx.WriteJSON(w, http.StatusOK, scopedSettingsResponse{
 				DefaultTokenQuotaRules: st.DefaultTokenQuotaRules,
 				QuotaUnit:              quotaUnitOrDefault(st.QuotaUnit),
@@ -232,6 +203,7 @@ func handleGetSettings(store *model.Store) http.HandlerFunc {
 
 // handleUpdateSettings 局部更新全局设置；改动平台结算币种后失效数据面的结算币种缓存，
 // 改动 User-Agent 或工作目录规则后同步刷新规则引擎快照。
+// SMTP 与 OIDC 配置已迁至 YAML，不再经 HTTP settings 读写；请求体里的旧字段会被忽略。
 func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA *agentua.Engine) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req settingsUpdateRequest
@@ -431,128 +403,6 @@ func handleUpdateSettings(store *model.Store, src *billing.StoreSource, agentUA 
 			}
 			fields["session_identify_rules"] = agentua.MarshalSessionRules(rules)
 		}
-
-		// SMTP 配置按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
-		// 仅在本次请求涉及 SMTP 字段时才校验：无关字段更新不得读取或解密已保存密码，
-		// 否则主密钥不匹配/旧密码密文损坏会让设置更新都失败。
-		// 候选态从原始设置行构造，已保存密码只按「是否存在」参与校验、不解密。
-		smtpSubmitted := req.SMTPHost != nil || req.SMTPPort != nil || req.SMTPUsername != nil ||
-			req.SMTPPassword != nil || req.SMTPFrom != nil || req.SMTPSecurity != nil || req.PublicBaseURL != nil
-		// 密码只在非空时更新；空串/省略保持原明文，避免误清空。
-		newPassword := ""
-		if req.SMTPPassword != nil && *req.SMTPPassword != "" {
-			newPassword = *req.SMTPPassword
-		}
-		if smtpSubmitted {
-			candidate := model.SMTPSettings{
-				Host:          before.SMTPHost,
-				Port:          before.SMTPPort,
-				Username:      before.SMTPUsername,
-				Password:      newPassword,
-				From:          before.SMTPFrom,
-				Security:      before.SMTPSecurity,
-				PublicBaseURL: before.PublicBaseURL,
-			}
-			if req.SMTPHost != nil {
-				host := strings.TrimSpace(*req.SMTPHost)
-				candidate.Host = host
-				fields["smtp_host"] = host
-			}
-			if req.SMTPPort != nil {
-				candidate.Port = *req.SMTPPort
-				fields["smtp_port"] = *req.SMTPPort
-			}
-			if req.SMTPUsername != nil {
-				username := strings.TrimSpace(*req.SMTPUsername)
-				candidate.Username = username
-				fields["smtp_username"] = username
-			}
-			if req.SMTPFrom != nil {
-				from := strings.TrimSpace(*req.SMTPFrom)
-				candidate.From = from
-				fields["smtp_from"] = from
-			}
-			if req.SMTPSecurity != nil {
-				security := strings.TrimSpace(*req.SMTPSecurity)
-				candidate.Security = security
-				fields["smtp_security"] = security
-			}
-			if req.PublicBaseURL != nil {
-				baseURL := strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
-				candidate.PublicBaseURL = baseURL
-				fields["public_base_url"] = baseURL
-			}
-			if err := notify.ValidateSMTPSettingsCandidate(&candidate, newPassword != "" || before.SMTPPassword != ""); err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
-		// OIDC 配置与 SMTP 同理：按「当前配置 + 本次字段」构造候选态整体校验，校验失败不落库。
-		// 仅在本次请求涉及 OIDC 字段或 public_base_url 时才校验：无关字段更新不得因已存配置失效而失败。
-		// 候选态只按「是否已有密钥」参与校验，不读取或解密已保存密钥。
-		oidcSubmitted := req.OIDCEnabled != nil || req.OIDCIssuerURL != nil || req.OIDCClientID != nil ||
-			req.OIDCClientSecret != nil || req.OIDCDisplayName != nil || req.PublicBaseURL != nil
-		// 客户端密钥只在非空时更新；空串/省略保持原值，避免误清空。
-		newOIDCSecret := ""
-		if req.OIDCClientSecret != nil && *req.OIDCClientSecret != "" {
-			newOIDCSecret = *req.OIDCClientSecret
-		}
-		if oidcSubmitted {
-			candidate := oidcSettingsCandidate{
-				Enabled:       before.OIDCEnabled,
-				IssuerURL:     before.OIDCIssuerURL,
-				ClientID:      before.OIDCClientID,
-				DisplayName:   before.OIDCDisplayName,
-				PublicBaseURL: before.PublicBaseURL,
-				HasSecret:     before.OIDCClientSecret != "",
-			}
-			if req.OIDCEnabled != nil {
-				candidate.Enabled = *req.OIDCEnabled
-				fields["oidc_enabled"] = *req.OIDCEnabled
-			}
-			if req.OIDCIssuerURL != nil {
-				issuerURL := strings.TrimSpace(*req.OIDCIssuerURL)
-				candidate.IssuerURL = issuerURL
-				fields["oidc_issuer_url"] = issuerURL
-			}
-			if req.OIDCClientID != nil {
-				clientID := strings.TrimSpace(*req.OIDCClientID)
-				candidate.ClientID = clientID
-				fields["oidc_client_id"] = clientID
-			}
-			if req.OIDCDisplayName != nil {
-				displayName := strings.TrimSpace(*req.OIDCDisplayName)
-				candidate.DisplayName = displayName
-				fields["oidc_display_name"] = displayName
-			}
-			if req.OIDCClientSecret != nil && newOIDCSecret != "" {
-				candidate.HasSecret = true
-			}
-			if req.PublicBaseURL != nil {
-				// public_base_url 字段已由 SMTP 段写入 fields，这里只同步候选态。
-				candidate.PublicBaseURL = strings.TrimRight(strings.TrimSpace(*req.PublicBaseURL), "/")
-			}
-			if err := validateOIDCSettingsCandidate(candidate); err != nil {
-				httpx.WriteError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
-		if newOIDCSecret != "" {
-			sealed, err := crypto.Seal(newOIDCSecret)
-			if err != nil {
-				writeInternalError(w, err)
-				return
-			}
-			fields["oidc_client_secret"] = sealed
-		}
-		if newPassword != "" {
-			sealed, err := crypto.Seal(newPassword)
-			if err != nil {
-				writeInternalError(w, err)
-				return
-			}
-			fields["smtp_password"] = sealed
-		}
 		var st *model.Setting
 		if targetUnit != effectiveUnit {
 			var conflict string
@@ -652,85 +502,11 @@ func toSettingsResponse(st *model.Setting) (settingsResponse, error) {
 		AgentIdentifyRules:        rules,
 		AgentWorkdirRules:         workdirRules,
 		SessionIdentifyRules:      sessionRules,
-		SMTPHost:                  st.SMTPHost,
-		SMTPPort:                  st.SMTPPort,
-		SMTPUsername:              st.SMTPUsername,
-		SMTPPasswordSet:           st.SMTPPassword != "",
-		SMTPFrom:                  st.SMTPFrom,
-		SMTPSecurity:              st.SMTPSecurity,
-		PublicBaseURL:             st.PublicBaseURL,
-		OIDCEnabled:               st.OIDCEnabled,
-		OIDCIssuerURL:             st.OIDCIssuerURL,
-		OIDCClientID:              st.OIDCClientID,
-		OIDCClientSecretSet:       st.OIDCClientSecret != "",
-		OIDCDisplayName:           st.OIDCDisplayName,
 		CostAlertEnabled:          st.CostAlertEnabled,
 		CostBurnThresholdPercent:  st.CostBurnThresholdPercent,
 		CostSpikeMultiplier:       st.CostSpikeMultiplier,
 		CostSpikeMinAmount:        st.CostSpikeMinAmount,
 	}, nil
-}
-
-// oidcSettingsCandidate 是 OIDC 配置候选态：当前已保存配置叠加本次请求字段，
-// 用于整体校验；HasSecret 只表示是否已有客户端密钥，不携带密钥内容。
-type oidcSettingsCandidate struct {
-	Enabled       bool
-	IssuerURL     string
-	ClientID      string
-	DisplayName   string
-	PublicBaseURL string
-	HasSecret     bool
-}
-
-// validateOIDCSettingsCandidate 校验 OIDC 配置候选态：先校验已提供字段的格式与长度，
-// 再在启用时要求必填项齐全且 public_base_url 已配置。
-func validateOIDCSettingsCandidate(c oidcSettingsCandidate) error {
-	if c.IssuerURL != "" {
-		u, err := url.Parse(c.IssuerURL)
-		valid := err == nil
-		if valid {
-			scheme := strings.ToLower(u.Scheme)
-			host := u.Hostname()
-			valid = host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
-				(scheme == "https" || (scheme == "http" && (host == "localhost" || host == "127.0.0.1")))
-		}
-		if !valid {
-			return errors.New("oidc_issuer_url must be an https URL")
-		}
-	}
-	if c.PublicBaseURL != "" {
-		u, err := url.Parse(c.PublicBaseURL)
-		valid := err == nil
-		if valid {
-			scheme := strings.ToLower(u.Scheme)
-			valid = (scheme == "http" || scheme == "https") && u.Host != "" && u.RawQuery == "" && u.Fragment == ""
-		}
-		if !valid {
-			return errors.New("public_base_url must be an http(s) URL")
-		}
-	}
-	if len(c.IssuerURL) > 512 {
-		return errors.New("oidc_issuer_url is too long")
-	}
-	if len(c.ClientID) > 255 {
-		return errors.New("oidc_client_id is too long")
-	}
-	if len(c.DisplayName) > 64 {
-		return errors.New("oidc_display_name is too long")
-	}
-	if c.Enabled && (c.IssuerURL == "" || c.ClientID == "" || !c.HasSecret) {
-		return errors.New("oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true")
-	}
-	if c.Enabled && c.PublicBaseURL == "" {
-		return errors.New("public_base_url is required when oidc_enabled is true")
-	}
-	if c.Enabled && c.PublicBaseURL != "" {
-		u, err := url.Parse(c.PublicBaseURL)
-		if err == nil && strings.TrimRight(u.Path, "/") != "" {
-			return errors.New("public_base_url must not contain a path when oidc is enabled")
-		}
-	}
-	return nil
 }
 
 // userAgentLegacyRules 从完整识别规则中筛出 User-Agent header 规则并转为旧响应形状，恒返回非 nil 切片。
@@ -924,92 +700,6 @@ func settingsAuditChanges(before, after *model.Setting) []auditChange {
 			After:  boundedAuditRulesValue(after.SessionIdentifyRules),
 		})
 	}
-	if before.SMTPHost != after.SMTPHost {
-		changes = append(changes, auditChange{
-			Field:  "smtp_host",
-			Before: before.SMTPHost,
-			After:  after.SMTPHost,
-		})
-	}
-	if before.SMTPPort != after.SMTPPort {
-		changes = append(changes, auditChange{
-			Field:  "smtp_port",
-			Before: before.SMTPPort,
-			After:  after.SMTPPort,
-		})
-	}
-	if before.SMTPUsername != after.SMTPUsername {
-		changes = append(changes, auditChange{
-			Field:  "smtp_username",
-			Before: before.SMTPUsername,
-			After:  after.SMTPUsername,
-		})
-	}
-	// 密码永不以明文/密文形式进入审计，只记录发生过变更。
-	if before.SMTPPassword != after.SMTPPassword {
-		changes = append(changes, auditChange{
-			Field:  "smtp_password",
-			Before: "***",
-			After:  "***",
-		})
-	}
-	if before.SMTPFrom != after.SMTPFrom {
-		changes = append(changes, auditChange{
-			Field:  "smtp_from",
-			Before: before.SMTPFrom,
-			After:  after.SMTPFrom,
-		})
-	}
-	if before.SMTPSecurity != after.SMTPSecurity {
-		changes = append(changes, auditChange{
-			Field:  "smtp_security",
-			Before: before.SMTPSecurity,
-			After:  after.SMTPSecurity,
-		})
-	}
-	if before.PublicBaseURL != after.PublicBaseURL {
-		changes = append(changes, auditChange{
-			Field:  "public_base_url",
-			Before: before.PublicBaseURL,
-			After:  after.PublicBaseURL,
-		})
-	}
-	if before.OIDCEnabled != after.OIDCEnabled {
-		changes = append(changes, auditChange{
-			Field:  "oidc_enabled",
-			Before: before.OIDCEnabled,
-			After:  after.OIDCEnabled,
-		})
-	}
-	if before.OIDCIssuerURL != after.OIDCIssuerURL {
-		changes = append(changes, auditChange{
-			Field:  "oidc_issuer_url",
-			Before: before.OIDCIssuerURL,
-			After:  after.OIDCIssuerURL,
-		})
-	}
-	if before.OIDCClientID != after.OIDCClientID {
-		changes = append(changes, auditChange{
-			Field:  "oidc_client_id",
-			Before: before.OIDCClientID,
-			After:  after.OIDCClientID,
-		})
-	}
-	// 客户端密钥永不以明文/密文形式进入审计，只记录发生过变更。
-	if before.OIDCClientSecret != after.OIDCClientSecret {
-		changes = append(changes, auditChange{
-			Field:  "oidc_client_secret",
-			Before: "***",
-			After:  "***",
-		})
-	}
-	if before.OIDCDisplayName != after.OIDCDisplayName {
-		changes = append(changes, auditChange{
-			Field:  "oidc_display_name",
-			Before: before.OIDCDisplayName,
-			After:  after.OIDCDisplayName,
-		})
-	}
 	if before.CostAlertEnabled != after.CostAlertEnabled {
 		changes = append(changes, auditChange{
 			Field:  "cost_alert_enabled",
@@ -1046,8 +736,9 @@ type testEmailRequest struct {
 	To string `json:"to"`
 }
 
-// handleTestEmail 用当前已保存的 SMTP 配置同步发送一封测试邮件（不写 notifications 表）。
-func handleTestEmail(store *model.Store) http.HandlerFunc {
+// handleTestEmail 用注入的 SMTP 配置同步发送一封测试邮件（不写 notifications 表）。
+// 未注入 SMTP 配置（smtp 为空）视为未配置。
+func handleTestEmail(smtp notify.SMTPConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req testEmailRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
@@ -1059,16 +750,11 @@ func handleTestEmail(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, http.StatusBadRequest, "invalid email address")
 			return
 		}
-		cfg, err := store.GetSMTPSettings(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		if !notify.SMTPConfigured(cfg) {
+		if !notify.SMTPConfigured(&smtp) {
 			httpx.WriteError(w, http.StatusBadRequest, "smtp is not configured")
 			return
 		}
-		if err := notify.SendTestEmail(r.Context(), cfg, addr.Address); err != nil {
+		if err := notify.SendTestEmail(r.Context(), &smtp, addr.Address); err != nil {
 			logger.Warn("send test email failed", "error", err)
 			httpx.WriteError(w, http.StatusBadGateway, "failed to send test email")
 			return

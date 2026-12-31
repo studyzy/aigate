@@ -222,9 +222,8 @@ func TestScopedSettings(t *testing.T) {
 		"default_token_quota_rules": `[{"mode":"day","limit":100}]`,
 		"quota_unit":                "",
 		"platform_currency":         "USD",
-		"smtp_host":                 "smtp.internal.example",
-		"smtp_username":             "secret-user",
-		"public_base_url":           "https://aigate.internal.example",
+		"global_rpm_limit":          7,
+		"global_tpm_limit":          11,
 	}); err != nil {
 		t.Fatalf("update settings: %v", err)
 	}
@@ -240,7 +239,7 @@ func TestScopedSettings(t *testing.T) {
 			got["quota_unit"] != "token" || got["platform_currency"] != "USD" {
 			t.Errorf("scoped settings = %v, want default rules/token/USD", got)
 		}
-		for _, leaked := range []string{"smtp_host", "smtp_username", "agent_ua_rules", "public_base_url"} {
+		for _, leaked := range []string{"global_rpm_limit", "global_tpm_limit", "agent_ua_rules"} {
 			if _, ok := got[leaked]; ok {
 				t.Errorf("scoped settings leaked %q: %s", leaked, body)
 			}
@@ -261,8 +260,7 @@ func TestScopedSettings(t *testing.T) {
 		if len(got) <= 3 {
 			t.Fatalf("admin settings looks truncated: %s", body)
 		}
-		if got["smtp_host"] != "smtp.internal.example" || got["smtp_username"] != "secret-user" ||
-			got["public_base_url"] != "https://aigate.internal.example" {
+		if got["global_rpm_limit"] != float64(7) || got["global_tpm_limit"] != float64(11) {
 			t.Errorf("admin settings lost global fields: %v", got)
 		}
 		if _, ok := got["agent_ua_rules"]; !ok {
@@ -280,7 +278,7 @@ func TestScopedSettings(t *testing.T) {
 		assertForbiddenMessage(t, status, body, "insufficient role")
 		status, body = doRequest(t, srv, http.MethodGet, "/admin/settings", adminToken, nil)
 		assertStatus(t, status, http.StatusOK, body)
-		if got := mustDecode[map[string]any](t, body); got["smtp_host"] != "smtp.internal.example" {
+		if got := mustDecode[map[string]any](t, body); got["global_rpm_limit"] != float64(7) {
 			t.Errorf("settings changed by forbidden PUT: %s", body)
 		}
 	})
