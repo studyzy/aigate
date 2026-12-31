@@ -1593,7 +1593,7 @@ joining").
 
 - **Authentication and pipeline**: `Authorization: Bearer sk-ag-…` (data-plane key) → read the JSON request body
   (malformed JSON or non-object 400 `invalid json body`; body limit `-max-request-body-mb`, default 200 MiB, 413
-  `request body too large`) → model resolution (key binding, recursive routing, candidate filtering`KindSpeech`,
+  `request body too large`) → model resolution (key binding, recursive routing, candidate filtering `KindSpeech`,
   quota pre-check) → protocol guard (only `openai-speech` models; otherwise 400 `model type %s does not support speech synthesis`; cross-family candidates are filtered out
   earlier and resolve to 400 `no available upstream model for this model`) → quota admission → rate-limit
   admission → forwarding / fallback → usage accounting.
@@ -1683,9 +1683,9 @@ must include `/v1`). The unversioned alias `POST /audio/transcriptions` shares t
 record the usage row `endpoint` as `/v1/audio/transcriptions`.
 
 - **Authentication and inbound validation**: `Authorization: Bearer sk-ag-…`; read the raw body (body limit
-  `-max-request-body-mb`, default 200 MiB, 413 `request body too large`). `Content-Type` must be
-  `multipart/form-data` with a boundary, otherwise 415 `unsupported media type: multipart/form-data required`;
-  a missing closing boundary or malformed multipart returns 400 `invalid multipart form body`. Parts are
+  `-max-request-body-mb`, default 200 MiB, 413 `request body too large`). A `Content-Type` other than
+  `multipart/form-data` returns 415 `unsupported media type: multipart/form-data required`; a missing boundary,
+  missing closing boundary or malformed multipart returns 400 `invalid multipart form body`. Parts are
   iterated in order: `model` must appear exactly once as a non-empty text form field without a filename
   (missing, repeated, file-type or empty → 400 `model is required as a single multipart form field`);
   `response_format` and `stream` (form value `true` or `1`, case-insensitive, means streaming) are read by
@@ -1721,7 +1721,8 @@ record the usage row `endpoint` as `/v1/audio/transcriptions`.
   `input_tokens` / `output_tokens` / `total_tokens` (default sum of the two) and
   `input_token_details.audio_tokens` (default 0) are always read when present; `usage.type == "duration"` with
   `seconds > 0` reads `seconds`; `usage.cost > 0` becomes the upstream-reported cost (under `use_upstream_cost`). Duration precedence: usage duration seconds →
-  response top-level `duration` → SRT/VTT text timestamps (`hh:mm:ss[.,]mmm`, maximum) → uploaded file container
+  response top-level `duration` → SRT/VTT text timestamps (only when the response Content-Type contains `text`;
+  `hh:mm:ss[.,]mmm`, maximum) → uploaded file container
   duration; with no duration at all, 0. **The uploaded file duration is used for accounting only and never
   written back to the response.** Pricing selection: if there is token usage (`prompt_tokens > 0` or
   `completion_tokens > 0` or `prompt_audio_tokens > 0`) and the price declares any token price
@@ -5315,16 +5316,20 @@ and duration precedence) is in §2 `POST /v1/audio/speech` and `POST /v1/audio/t
   price, or an invalid/non-positive duration, the second basis yields cost 0; when both are declared and the
   response carries token usage, token wins; declaring only second pricing means token usage does not
   override it). `input_audio_seconds` records the finally adopted duration (0 = unknown); duration
-  precedence is usage duration → top-level `duration` → SRT/VTT timestamps → uploaded file container.
+  precedence is usage duration → top-level `duration` → SRT/VTT timestamps (only when the response Content-Type
+  contains `text`) → uploaded file container.
 - **No audio columns in summaries**: `daily_usage_summaries` keeps its existing columns and its
   zero-token skip guard is widened only to keep audio rows: a row is aggregated when
   `total_tokens > 0` **or** any of `input_characters`, `prompt_audio_tokens`, `completion_audio_tokens`,
-  `input_audio_seconds` is > 0. Request count and cost columns accumulate normally; token columns for
-  audio requests stay 0 (character/second-priced rows have tokens 0), so audio quantities are not visible
-  in the five derived daily tables (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`,
-  `daily_usage_groups`, `daily_usage_agents`) or in `usage_sessions` / `usage_turns`; use the admin
-  usage detail/export audio fields instead. Quota cost rules read `llm_usage_logs.cost_platform_nanos` and
-  therefore include audio cost; token quota rules see the actual (possibly 0) token counts.
+  `input_audio_seconds` is > 0, and the projection path forwards all rows that count toward quota so
+  zero-token rows with any audio metering > 0 are aggregated. Request count and cost columns accumulate
+  normally; token columns accumulate the row's actual prompt/completion tokens (token-priced audio
+  requests can carry token values; character/second-priced rows without tokens are 0). Audio metering
+  itself lives only in the admin usage detail/export four fields; audio quantities are not visible in
+  the five derived daily tables (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`,
+  `daily_usage_groups`, `daily_usage_agents`) or in `usage_sessions` / `usage_turns`. Quota cost rules
+  read `llm_usage_logs.cost_platform_nanos` and therefore include audio cost; token quota rules see the
+  actual (possibly 0) token counts.
 - **Price correction**: correction snapshots and audit values include all nine base price fields; when
   recomputing affected usage, the recorded `input_characters` / `prompt_audio_tokens` /
   `completion_audio_tokens` / `input_audio_seconds` are passed into the pricing input alongside token

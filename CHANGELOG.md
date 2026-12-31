@@ -35,7 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the price declares any token price (audio input tokens at `base.input_audio_nanos` with fallback
   `base.input_nanos`), otherwise the second basis (`output_second_nanos` > 0 preferred over
   `input_second_nanos`); duration precedence is usage duration → response top-level `duration` → SRT/VTT
-  timestamp → uploaded file container duration (wav/mp3/flac/ogg sniffing via the new pure-Go `internal/audiodur`,
+  timestamp (only when the response Content-Type contains `text`) → uploaded file container duration (wav/mp3/flac/ogg sniffing via the new pure-Go `internal/audiodur`,
   never written back to the response). Audio pricing always uses flat base prices (never `peak_hours` or
   `rates` tiers); audio token prices of 0 fall back to the same-name text token prices; upstream `usage.cost`
   still wins under `use_upstream_cost`; FX, correction recomputation and quota cost rules are unchanged.
@@ -48,8 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (optional on create → `"0"`; on correction omitted/null inherits the current snapshot value; responses always
   echo all nine base keys); price correction snapshots/recomputation include all nine fields and pass the four
   usage fields plus model family into the pricing engine. `daily_usage_summaries` keeps its columns and only
-  widens its zero-token skip guard to rows with any audio metering > 0 (token columns stay 0 for audio requests;
-  the five derived daily tables add no audio columns); `usage_quantity` remains 0 for audio. MySQL upgrade adds
+  widens its zero-token skip guard to rows with any audio metering > 0, and the projection path forwards all
+  quota-counted rows so zero-token audio rows are aggregated (token columns accumulate the row's actual
+  prompt/completion tokens — token-priced audio rows may be non-zero while character/second-priced rows
+  without tokens stay 0; request count and cost accumulate normally; the five derived daily tables and
+  sessions/turns add no audio columns); `usage_quantity` remains 0 for audio. MySQL upgrade adds
   `sql/20261231-audio-endpoints.sql` (fresh installs use `sql/init.sql`; SQLite AutoMigrate); docs
   (`API*.md`, `openapi.yaml` and the embedded snapshot, `deploy*.md`) are updated and `Version` /
   `info.version` bump to `0.5.0`. Audio connectivity probes return HTTP 200 `ok:false`
