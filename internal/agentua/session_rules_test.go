@@ -188,6 +188,13 @@ func TestDefaultSessionRulesCoverOpencodeAndExistingAgents(t *testing.T) {
 		{"codex thread-id", "codex", map[string]string{"thread-id": "thread-1"}, "thread-1"},
 		{"omp litellm header", "omp", map[string]string{"x-litellm-session-id": "omp-1"}, "omp-1"},
 		{"unknown agent uses global only", "", map[string]string{"x-opencode-session-id": "op"}, ""},
+		{"opencode affinity before global session id", "opencode", map[string]string{"x-session-affinity": "ses_aff", "x-session-id": "ses_id"}, "ses_aff"},
+		{"unknown agent generic fallback", "other", map[string]string{"x-session-id": "generic-1"}, "generic-1"},
+		{"gateway header wins", "claude-cli", map[string]string{"x-aigate-session-id": "gw-1", "x-conversation-id": "conv-1", "x-claude-code-session-id": "root-1"}, "gw-1"},
+		{"harness header only for dsh", "codex", map[string]string{"x-deepseek-harness-session-id": "dsh-1"}, ""},
+		{"claude agent id is not a session", "claude-cli", map[string]string{"x-claude-code-agent-id": "agent-1", "x-claude-code-session-id": "root-1"}, "root-1"},
+		{"generic fallback x-session-id before session-id", "dsh", map[string]string{"session-id": "s1", "x-session-id": "x1"}, "x1"},
+		{"generic fallback session-id before affinity", "kilo-code", map[string]string{"session-id": "s1", "x-session-affinity": "aff"}, "s1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -259,10 +266,10 @@ func TestDefaultSessionRulesCoverParentHeaders(t *testing.T) {
 		values map[string]string
 		want   string
 	}{
-		{"claude subagent own id", "claude-cli", map[string]string{
+		{"claude subagent shares root session", "claude-cli", map[string]string{
 			"x-claude-code-agent-id":   "agent-1",
 			"x-claude-code-session-id": "root-1",
-		}, "agent-1"},
+		}, "root-1"},
 		{"claude main session id", "claude-cli", map[string]string{
 			"x-claude-code-session-id": "root-1",
 		}, "root-1"},
@@ -283,19 +290,17 @@ func TestDefaultSessionRulesCoverParentHeaders(t *testing.T) {
 		{"dsh subagent parent", "dsh", map[string]string{
 			"x-deepseek-harness-subagent-parent-session-id": "dsh-parent",
 		}, "dsh-parent"},
-		{"claude nested parent", "claude-cli", map[string]string{
-			"x-claude-code-parent-agent-id": "agent-parent",
-			"x-claude-code-session-id":      "root-1",
-		}, "agent-parent"},
-		{"claude top-level subagent parent", "claude-cli", map[string]string{
-			"x-claude-code-session-id": "root-1",
-		}, "root-1"},
 		{"opencode parent", "opencode", map[string]string{
 			"x-opencode-parent-session-id": "op-parent",
 		}, "op-parent"},
-		{"generic parent fallback", "codex", map[string]string{
+		{"claude subagent parent header ignored", "claude-cli", map[string]string{
+			"x-claude-code-agent-id":        "agent-2",
+			"x-claude-code-parent-agent-id": "agent-1",
+			"x-claude-code-session-id":      "root-1",
+		}, ""},
+		{"generic parent header ignored", "codex", map[string]string{
 			"x-parent-session-id": "generic-parent",
-		}, "generic-parent"},
+		}, ""},
 	}
 	for _, tc := range parentCases {
 		t.Run(tc.name, func(t *testing.T) {

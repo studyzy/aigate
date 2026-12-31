@@ -163,19 +163,19 @@ func TestRouteCachePerSessionReusesDecision(t *testing.T) {
 	}
 }
 
-// per_session：x-deepseek-harness-session-id 头同样是会话键，命中缓存。
-func TestRouteCacheHarnessSessionHeaderHits(t *testing.T) {
+// per_session：X-Aigate-Session-Id 网关会话头同样是会话键，命中缓存。
+func TestRouteCacheGatewaySessionHeaderHits(t *testing.T) {
 	t.Parallel()
 
 	rc := newRoutingCacheEnv(t, model.ClassificationFrequencyPerSession, false)
 	body := multiTurnFor("svc")
-	headers := map[string]string{"x-deepseek-harness-session-id": "harness-sess-1"}
+	headers := map[string]string{"X-Aigate-Session-Id": "harness-sess-1"}
 
 	rc.chat(t, body, headers)
 	rc.chat(t, body, headers)
 
 	if got := rc.decRec.Calls(); got != 1 {
-		t.Fatalf("decision model calls = %d, want 1 (harness session header must cache)", got)
+		t.Fatalf("decision model calls = %d, want 1 (gateway session header must cache)", got)
 	}
 }
 

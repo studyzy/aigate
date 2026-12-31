@@ -148,8 +148,8 @@ func TestWorkdirRecordedAndSessionFixed(t *testing.T) {
 	if got.Agent != "kilo-code" {
 		t.Fatalf("sessions.Agent = %q, want %q", got.Agent, "kilo-code")
 	}
-	if got.ParentSessionID != "wd-parent" {
-		t.Fatalf("sessions.ParentSessionID = %q, want %q", got.ParentSessionID, "wd-parent")
+	if got.ParentSessionID != "" {
+		t.Fatalf("sessions.ParentSessionID = %q, want empty (generic parent header is ignored)", got.ParentSessionID)
 	}
 }
 

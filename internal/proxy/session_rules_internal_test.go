@@ -161,3 +161,26 @@ func TestSessionRuleInvalidHeaderDoesNotFallBackToBody(t *testing.T) {
 		t.Fatalf("invalid configured header value must not fall back to body (derives from first ask): got %q", got.SessionID)
 	}
 }
+
+// TestDefaultSessionRulesGatewayHeaderAndClaudeSubagent 钉住网关头优先于 Claude 会话头，
+// 且 Claude 子代理与主会话共享根会话、不产生父会话。
+func TestDefaultSessionRulesGatewayHeaderAndClaudeSubagent(t *testing.T) {
+	body := sessionTestUserBody("hello")
+	r := proxySessionTestRequest("claude-cli", nil, map[string]string{
+		"X-Aigate-Session-Id":      "gw-1",
+		"X-Conversation-ID":        "conv-1",
+		"X-Claude-Code-Session-Id": "root-1",
+		"X-Claude-Code-Agent-Id":   "agent-1",
+	})
+	if got := computeTurnInfo(r, 7, KindChat, body); got.SessionID != "gw-1" || got.ParentSessionID != "" {
+		t.Fatalf("gateway header session/parent = %q/%q, want gw-1/empty", got.SessionID, got.ParentSessionID)
+	}
+	r = proxySessionTestRequest("claude-cli", nil, map[string]string{
+		"X-Claude-Code-Session-Id":      "root-1",
+		"X-Claude-Code-Agent-Id":        "agent-1",
+		"X-Claude-Code-Parent-Agent-Id": "agent-parent",
+	})
+	if got := computeTurnInfo(r, 7, KindChat, body); got.SessionID != "root-1" || got.ParentSessionID != "" {
+		t.Fatalf("claude subagent session/parent = %q/%q, want root-1/empty", got.SessionID, got.ParentSessionID)
+	}
+}

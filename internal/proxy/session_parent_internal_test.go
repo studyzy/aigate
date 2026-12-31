@@ -34,23 +34,23 @@ func TestDefaultSessionRulesResolveParentSession(t *testing.T) {
 			"x-opencode-session-id":        "ses_child",
 			"x-opencode-parent-session-id": "ses_parent",
 		}, body, "ses_child", "ses_parent"},
-		{"opencode generic parent fallback", "opencode", map[string]string{
+		{"generic parent header is ignored", "opencode", map[string]string{
 			"x-opencode-session-id": "ses_child",
 			"x-parent-session-id":   "ses_parent_generic",
-		}, body, "ses_child", "ses_parent_generic"},
+		}, body, "ses_child", ""},
 		{"dsh subagent", "dsh", map[string]string{
 			"x-deepseek-harness-session-id":                 "dsh_child",
 			"x-deepseek-harness-subagent-parent-session-id": "dsh_parent",
 		}, body, "dsh_child", "dsh_parent"},
-		{"claude subagent", "claude-cli", map[string]string{
+		{"claude subagent shares root session", "claude-cli", map[string]string{
 			"x-claude-code-agent-id":   "agent-1",
 			"x-claude-code-session-id": "root-1",
-		}, body, "agent-1", "root-1"},
+		}, body, "root-1", ""},
 		{"claude nested subagent", "claude-cli", map[string]string{
 			"x-claude-code-agent-id":        "agent-2",
 			"x-claude-code-parent-agent-id": "agent-1",
 			"x-claude-code-session-id":      "root-1",
-		}, body, "agent-2", "agent-1"},
+		}, body, "root-1", ""},
 		{"claude main session", "claude-cli", map[string]string{
 			"x-claude-code-session-id": "root-1",
 		}, body, "root-1", ""},

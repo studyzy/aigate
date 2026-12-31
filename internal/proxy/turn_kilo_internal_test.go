@@ -105,7 +105,7 @@ func TestComputeTurnInfo_KiloGrouping(t *testing.T) {
 }
 
 // TestComputeTurnInfo_KiloSessionSources：Kilo 会话头与请求体 prompt_cache_key 得到同一轮次键；
-// 非 Kilo 请求不读取 Kilo 会话头；超长会话头忽略后按通用规则派生会话。
+// 非 Kilo 请求不读取 Kilo 专属会话头；超长会话头忽略后按通用规则派生会话。
 func TestComputeTurnInfo_KiloSessionSources(t *testing.T) {
 	t.Parallel()
 
@@ -141,10 +141,10 @@ func TestComputeTurnInfo_KiloSessionSources(t *testing.T) {
 
 	plain := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	plain.Header.Set("User-Agent", "curl/8.5.0")
-	plain.Header.Set("x-session-id", "kilo-session-1")
+	plain.Header.Set("x-kilocode-taskid", "kilo-session-1")
 	if got := computeTurnInfo(plain, 7, KindChat, kiloTestBody(msgs...)); got.Source != "inferred" ||
 		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionID == "kilo-session-1" || got.Key == want.Key {
-		t.Fatalf("non-Kilo request must not read Kilo session headers (derives from human content): %+v", got)
+		t.Fatalf("non-Kilo request must not read Kilo-specific session headers (derives from human content): %+v", got)
 	}
 
 	over := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
