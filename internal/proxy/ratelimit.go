@@ -22,7 +22,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/quota"
 	"github.com/tencentcloud/aigate/internal/ratelimit"
@@ -124,7 +124,7 @@ func (l *parallelLease) startRefresh(limiter ratelimit.Limiter) {
 			case <-ticker.C:
 				ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 				if err := limiter.RefreshParallel(ctx, l.scopes, l.leaseID, time.Now()); err != nil {
-					slog.Warn("parallel rate limit refresh failed", "error", err, "scopes", len(l.scopes))
+					logger.Warn("parallel rate limit refresh failed", "error", err, "scopes", len(l.scopes))
 				}
 				cancel()
 			}
@@ -153,7 +153,7 @@ func (l *parallelLease) release(limiter ratelimit.Limiter) {
 		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 		defer cancel()
 		if err := limiter.ReleaseParallel(ctx, l.scopes, l.leaseID); err != nil {
-			slog.Warn("parallel rate limit release failed", "error", err, "scopes", len(l.scopes))
+			logger.Warn("parallel rate limit release failed", "error", err, "scopes", len(l.scopes))
 		}
 	})
 }
@@ -275,7 +275,7 @@ func (s *rateLimitState) settleLease(l *rateLimitLease, actual int64) {
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	if err := s.limiter.Settle(ctx, scopes, delta); err != nil {
-		slog.Warn("rate limit settle failed", "error", err, "scopes", len(scopes))
+		logger.Warn("rate limit settle failed", "error", err, "scopes", len(scopes))
 	}
 }
 
@@ -384,7 +384,7 @@ func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey)
 	var hierarchy rateLimitHierarchy
 	settings, err := h.store.GetSettings(ctx)
 	if err != nil {
-		slog.Warn("load org rate limits failed", "error", err)
+		logger.Warn("load org rate limits failed", "error", err)
 	} else {
 		hierarchy.orgRPM = settings.GlobalRPMLimit
 		hierarchy.orgTPM = settings.GlobalTPMLimit
@@ -393,7 +393,7 @@ func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey)
 	if key.GroupID > 0 {
 		tree, err := h.store.LoadGroupTree(ctx)
 		if err != nil {
-			slog.Warn("load group tree for rate limits failed", "error", err, "group_id", key.GroupID)
+			logger.Warn("load group tree for rate limits failed", "error", err, "group_id", key.GroupID)
 		} else {
 			limits := tree.EffectiveLimits(key.GroupID)
 			hierarchy.groupRPM = limits.RPM
@@ -404,7 +404,7 @@ func (h *Handler) loadRateLimitHierarchy(ctx context.Context, key *model.APIKey)
 	if key.UserID > 0 {
 		user, err := h.store.GetUserByID(ctx, key.UserID)
 		if err != nil {
-			slog.Warn("load user rate limits failed", "error", err, "user_id", key.UserID)
+			logger.Warn("load user rate limits failed", "error", err, "user_id", key.UserID)
 		} else {
 			hierarchy.userOK = true
 			hierarchy.userRPM = minNonZeroLimit(user.RPMLimit, hierarchy.groupRPM)
@@ -601,7 +601,7 @@ func reserveTokensFor(kind IngressKind, reqBody map[string]any, tpmLimits ...int
 func (h *Handler) lookupKeyModelRateLimit(ctx context.Context, keyID, serviceModelID uint) *model.APIKeyModelRateLimit {
 	row, err := h.store.GetAPIKeyModelRateLimit(ctx, keyID, serviceModelID)
 	if err != nil {
-		slog.Warn("lookup key model rate limit failed",
+		logger.Warn("lookup key model rate limit failed",
 			"error", err, "key_id", keyID, "service_model_id", serviceModelID)
 		return nil
 	}
@@ -733,7 +733,7 @@ func (h *Handler) admitKeyRateLimitCore(
 		d, err := h.rateLimiter.AcquireParallel(ctx, parallelScopes, leaseID, time.Now())
 		switch {
 		case err != nil:
-			slog.Warn("parallel rate limit acquire failed", "error", err, "key_id", key.ID)
+			logger.Warn("parallel rate limit acquire failed", "error", err, "key_id", key.ID)
 		case !d.Allowed:
 			return nil, &admissionFailure{
 				Status:     http.StatusTooManyRequests,
@@ -757,7 +757,7 @@ func (h *Handler) admitKeyRateLimitCore(
 	}
 	d, err := h.rateLimiter.Reserve(ctx, scopes, int(st.reserve()), time.Now())
 	if err != nil {
-		slog.Warn("key rate limit reserve failed", "error", err, "key_id", key.ID)
+		logger.Warn("key rate limit reserve failed", "error", err, "key_id", key.ID)
 		parallel.release(h.rateLimiter)
 		return st, nil
 	}
@@ -792,7 +792,7 @@ func (h *Handler) reserveBackgroundUpstream(
 	reserved := st.reserve()
 	d, err := st.limiter.Reserve(r.Context(), scopes, int(reserved), time.Now())
 	if err != nil {
-		slog.Warn("background upstream rate limit reserve failed",
+		logger.Warn("background upstream rate limit reserve failed",
 			"error", err, "provider_model_id", resolved.ProviderModelID)
 		return true
 	}
@@ -832,7 +832,7 @@ func (h *Handler) nextAttemptTarget(
 		}
 		if !h.modelBreakers.Allow(target.ProviderModelID) {
 			tried[target.ProviderModelID] = true
-			slog.Warn("skipping fallback target with open breaker",
+			logger.Warn("skipping fallback target with open breaker",
 				"provider_model_id", target.ProviderModelID, "model", target.ModelID)
 			continue
 		}
@@ -844,13 +844,13 @@ func (h *Handler) nextAttemptTarget(
 				if !h.quotaFailOpen {
 					return nil, wrapQuotaUnavailable(err)
 				}
-				slog.Warn("reserve fallback model daily quota failed; allowing candidate without reservation",
+				logger.Warn("reserve fallback model daily quota failed; allowing candidate without reservation",
 					"error", err, "provider_model_id", target.ProviderModelID, "model", target.ModelID)
 			case status.Exceeded:
 				if sel != nil {
 					sel.recordQuotaSkip(status)
 				}
-				slog.Info("skipping fallback target over model daily quota",
+				logger.Info("skipping fallback target over model daily quota",
 					"provider_model_id", target.ProviderModelID, "model", target.ModelID)
 				continue
 			}
@@ -860,7 +860,7 @@ func (h *Handler) nextAttemptTarget(
 			if sel != nil {
 				sel.recordRateLimited(d)
 			}
-			slog.Info("skipping rate-limited upstream",
+			logger.Info("skipping rate-limited upstream",
 				"provider_model_id", target.ProviderModelID, "model", target.ModelID,
 				"scope", d.Scope, "retry_after", d.RetryAfter)
 			continue
@@ -889,7 +889,7 @@ func reserveUpstreamAttempt(
 	}
 	d, err := st.limiter.Reserve(ctx, scopes, int(reserved), time.Now())
 	if err != nil {
-		slog.Warn("upstream rate limit reserve failed",
+		logger.Warn("upstream rate limit reserve failed",
 			"error", err, "provider_model_id", target.ProviderModelID)
 		return d, true
 	}

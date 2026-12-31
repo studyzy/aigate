@@ -17,9 +17,7 @@ package callback
 // 记忆回流）。各 Sink 自身的 Submit 必须非阻塞；单个 Sink panic 在这里恢复并告警，
 // 不影响后续 Sink 与数据面。
 
-import (
-	"log/slog"
-)
+import "github.com/tencentcloud/aigate/internal/logger"
 
 // fanout 依次向多个 Sink 转发事件。
 type fanout struct {
@@ -49,7 +47,7 @@ func (f *fanout) Submit(e Event) {
 func submitRecovered(sink Sink, e Event) {
 	defer func() {
 		if r := recover(); r != nil {
-			slog.Warn("callback sink panicked while handling event", "panic", r)
+			logger.Warn("callback sink panicked while handling event", "panic", r)
 		}
 	}()
 	sink.Submit(e)

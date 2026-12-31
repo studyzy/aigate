@@ -24,9 +24,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 func init() {
@@ -135,7 +136,7 @@ func (p *langfusePlugin) Deliver(ctx context.Context, events []Event) error {
 		} `json:"errors"`
 	}
 	if json.Unmarshal(body, &out) == nil && len(out.Errors) > 0 {
-		slog.Warn("langfuse ingestion partial failure",
+		logger.Warn("langfuse ingestion partial failure",
 			"failed_events", len(out.Errors), "first_status", out.Errors[0].Status,
 			"first_message", out.Errors[0].Message)
 	}

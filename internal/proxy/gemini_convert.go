@@ -22,8 +22,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // bridgeFrag 是消息重排前的中间片段；origSeq 为片段在原始列表中的序号。
@@ -81,7 +82,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 	for _, item := range contents {
 		cm, ok := item.(map[string]any)
 		if !ok {
-			slog.Debug("gemini bridge: skipping non-object content item")
+			logger.Debug("gemini bridge: skipping non-object content item")
 			continue
 		}
 		role := "user"
@@ -137,7 +138,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 				if strings.HasPrefix(mime, "image/") && data != "" {
 					mediaParts = append(mediaParts, gemBridgeImageURLPart("data:"+mime+";base64,"+data))
 				} else {
-					slog.Warn("gemini bridge: skipping non-image or empty inlineData part", "mime_type", mime)
+					logger.Warn("gemini bridge: skipping non-image or empty inlineData part", "mime_type", mime)
 				}
 			}
 			if fd, ok := gemBridgeFirstMap(p, "fileData", "file_data"); ok {
@@ -148,7 +149,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 					// 直接透传图片 URL，绝不主动下载远端内容。
 					mediaParts = append(mediaParts, gemBridgeImageURLPart(uri))
 				} else {
-					slog.Warn("gemini bridge: skipping unsupported fileData part", "mime_type", mime)
+					logger.Warn("gemini bridge: skipping unsupported fileData part", "mime_type", mime)
 				}
 			}
 		}
@@ -217,7 +218,7 @@ func geminiRequestToOpenAI(modelName string, rawBody []byte) (map[string]any, er
 			}
 			appendFrag(m, "", false)
 		} else {
-			slog.Debug("gemini bridge: skipping content with no convertible parts", "role", role)
+			logger.Debug("gemini bridge: skipping content with no convertible parts", "role", role)
 		}
 	}
 
@@ -382,7 +383,7 @@ func gemBridgeResolveToolFrags(frags []bridgeFrag) {
 		}
 		if id, _ := f.msg["tool_call_id"].(string); id != "" {
 			if consumed[id] || !gemBridgePrecedingAssistantsHaveCall(frags, i, id) {
-				slog.Debug("gemini bridge: converting orphan functionResponse to user text", "tool_call_id", id, "tool_name", f.toolName)
+				logger.Debug("gemini bridge: converting orphan functionResponse to user text", "tool_call_id", id, "tool_name", f.toolName)
 				toUserText(f)
 				continue
 			}
@@ -413,7 +414,7 @@ func gemBridgeResolveToolFrags(frags []bridgeFrag) {
 			}
 		}
 		if found == "" {
-			slog.Debug("gemini bridge: converting unmatched functionResponse to user text", "tool_name", f.toolName)
+			logger.Debug("gemini bridge: converting unmatched functionResponse to user text", "tool_name", f.toolName)
 			toUserText(f)
 			continue
 		}
@@ -545,7 +546,7 @@ func gemBridgeWarnUnpairedCalls(msgs []map[string]any) {
 		for _, c := range calls {
 			id, _ := c["id"].(string)
 			if id != "" && !present[id] {
-				slog.Warn("gemini bridge: tool_call has no matching tool result message", "tool_call_id", id)
+				logger.Warn("gemini bridge: tool_call has no matching tool result message", "tool_call_id", id)
 			}
 		}
 	}
@@ -563,7 +564,7 @@ func gemBridgeTools(v any) []map[string]any {
 		decls, ok := tm["functionDeclarations"].([]any)
 		if !ok {
 			if len(tm) > 0 {
-				slog.Debug("gemini bridge: ignoring non-functionDeclarations builtin tool entry")
+				logger.Debug("gemini bridge: ignoring non-functionDeclarations builtin tool entry")
 			}
 			continue
 		}

@@ -18,11 +18,11 @@ package proxy
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -147,7 +147,7 @@ func (h *Handler) reserveRealtimeUpstream(
 	if allowed {
 		return nil
 	}
-	slog.Info("realtime upstream rate limited",
+	logger.Info("realtime upstream rate limited",
 		"key_id", keyLogID(key), "ingress_kind", kind,
 		"provider_model_id", resolved.ProviderModelID, "scope", d.Scope)
 	return &admissionFailure{

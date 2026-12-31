@@ -30,7 +30,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -42,6 +41,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/quota"
@@ -400,7 +400,7 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		pre.openAIBody, isStream, start, anthropicInboundHeaders(r), KindChat, model.ModelTypeAnthropic)
 	if err := sink.Commit(newAnthropicResponseSurface); err != nil && errors.Is(err, errQuotaUnavailable) {
 		if isStream {
-			slog.Warn("deferred usage accounting failed on stream", "error", err)
+			logger.Warn("deferred usage accounting failed on stream", "error", err)
 		} else {
 			h.writeUsageRecordError(w, r, err)
 		}
@@ -467,7 +467,7 @@ func (h *Handler) runAnthropicPreCall(
 	dec, err := h.guardrails.Before(r.Context(), surface, meta)
 	if err != nil {
 		status, _, message := guardrailErrorResponse(err)
-		slog.Warn("guardrail pre_call failed",
+		logger.Warn("guardrail pre_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
 		emitGuardrailEngineError(meta, err)
 		if !isStream {
@@ -489,7 +489,7 @@ func (h *Handler) runAnthropicPreCall(
 	}
 	// 护栏自身失败且 fail_closed：不能落到末尾按 allow 放行，否则未脱敏内容直送上游。
 	if dec != nil && dec.Action == guardrail.ActionError {
-		slog.Warn("guardrail pre_call unavailable, failing closed",
+		logger.Warn("guardrail pre_call unavailable, failing closed",
 			"request_id", meta.RequestID, "route", meta.Route,
 			"guardrail", firstGuardrailName(dec))
 		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
@@ -512,7 +512,7 @@ func (h *Handler) runAnthropicPreCall(
 	masked := dec != nil && dec.Action == guardrail.ActionMask
 	if masked {
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("guardrail pre_call rewrite rejected",
+			logger.Error("guardrail pre_call rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -532,7 +532,7 @@ func (h *Handler) runAnthropicPreCall(
 		raw, openAI, rewritten, err := h.rebuildAnthropicBodies(surface, key, primary)
 		if err != nil {
 			// 转换失败按 fail_closed 返回 400，不允许带着未脱敏内容继续转发。
-			slog.Error("guardrail anthropic body rebuild rejected",
+			logger.Error("guardrail anthropic body rebuild rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -770,7 +770,7 @@ func (h *Handler) forwardAnthropicWithFallback(
 				body = h.rewriteBodyForTarget(openAIBody, key, target)
 				if body == nil {
 					// null body 传给 provider 会发出空请求体，得到无声的 400。
-					slog.Error("anthropic fallback body rewrite failed",
+					logger.Error("anthropic fallback body rewrite failed",
 						"error", "rewrite returned nil", "model", target.ModelID)
 					abortGuardrailSink(w, nil)
 					writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)
@@ -785,7 +785,7 @@ func (h *Handler) forwardAnthropicWithFallback(
 
 		h.observeAttempt(target, outcome)
 		if outcome.shouldFallback() && canFallback {
-			slog.Warn("anthropic upstream unavailable, falling back",
+			logger.Warn("anthropic upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -835,19 +835,19 @@ func (h *Handler) anthropicPassthroughAttempt(
 ) attemptOutcome {
 	outBody, err := buildAnthropicPassthroughBody(inboundBody, target.ModelID, key.MaxTokens)
 	if err != nil {
-		slog.Error("anthropic passthrough body rewrite failed", "error", err, "model", target.ModelID)
+		logger.Error("anthropic passthrough body rewrite failed", "error", err, "model", target.ModelID)
 		writeAnthropicError(w, http.StatusInternalServerError, kindAPIError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
 	url := provider.ChatEndpoint(target.URL, target.ModelType)
 	if url == "" {
-		slog.Error("anthropic passthrough endpoint unresolved", "protocol", target.ModelType, "model", target.ModelID)
+		logger.Error("anthropic passthrough endpoint unresolved", "protocol", target.ModelType, "model", target.ModelID)
 		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
 		return attemptOutcome{committed: true}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
-		slog.Error("build anthropic passthrough request failed", "error", err, "model", target.ModelID)
+		logger.Error("build anthropic passthrough request failed", "error", err, "model", target.ModelID)
 		writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgUpstreamConnect)
 		return attemptOutcome{committed: true}
 	}
@@ -868,7 +868,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 	if err != nil {
 		outcome = attemptHealthOutcome(0, err, false, ctx)
 		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-		slog.Error("anthropic upstream request error", "error", err, "model", target.ModelID)
+		logger.Error("anthropic upstream request error", "error", err, "model", target.ModelID)
 		failure := classifyUpstreamError(ctx, 0, err)
 		return attemptOutcome{failure: &failure, err: err}
 	}
@@ -897,7 +897,7 @@ func (h *Handler) anthropicPassthroughAttempt(
 		respBody, readErr := provider.ReadUpstreamBody(resp.Body)
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		if readErr != nil {
-			slog.Error("read anthropic upstream response failed", "error", readErr, "model", target.ModelID)
+			logger.Error("read anthropic upstream response failed", "error", readErr, "model", target.ModelID)
 			writeAnthropicError(w, http.StatusBadGateway, kindAPIError, msgInvalidUpstreamResponse)
 			return attemptOutcome{committed: true}
 		}
@@ -1007,7 +1007,7 @@ func (h *Handler) openAIConversionAttempt(
 		if err != nil {
 			failure := classifyUpstreamError(ctx, statusCode, err)
 			if tw.Wrote() {
-				slog.Error("upstream stream error after output", "error", err, "model", target.ModelID)
+				logger.Error("upstream stream error after output", "error", err, "model", target.ModelID)
 				if !clientStreamStarted(w) {
 					// tw.Wrote() 只说明字节进了缓冲：guardrailSink 的 buffer 模式尚未向客户端
 					// 下发任何头部，Abort 会清空缓冲并复位状态码。此时必须显式写出 502，
@@ -1032,7 +1032,7 @@ func (h *Handler) openAIConversionAttempt(
 				return attemptOutcome{committed: true, failure: &failure}
 			}
 			// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-			slog.Error("upstream stream error", "error", err, "model", target.ModelID)
+			logger.Error("upstream stream error", "error", err, "model", target.ModelID)
 			return attemptOutcome{failure: &failure, err: err}
 		}
 		if statusCode >= http.StatusBadRequest && !tw.Wrote() {
@@ -1060,7 +1060,7 @@ func (h *Handler) openAIConversionAttempt(
 	if err != nil {
 		failure := classifyUpstreamError(ctx, statusCode, err)
 		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-		slog.Error("upstream request error", "error", err, "model", target.ModelID)
+		logger.Error("upstream request error", "error", err, "model", target.ModelID)
 		return attemptOutcome{failure: &failure, err: err}
 	}
 	if statusCode != http.StatusOK {

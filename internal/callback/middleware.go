@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -32,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/piimask"
 )
 
@@ -90,7 +90,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		prefix, err := io.ReadAll(io.LimitReader(original, MaxCapturedBodyBytes+1))
 		clearDeadline()
 		if err != nil {
-			slog.Warn("callback: read request body prefix failed", "error", err)
+			logger.Warn("callback: read request body prefix failed", "error", err)
 		}
 		// 采集阶段的读错误必须在拼回的字节流末尾重现，否则下游会把截断的请求体当成干净的 EOF。
 		r.Body = replayCapturedBody(prefix, original, err)
@@ -144,7 +144,7 @@ func Middleware(next http.Handler, sink Sink) http.Handler {
 		output := buildOutput(r.URL.Path, stream, cw.buf.Bytes())
 		if output == nil && cw.buf.Len() > 0 {
 			// 响应正文存在但重建失败：事件照发，仅告警，便于定位上游格式变化。
-			slog.Warn("callback: reconstruct output failed", "path", r.URL.Path)
+			logger.Warn("callback: reconstruct output failed", "path", r.URL.Path)
 		}
 		e := Event{
 			ID:                traceID,
@@ -199,13 +199,13 @@ func setCaptureReadDeadline(w http.ResponseWriter) func() {
 	rc := http.NewResponseController(w)
 	if err := rc.SetReadDeadline(time.Now().Add(captureReadTimeout)); err != nil {
 		if !errors.Is(err, http.ErrNotSupported) {
-			slog.Warn("callback: set read deadline failed", "error", err)
+			logger.Warn("callback: set read deadline failed", "error", err)
 		}
 		return func() {}
 	}
 	return func() {
 		if err := rc.SetReadDeadline(time.Time{}); err != nil {
-			slog.Warn("callback: clear read deadline failed", "error", err)
+			logger.Warn("callback: clear read deadline failed", "error", err)
 		}
 	}
 }

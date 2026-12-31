@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -29,6 +28,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -351,7 +351,7 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	commitErr := sink.Commit(newGeminiResponseSurface)
 	if commitErr != nil && errors.Is(commitErr, errQuotaUnavailable) {
 		if isStream {
-			slog.Warn("deferred usage accounting failed on stream", "error", commitErr)
+			logger.Warn("deferred usage accounting failed on stream", "error", commitErr)
 		} else {
 			h.writeUsageRecordError(w, r, commitErr)
 		}
@@ -476,7 +476,7 @@ func (h *Handler) runGeminiPreCall(
 	dec, err := h.guardrails.Before(r.Context(), surface, meta)
 	if err != nil {
 		status, _, message := guardrailErrorResponse(err)
-		slog.Warn("guardrail pre_call failed",
+		logger.Warn("guardrail pre_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
 		emitGuardrailEngineError(meta, err)
 		if !isStream {
@@ -497,7 +497,7 @@ func (h *Handler) runGeminiPreCall(
 		return geminiPreCallResult{}, false
 	}
 	if dec != nil && dec.Action == guardrail.ActionError {
-		slog.Warn("guardrail pre_call unavailable, failing closed",
+		logger.Warn("guardrail pre_call unavailable, failing closed",
 			"request_id", meta.RequestID, "route", meta.Route,
 			"guardrail", firstGuardrailName(dec))
 		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
@@ -519,7 +519,7 @@ func (h *Handler) runGeminiPreCall(
 	masked := dec != nil && dec.Action == guardrail.ActionMask
 	if masked {
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("guardrail pre_call rewrite rejected",
+			logger.Error("guardrail pre_call rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -544,7 +544,7 @@ func (h *Handler) runGeminiPreCall(
 			if err == nil {
 				err = errors.New("guardrail gemini conversion produced no body")
 			}
-			slog.Error("guardrail gemini body rebuild rejected",
+			logger.Error("guardrail gemini body rebuild rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -660,14 +660,14 @@ func (h *Handler) forwardGeminiWithFallback(
 			if isFallbackTarget(primary, target) {
 				rewritten := h.rewriteBodyForTarget(bodyMap, key, target)
 				if rewritten == nil {
-					slog.Error("gemini fallback body rewrite failed",
+					logger.Error("gemini fallback body rewrite failed",
 						"error", "rewrite returned nil", "model", target.ModelID)
 					writeGeminiErrorAfterAbort(w, nil, http.StatusInternalServerError, msgInternalError)
 					return false
 				}
 				bodyMap = nil
 				if err := json.Unmarshal(rewritten, &bodyMap); err != nil || bodyMap == nil {
-					slog.Error("gemini fallback body unmarshal failed",
+					logger.Error("gemini fallback body unmarshal failed",
 						"error", err, "model", target.ModelID)
 					writeGeminiErrorAfterAbort(w, nil, http.StatusInternalServerError, msgInternalError)
 					return false
@@ -676,7 +676,7 @@ func (h *Handler) forwardGeminiWithFallback(
 			bodyMap["stream"] = isStream
 			bodyBytes, mErr := json.Marshal(bodyMap)
 			if mErr != nil {
-				slog.Error("gemini bridge body marshal failed", "error", mErr, "model", target.ModelID)
+				logger.Error("gemini bridge body marshal failed", "error", mErr, "model", target.ModelID)
 				writeGeminiErrorAfterAbort(w, nil, http.StatusInternalServerError, msgInternalError)
 				return false
 			}
@@ -686,7 +686,7 @@ func (h *Handler) forwardGeminiWithFallback(
 
 		h.observeAttempt(target, outcome)
 		if outcome.shouldFallback() && canFallback {
-			slog.Warn("gemini upstream unavailable, falling back",
+			logger.Warn("gemini upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -872,7 +872,7 @@ func (h *Handler) geminiPassthroughAttempt(
 ) (attemptOutcome, bool) {
 	outBody, err := buildGeminiPassthroughBody(rawBody, key.MaxTokens, target, openAIBody)
 	if err != nil {
-		slog.Error("gemini passthrough body rewrite failed", "error", err, "model", target.ModelID, "downstream", downstreamName)
+		logger.Error("gemini passthrough body rewrite failed", "error", err, "model", target.ModelID, "downstream", downstreamName)
 		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}, false
 	}
@@ -880,7 +880,7 @@ func (h *Handler) geminiPassthroughAttempt(
 	url := provider.GeminiGenerateContentURL(target.URL, target.ModelID, isStream)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(outBody))
 	if err != nil {
-		slog.Error("build gemini passthrough request failed", "error", err, "model", target.ModelID)
+		logger.Error("build gemini passthrough request failed", "error", err, "model", target.ModelID)
 		writeGeminiError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return attemptOutcome{committed: true}, false
 	}
@@ -908,7 +908,7 @@ func (h *Handler) geminiPassthroughAttempt(
 	if err != nil {
 		outcome = attemptHealthOutcome(0, err, false, ctx)
 		// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
+		logger.Error("gemini upstream request error", "error", err, "model", target.ModelID)
 		failure := classifyUpstreamError(ctx, 0, err)
 		return attemptOutcome{failure: &failure, err: err}, false
 	}
@@ -923,7 +923,7 @@ func (h *Handler) geminiPassthroughAttempt(
 			return attemptOutcome{failure: &failure}, false
 		}
 		if readErr != nil {
-			slog.Error("read gemini upstream error body failed", "error", readErr, "model", target.ModelID)
+			logger.Error("read gemini upstream error body failed", "error", readErr, "model", target.ModelID)
 			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
 			return attemptOutcome{committed: true, failure: &failure}, false
 		}
@@ -940,7 +940,7 @@ func (h *Handler) geminiPassthroughAttempt(
 		respBody, readErr := provider.ReadUpstreamBody(resp.Body)
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		if readErr != nil {
-			slog.Error("read gemini upstream response failed", "error", readErr, "model", target.ModelID)
+			logger.Error("read gemini upstream response failed", "error", readErr, "model", target.ModelID)
 			writeGeminiError(w, http.StatusBadGateway, msgInvalidUpstreamResponse)
 			return attemptOutcome{committed: true}, false
 		}
@@ -1072,7 +1072,7 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 		if err != nil {
 			failure := classifyUpstreamError(ctx, statusCode, err)
 			if bw.Wrote() {
-				slog.Error("gemini upstream stream error after output", "error", err, "model", target.ModelID)
+				logger.Error("gemini upstream stream error after output", "error", err, "model", target.ModelID)
 				if !clientStreamStarted(w) {
 					// buffer sink 尚未向客户端下发头：Abort 后可补写 502。
 					writeGeminiErrorAfterAbort(w, err, http.StatusBadGateway, msgUpstreamConnect)
@@ -1090,7 +1090,7 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 					geminiUpstreamErrorMessage(statusErr.Body, statusErr.StatusCode))
 				return attemptOutcome{committed: true, failure: &failure}, false
 			}
-			slog.Error("gemini upstream stream error", "error", err, "model", target.ModelID)
+			logger.Error("gemini upstream stream error", "error", err, "model", target.ModelID)
 			return attemptOutcome{failure: &failure, err: err}, false
 		}
 		if statusCode >= http.StatusBadRequest && !bw.Wrote() {
@@ -1123,7 +1123,7 @@ func (h *Handler) geminiOpenAIConversionAttempt(
 	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
 	if err != nil {
 		failure := classifyUpstreamError(ctx, statusCode, err)
-		slog.Error("gemini upstream request error", "error", err, "model", target.ModelID)
+		logger.Error("gemini upstream request error", "error", err, "model", target.ModelID)
 		return attemptOutcome{failure: &failure, err: err}, false
 	}
 	if statusCode != http.StatusOK {

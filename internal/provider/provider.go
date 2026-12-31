@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,6 +26,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
@@ -232,7 +232,7 @@ func applyCustomHeaders(req *http.Request, headers map[string]string) {
 		if req.Header.Get(k) == "" {
 			req.Header.Set(k, v)
 		} else {
-			slog.WarnContext(req.Context(), "header already set, custom header skipped", slog.String("header", k))
+			logger.WarnContext(req.Context(), "header already set, custom header skipped", "header", k)
 		}
 	}
 }

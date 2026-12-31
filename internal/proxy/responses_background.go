@@ -38,10 +38,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -169,7 +169,7 @@ func (h *Handler) startResponseBackground(bg *responsesBackgroundRequest) error 
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("background response panicked", "panic", r, "response_id", bg.respID)
+				logger.Error("background response panicked", "panic", r, "response_id", bg.respID)
 			}
 		}()
 		h.runResponseBackground(bg)
@@ -277,7 +277,7 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	// 「后台刚启动」之间没有窗口：要么跃迁生效（此时取消会被后续 UPDATE 看到），
 	// 要么跃迁无效（已取消 → 下面的执行前置重新读行会看到 cancelled 并立刻退出）。
 	if err := h.store.UpdateResponseStateStatus(persist, bg.respID, model.ResponseStateStatusInProgress, "", nil, nil); err != nil {
-		slog.Warn("mark response in_progress failed", "error", err, "response_id", bg.respID)
+		logger.Warn("mark response in_progress failed", "error", err, "response_id", bg.respID)
 	}
 	// 闸门二：执行前置**必须重新读行**。
 	// UpdateResponseStateStatus 命中 0 行时静默返回 nil（存储层契约），因此上面那行无法区分
@@ -286,15 +286,15 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	row, err := h.store.GetResponseState(ctx, bg.respID)
 	switch {
 	case errors.Is(err, model.ErrResponseStateNotFound):
-		slog.Info("background response row gone before start, skipping", "response_id", bg.respID)
+		logger.Info("background response row gone before start, skipping", "response_id", bg.respID)
 		return
 	case err != nil:
-		slog.Error("load background response row failed", "error", err, "response_id", bg.respID)
+		logger.Error("load background response row failed", "error", err, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgInternalError,
 			nil, failedResponseBody(bg.meta, msgInternalError))
 		return
 	case row.Status == model.ResponseStateStatusCancelled:
-		slog.Info("background response cancelled before start", "response_id", bg.respID)
+		logger.Info("background response cancelled before start", "response_id", bg.respID)
 		return
 	}
 
@@ -360,7 +360,7 @@ func (h *Handler) runResponseBackgroundConversion(
 		ctx, bg.resolved.APIKey, bg.resolved.URL, bg.resolved.ModelID, body, bg.customHeaders)
 	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
 	if err != nil {
-		slog.Error("background upstream request error", "error", err, "model", bg.resolved.ModelID,
+		logger.Error("background upstream request error", "error", err, "model", bg.resolved.ModelID,
 			"response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
 			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
@@ -382,7 +382,7 @@ func (h *Handler) runResponseBackgroundConversion(
 	}
 	out, err := chatResponseToResponsesWithTools(result.Body, bg.meta, tools)
 	if err != nil {
-		slog.Error("background chat to responses conversion failed", "error", err,
+		logger.Error("background chat to responses conversion failed", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
@@ -429,10 +429,10 @@ func (h *Handler) runResponseBackgroundStream(
 		observeFirstWrite(tw, am), sink, bg.customHeaders)
 	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
 	if err != nil {
-		slog.Error("background upstream stream error", "error", err,
+		logger.Error("background upstream stream error", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		if lerr := h.logUsage(ctx, bg.key, bg.resolved, streamResultUsage(result), statusCode, start); lerr != nil {
-			slog.Warn("record background usage failed", "error", lerr)
+			logger.Warn("record background usage failed", "error", lerr)
 		}
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
 			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
@@ -468,7 +468,7 @@ func (h *Handler) runResponseBackgroundStream(
 	if err := json.Unmarshal(terminal, &ev); err != nil {
 		// 终态内容损坏同样视为本次上游尝试未完整成功（与缺终态同口径）。
 		outcome = routemetrics.OutcomeFailure
-		slog.Warn("decode background terminal event failed", "error", err, "response_id", bg.respID)
+		logger.Warn("decode background terminal event failed", "error", err, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
 		return
@@ -536,7 +536,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 	resp, err := provider.DoSSRFProtectedRequest(req, h.ResponseBackgroundTimeout())
 	if err != nil {
 		outcome = attemptHealthOutcome(0, err, false, ctx)
-		slog.Error("background responses upstream request error", "error", err,
+		logger.Error("background responses upstream request error", "error", err,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed, msgUpstreamConnect,
 			nil, failedResponseBody(bg.meta, msgUpstreamConnect))
@@ -547,7 +547,7 @@ func (h *Handler) runResponseBackgroundPassthrough(
 	respBody, readErr := provider.ReadUpstreamBody(resp.Body)
 	outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 	if readErr != nil {
-		slog.Error("read background responses upstream body failed", "error", readErr,
+		logger.Error("read background responses upstream body failed", "error", readErr,
 			"model", bg.resolved.ModelID, "response_id", bg.respID)
 		h.finishResponseBackground(persist, bg.respID, model.ResponseStateStatusFailed,
 			msgResponsesInvalidUpstream, nil, failedResponseBody(bg.meta, msgResponsesInvalidUpstream))
@@ -594,7 +594,7 @@ func (h *Handler) finishResponseBackground(
 	items, body []byte,
 ) {
 	if err := h.store.UpdateResponseStateStatus(ctx, respID, status, errMsg, items, body); err != nil {
-		slog.Error("finish background response failed", "error", err,
+		logger.Error("finish background response failed", "error", err,
 			"response_id", respID, "status", status)
 		return
 	}
@@ -612,13 +612,13 @@ func (h *Handler) verifyBackgroundFinalState(
 	switch {
 	case errors.Is(err, model.ErrResponseStateNotFound):
 		// 行已被保留期清理：状态无从观测，载荷也写不进去，记 Warn 即可。
-		slog.Warn("background response row disappeared before final state", "response_id", respID)
+		logger.Warn("background response row disappeared before final state", "response_id", respID)
 		return nil, false
 	case err != nil:
-		slog.Warn("verify background response final state failed", "error", err, "response_id", respID)
+		logger.Warn("verify background response final state failed", "error", err, "response_id", respID)
 		return nil, false
 	case row.Status == model.ResponseStateStatusCancelled:
-		slog.Info("background response cancelled, terminal state discarded", "response_id", respID,
+		logger.Info("background response cancelled, terminal state discarded", "response_id", respID,
 			"attempted_status", status)
 		return row, false
 	}
@@ -629,7 +629,7 @@ func (h *Handler) verifyBackgroundFinalState(
 func marshalResponseItems(items []any) []byte {
 	raw, err := json.Marshal(items)
 	if err != nil {
-		slog.Error("marshal background response items failed", "error", err)
+		logger.Error("marshal background response items failed", "error", err)
 		return nil
 	}
 	return raw
@@ -707,17 +707,17 @@ func (h *Handler) staleResponseStates(ctx context.Context, now time.Time) int {
 	for _, status := range []string{model.ResponseStateStatusQueued, model.ResponseStateStatusInProgress} {
 		ids, err := h.store.ListResponseStatesUpdatedBefore(ctx, status, cutoff)
 		if err != nil {
-			slog.Warn("list stale response states failed", "error", err, "status", status)
+			logger.Warn("list stale response states failed", "error", err, "status", status)
 			continue
 		}
 		for _, id := range ids {
 			if err := h.store.UpdateResponseStateStatus(ctx, id, model.ResponseStateStatusFailed,
 				responseRestartMessage, nil, nil); err != nil {
-				slog.Warn("mark stale response state failed", "error", err, "response_id", id)
+				logger.Warn("mark stale response state failed", "error", err, "response_id", id)
 				continue
 			}
 			marked++
-			slog.Info("marked stale background response as failed", "response_id", id, "previous_status", status)
+			logger.Info("marked stale background response as failed", "response_id", id, "previous_status", status)
 		}
 	}
 	return marked

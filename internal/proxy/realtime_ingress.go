@@ -23,7 +23,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -209,7 +209,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: realtimeSubprotocols(r)})
 	if err != nil {
-		slog.Warn("realtime websocket accept failed", "error", err, "key_id", key.ID)
+		logger.Warn("realtime websocket accept failed", "error", err, "key_id", key.ID)
 		return
 	}
 	conn.SetReadLimit(provider.RealtimeMaxMessageBytes)
@@ -237,7 +237,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
-		slog.Warn("realtime upstream dial failed",
+		logger.Warn("realtime upstream dial failed",
 			"session_id", sess.ID, "key_id", key.ID,
 			"provider_model_id", resolved.ProviderModelID, "error_category", "handshake", "error", err)
 		// 上游握手失败只发 OpenAI error 事件后关闭，不换候选。
@@ -246,7 +246,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.runRealtimeSession(sessionCtx, conn, upstream, sess); err != nil {
-		slog.Info("realtime session ended",
+		logger.Info("realtime session ended",
 			"session_id", sess.ID, "key_id", key.ID, "endpoint", sess.Endpoint,
 			"provider_model_id", resolved.ProviderModelID, "error", err)
 	}
@@ -365,7 +365,7 @@ func geminiLiveReject(conn *websocket.Conn, f *admissionFailure) {
 	if status >= http.StatusInternalServerError {
 		code = websocket.StatusInternalError
 	}
-	slog.Info("gemini live session rejected", "status", status, "close_code", int(code))
+	logger.Info("gemini live session rejected", "status", status, "close_code", int(code))
 	realtimeClose(conn, KindGeminiLive, code, f)
 }
 
@@ -382,7 +382,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		slog.Warn("gemini live websocket accept failed", "error", err, "key_id", key.ID)
+		logger.Warn("gemini live websocket accept failed", "error", err, "key_id", key.ID)
 		return
 	}
 	conn.SetReadLimit(provider.RealtimeMaxMessageBytes)
@@ -438,7 +438,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	defer h.settleRealtimeSession(sess, http.StatusOK)
 	setupFrame, err := setup.rewrite(resolved.ModelID)
 	if err != nil {
-		slog.Warn("gemini live setup rewrite failed", "key_id", key.ID, "error", err)
+		logger.Warn("gemini live setup rewrite failed", "key_id", key.ID, "error", err)
 		geminiLiveReject(conn, &admissionFailure{Status: http.StatusInternalServerError, Message: msgInternalError})
 		h.settleRealtimeSession(sess, http.StatusInternalServerError)
 		return
@@ -446,7 +446,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
-		slog.Warn("gemini live upstream dial failed",
+		logger.Warn("gemini live upstream dial failed",
 			"session_id", sess.ID, "key_id", key.ID,
 			"provider_model_id", resolved.ProviderModelID, "error_category", "handshake", "error", err)
 		realtimeClose(conn, KindGeminiLive, websocket.StatusInternalError, f)
@@ -455,7 +455,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// 唯一一条 setup 先发给上游，随后进入双向直通；只拨 resolved 一个目标，不换候选。
 	if err := upstream.Write(sessionCtx, websocket.MessageText, setupFrame); err != nil {
-		slog.Warn("gemini live setup delivery failed",
+		logger.Warn("gemini live setup delivery failed",
 			"session_id", sess.ID, "key_id", key.ID, "error_category", "handshake", "error", err)
 		_ = upstream.CloseNow()
 		realtimeClose(conn, KindGeminiLive, websocket.StatusInternalError,
@@ -464,7 +464,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.runRealtimeSession(sessionCtx, conn, upstream, sess); err != nil {
-		slog.Info("gemini live session ended",
+		logger.Info("gemini live session ended",
 			"session_id", sess.ID, "key_id", key.ID, "endpoint", sess.Endpoint,
 			"provider_model_id", resolved.ProviderModelID, "error", err)
 	}

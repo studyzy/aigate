@@ -19,11 +19,11 @@ package proxy
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/agentua"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -151,7 +151,7 @@ func (c *sessionWorkdirCache) evictLocked(now time.Time) {
 //   - 有会话标识：先查缓存，正缓存直接采用（首次抽到的目录固定，不受能否抽取影响）；未命中正缓存时
 //     仅在可抽取时提取候选，候选非空则幂等写会话表（新建时回填此前空目录用量行）并缓存；候选为空时
 //     照常回查会话表：未命中负缓存时查表，命中非空目录则缓存并采用，未命中记负缓存；
-//   - 会话表读写失败只 slog.Warn，按当前候选或空串继续放行。
+//   - 会话表读写失败只 logger.Warn，按当前候选或空串继续放行。
 func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[string]any) string {
 	if ctx == nil || h == nil {
 		return ""
@@ -191,12 +191,12 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 			LastSeenAt:      now,
 		})
 		if err != nil {
-			slog.Warn("ensure session workdir failed", "error", err, "session_key", sessionKey)
+			logger.Warn("ensure session workdir failed", "error", err, "session_key", sessionKey)
 			return candidate
 		}
 		if created {
 			if err := h.store.BackfillUsageWorkDir(ctx, sessionKey, candidate); err != nil {
-				slog.Warn("backfill session workdir failed", "error", err, "session_key", sessionKey)
+				logger.Warn("backfill session workdir failed", "error", err, "session_key", sessionKey)
 			}
 			h.workdirCache.set(sessionKey, candidate, now)
 			return candidate
@@ -204,7 +204,7 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 		// 幂等写入未新建：会话已被并发创建，取已有目录（首次固定，不采用当前候选）。
 		row, found, err := h.store.GetSession(ctx, sessionKey)
 		if err != nil {
-			slog.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
+			logger.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
 			return candidate
 		}
 		if found && row.WorkDir != "" {
@@ -220,7 +220,7 @@ func (h *Handler) resolveWorkdir(ctx context.Context, route string, reqBody map[
 	}
 	row, found, err := h.store.GetSession(ctx, sessionKey)
 	if err != nil {
-		slog.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
+		logger.Warn("get session workdir failed", "error", err, "session_key", sessionKey)
 		return ""
 	}
 	if found && row.WorkDir != "" {

@@ -16,14 +16,15 @@ package proxy
 // 本文件实现 Responses 有状态能力的装配与生命周期（design §5.6）：
 //   - SetResponseStorage：站点级存储开关（-allow-response-storage）；
 //   - StartResponseRetention / StopResponseRetention：过期行清理循环的启停，
-//     形态照 event/dispatcher.go 的 pruneLoop（启动先清一次 + 每小时一次 + 失败只 slog.Warn）。
+//     形态照 event/dispatcher.go 的 pruneLoop（启动先清一次 + 每小时一次 + 失败只 logger.Warn）。
 //
 // 有状态请求的读写逻辑在 responses_state.go，这里只负责装配。
 
 import (
 	"context"
-	"log/slog"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // responsesPruneInterval 是过期会话状态的清理周期（与 webhook 投递记录清理一致，每小时一次）。
@@ -127,10 +128,10 @@ func (h *Handler) pruneResponseStates(retention time.Duration) {
 	before := time.Now().UTC().Add(-retention)
 	n, err := h.store.PruneResponseStates(context.Background(), before)
 	if err != nil {
-		slog.Warn("prune response states failed", "error", err)
+		logger.Warn("prune response states failed", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("pruned response states", "rows", n, "retention", retention.String())
+		logger.Info("pruned response states", "rows", n, "retention", retention.String())
 	}
 }

@@ -23,7 +23,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/customusage"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -191,7 +191,7 @@ func (h *Handler) lookupCustomServiceModel(
 		case errors.Is(err, model.ErrNoUsableTarget):
 			h.writeIngressError(w, r, http.StatusBadRequest, msgNoUsableTarget)
 		default:
-			slog.Error("custom passthrough lookup service model failed",
+			logger.Error("custom passthrough lookup service model failed",
 				"error", err, "key_id", key.ID, "route", name)
 			h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
 		}
@@ -224,7 +224,7 @@ func (h *Handler) customCredentialHeaders(ctx context.Context, credentialID uint
 	}
 	cred, err := h.store.GetCredentialByID(ctx, credentialID)
 	if err != nil {
-		slog.Warn("load custom passthrough credential failed",
+		logger.Warn("load custom passthrough credential failed",
 			"error", err, "credential_id", credentialID)
 		return nil, false
 	}
@@ -233,7 +233,7 @@ func (h *Handler) customCredentialHeaders(ctx context.Context, credentialID uint
 	}
 	items, err := cred.GetSecrets()
 	if err != nil {
-		slog.Warn("decrypt custom passthrough credential failed",
+		logger.Warn("decrypt custom passthrough credential failed",
 			"error", err, "credential_id", credentialID)
 		return nil, false
 	}
@@ -301,7 +301,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 	}
 	up, err := h.store.GetProviderModel(r.Context(), picked[0].ProviderModelID)
 	if err != nil {
-		slog.Error("custom passthrough load provider model failed",
+		logger.Error("custom passthrough load provider model failed",
 			"error", err, "provider_model_id", picked[0].ProviderModelID, "key_id", key.ID)
 		h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
 		return
@@ -336,7 +336,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 
 	price, ok, err := h.customPricingSnapshot(r.Context(), up.ID)
 	if err != nil {
-		slog.Error("custom passthrough load pricing failed",
+		logger.Error("custom passthrough load pricing failed",
 			"error", err, "provider_model_id", up.ID, "key_id", key.ID)
 		h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
 		return
@@ -348,7 +348,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 
 	credHeaders, ok := h.customCredentialHeaders(r.Context(), up.CredentialID)
 	if !ok {
-		slog.Warn("custom passthrough upstream credential unavailable",
+		logger.Warn("custom passthrough upstream credential unavailable",
 			"provider_model_id", up.ID, "credential_id", up.CredentialID)
 		h.writeIngressError(w, r, http.StatusBadGateway, msgUpstreamCredentialUnavailable)
 		return
@@ -356,7 +356,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 
 	target, err := buildCustomTargetURL(up.URL, rest, r.URL.RawQuery)
 	if err != nil {
-		slog.Error("custom passthrough build target url failed",
+		logger.Error("custom passthrough build target url failed",
 			"error", err, "provider_model_id", up.ID)
 		// 上游 base URL 无法解析属于上游配置错误，按错误契约映射 502 而非 500。
 		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
@@ -366,7 +366,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 	// （-1 保持 chunked）。
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
 	if err != nil {
-		slog.Error("custom passthrough build upstream request failed",
+		logger.Error("custom passthrough build upstream request failed",
 			"error", err, "provider_model_id", up.ID)
 		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
 		return
@@ -379,7 +379,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 
 	resp, err := provider.DoSSRFProtectedRequestNoRedirect(req, 0)
 	if err != nil {
-		slog.Error("custom passthrough upstream request failed",
+		logger.Error("custom passthrough upstream request failed",
 			"error", err, "provider_model_id", up.ID, "method", r.Method)
 		// 尚未写出任何响应字节：502 返回固定错误体。
 		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
@@ -404,7 +404,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 				usageParser.Feed(buf[:n])
 			}
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
-				slog.Warn("custom passthrough response write failed",
+				logger.Warn("custom passthrough response write failed",
 					"error", writeErr, "provider_model_id", up.ID, "status", resp.StatusCode)
 				break
 			}
@@ -414,7 +414,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 		}
 		if readErr != nil {
 			if !errors.Is(readErr, io.EOF) {
-				slog.Warn("custom passthrough upstream response read failed",
+				logger.Warn("custom passthrough upstream response read failed",
 					"error", readErr, "provider_model_id", up.ID, "status", resp.StatusCode)
 			}
 			break
@@ -431,7 +431,7 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 			if found {
 				usageQuantity = qty
 			} else {
-				slog.Warn("custom usage field not found",
+				logger.Warn("custom usage field not found",
 					"route", name, "status", resp.StatusCode,
 					"content_type", resp.Header.Get("Content-Type"))
 			}
@@ -482,7 +482,7 @@ func (h *Handler) recordCustomPassthroughUsage(
 	err := h.usage.Record(recordCtx, &entry, reservations)
 	cancelRecord()
 	if err != nil {
-		slog.Error("custom passthrough record usage failed",
+		logger.Error("custom passthrough record usage failed",
 			"error", err, "provider_model_id", resolved.ProviderModelID,
 			"api_key_id", key.ID, "status", statusCode)
 		return

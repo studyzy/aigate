@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -31,6 +30,7 @@ import (
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
@@ -108,7 +108,7 @@ func writeBatchTargetError(w http.ResponseWriter, err error) {
 	case errors.Is(err, model.ErrNoUsableTarget), errors.Is(err, model.ErrCredentialUnavailable):
 		httpx.WriteError(w, http.StatusBadRequest, msgBatchNoProviderTarget)
 	default:
-		slog.Error("batch provider target resolution failed", "error", err)
+		logger.Error("batch provider target resolution failed", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 	}
 }
@@ -157,7 +157,7 @@ func (h *Handler) resolveBatchProviderTarget(
 		if !errors.Is(rerr, model.ErrNoUsableTarget) && !errors.Is(rerr, model.ErrCredentialUnavailable) {
 			return nil, rerr
 		}
-		slog.Warn("batch provider target has no usable candidate",
+		logger.Warn("batch provider target has no usable candidate",
 			"error", rerr, "service_model_id", router.ID, "provider", providerName)
 	}
 	return nil, model.ErrNoUsableTarget
@@ -199,7 +199,7 @@ func (h *Handler) resolveBatchProviderRouter(
 			res, _, rerr := h.resolveRouter(ctx, r, key, map[string]any{}, KindBatch, "", down, depth+1, next)
 			if rerr != nil {
 				if errors.Is(rerr, model.ErrCredentialUnavailable) || errors.Is(rerr, model.ErrNoUsableTarget) {
-					slog.Warn("batch downstream candidate unresolvable, advancing",
+					logger.Warn("batch downstream candidate unresolvable, advancing",
 						"error", rerr, "service_model_id", router.ID, "downstream_id", down.ID)
 					continue
 				}
@@ -216,7 +216,7 @@ func (h *Handler) resolveBatchProviderRouter(
 		res, rerr := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID, "")
 		if rerr != nil {
 			if errors.Is(rerr, model.ErrCredentialUnavailable) {
-				slog.Warn("batch candidate credential unavailable, advancing",
+				logger.Warn("batch candidate credential unavailable, advancing",
 					"error", rerr, "service_model_id", router.ID, "provider_model_id", c.ProviderModelID)
 				continue
 			}
@@ -242,7 +242,7 @@ func (h *Handler) callBatchUpstream(
 	}
 	req, err := http.NewRequestWithContext(r.Context(), method, upstreamURL, reader)
 	if err != nil {
-		slog.Error("build batch upstream request failed", "error", err, "model", resolved.ModelID)
+		logger.Error("build batch upstream request failed", "error", err, "model", resolved.ModelID)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
@@ -254,20 +254,20 @@ func (h *Handler) callBatchUpstream(
 	}
 	provider.ApplyCustomHeaders(req, resolved.CustomHTTPHeaders)
 	if err := provider.ValidateOutboundURL(req.URL); err != nil {
-		slog.Error("batch outbound url validation failed", "error", err, "model", resolved.ModelID)
+		logger.Error("batch outbound url validation failed", "error", err, "model", resolved.ModelID)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
 	resp, err := provider.DoSSRFProtectedRequest(req, batchUpstreamTimeout)
 	if err != nil {
-		slog.Error("batch upstream request error", "error", err, "model", resolved.ModelID)
+		logger.Error("batch upstream request error", "error", err, "model", resolved.ModelID)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
 	defer resp.Body.Close()
 	respBody, err := provider.ReadUpstreamBody(resp.Body)
 	if err != nil {
-		slog.Error("read batch upstream response failed", "error", err, "model", resolved.ModelID)
+		logger.Error("read batch upstream response failed", "error", err, "model", resolved.ModelID)
 		httpx.WriteError(w, http.StatusBadGateway, msgUpstreamConnect)
 		return
 	}
@@ -316,7 +316,7 @@ func (h *Handler) handleCreateBatch(w http.ResponseWriter, r *http.Request) {
 	delete(reqBody, "custom_llm_provider")
 	outBody, err := json.Marshal(reqBody)
 	if err != nil {
-		slog.Error("marshal batch create body failed", "error", err)
+		logger.Error("marshal batch create body failed", "error", err)
 		httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}

@@ -25,13 +25,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -465,7 +465,7 @@ func priceCandidates(ctx context.Context, candidates []model.Candidate, now time
 		if deps.Prices != nil {
 			prices, err := deps.Prices.Prices(ctx, c.ProviderModelID)
 			if err != nil {
-				slog.Warn("load router candidate price failed", "error", err, "provider_model_id", c.ProviderModelID)
+				logger.Warn("load router candidate price failed", "error", err, "provider_model_id", c.ProviderModelID)
 			} else if snap, found := billing.SelectPrice(prices, now); found {
 				if nanos, ok := billing.ComparablePrice(prices, now); ok {
 					pc.nanos, pc.ok, pc.currency = nanos, true, snap.Currency

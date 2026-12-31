@@ -37,12 +37,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -347,7 +347,7 @@ func (h *Handler) resolveFallbacks(
 			var err error
 			candidates, err = h.store.MatchTargets(ctx, routerID)
 			if err != nil {
-				slog.Warn("resolve fallback candidate list failed, skipping downstream level",
+				logger.Warn("resolve fallback candidate list failed, skipping downstream level",
 					"error", err, "downstream_id", routerID,
 					"service_model_id", primary.ServiceModelID)
 				continue
@@ -372,7 +372,7 @@ func (h *Handler) resolveFallbacks(
 				}
 				down, err := h.store.GetAIModelByID(ctx, c.DownstreamID)
 				if err != nil {
-					slog.Warn("resolve fallback downstream candidate failed, skipping",
+					logger.Warn("resolve fallback downstream candidate failed, skipping",
 						"error", err, "downstream_id", c.DownstreamID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -381,12 +381,12 @@ func (h *Handler) resolveFallbacks(
 				sub, _, rerr := h.resolveRouter(ctx, nil, key, reqBody, kind, desiredProtocol, down, level+1, nextPath)
 				if rerr != nil {
 					if errors.Is(rerr, errQuotaUnavailable) {
-						slog.Warn("resolve fallback downstream candidate failed on usage accounting",
+						logger.Warn("resolve fallback downstream candidate failed on usage accounting",
 							"error", rerr, "downstream_id", c.DownstreamID,
 							"service_model_id", primary.ServiceModelID)
 						return nil, rerr
 					}
-					slog.Warn("resolve fallback downstream candidate failed, skipping",
+					logger.Warn("resolve fallback downstream candidate failed, skipping",
 						"error", rerr, "downstream_id", c.DownstreamID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -395,7 +395,7 @@ func (h *Handler) resolveFallbacks(
 			} else {
 				leaf, err := h.store.ResolveUpstreamByID(ctx, c.ProviderModelID, desiredProtocol)
 				if err != nil {
-					slog.Warn("resolve fallback candidate failed", "error", err,
+					logger.Warn("resolve fallback candidate failed", "error", err,
 						"provider_model_id", c.ProviderModelID,
 						"service_model_id", primary.ServiceModelID)
 					continue
@@ -469,7 +469,7 @@ func (h *Handler) observeAttempt(resolved *model.Resolved, outcome attemptOutcom
 	case outcome.failure != nil && outcome.failure.retryable:
 		if h.modelBreakers.RecordFailure(resolved.ProviderModelID,
 			resolved.Compat.BreakerThreshold, time.Duration(resolved.Compat.BreakerCooldownSeconds)*time.Second) {
-			slog.Warn("model circuit breaker opened",
+			logger.Warn("model circuit breaker opened",
 				"provider_model_id", resolved.ProviderModelID, "model", resolved.ModelID,
 				"threshold", resolved.Compat.BreakerThreshold,
 				"cooldown_seconds", resolved.Compat.BreakerCooldownSeconds)

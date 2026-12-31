@@ -21,12 +21,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/quota"
 )
@@ -150,7 +150,7 @@ func (s *quotaState) refundUnsettledLocked(force bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 	defer cancel()
 	if err := quota.ReleaseReservations(ctx, s.store, reservations, time.Now().UTC()); err != nil {
-		slog.Warn("release quota reservations failed", "error", err, "reservations", len(reservations))
+		logger.Warn("release quota reservations failed", "error", err, "reservations", len(reservations))
 	}
 }
 
@@ -195,7 +195,7 @@ func (s *quotaState) startHeartbeat() {
 					time.Now().UTC().Add(quota.ReservationTTL))
 				cancel()
 				if err != nil {
-					slog.Warn("renew quota reservations failed", "error", err)
+					logger.Warn("renew quota reservations failed", "error", err)
 				}
 			}
 		}
@@ -283,11 +283,11 @@ func (h *Handler) admitQuotaCore(
 	)
 	if err != nil {
 		if h.quotaFailOpen {
-			slog.Warn("quota reservation failed; allowing request",
+			logger.Warn("quota reservation failed; allowing request",
 				"error", err, "key_id", keyLogID(key), "provider_model_id", resolvedProviderModelID(resolved))
 			return &quotaState{store: h.store}, nil, nil
 		}
-		slog.Error("quota reservation failed",
+		logger.Error("quota reservation failed",
 			"error", err, "key_id", keyLogID(key), "provider_model_id", resolvedProviderModelID(resolved))
 		return nil, nil, &admissionFailure{Status: http.StatusServiceUnavailable, Message: msgQuotaUnavailable}
 	}
@@ -370,7 +370,7 @@ func (s *quotaState) reserveTargetModel(
 		// 状态已结算/退回（并发兜底）：新预占不再计入本次请求，立即释放。
 		rctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
 		if rerr := quota.ReleaseReservations(rctx, store, []*quota.Reservation{res}, now); rerr != nil {
-			slog.Warn("release stale model quota reservation failed", "error", rerr)
+			logger.Warn("release stale model quota reservation failed", "error", rerr)
 		}
 		cancel()
 		return quota.Status{}, nil

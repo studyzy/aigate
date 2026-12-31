@@ -19,10 +19,11 @@ package callback
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -90,7 +91,7 @@ func (d *Dispatcher) Submit(e Event) {
 	default:
 		d.mu.RUnlock()
 		n := d.dropped.Add(1)
-		slog.Warn("callback queue full, dropping event", "dropped_total", n)
+		logger.Warn("callback queue full, dropping event", "dropped_total", n)
 	}
 }
 
@@ -118,10 +119,10 @@ func (d *Dispatcher) Stop(ctx context.Context) {
 		case <-ctx.Done():
 			// 超时放行：consumer 可能仍卡在 Deliver，队列里未投递的事件随进程退出丢失；
 			// 只补一条可见性告警，不改变停机顺序与预算，Close 仍在下方照常调用。
-			slog.Warn("callback dispatcher stop timed out, undelivered events may be lost", "dropped", d.Dropped())
+			logger.Warn("callback dispatcher stop timed out, undelivered events may be lost", "dropped", d.Dropped())
 		}
 		if err := d.p.Close(); err != nil {
-			slog.Warn("callback close plugin failed", "error", err)
+			logger.Warn("callback close plugin failed", "error", err)
 		}
 	})
 }
@@ -142,7 +143,7 @@ func (d *Dispatcher) loop() {
 			return
 		}
 		if err := d.p.Deliver(ctx, batch); err != nil {
-			slog.Warn("callback deliver batch failed", "error", err, "events", len(batch))
+			logger.Warn("callback deliver batch failed", "error", err, "events", len(batch))
 		}
 		batch = make([]Event, 0, BatchSize)
 		batchBytes = 0

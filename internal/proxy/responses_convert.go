@@ -26,10 +26,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -153,7 +154,7 @@ func responsesRequestToChatWithTools(body []byte) (map[string]any, *messagesTool
 		out["tools"] = chatToolsFromContext(tools)
 	}
 	if len(tools.droppedHosted) > 0 {
-		slog.Debug("responses to chat: dropped hosted tools without a chat equivalent",
+		logger.Debug("responses to chat: dropped hosted tools without a chat equivalent",
 			"model", model, "types", tools.droppedHosted)
 	}
 	// 流式：让上游在末片带上 usage，供记账与终态事件使用。
@@ -1239,7 +1240,7 @@ func (t *responsesStreamTranslator) finalize() {
 	// 防御：上游声明 tool_calls 结束却一个 function_call item 都没给（漏发 tool_calls 增量），
 	// 客户端会看到「完成但没有任何工具调用」。记 Warn 便于排查，不改写事件序列。
 	if t.finishReason == "tool_calls" && !t.hasFunctionCallItem() {
-		slog.Warn("responses stream: finish_reason=tool_calls but no function_call item was synthesized",
+		logger.Warn("responses stream: finish_reason=tool_calls but no function_call item was synthesized",
 			"response_id", t.respID, "model", t.model)
 	}
 	status := t.finalStatus()
@@ -1276,7 +1277,7 @@ func (t *responsesStreamTranslator) emitTerminal(eventType string, response map[
 	if t.terminal == nil && !t.finishSynthesized {
 		raw, err := json.Marshal(response)
 		if err != nil {
-			slog.Error("responses stream: failed to encode terminal response; round will not be persisted",
+			logger.Error("responses stream: failed to encode terminal response; round will not be persisted",
 				"response_id", t.respID, "model", t.model, "event", eventType, "error", err)
 			t.finishSynthesized = true
 			t.terminal = nil
@@ -1290,7 +1291,7 @@ func (t *responsesStreamTranslator) emitTerminal(eventType string, response map[
 	// 注意降级只影响事件体，上面缓存的 original 不受影响（不会伪造落库内容）。
 	body := response
 	if _, err := json.Marshal(map[string]any{"type": eventType, "response": body}); err != nil {
-		slog.Error("responses stream: terminal event could not be encoded; degrading to a minimal terminal",
+		logger.Error("responses stream: terminal event could not be encoded; degrading to a minimal terminal",
 			"response_id", t.respID, "model", t.model, "event", eventType, "error", err)
 		body = map[string]any{
 			"id":     t.respID,
@@ -1528,7 +1529,7 @@ func (t *responsesStreamTranslator) writeEvent(eventType string, payload map[str
 	data, err := json.Marshal(payload)
 	if err != nil {
 		// 不能静默丢事件：至少留下可定位的日志。终态事件的额外降级见 emitTerminal。
-		slog.Error("responses stream: dropping an event that could not be encoded",
+		logger.Error("responses stream: dropping an event that could not be encoded",
 			"response_id", t.respID, "model", t.model, "event", eventType, "error", err)
 		return
 	}

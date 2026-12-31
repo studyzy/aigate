@@ -17,9 +17,10 @@ package proxy
 // system-reminder 剥离。
 
 import (
-	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // routeSessionKey 按优先级解析会话键：X-Conversation-ID → x-deepseek-harness-session-id。
@@ -36,7 +37,7 @@ func routeSessionKey(r *http.Request) string {
 			continue
 		}
 		if len(id) > maxSessionIDLen {
-			slog.Warn("routing session id too long, ignored", "header", header, "length", len(id))
+			logger.Warn("routing session id too long, ignored", "header", header, "length", len(id))
 			return ""
 		}
 		return id

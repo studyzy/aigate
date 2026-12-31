@@ -19,10 +19,11 @@ package requestlog
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -101,7 +102,7 @@ func (w *Writer) Submit(e Entry) {
 	case w.ch <- e:
 	default:
 		n := w.dropped.Add(1)
-		slog.Warn("request log queue full, dropping entry", "dropped_total", n)
+		logger.Warn("request log queue full, dropping entry", "dropped_total", n)
 	}
 }
 
@@ -151,12 +152,12 @@ func (w *Writer) Stop(ctx context.Context) {
 			select {
 			case <-w.pruneDone:
 			case <-timer.C:
-				slog.Warn("request log prune loop did not stop; skipping plugin close", "error", ctx.Err())
+				logger.Warn("request log prune loop did not stop; skipping plugin close", "error", ctx.Err())
 				return
 			}
 		}
 		if err := w.p.Close(); err != nil {
-			slog.Warn("request log close plugin failed", "error", err)
+			logger.Warn("request log close plugin failed", "error", err)
 		}
 	})
 }
@@ -176,7 +177,7 @@ func (w *Writer) loop() {
 			return
 		}
 		if err := w.p.Write(ctx, batch); err != nil {
-			slog.Warn("request log write batch failed", "error", err, "entries", len(batch))
+			logger.Warn("request log write batch failed", "error", err, "entries", len(batch))
 		}
 		batch = make([]Entry, 0, BatchSize)
 	}
@@ -228,6 +229,6 @@ func (w *Writer) pruneLoop(retention time.Duration) {
 func (w *Writer) pruneOnce(retention time.Duration) {
 	before := time.Now().UTC().Add(-retention)
 	if _, err := w.p.Prune(context.Background(), before); err != nil {
-		slog.Warn("request log prune failed", "error", err)
+		logger.Warn("request log prune failed", "error", err)
 	}
 }

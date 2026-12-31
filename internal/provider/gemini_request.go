@@ -24,8 +24,9 @@ package provider
 import (
 	"encoding/base64"
 	"encoding/json"
-	"log/slog"
 	"strings"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // GeminiModelName 去掉可选的 models/ 前缀：管理员常把列表接口返回的
@@ -308,7 +309,7 @@ func geminiFunctionResponse(m oaiInputMessage, callNames map[string]string) map[
 		// 客户端只发了最近几轮、或从 previous_response_id 续接时拿不到前序 tool_calls，
 		// 只能回落 base id。记一条 warn，否则工具调用降级会无迹可循（design §4.2 规则 4）。
 		name = stripGeminiCallID(m.ToolCallID)
-		slog.Warn("gemini functionResponse name unresolved, falling back to base id",
+		logger.Warn("gemini functionResponse name unresolved, falling back to base id",
 			"tool_call_id", m.ToolCallID)
 	}
 	fr := map[string]any{

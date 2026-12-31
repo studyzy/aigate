@@ -47,7 +47,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -57,6 +56,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/requestlog"
@@ -271,7 +271,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	h.forwardResponsesWithFallback(sink, r, key, resolved, reqBody, requestedModel, isStream, start, state, KindChat, model.ModelTypeResponses)
 	if err := sink.Commit(newResponsesResponseSurface); err != nil && errors.Is(err, errQuotaUnavailable) {
 		if isStream {
-			slog.Warn("deferred usage accounting failed on stream", "error", err)
+			logger.Warn("deferred usage accounting failed on stream", "error", err)
 		} else {
 			h.writeUsageRecordError(w, r, err)
 		}
@@ -329,7 +329,7 @@ func (h *Handler) runResponsesPreCall(
 	dec, err := h.guardrails.Before(r.Context(), surface, meta)
 	if err != nil {
 		status, typ, message := guardrailErrorResponse(err)
-		slog.Warn("guardrail pre_call failed",
+		logger.Warn("guardrail pre_call failed",
 			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
 		emitGuardrailEngineError(meta, err)
 		if writeOutcome {
@@ -363,7 +363,7 @@ func (h *Handler) runResponsesPreCall(
 	// fail_closed 的护栏运行期失败被引擎聚合成 ActionError（不是 error 返回）。
 	// 必须按 §5.6 回 503 guardrail_unavailable，绝不能落到末尾按 allow 放行。
 	if dec != nil && dec.Action == guardrail.ActionError {
-		slog.Warn("guardrail pre_call unavailable, failing closed",
+		logger.Warn("guardrail pre_call unavailable, failing closed",
 			"request_id", meta.RequestID, "route", meta.Route,
 			"guardrail", firstGuardrailName(dec))
 		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
@@ -386,7 +386,7 @@ func (h *Handler) runResponsesPreCall(
 
 	if dec != nil && dec.Action == guardrail.ActionMask {
 		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			slog.Error("guardrail pre_call rewrite rejected",
+			logger.Error("guardrail pre_call rewrite rejected",
 				"error", err, "request_id", meta.RequestID)
 			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
 				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
@@ -499,7 +499,7 @@ func (h *Handler) forwardResponsesWithFallback(
 
 		h.observeAttempt(target, outcome)
 		if outcome.shouldFallback() && canFallback {
-			slog.Warn("responses upstream unavailable, falling back",
+			logger.Warn("responses upstream unavailable, falling back",
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
@@ -609,7 +609,7 @@ func (h *Handler) startResponsesBackground(
 		requestID:       requestlog.RequestIDFromContext(r.Context()),
 	}
 	if err := h.startResponseBackground(bg); err != nil {
-		slog.Error("create background response state failed", "error", err, "model", resolved.ModelID)
+		logger.Error("create background response state failed", "error", err, "model", resolved.ModelID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return
 	}
@@ -758,7 +758,7 @@ func (h *Handler) forwardViaChatConversion(
 			// 路由健康同理：终态已完整送达，后续读错误属于收尾阶段，不改写成本轮失败
 			// （否则正常模型会被打进失败冷却）；首次写出已发生，Success 会记录 TTFT。
 			outcome = routemetrics.OutcomeSuccess
-			slog.Debug("upstream stream ended after terminal event", "error", err, "model", resolved.ModelID)
+			logger.Debug("upstream stream ended after terminal event", "error", err, "model", resolved.ModelID)
 			// 状态行落库延后到记账成功、放行终态之前：记账失败不得留下 completed 行。
 			registerAccountingSuccess(ctx, func() {
 				h.persistResponsesStream(r, key, state, respID, requestedModel, reqBody,
@@ -769,7 +769,7 @@ func (h *Handler) forwardViaChatConversion(
 		}
 		if err != nil {
 			// 错误细节只进日志，不回显给调用方（避免泄漏内网地址/拓扑）。
-			slog.Error("upstream stream error", "error", err, "model", resolved.ModelID)
+			logger.Error("upstream stream error", "error", err, "model", resolved.ModelID)
 			// 契约：先判 Wrote() 再 Finish()（顺序颠倒会让已落盘的 body 吃到 502）。
 			if !tw.Wrote() && !tw.BaseWrote() {
 				// 尚未向客户端写出任何字节：这是唯一还能换模型的情形。
@@ -832,7 +832,7 @@ func (h *Handler) forwardViaChatConversion(
 	)
 	outcome = attemptHealthOutcome(statusCode, err, err == nil, ctx)
 	if err != nil {
-		slog.Error("upstream request error", "error", err, "model", resolved.ModelID)
+		logger.Error("upstream request error", "error", err, "model", resolved.ModelID)
 		failure := classifyUpstreamError(ctx, statusCode, err)
 		return attemptOutcome{failure: &failure, err: err}
 	}
@@ -866,7 +866,7 @@ func (h *Handler) forwardViaChatConversion(
 	out, err := chatResponseToResponsesWithTools(result.Body, meta, tools)
 	if err != nil {
 		if !h.respondAfterUsage(ctx, w, r, key, resolved, completionResultUsage(result), http.StatusBadGateway, start, func() {
-			slog.Error("chat to responses conversion failed", "error", err, "model", resolved.ModelID)
+			logger.Error("chat to responses conversion failed", "error", err, "model", resolved.ModelID)
 			writeResponsesError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
 		}) {
 			return attemptOutcome{committed: true}
@@ -1028,7 +1028,7 @@ func (h *Handler) forwardResponsesPassthrough(
 ) attemptOutcome {
 	outBody, err := json.Marshal(buildResponsesPassthroughBody(reqBody, resolved.ModelID))
 	if err != nil {
-		slog.Error("responses passthrough body rewrite failed", "error", err, "model", resolved.ModelID)
+		logger.Error("responses passthrough body rewrite failed", "error", err, "model", resolved.ModelID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return attemptOutcome{committed: true}
 	}
@@ -1051,7 +1051,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	resp, err := h.openResponsesPassthrough(ctx, resolved, outBody, upstreamHeaders(r, resolved), timeout)
 	if err != nil {
 		outcome = attemptHealthOutcome(statusOrZero(resp), err, false, ctx)
-		slog.Error("responses upstream request error", "error", err, "model", resolved.ModelID)
+		logger.Error("responses upstream request error", "error", err, "model", resolved.ModelID)
 		failure := classifyUpstreamError(ctx, 0, err)
 		return attemptOutcome{failure: &failure, err: err}
 	}
@@ -1073,7 +1073,7 @@ func (h *Handler) forwardResponsesPassthrough(
 		respBody, readErr := provider.ReadUpstreamBody(resp.Body)
 		outcome = attemptHealthOutcome(resp.StatusCode, readErr, readErr == nil, ctx)
 		if readErr != nil {
-			slog.Error("read responses upstream response failed", "error", readErr, "model", resolved.ModelID)
+			logger.Error("read responses upstream response failed", "error", readErr, "model", resolved.ModelID)
 			writeResponsesError(w, http.StatusBadGateway, msgResponsesInvalidUpstream)
 			return attemptOutcome{committed: true, failure: failure}
 		}
@@ -1153,7 +1153,7 @@ func (h *Handler) forwardResponsesPassthrough(
 			failErr = errors.New("upstream stream ended before a terminal event")
 		}
 		outcome = attemptHealthOutcome(http.StatusBadGateway, failErr, false, ctx)
-		slog.Warn("responses passthrough stream ended without a terminal event",
+		logger.Warn("responses passthrough stream ended without a terminal event",
 			"error", failErr, "model", resolved.ModelID)
 		failResponsesPassthroughStream(w, sink, failErr)
 		h.logUsageDeferred(ctx, w, key, resolved, sink.usage, http.StatusBadGateway, start)
@@ -1162,7 +1162,7 @@ func (h *Handler) forwardResponsesPassthrough(
 	if copyErr != nil {
 		// 终态已完整送达：后续读/写错误不归咎上游健康度，也不改写本轮成功记账。
 		outcome = routemetrics.OutcomeSuccess
-		slog.Debug("upstream stream ended after terminal event", "error", copyErr, "model", resolved.ModelID)
+		logger.Debug("upstream stream ended after terminal event", "error", copyErr, "model", resolved.ModelID)
 	} else {
 		outcome = attemptHealthOutcome(resp.StatusCode, nil, true, ctx)
 	}
@@ -1246,7 +1246,7 @@ func (h *Handler) openResponsesPassthrough(
 		if resp != nil {
 			status = resp.StatusCode
 		}
-		slog.Warn("responses upstream failed before first byte, retrying", "error", err, "status", status,
+		logger.Warn("responses upstream failed before first byte, retrying", "error", err, "status", status,
 			"attempt", attempt+1, "model", resolved.ModelID)
 	}
 }
@@ -1255,7 +1255,7 @@ func (h *Handler) openResponsesPassthrough(
 func marshalJSONOrEmpty(v map[string]any) []byte {
 	raw, err := json.Marshal(v)
 	if err != nil {
-		slog.Error("marshal stored responses body failed", "error", err)
+		logger.Error("marshal stored responses body failed", "error", err)
 		return nil
 	}
 	return raw
@@ -1465,9 +1465,9 @@ func (s *responsesPassthroughStream) fail(reason string) {
 	s.seq++
 	out, err := json.Marshal(ev)
 	if err != nil {
-		slog.Error("responses passthrough: failed to encode synthesized failure terminal", "error", err)
+		logger.Error("responses passthrough: failed to encode synthesized failure terminal", "error", err)
 	} else if _, err := s.rawWrite("event: response.failed\ndata: " + string(out) + "\n\n"); err != nil {
-		slog.Warn("responses passthrough: failed to write synthesized failure terminal", "error", err)
+		logger.Warn("responses passthrough: failed to write synthesized failure terminal", "error", err)
 	}
 	s.done = true
 }
@@ -1591,7 +1591,7 @@ func newResponsesID() string {
 	if _, err := randRead(b[:]); err != nil {
 		// 熵源不可用时无法生成不可预测 ID：返回空串，由调用方按 500 拒绝。
 		// 绝不能回落到 "resp_" 之类的固定值——那会成为一个看似合法、实则可能与他人重复的 ID。
-		slog.Error("generate responses id failed", "error", err)
+		logger.Error("generate responses id failed", "error", err)
 		return ""
 	}
 	return responsesIDPrefix + hex.EncodeToString(b[:])

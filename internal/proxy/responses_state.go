@@ -35,11 +35,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 
@@ -217,7 +217,7 @@ func (h *Handler) loadResponsesParent(
 		}
 		return nil, true // 会话尚无可用行：按新会话处理
 	default:
-		slog.Error("load response state failed", "error", err, "previous_response_id", state.previousID,
+		logger.Error("load response state failed", "error", err, "previous_response_id", state.previousID,
 			"conversation", state.conversationID)
 		writeResponsesError(w, http.StatusInternalServerError, msgInternalError)
 		return nil, false
@@ -231,11 +231,11 @@ func (h *Handler) loadResponsesParent(
 			// 命中他人的已完成行既不能当成「不存在」回 404（会阻断本用户同名会话并泄露存在性），
 			// 更不能把他人的 items 拼进本轮。按「本用户该会话尚无可用行」处理，
 			// 与查无可用行完全同口径（返回 nil, true），本轮作为新会话开始。
-			slog.Warn("conversation latest row belongs to another owner, treating as a new conversation",
+			logger.Warn("conversation latest row belongs to another owner, treating as a new conversation",
 				"conversation", state.conversationID, "api_key_id", key.ID)
 			return nil, true
 		}
-		slog.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID)
+		logger.Warn("response state owner mismatch", "response_id", row.ID, "api_key_id", key.ID)
 		writeResponsesError(w, http.StatusNotFound, msgResponsesNotFound)
 		return nil, false
 	}
@@ -250,7 +250,7 @@ func decodeResponsesItems(raw []byte) ([]any, bool) {
 	}
 	var items []any
 	if err := json.Unmarshal(raw, &items); err != nil {
-		slog.Warn("decode stored response items failed", "error", err)
+		logger.Warn("decode stored response items failed", "error", err)
 		return nil, false
 	}
 	// JSON null 解码成功但语义上是「没有历史」：与解码失败同口径返回 false，
@@ -363,7 +363,7 @@ func (h *Handler) persistResponsesState(
 	}
 	snapshot, err := json.Marshal(items)
 	if err != nil {
-		slog.Error("marshal response state items failed", "error", err, "response_id", respID)
+		logger.Error("marshal response state items failed", "error", err, "response_id", respID)
 		return
 	}
 	inputTokens, outputTokens, totalTokens, reasoningTokens := responsesUsageFields(resp)
@@ -396,10 +396,10 @@ func (h *Handler) persistResponsesState(
 		//
 		// 同一 ID 重复落库（重试、或同一响应被两条路径各写一次）：内容早已存在，
 		// 不是故障，降到 Warn——但也不能静默吞掉，重复本身仍是需要观测的现象。
-		slog.Warn("response state already stored, skipping duplicate", "response_id", respID,
+		logger.Warn("response state already stored, skipping duplicate", "response_id", respID,
 			"model", requestedModel)
 	default:
-		slog.Error("persist response state failed", "error", err, "response_id", respID, "model", requestedModel)
+		logger.Error("persist response state failed", "error", err, "response_id", respID, "model", requestedModel)
 	}
 }
 
@@ -422,7 +422,7 @@ func (h *Handler) persistResponsesStreamState(
 	}
 	var ev map[string]any
 	if err := json.Unmarshal(terminal, &ev); err != nil {
-		slog.Warn("decode terminal responses event failed", "error", err, "response_id", respID)
+		logger.Warn("decode terminal responses event failed", "error", err, "response_id", respID)
 		return
 	}
 	raw, exists := ev["response"]
@@ -431,7 +431,7 @@ func (h *Handler) persistResponsesStreamState(
 	}
 	body, err := json.Marshal(raw)
 	if err != nil {
-		slog.Error("marshal terminal responses body failed", "error", err, "response_id", respID)
+		logger.Error("marshal terminal responses body failed", "error", err, "response_id", respID)
 		return
 	}
 	h.persistResponsesState(ctx, key, respID, state, requestedModel, items, body)

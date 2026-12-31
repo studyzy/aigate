@@ -31,9 +31,9 @@ package proxy
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -189,7 +189,7 @@ func replayCachedCandidate(
 				return model.Candidate{}, false
 			}
 		}
-		slog.Debug("routing decision cache hit", "cached_candidate_key", cached)
+		logger.Debug("routing decision cache hit", "cached_candidate_key", cached)
 		return c, true
 	}
 	return model.Candidate{}, false

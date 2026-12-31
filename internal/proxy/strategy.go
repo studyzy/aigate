@@ -24,13 +24,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -337,14 +337,14 @@ func selectCandidateWithError(
 				return c, RouteResult{ProviderModelID: c.ProviderModelID, Cause: result.Cause, Detail: result.Detail}, nil
 			}
 		}
-		slog.Warn("routing strategy returned a candidate outside the set",
+		logger.Warn("routing strategy returned a candidate outside the set",
 			"service_model_id", serviceModelID, "provider_model_id", result.ProviderModelID, "cause", result.Cause)
 	} else if errors.Is(err, errQuotaUnavailable) {
 		quotaErr = true
-		slog.Warn("routing strategy failed on usage accounting, aborting request",
+		logger.Warn("routing strategy failed on usage accounting, aborting request",
 			"service_model_id", serviceModelID, "error", err)
 	} else {
-		slog.Warn("routing strategy could not decide, using first candidate",
+		logger.Warn("routing strategy could not decide, using first candidate",
 			"service_model_id", serviceModelID, "error", err)
 	}
 	first := candidates[0]

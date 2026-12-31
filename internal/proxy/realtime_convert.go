@@ -23,13 +23,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
 
@@ -186,7 +186,7 @@ func (b *realtimeBridge) ClientFrame(frame []byte) (setup []byte, upstream [][]b
 	}
 	if typ == "session.update" {
 		// 后续 session.update 一律回 error，不发送第二个 setup、不改配置。
-		slog.Debug("realtime bridge session update ignored", "reason", "setup_already_sent")
+		logger.Debug("realtime bridge session update ignored", "reason", "setup_already_sent")
 		return setup, nil, append(client, bridgeErrorEvent("session_update_not_supported", "session configuration cannot be updated after setup")), nil
 	}
 	if !b.setupComplete {
@@ -232,7 +232,7 @@ func (b *realtimeBridge) UpstreamFrame(frame []byte) ([][]byte, error) {
 		return [][]byte{bridgeErrorEvent("server_error", "upstream realtime session ended")}, ErrRealtimeBridgeGoAway
 	}
 	if _, ok := obj["sessionResumptionUpdate"]; ok {
-		slog.Debug("realtime bridge message ignored", "reason", "session_resumption_update")
+		logger.Debug("realtime bridge message ignored", "reason", "session_resumption_update")
 		return nil, nil
 	}
 	if _, ok := obj["setupComplete"]; ok {
@@ -375,7 +375,7 @@ func (b *realtimeBridge) buildSetup(fields map[string]any) ([]byte, [][]byte) {
 	}
 	for key := range fields {
 		if !known[key] {
-			slog.Debug("realtime bridge session field ignored", "field", key)
+			logger.Debug("realtime bridge session field ignored", "field", key)
 		}
 	}
 
@@ -506,7 +506,7 @@ func (b *realtimeBridge) applyTurnDetection(setup map[string]any, fields map[str
 		}
 	case "semantic_vad":
 		// 仅按自动检测启用处理；Gemini 没有的语义字段忽略并记录 debug 日志。
-		slog.Debug("realtime bridge vad field ignored", "type", typ, "reason", "semantic_fields_unsupported")
+		logger.Debug("realtime bridge vad field ignored", "type", typ, "reason", "semantic_fields_unsupported")
 	default:
 		addError("unsupported_turn_detection", "unsupported turn_detection type")
 	}
@@ -629,7 +629,7 @@ func bridgeBool(obj map[string]any, key string) bool {
 func bridgeJSON(v any) []byte {
 	frame, err := json.Marshal(v)
 	if err != nil {
-		slog.Debug("realtime bridge frame encode failed", "reason", "marshal_error")
+		logger.Debug("realtime bridge frame encode failed", "reason", "marshal_error")
 		return nil
 	}
 	return frame
@@ -650,7 +650,7 @@ func bridgeErrorEvent(code, message string) []byte {
 	}
 	frame, err := realtimeErrorFrame(KindRealtime, closeCode, &admissionFailure{Status: status, Message: message})
 	if err != nil {
-		slog.Debug("realtime bridge error event encode failed", "reason", "marshal_error")
+		logger.Debug("realtime bridge error event encode failed", "reason", "marshal_error")
 		return nil
 	}
 	return frame
@@ -739,7 +739,7 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 	case "response.create":
 		if b.autoDetection {
 			// 已文档化限制：自动检测模式不上送，由 Gemini 自动检测驱动回复。
-			slog.Debug("realtime bridge client event ignored", "type", typ, "reason", "automatic_activity_detection")
+			logger.Debug("realtime bridge client event ignored", "type", typ, "reason", "automatic_activity_detection")
 		} else {
 			// 纯文本客户端唯一可执行路径：response.create 以 activityStart/activityEnd
 			// 包出一次手动活动，向 Gemini 发手动结束信号驱动回复。
@@ -750,7 +750,7 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 		}
 		b.awaitingResponse = true
 	case "input_audio_buffer.clear":
-		slog.Debug("realtime bridge client event ignored", "type", typ, "reason", "local_buffer_only")
+		logger.Debug("realtime bridge client event ignored", "type", typ, "reason", "local_buffer_only")
 	case "conversation.item.create":
 		upstream, client = b.conversationItemCreate(obj)
 		b.awaitingResponse = true
@@ -759,7 +759,7 @@ func (b *realtimeBridge) clientEvent(obj map[string]any) (upstream, client [][]b
 	case "session.update":
 		client = [][]byte{bridgeErrorEvent("session_update_not_supported", "session configuration cannot be updated after setup")}
 	default:
-		slog.Debug("realtime bridge client event ignored", "type", typ, "reason", "unmapped_event")
+		logger.Debug("realtime bridge client event ignored", "type", typ, "reason", "unmapped_event")
 	}
 	return upstream, client
 }
