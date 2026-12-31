@@ -14,7 +14,7 @@
 package proxy_test
 
 // 本文件钉住 Tools API 入口（/v1/tools/search 与 /v1/tools/fetch）的路由分派、代表行与
-// 按次价目预检、凭据注入与流式透传骨架；用量记账与准入不在本文件覆盖范围内。
+// 按次价目预检、凭据注入、流式透传骨架与按次计费记账；配额与限流准入不在本文件覆盖范围内。
 
 import (
 	"io"
@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tencentcloud/aigate/internal/model"
 )
@@ -426,5 +427,245 @@ func TestToolsIngress_RedirectNotFollowed(t *testing.T) {
 	}
 	if got := e.rec.Calls(); got != 1 {
 		t.Fatalf("upstream calls = %d, want 1 (redirect must not be followed)", got)
+	}
+}
+
+// newToolsBillingEnv 装配真实计价引擎（价源为 store）的 Tools 记账夹具。
+func newToolsBillingEnv(t *testing.T, respond func(http.ResponseWriter, *http.Request), middleware ...func(http.Handler) http.Handler) *env {
+	t.Helper()
+	return newCustomBillingEnv(t, respond, middleware...)
+}
+
+// TestToolsIngress_PerCallBilling 表驱动钉住按次计费口径：仅 200 + JSON 且判定为有结果时
+// 记 UsageQuantity=1 并按 per_call 单价计费；其余响应仍落一行但数量与费用为 0。
+func TestToolsIngress_PerCallBilling(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(5_000_000)
+	const (
+		searchMiss = `{"type":"text","results":[]}`
+		fetchMiss  = `{"title":"t","content":""}`
+		deniedBody = `{"error":{"message":"rate limited"}}`
+		plainBody  = `{"results":[1]}`
+	)
+	jsonReply := func(status int, body string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	plainReply := func(body string) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/plain")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, body)
+		}
+	}
+
+	cases := []struct {
+		name         string
+		provider     string
+		path         string
+		body         string
+		respond      func(http.ResponseWriter, *http.Request)
+		wantStatus   int
+		wantBody     string
+		wantEndpoint string
+		wantQuantity int64
+		wantCost     int64
+	}{
+		{
+			name: "search hit", provider: "deepseek", path: "/v1/tools/search",
+			body: `{"query":"a"}`, respond: jsonReply(http.StatusOK, toolsSearchReply),
+			wantStatus: http.StatusOK, wantBody: toolsSearchReply,
+			wantEndpoint: "/v1/tools/search", wantQuantity: 1, wantCost: unitPrice,
+		},
+		{
+			name: "search empty results", provider: "deepseek", path: "/v1/tools/search",
+			body: `{"query":"a"}`, respond: jsonReply(http.StatusOK, searchMiss),
+			wantStatus: http.StatusOK, wantBody: searchMiss,
+			wantEndpoint: "/v1/tools/search", wantQuantity: 0, wantCost: 0,
+		},
+		{
+			name: "fetch content hit", provider: "deepseek", path: "/v1/tools/fetch",
+			body: `{"url":"https://example.com/"}`, respond: jsonReply(http.StatusOK, toolsFetchReply),
+			wantStatus: http.StatusOK, wantBody: toolsFetchReply,
+			wantEndpoint: "/v1/tools/fetch", wantQuantity: 1, wantCost: unitPrice,
+		},
+		{
+			name: "fetch empty content", provider: "deepseek", path: "/v1/tools/fetch",
+			body: `{"url":"https://example.com/"}`, respond: jsonReply(http.StatusOK, fetchMiss),
+			wantStatus: http.StatusOK, wantBody: fetchMiss,
+			wantEndpoint: "/v1/tools/fetch", wantQuantity: 0, wantCost: 0,
+		},
+		{
+			name: "upstream 400 body passthrough", provider: "deepseek", path: "/v1/tools/fetch",
+			body: `{"url":"https://example.com/"}`, respond: jsonReply(http.StatusBadRequest, deniedBody),
+			wantStatus: http.StatusBadRequest, wantBody: deniedBody,
+			wantEndpoint: "/v1/tools/fetch", wantQuantity: 0, wantCost: 0,
+		},
+		{
+			name: "non-json content type not billable", provider: "deepseek", path: "/v1/tools/search",
+			body: `{"query":"a"}`, respond: plainReply(plainBody),
+			wantStatus: http.StatusOK, wantBody: plainBody,
+			wantEndpoint: "/v1/tools/search", wantQuantity: 0, wantCost: 0,
+		},
+		{
+			name: "prefix mirror records canonical endpoint", provider: "acme", path: "/acme/v1/tools/fetch",
+			body: `{"url":"https://example.com/"}`, respond: jsonReply(http.StatusOK, toolsFetchReply),
+			wantStatus: http.StatusOK, wantBody: toolsFetchReply,
+			wantEndpoint: "/v1/tools/fetch", wantQuantity: 1, wantCost: unitPrice,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newToolsBillingEnv(t, tc.respond)
+			up := mustCreateToolsUpstream(t, e.store, tc.provider, e.upstream.URL)
+			price := mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+			key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+			e.client.Timeout = 5 * time.Second
+
+			resp := doToolsRequest(t, e, tc.path, token, tc.body, nil)
+			assertStatus(t, resp, tc.wantStatus)
+			if got := readBody(t, resp); got != tc.wantBody {
+				t.Fatalf("response body = %q, want %q", got, tc.wantBody)
+			}
+			waitUsageLogRows(t, e.dsn, 1)
+			read := openReadDB(t, e.dsn)
+			if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+				t.Fatalf("llm_usage_logs rows = %d, want 1", n)
+			}
+			row := latestUsageLog(t, read)
+			if row.UsageQuantity != tc.wantQuantity {
+				t.Fatalf("usage quantity = %d, want %d", row.UsageQuantity, tc.wantQuantity)
+			}
+			if row.CostVendorNanos != tc.wantCost || row.CostPlatformNanos != tc.wantCost {
+				t.Fatalf("costs = %d/%d, want %d/%d", row.CostVendorNanos, row.CostPlatformNanos, tc.wantCost, tc.wantCost)
+			}
+			if row.PriceID != price.ID {
+				t.Fatalf("price id = %d, want %d", row.PriceID, price.ID)
+			}
+			if row.Endpoint != tc.wantEndpoint {
+				t.Fatalf("endpoint = %q, want %q", row.Endpoint, tc.wantEndpoint)
+			}
+			if row.StatusCode != tc.wantStatus {
+				t.Fatalf("status_code = %d, want %d", row.StatusCode, tc.wantStatus)
+			}
+			if row.ServiceModelID != 0 || row.ProviderModelID != up.ID ||
+				row.Model != up.ModelID || row.Provider != up.Provider {
+				t.Fatalf("row identities = %+v, want svc=0 up=%d model=%q provider=%q", row, up.ID, up.ModelID, up.Provider)
+			}
+			if row.APIKeyID != key.ID || row.UserID != e.user.ID || row.GroupID != key.GroupID {
+				t.Fatalf("row identities key/user/group = %d/%d/%d, want %d/%d/%d",
+					row.APIKeyID, row.UserID, row.GroupID, key.ID, e.user.ID, key.GroupID)
+			}
+			if !row.CountsTowardQuota() {
+				t.Fatal("row must count toward quota")
+			}
+		})
+	}
+}
+
+// TestToolsIngress_TruncatedResponseBilling 钉住上游响应中途中断时的计费判定：
+// 客户端读错误被忽略，入库数量只取决于中断前已读到的字节。
+func TestToolsIngress_TruncatedResponseBilling(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(5_000_000)
+	cases := []struct {
+		name         string
+		partial      string
+		wantQuantity int64
+		wantCost     int64
+	}{
+		{"results item before abort", `{"type":"text","results":[1`, 1, unitPrice},
+		{"results array open before abort", `{"type":"text","results":[`, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newToolsBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, tc.partial)
+				if flusher, ok := w.(http.Flusher); ok {
+					flusher.Flush()
+				}
+				panic(http.ErrAbortHandler)
+			})
+			up := mustCreateToolsUpstream(t, e.store, "deepseek", e.upstream.URL)
+			price := mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+			_, token := mustCreateKey(t, e.store, e.user.ID, 0)
+			e.client.Timeout = 5 * time.Second
+
+			resp := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+			assertStatus(t, resp, http.StatusOK)
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+			waitUsageLogRows(t, e.dsn, 1)
+			read := openReadDB(t, e.dsn)
+			row := latestUsageLog(t, read)
+			if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+				t.Fatalf("llm_usage_logs rows = %d, want 1", n)
+			}
+			if row.UsageQuantity != tc.wantQuantity {
+				t.Fatalf("usage quantity = %d, want %d", row.UsageQuantity, tc.wantQuantity)
+			}
+			if row.CostVendorNanos != tc.wantCost || row.CostPlatformNanos != tc.wantCost {
+				t.Fatalf("costs = %d/%d, want %d/%d", row.CostVendorNanos, row.CostPlatformNanos, tc.wantCost, tc.wantCost)
+			}
+			if row.PriceID != price.ID {
+				t.Fatalf("price id = %d, want %d", row.PriceID, price.ID)
+			}
+			if row.StatusCode != http.StatusOK || row.Endpoint != "/v1/tools/search" {
+				t.Fatalf("status/endpoint = %d/%q, want 200 and /v1/tools/search", row.StatusCode, row.Endpoint)
+			}
+		})
+	}
+}
+
+// TestToolsIngress_ClientCancelStillAccountsOnce 钉住客户端侧流式取消：请求 ctx 被取消后
+// 已判定为有结果的调用仍以独立超时入账一次，且不得重复记账。
+func TestToolsIngress_ClientCancelStillAccountsOnce(t *testing.T) {
+	t.Parallel()
+
+	const unitPrice = int64(5_000_000)
+	stopUpstream := make(chan struct{})
+	t.Cleanup(func() { close(stopUpstream) })
+	e := newToolsBillingEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, toolsSearchReply)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		select {
+		case <-r.Context().Done():
+		case <-stopUpstream:
+		}
+	}, cancelOnFirstStreamWrite())
+	up := mustCreateToolsUpstream(t, e.store, "deepseek", e.upstream.URL)
+	mustCreateCustomPrice(t, e.store, up.ID, model.PricingModePerCall, unitPrice)
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0)
+	e.client.Timeout = 5 * time.Second
+
+	resp := doToolsRequest(t, e, "/v1/tools/search", token, `{"query":"a"}`, nil)
+	assertStatus(t, resp, http.StatusOK)
+	if got := readBody(t, resp); got != toolsSearchReply {
+		t.Fatalf("response body = %q, want %q", got, toolsSearchReply)
+	}
+	waitUsageLogRows(t, e.dsn, 1)
+	read := openReadDB(t, e.dsn)
+	if n := countRows(t, read, &model.LLMUsageLog{}); n != 1 {
+		t.Fatalf("llm_usage_logs rows = %d, want 1", n)
+	}
+	row := latestUsageLog(t, read)
+	if row.UsageQuantity != 1 {
+		t.Fatalf("usage quantity = %d, want 1", row.UsageQuantity)
+	}
+	if row.CostVendorNanos != unitPrice || row.CostPlatformNanos != unitPrice {
+		t.Fatalf("costs = %d/%d, want %d/%d", row.CostVendorNanos, row.CostPlatformNanos, unitPrice, unitPrice)
 	}
 }

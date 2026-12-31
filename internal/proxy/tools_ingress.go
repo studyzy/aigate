@@ -15,10 +15,11 @@ package proxy
 
 // 本文件实现 Tools API 代理（/v1/tools/search 与 /v1/tools/fetch）的公共骨架：
 // 鉴权 → 按供应商名取首条启用且支持 custom-passthrough 的代表行 → 按次价目预检 →
-// 实时解析凭据 → 构造出站请求 → 流式原样透传响应。
-// 不解析请求体与响应体，不做用量记账与准入判断。
+// 实时解析凭据 → 构造出站请求 → 流式原样透传响应，并按流式判定结果按次记账。
+// 不解析请求体；不做准入判断（配额与限流由入口调用方注入状态）。
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 	"github.com/tencentcloud/aigate/internal/provider"
+	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // Tools 入口的对外错误文案（恒英文）。
@@ -140,7 +142,7 @@ func (h *Handler) handleToolsFetch(w http.ResponseWriter, r *http.Request) {
 
 // handleTools 串起 Tools 请求的鉴权、代表行与价目预检、凭据注入与流式透传。
 // 出站走 SSRF 防护且不跟随重定向；请求体直接流式使用 r.Body、不读入内存、不套
-// -max-request-body-mb 限制；响应体只做流式转发，不解析也不改写。
+// -max-request-body-mb 限制；响应体原样流式转发，仅旁路投递判定器做有结果判定、不改写。
 func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEndpoint) {
 	start := time.Now()
 
@@ -151,6 +153,18 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 	up, ok := h.resolveToolsUpstream(w, r)
 	if !ok {
 		return
+	}
+	resolved := &model.Resolved{
+		ProviderModelID: up.row.ID,
+		ServiceModelID:  0,
+		ModelID:         up.row.ModelID,
+		ModelName:       up.row.ModelName,
+		Provider:        up.row.Provider,
+		ModelType:       protocol.TypeCustomPassthrough,
+		URL:             up.baseURL,
+		QuotaDay:        up.row.QuotaDay,
+		RPMLimit:        up.row.RPMLimit,
+		TPMLimit:        up.row.TPMLimit,
 	}
 	credHeaders, ok := h.customCredentialHeaders(r.Context(), up.row.CredentialID)
 	if !ok {
@@ -182,6 +196,12 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 	}
 	defer resp.Body.Close()
 
+	// 仅 200 且 JSON 响应才做“有结果”判定；其余状态与类型一律按数量 0 记账。
+	var parser *toolsBillableParser
+	if resp.StatusCode == http.StatusOK && toolsJSONContentType(resp.Header.Get("Content-Type")) {
+		parser = newToolsBillableParser(ep.kind)
+	}
+
 	copyCustomResponseHeaders(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)
 	flusher, _ := w.(http.Flusher)
@@ -189,6 +209,10 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			// 先投递判定器再写客户端：写客户端失败或中断时，已读到的结果仍能入账。
+			if parser != nil {
+				parser.Feed(buf[:n])
+			}
 			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
 				logger.Warn("tools response write failed",
 					"error", writeErr, "provider_model_id", up.row.ID, "status", resp.StatusCode,
@@ -207,6 +231,63 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 			}
 			break
 		}
+	}
+
+	var quantity int64
+	if parser != nil && parser.Billable() {
+		quantity = 1
+	}
+	h.recordToolsUsage(r.Context(), key, resolved, ep, resp.StatusCode, quantity, start)
+}
+
+// recordToolsUsage 记录 Tools 请求用量：quantity 为 1 表示判定到可计费结果，否则 0；
+// 结算限流租约并把配额预占交给同步记账入口（脱离请求取消，独立超时）。
+func (h *Handler) recordToolsUsage(
+	ctx context.Context,
+	key *model.APIKey,
+	resolved *model.Resolved,
+	ep toolsEndpoint,
+	statusCode int,
+	quantity int64,
+	start time.Time,
+) {
+	if st := rateLimitStateFromContext(ctx); st != nil {
+		st.settle(resolved.ProviderModelID, 0)
+	}
+	if h.usage == nil {
+		return
+	}
+	entry := model.LLMUsageLog{
+		APIKeyID:        key.ID,
+		UserID:          key.UserID,
+		GroupID:         key.GroupID,
+		ProviderModelID: resolved.ProviderModelID,
+		ServiceModelID:  resolved.ServiceModelID,
+		Model:           resolved.ModelID,
+		Provider:        resolved.Provider,
+		Endpoint:        ep.endpoint,
+		StatusCode:      statusCode,
+		UsageQuantity:   quantity,
+		Latency:         int(time.Since(start).Milliseconds()),
+		CreatedAt:       start.UTC(),
+	}
+	entry.SetCountTowardQuota(true)
+	qs := quotaStateFromContext(ctx)
+	var reservations []*quota.Reservation
+	if qs != nil {
+		reservations = qs.allReservations()
+	}
+	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), usageRecordTimeout)
+	err := h.usage.Record(recordCtx, &entry, reservations)
+	cancelRecord()
+	if err != nil {
+		logger.Error("tools usage record failed",
+			"error", err, "provider_model_id", resolved.ProviderModelID,
+			"api_key_id", key.ID, "status", statusCode)
+		return
+	}
+	if qs != nil {
+		qs.markSettled()
 	}
 }
 
