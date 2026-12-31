@@ -17,7 +17,9 @@
     "react-markdown": "^10.1.0",
     "react-router-dom": "^6.28.1",
     "recharts": "^2.15.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "tdesign-icons-react": "^0.6.12",
+    "tdesign-react": "^1.19.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.1",

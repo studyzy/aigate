@@ -20,6 +20,13 @@ export default defineConfig({
         // 供应商 chunk 不随业务代码变动，浏览器可长期缓存。
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
+          if (
+            id.includes("/tdesign-react/") ||
+            id.includes("/tdesign-icons-react/") ||
+            id.includes("/tdesign-common/")
+          ) {
+            return "vendor-tdesign";
+          }
           if (id.includes("@tanstack/react-query")) return "vendor-query";
           if (
             id.includes("/recharts") ||
@@ -55,6 +62,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     css: false,
+    setupFiles: ["./src/test/setup.ts"],
     // e2e 目录是 Playwright 用例，不归 Vitest 收集。
     exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
   },
