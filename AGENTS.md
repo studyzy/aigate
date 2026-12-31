@@ -45,7 +45,7 @@ make test-e2e-webui # 浏览器 e2e（Playwright chromium + 临时 SQLite + mock
 | `internal/agentgw` | A2A Agent 网关：上游卡片发现与改写、注册表快照、卡片端点与 JSON-RPC 转发 |
 | `internal/agentcontext` | Agent 上下文提示词策略引擎：按 Agent 身份改写请求上下文，请求路径只读快照 |
 | `internal/agentua` | 按可配置规则把 User-Agent 归一化为 Agent 标识，供用量与日志聚合使用 |
-| `internal/provider` | 上游协议适配（Chat Completions / Responses / Anthropic Messages / Gemini / Embeddings / Images / Rerank / 决策协议）、出站 HTTP、SSRF 防护 |
+| `internal/provider` | 上游协议适配（Chat Completions / Responses / Anthropic Messages / Gemini / Embeddings / Images / Rerank / 决策协议）、出站 HTTP、SSRF 防护；出站目标通过 `provider.Target` 传入，不依赖持久层 `model` 包 |
 | `internal/providercatalog` | 内置供应商与模型目录：嵌入只读目录快照，提供供应商元数据、默认协议与模型参考价；不访问数据库、不发起外部请求 |
 | `internal/quota` | 多窗口配额引擎：规则解析/校验/规范化、窗口计算、逐级检查（Org → 模型日配额 → Group → 用户/项目 → Key）与预算预占 |
 | `internal/model` | 唯一的数据访问层：GORM 模型与 Store 方法、AutoMigrate（仅 SQLite） |

@@ -234,7 +234,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	}
 	// 兜底：任何提前返回仍写唯一一行用量；正常退出由共享会话循环先按归类状态码结算。
 	defer h.settleRealtimeSession(sess, http.StatusOK)
-	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
+	upstream, err := provider.DialRealtime(sessionCtx, &provider.Target{URL: resolved.URL, ModelID: resolved.ModelID, APIKey: resolved.APIKey, CustomHTTPHeaders: resolved.CustomHTTPHeaders}, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
 		logger.Warn("realtime upstream dial failed",
@@ -443,7 +443,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		h.settleRealtimeSession(sess, http.StatusInternalServerError)
 		return
 	}
-	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
+	upstream, err := provider.DialRealtime(sessionCtx, &provider.Target{URL: resolved.URL, ModelID: resolved.ModelID, APIKey: resolved.APIKey, CustomHTTPHeaders: resolved.CustomHTTPHeaders}, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
 		logger.Warn("gemini live upstream dial failed",

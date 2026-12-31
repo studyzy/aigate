@@ -25,7 +25,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
@@ -44,13 +43,13 @@ var (
 )
 
 // DialRealtime 按路由结果与上游协议建立 SSRF 安全的 WebSocket 连接。
-// 握手只使用 res 中的 URL、ModelID、供应商密钥与自定义头；客户端请求头不参与构造，
+// 握手只使用 target 中的 URL、ModelID、供应商密钥与自定义头；客户端请求头不参与构造，
 // 供应商密钥也不进入 URL。返回的连接的读限制已设为 RealtimeMaxMessageBytes。
-func DialRealtime(ctx context.Context, res *model.Resolved, protocolType string) (*websocket.Conn, error) {
-	if res == nil {
+func DialRealtime(ctx context.Context, target *Target, protocolType string) (*websocket.Conn, error) {
+	if target == nil {
 		return nil, errors.New("realtime dial: nil resolved model")
 	}
-	wsURL, validateURL, err := RealtimeEndpoint(res.URL, protocolType, res.ModelID)
+	wsURL, validateURL, err := RealtimeEndpoint(target.URL, protocolType, target.ModelID)
 	if err != nil {
 		return nil, fmt.Errorf("realtime dial: %w", err)
 	}
@@ -62,7 +61,7 @@ func DialRealtime(ctx context.Context, res *model.Resolved, protocolType string)
 	if err := ValidateOutboundURL(validate); err != nil {
 		return nil, fmt.Errorf("realtime dial: %w", err)
 	}
-	header := realtimeUpstreamHeaders(res, protocolType)
+	header := realtimeUpstreamHeaders(target, protocolType)
 
 	// 握手 ctx 从调用方 ctx 派生 15s 超时，只用一次握手；调用方 ctx 即会话 ctx，
 	// 由入口/会话层持有到会话结束。101 升级的 bodyWritable 响应会令 net/http
@@ -100,16 +99,16 @@ func realtimeDialOptions(header http.Header) *websocket.DialOptions {
 
 // realtimeUpstreamHeaders 构造上游握手头：自定义头先按不覆盖规则应用，
 // 再强制设置协议要求的供应商鉴权头，显式剔除另一种协议的鉴权载体。
-func realtimeUpstreamHeaders(res *model.Resolved, protocolType string) http.Header {
+func realtimeUpstreamHeaders(target *Target, protocolType string) http.Header {
 	header := make(http.Header)
-	ApplyCustomHeaders(&http.Request{Header: header}, res.CustomHTTPHeaders)
+	ApplyCustomHeaders(&http.Request{Header: header}, target.CustomHTTPHeaders)
 	switch protocolType {
 	case protocol.TypeOpenAIRealtime:
 		header.Del("X-Goog-Api-Key")
-		header.Set("Authorization", "Bearer "+res.APIKey)
+		header.Set("Authorization", "Bearer "+target.APIKey)
 	case protocol.TypeGeminiLive:
 		header.Del("Authorization")
-		header.Set("X-Goog-Api-Key", res.APIKey)
+		header.Set("X-Goog-Api-Key", target.APIKey)
 	}
 	return header
 }
