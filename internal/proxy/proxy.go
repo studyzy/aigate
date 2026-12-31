@@ -374,6 +374,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 语音合成入口：只接受 openai-speech 协议模型；规范路径与无版本别名共用同一 handler。
 	mux.HandleFunc("POST /v1/audio/speech", h.withGroupTreeCache(h.withRequestAgent(h.handleSpeech)))
 	mux.HandleFunc("POST /audio/speech", h.withGroupTreeCache(h.withRequestAgent(h.handleSpeech)))
+	// 语音转写入口：只接受 openai-transcriptions 协议模型；规范路径与无版本别名共用同一 handler。
+	mux.HandleFunc("POST /v1/audio/transcriptions", h.withGroupTreeCache(h.withRequestAgent(h.handleTranscriptions)))
+	mux.HandleFunc("POST /audio/transcriptions", h.withGroupTreeCache(h.withRequestAgent(h.handleTranscriptions)))
 	// 实时语音入口：两条 OpenAI 实时路由共用同一 handler，别名与规范路径使用同一端点标识；
 	// Gemini 原生路径超过用量行 Endpoint 列宽，注册时统一挂短标识。
 	mux.HandleFunc("GET /v1/realtime", h.withGroupTreeCache(h.withRequestAgent(

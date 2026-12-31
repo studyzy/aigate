@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -234,6 +235,10 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 			Input:           int64(estimateSpeechInputTokens(reqBody)),
 			InputCharacters: int64(estimateSpeechInputCharacters(reqBody)),
 		}
+	case KindTranscription:
+		// 语音转写没有请求文本 token 估算：Input 固定 1 保持预占结构非零，
+		// 秒价成本预占依赖上传文件嗅探出的输入音频秒数。
+		return billing.Tokens{Input: 1, InputAudioSeconds: estimateUploadedAudioSeconds(reqBody)}
 	case KindRealtime, KindGeminiLive, KindCustom:
 		return billing.Tokens{}
 	default:
@@ -242,6 +247,16 @@ func reserveTokenEstimateFor(kind IngressKind, reqBody map[string]any) billing.T
 			Output: int64(outputReserve(reqBody)),
 		}
 	}
+}
+
+// estimateUploadedAudioSeconds 读取转写入口从上传文件嗅探出的音频秒数（本进程内存 map 键
+// __aigate_audio_seconds，绝不进入上游表单）。缺失、非 float64、负值或 NaN/Inf 均按 0 处理。
+func estimateUploadedAudioSeconds(reqBody map[string]any) float64 {
+	v, ok := reqBody["__aigate_audio_seconds"].(float64)
+	if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return v
 }
 
 // admitQuota 是准入 core 的 HTTP 写回适配层：按入口协议写配额错误信封，
