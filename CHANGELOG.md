@@ -354,13 +354,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reconciled. Guardrails, request-log plugins, log callbacks, agent-context and memory injection do
   not run on realtime frames.
 
-- **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
-  `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
-  record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
-  callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
-  enabling requires issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client
-  ID, secret and `public_base_url` (a bare origin with no path; a legacy value containing a path such
-  as `/ui` must be changed first). Three public endpoints are
+- **OIDC single sign-on (SSO).** Configured through the startup YAML `oidc` section
+  (`oidc.enabled`, `oidc.issuer-url`, `oidc.client-id`, `oidc.client-secret`,
+  `oidc.display-name`) — or the matching `-oidc-*` flags / `AIGATE_OIDC_*` environment variables —
+  and no longer through the admin settings API, the database or the Settings page; the OIDC
+  `settings` columns and the related admin API/WebUI fields are removed. The callback URI is derived
+  from `server.public-base-url` as `<public_base_url>/api/auth/oidc/callback`, and enabling requires
+  issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client ID, secret and
+  `server.public-base-url` (a bare origin with no path). Three public endpoints are
   added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
   (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
   `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
@@ -369,19 +370,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `role=user` account with no password, no access token and no stored `sub`; an email change is a
   new account; disabled accounts and project principals are rejected). Discovery/state/verifier/
   login-state failures on `/api/auth/oidc/start` and every callback failure redirect to
-  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled and 500 on a
-  settings-read failure); password login and access tokens remain
-  unchanged, and administrators can set a password on an email-only account with
-  `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
-  reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
-  catalog excludes the three new login endpoints. MySQL upgrades need
-  `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
-  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`,
-  `docs/er-diagram.md` and `CHANGELOG.md` are updated. Auto-provisioned usernames (the email local
-  part) are capped at the 128-byte `users.username` limit even when a `-N` collision suffix is
-  appended. `settings.oidc_client_secret` is sealed on write and is covered by
-  `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
-  other five sealed columns.
+  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled); password
+  login and access tokens remain unchanged, and administrators can set a password on an email-only
+  account with `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when
+  `/api/auth/providers` reports it enabled); the admin assistant tool catalog excludes the three
+  new login endpoints. MySQL upgrades need `sql/20261229-oidc-sso.sql` (OIDC `settings` columns +
+  `oidc_login_states` table); the subsequent migration to YAML drops those columns via
+  `sql/20261231-remove-config-columns.sql` (12 columns: OIDC 5, SMTP 6 and `public_base_url`;
+  `oidc_login_states` is kept). `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`,
+  `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`, `docs/er-diagram.md` and `CHANGELOG.md` are updated.
+  Auto-provisioned usernames (the email local part) are capped at the 128-byte `users.username`
+  limit even when a `-N` collision suffix is appended.
+- **SMTP and `public_base_url` migrated to YAML.** The six SMTP settings
+  (`smtp_host`, `smtp_port`, `smtp_username`, `smtp_password`, `smtp_from` and
+  `smtp_security`) move to the new `email` section (keys `email.host`, `email.port`,
+  `email.username`, `email.password`, `email.from`, `email.security`; the `-smtp-*` flags and
+  `AIGATE_SMTP_*` environment variables keep working), and `public_base_url` becomes
+  `server.public-base-url` (`-public-base-url` / `AIGATE_PUBLIC_BASE_URL`); values are validated at
+  startup. The 12 `settings` columns, the corresponding `GET/PUT /admin/settings` request/response
+  fields and the WebUI Settings «Email notifications» / «Single sign-on (OIDC)» tabs are removed;
+  `POST /admin/settings/test-email` remains and uses the SMTP configuration from startup. Existing
+  MySQL instances must copy the old settings-page values to YAML first (the old configuration is not
+  auto-migrated), then run `sql/20261231-remove-config-columns.sql` once (non-idempotent; drops the
+  12 columns); `sql/init.sql` and `sql/init-postgres.sql` already omit the columns, and the SMTP
+  password / OIDC client secret are no longer among the encrypted columns (six sealed columns
+  remain).
 - **Decision models as the management assistant reviewer.** `PUT /admin/assistant/config` now also accepts an enabled `mode=decisions` service model with a single decision protocol (`openai-decisions` or `systemone`) for `reviewer_service_model_id`, in addition to `mode=chat` models using `openai-completions`; the WebUI settings drawer lists both kinds in separate groups. In `auto_review` mode the decision model's predicate probability `p` maps to `risk_score = round(p*100)` (0–100) and the existing `risk_threshold` applies (a score ≥ threshold denies); any anomaly — missing or out-of-range probability, refusal, non-200 response, malformed body, transport error or timeout — fails closed and denies the approval. LLM reviewer behaviour, the three approval modes, the internal key, audit logging and the "heuristic, not a security guarantee" warnings are unchanged; no schema, CLI command, config flag or environment variable changes (docs: `docs/API*.md` §3.21, `docs/openapi.yaml`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`).
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /

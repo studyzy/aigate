@@ -540,8 +540,8 @@ func TestRequestRequiredSecretFields(t *testing.T) {
 	if got := assistant.RequiredSecretFields(settingsOp); len(got) != 0 {
 		t.Fatalf("RequiredSecretFields(设置) = %v，期望无必填秘密字段", got)
 	}
-	if !catalogSliceContains(settingsOp.SecretFields, "smtp_password") {
-		t.Fatalf("设置操作 SecretFields = %v，应包含可选 smtp_password", settingsOp.SecretFields)
+	if catalogSliceContains(settingsOp.SecretFields, "smtp_password") {
+		t.Fatalf("设置操作 SecretFields = %v，不应包含 smtp_password（SMTP 配置已迁至 YAML）", settingsOp.SecretFields)
 	}
 	updateUserOp := requestFindOp(t, cat, "put", "/admin/users/{id}")
 	if got := assistant.RequiredSecretFields(updateUserOp); len(got) != 0 {
