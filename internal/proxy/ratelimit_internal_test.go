@@ -572,3 +572,34 @@ func TestReserveTokensFor_Rerank(t *testing.T) {
 		t.Fatalf("reserveTokensFor(KindRerank, malformed documents) = %d, want 3", got)
 	}
 }
+
+func TestReserveTokensFor_Speech(t *testing.T) {
+	t.Parallel()
+
+	// 语音合成没有输出预留：input 按 Unicode 码点数估算字符数，token 估算为 ceil(chars/4) 至少 1。
+	body := map[string]any{"input": "hello世界"} // 7 个码点，ceil(7/4)=2
+	est := reserveTokenEstimateFor(KindSpeech, body)
+	if est.Input != 2 || est.InputCharacters != 7 || est.Output != 0 {
+		t.Fatalf("reserveTokenEstimateFor(KindSpeech) = %+v, want Input=2 InputCharacters=7 Output=0", est)
+	}
+	if got := reserveTokensFor(KindSpeech, map[string]any{"input": strings.Repeat("画图", 30)}); got != 15 {
+		t.Fatalf("reserveTokensFor(KindSpeech, 60-rune input) = %d, want 15", got)
+	}
+	if got := reserveTokensFor(KindSpeech, map[string]any{"input": strings.Repeat("a", 400)}); got != 100 {
+		t.Fatalf("reserveTokensFor(KindSpeech, 400-rune input) = %d, want 100", got)
+	}
+	// 空白计入字符估算（准入统一按含空白码点计）。
+	if got := reserveTokenEstimateFor(KindSpeech, map[string]any{"input": "a b"}); got.InputCharacters != 3 || got.Input != 1 {
+		t.Fatalf("reserveTokenEstimateFor(KindSpeech, whitespace) = %+v, want InputCharacters=3 Input=1", got)
+	}
+	// 缺失/非字符串 input：估算为 0；限流预留保留至少 1 的既有兜底。
+	for _, empty := range []map[string]any{{}, {"input": 123}} {
+		est := reserveTokenEstimateFor(KindSpeech, empty)
+		if est.Input != 0 || est.InputCharacters != 0 || est.Output != 0 {
+			t.Fatalf("reserveTokenEstimateFor(KindSpeech, %v) = %+v, want zero", empty, est)
+		}
+		if got := reserveTokensFor(KindSpeech, empty); got != 1 {
+			t.Fatalf("reserveTokensFor(KindSpeech, %v) = %d, want 1", empty, got)
+		}
+	}
+}

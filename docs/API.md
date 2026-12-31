@@ -13,6 +13,7 @@ All examples below use the base URL `http://127.0.0.1:8080`.
 | Plane | Path prefix | Authentication | Credential |
 |-------|-------------|----------------|------------|
 | Data plane | `/v1/*`, `/v1beta/models*` | `Authorization: Bearer <token>`; `/v1/messages` also accepts `x-api-key`; `/v1beta/models*` also accepts `x-goog-api-key` | Data-plane key (`sk-ag-…`) |
+| Audio (speech / transcription) | `/v1/audio/speech`, `/audio/speech`, `/v1/audio/transcriptions`, `/audio/transcriptions` | `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Custom API passthrough | `/custom/{name}`, `/custom/{name}/{rest...}` (any HTTP method) | `x-api-key` (preferred) or `Authorization: Bearer <token>` | Data-plane key (`sk-ag-…`) |
 | Realtime (WebSocket) | `/v1/realtime`, `/realtime`, `/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` | `Authorization: Bearer <token>`; the OpenAI ingress also accepts `api-key` or the `openai-insecure-api-key.` subprotocol, the Gemini ingress also accepts `x-goog-api-key` | Data-plane key (`sk-ag-…`) |
 | Admin plane | `/admin/*` | `Authorization: Bearer <token>`; also accepts the `aigate_session` cookie (unsafe methods need `X-CSRF-Token`) | Access token of a user with `role=admin` (all routes) or `role=group_admin` (department-scoped routes only) (`gk-…`) |
@@ -457,7 +458,7 @@ envelope. The messages include `Org rate limit exceeded (rpm|tpm)`,
 headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
-`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
+`429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
 service model, upstream model, and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
 the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
@@ -826,7 +827,7 @@ curl http://127.0.0.1:8080/v1beta/models/svc-gemini \
 
 ### GET /v1/models
 
-`mode` is derived from the protocol family of the service model's candidate upstreams with a fixed priority **image > embedding > rerank > decisions > realtime > passthrough > chat**: any candidate in the image family (`openai-images`) → `"image"`; otherwise any candidate in the embedding family (`openai-embeddings`) → `"embedding"`; otherwise any candidate in the rerank family (`cohere-rerank`) → `"rerank"`; otherwise any candidate in the decision family (`openai-decisions` / `systemone`) → `"decisions"`; otherwise any candidate in the realtime family (`openai-realtime` / `gemini-live`) → `"realtime"`; otherwise any candidate in the custom passthrough family (`custom-passthrough`) → `"passthrough"` (never returned by `/v1/models`, which excludes such service models); otherwise (including no candidate edges) → `"chat"`. Downstream rows do not store an upstream protocol; `mode` is computed per request from the `ai_model_targets` edges. Mixed-family candidates are not committed in this release: attach only candidates of one protocol family to a service model.
+`mode` is derived from the protocol family of the service model's candidate upstreams with a fixed priority **image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat**: any candidate in the image family (`openai-images`) → `"image"`; otherwise any candidate in the embedding family (`openai-embeddings`) → `"embedding"`; otherwise any candidate in the rerank family (`cohere-rerank`) → `"rerank"`; otherwise any candidate in the decision family (`openai-decisions` / `systemone`) → `"decisions"`; otherwise any candidate in the realtime family (`openai-realtime` / `gemini-live`) → `"realtime"`; otherwise any candidate in the speech family (`openai-speech`) → `"speech"`; otherwise any candidate in the transcription family (`openai-transcriptions`) → `"transcription"`; otherwise any candidate in the custom passthrough family (`custom-passthrough`) → `"passthrough"` (never returned by `/v1/models`, which excludes such service models); otherwise (including no candidate edges) → `"chat"`. Downstream rows do not store an upstream protocol; `mode` is computed per request from the `ai_model_targets` edges. Mixed-family candidates are not committed in this release: attach only candidates of one protocol family to a service model.
 
 List the models available to the presented key, in OpenAI list format.
 
@@ -851,7 +852,7 @@ List the models available to the presented key, in OpenAI list format.
 | `data[].max_input_tokens` | integer | Derived input ceiling: `context_window - max_output_tokens`, or `context_window` when the output limit is absent. Omitted when the subtraction is `<= 0` or nothing is configured. This is a **derived** value, not a pass-through of an upstream number. |
 | `data[].input` / `data[].input_modalities` | string[] | `["text","image"]` when `supports_image`, otherwise `["text"]`. |
 | `data[].output_modalities` | string[] | Always `["text"]`. |
-| `data[].mode` | string | Derived from candidate upstream protocol families with priority image > embedding > rerank > decisions > realtime > passthrough > chat: `"image"`, `"embedding"`, `"rerank"`, `"decisions"`, `"realtime"`, or `"chat"` (default, including no candidates). `"passthrough"` never appears here because `custom-passthrough` service models are excluded from `/v1/models`. |
+| `data[].mode` | string | Derived from candidate upstream protocol families with priority image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat: `"image"`, `"embedding"`, `"rerank"`, `"decisions"`, `"realtime"`, `"speech"`, `"transcription"`, or `"chat"` (default, including no candidates). `"passthrough"` never appears here because `custom-passthrough` service models are excluded from `/v1/models`. |
 | `data[].effort.supported_levels` | string[] | `effort_levels` without `none`; omitted when unconfigured or when only `none` was configured (nothing left to advertise). |
 | `data[].supported_reasoning_levels` / `data[].reasoning.supported_efforts` | string[] | `effort_levels` without `minimal` (`none` stays as the off switch); omitted when unconfigured or when filtering leaves no level. |
 
@@ -1336,7 +1337,7 @@ headers, no new webhook events.
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `background: true` reserves the primary upstream before
 creating the queued row (full → `429`, no row), and its concurrency slot is released when the
-background job settles. `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` use the same
+background job settles. `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` use the same
 buckets (the Org, effective user/project and key tiers, key × service model, upstream model,
 and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing
 calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
@@ -1580,6 +1581,181 @@ curl http://127.0.0.1:8080/v1/rerank \
   -d '{"model":"rerank-v3","query":"what is a gateway?","documents":["a proxy","an LLM gateway"],"top_n":2}'
 ```
 
+### POST /v1/audio/speech (speech models)
+
+Forward an OpenAI-compatible speech synthesis request (`model`, `input`, `voice`, `response_format`, `speed`,
+`stream_format`, etc., according to the upstream's native semantics) to an upstream whose `protocol_types`
+contains `openai-speech`. The unversioned alias `POST /audio/speech` shares the same handler; both routes
+record the usage row `endpoint` as `/v1/audio/speech`. The endpoint uses the same admission chain as
+`/v1/chat/completions` (key auth, model binding, recursive routing, candidate filtering, quota, rate limits,
+circuit breaker/fallback) and posts to `<url>/audio/speech` (`url` must include `/v1`, see §9 "Upstream URL
+joining").
+
+- **Authentication and pipeline**: `Authorization: Bearer sk-ag-…` (data-plane key) → read the JSON request body
+  (malformed JSON or non-object 400 `invalid json body`; body limit `-max-request-body-mb`, default 200 MiB, 413
+  `request body too large`) → model resolution (key binding, recursive routing, candidate filtering `KindSpeech`,
+  quota pre-check) → protocol guard (only `openai-speech` models; otherwise 400 `model type %s does not support speech synthesis`; cross-family candidates are filtered out
+  earlier and resolve to 400 `no available upstream model for this model`) → quota admission → rate-limit
+  admission → forwarding / fallback → usage accounting.
+- **Parameters are forwarded verbatim, not normalised**: the gateway only reads the routing/metering helper fields:
+  `input` (non-string/missing treated as the empty string for metering), `response_format`, `speed`, and whether
+  the top-level `stream_format` key is present (any value means the caller specified it). `voice`,
+  `response_format` enum, `speed` range and all other parameters are validated by the upstream, not by the
+  gateway. `speed` omitted is equivalent to 1.0; an explicit non-numeric or out-of-range ([0.25, 4.0]) speed is
+  treated as invalid for the duration-to-token formula (fallback to the upstream event's `output_tokens` / 0).
+- **Request rewriting**: only the top-level `model` is replaced with the resolved upstream `model_id`
+  (byte-range replacement preserving the rest of the document; appended if missing). When the gateway injects
+  usage SSE (see below) it also appends `stream_format: "sse"` and adds the request header `Accept-Encoding:
+  identity`.
+- **Upstream usage SSE injection and decoding** (evaluated per attempt from the target's currently effective
+  price): when the target's active token-pricing snapshot has `base.input_character_nanos == 0`, at least one
+  token price (`input_nanos` / `output_nanos` / `input_audio_nanos` / `output_audio_nanos`) is > 0, and the
+  caller did not specify `stream_format`, the gateway injects `stream_format: "sse"` + `Accept-Encoding:
+  identity`. If the upstream then returns `text/event-stream`, the gateway decodes `speech.audio.delta`
+  `audio` (base64) into raw audio bytes written to the caller (flush per chunk, `Content-Type` mapped from
+  `response_format`) while feeding the decoded audio to the duration tracker, and reads `input_tokens` /
+  `output_tokens` / `cost` from `speech.audio.done`. When the caller specified `stream_format` itself (e.g.
+  `audio` or `sse`), the gateway does not inject or rewrite the request: SSE events (`stream_format: "sse"`) are
+  passed through line-by-line unchanged with side-channel usage parsing, and binary audio is passed through
+  unchanged. Character-priced models (`input_character_nanos > 0`) never get the injection.
+- **Media types**: `response_format` maps mp3→`audio/mpeg`, opus→`audio/opus`, aac→`audio/aac`,
+  flac→`audio/flac`, wav→`audio/wav`, pcm→`audio/pcm`; missing/unknown → `audio/mpeg`. A binary audio response
+  prefers the upstream's `audio/*` `Content-Type`, otherwise the `response_format` mapping; an SSE response is
+  `text/event-stream`. Response bytes are **never re-encoded or rewritten** (no synthetic `usage` writeback).
+  Only `Content-Type` is set (no other upstream response headers copied, no `Content-Length`); streaming flushes
+  each chunk.
+- **Response modes**: caller-specified `stream_format: "sse"` → SSE passed through unchanged with usage parsed
+  alongside; binary audio (default / `stream_format: "audio"`) → streamed through unchanged with duration
+  tracking; gateway-injected SSE → decoded to raw audio for the caller and metered from `speech.audio.done`.
+- **Metering and billing**:
+  - Character basis (`base.input_character_nanos > 0`): `input_characters × base.input_character_nanos`, no
+    completion charge. The input character count is determined by the final accounting target's `Provider`
+    name: `"openai"` counts Unicode code points of `input` **including whitespace**; other provider names count
+    code points with whitespace removed.
+  - Token basis (otherwise): `prompt_tokens` comes from the upstream SSE usage event (`input_tokens`);
+    `completion_tokens = completion_audio_tokens = floor(audio duration seconds × speed × 20)` (duration from
+    streaming container parsing for mp3/opus/aac/flac/wav/pcm; when unavailable or speed is invalid, fall back to
+    the event's `usage.output_tokens` / 0); `total_tokens = prompt_tokens + completion_tokens`. Prompt tokens are
+    always priced at `base.input_nanos`; output audio tokens at `base.output_audio_nanos`, falling back to
+    `base.output_nanos` when 0.
+  - Audio pricing uses the price snapshot's flat **base** prices only: it does **not** participate in
+    `peak_hours` peak/off-peak pricing or the `rates` extension tiers. Audio token prices of 0 fall back to the
+    same-name text token prices. Upstream `usage.cost > 0` still takes priority under `use_upstream_cost`;
+    FX conversion, price-correction recomputation and quota cost rules are unchanged. `usage_quantity` stays 0
+    for audio traffic.
+- **Rate limit, circuit breaker and fallback**: the same 60 s window buckets as `/v1/chat/completions` (Org,
+  effective user/project and key tiers — group caps inherit along the group tree — key × service model, selected
+  upstream model and concurrency caps). Admission reserves input tokens (`input` UTF-8 chars / 4, rounded up, at
+  least 1; 0 when `input` is missing or not a string) and input characters (code points including whitespace;
+  0 when `input` is missing or not a string), with no output reserve; cost pre-reservation
+  uses the target's currently effective price for character/token rates. Fallback candidates are limited to the
+  `openai-speech` family; once the provider has written 2xx bytes to the client fallback is forbidden; 429/5xx
+  responses may fall back while nothing has been written yet. The decision strategy's existing non-chat
+  short-circuit applies (a request without `messages` never triggers a decision model).
+- **Accounting and deviation**: only 2xx rows produce usage; non-2xx passes through status, `Content-Type` and the
+  upstream error body (buffered up to 1 MiB) with a status row. SSE uses the terminal gate: the last complete
+  event is withheld until accounting succeeds (dropped on failure). **Binary audio streams are passed through
+  directly and cannot withhold a terminal frame**: accounting runs after the stream ends; if it fails the already
+  sent 200 response cannot be rewritten, so the gateway only logs the structured alert
+  `logger.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)` (no new retry table,
+  flag or 503 — explicit deviation). Buffered results (non-2xx) account before writing the response; an
+  accounting failure returns 503 via `writeUsageRecordError` and writes no response. A mid-stream error after a 2xx
+  response starts is accounted as status 200 with partial usage and logged.
+- **Not wired / non-goals**: no guardrails; request-log (requestlog) and log callback (Langfuse/OTLP) capture do
+  not include audio ingresses; no Agent prompt capture (header-based Agent identification only); no upstream
+  response shape normalisation, parameter semantic validation or response re-encoding; no Gemini or other native
+  audio protocol conversion; no `/v1/audio/translations`.
+- **Limits**: request body `-max-request-body-mb` (default 200 MiB); upstream response is streamed (no
+  `ReadUpstreamBody` cap); non-2xx error body capped at 1 MiB.
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/speech \
+  -H "Authorization: Bearer <SK_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"tts-1","input":"hello world","voice":"alloy","response_format":"mp3"}' -o out.mp3
+```
+
+### POST /v1/audio/transcriptions (transcription models)
+
+Forward an OpenAI-compatible `multipart/form-data` transcription request to an upstream whose
+`protocol_types` contains `openai-transcriptions`; the outbound path is `<url>/audio/transcriptions` (`url`
+must include `/v1`). The unversioned alias `POST /audio/transcriptions` shares the same handler; both routes
+record the usage row `endpoint` as `/v1/audio/transcriptions`.
+
+- **Authentication and inbound validation**: `Authorization: Bearer sk-ag-…`; read the raw body (body limit
+  `-max-request-body-mb`, default 200 MiB, 413 `request body too large`). A `Content-Type` other than
+  `multipart/form-data` returns 415 `unsupported media type: multipart/form-data required`; a missing boundary,
+  missing closing boundary or malformed multipart returns 400 `invalid multipart form body`. Parts are
+  iterated in order: `model` must appear exactly once as a non-empty text form field without a filename
+  (missing, repeated, file-type or empty → 400 `model is required as a single multipart form field`);
+  `response_format` and `stream` (form value `true` or `1`, case-insensitive, means streaming) are read by
+  the gateway; the `file` file part is streamed through the duration sniffer (wav/mp3/flac/ogg recognized;
+  unknown duration) without caching a separate copy; all other parts are discarded from the parsed form but kept
+  verbatim in the original body.
+- **Forwarding**: the multipart body is rebuilt in part order replacing only the `model` form field value with the
+  resolved upstream `model_id`; every other part's field name, order, filename, part `Content-Type` and file
+  bytes are preserved; the outbound `Content-Type` uses a regenerated boundary. Fallback uses the inbound
+  original body and boundary to rebuild against another candidate.
+- **Pipeline and guards**: model resolution filters candidates by `KindTranscription`; protocol guard accepts
+  only `openai-transcriptions` (`400 model type %s does not support audio transcription` is the second line of
+  defense — cross-family candidates are filtered earlier and yield 400 `no available upstream model for this
+  model`); quota admission and key rate-limit admission run before forwarding. Rate-limit buckets and
+  circuit-breaker/fallback mirror `/v1/chat/completions`; only the `openai-transcriptions` family is eligible
+  for fallback, 429/5xx may fall back before anything is written, and once SSE bytes are written to the client
+  fallback is forbidden. Admission pre-reservation is a fixed 1 input token plus the uploaded file's sniffed audio
+  seconds (the minimum positive input satisfies the reservation cap rule; no output reserve); second/character
+  cost pre-reservation uses the target's currently effective price. The decision strategy's non-chat short-circuit
+  applies.
+- **Response**: upstream status code is relayed and the **response body bytes are never rewritten** (no synthetic
+  usage writeback). When the upstream supplies a `Content-Type` it is preserved; when missing the gateway falls
+  back by `response_format` (text/srt/vtt → `text/plain`, otherwise `application/json`). Non-2xx upstream
+  error bodies are buffered in full up to 64 MiB and passed through as-is with a status row.
+- **Streaming**: form `stream=true` (or `1`) uses the streaming upstream call. When the upstream answers 200
+  with `Content-Type: text/event-stream`, SSE lines are passed through unchanged (after `data: [DONE]` the
+  gateway appends the event separator blank line and ends immediately without waiting for the upstream to close),
+  with `transcript.text.done` usage parsed alongside; response `Content-Type: text/event-stream`. If the
+  upstream ignores `stream` (2xx non-SSE) or returns a 2xx status other than 200, the response is handled by the
+  non-streaming buffered path (usage is parsed only for 200). Non-2xx follows the buffered error path and allows
+  fallback. SSE uses the terminal gate: accounting succeeds before the last event is released.
+- **Metering and billing**: only 2xx produces usage. JSON / SSE usage parsing: the usage object's
+  `input_tokens` / `output_tokens` / `total_tokens` (default sum of the two) and
+  `input_token_details.audio_tokens` (default 0) are always read when present; `usage.type == "duration"` with
+  `seconds > 0` reads `seconds`; `usage.cost > 0` becomes the upstream-reported cost (under `use_upstream_cost`). Duration precedence: usage duration seconds →
+  response top-level `duration` → SRT/VTT text timestamps (only when the response Content-Type contains `text`;
+  `hh:mm:ss[.,]mmm`, maximum) → uploaded file container
+  duration; with no duration at all, 0. **The uploaded file duration is used for accounting only and never
+  written back to the response.** Pricing selection: if there is token usage (`prompt_tokens > 0` or
+  `completion_tokens > 0` or `prompt_audio_tokens > 0`) and the price declares any token price
+  (`input_nanos` / `output_nanos` / `input_audio_nanos` / `output_audio_nanos` > 0) → token basis: input audio
+  tokens at `base.input_audio_nanos` (fallback `base.input_nanos` when 0), other prompt tokens at
+  `base.input_nanos`, output tokens at `base.output_nanos`; otherwise second basis: `round(seconds × rate)`
+  where `rate` is `base.output_second_nanos` if > 0, else `base.input_second_nanos` if > 0, else 0 (with no
+  positive second price, or an invalid/non-positive duration, the second basis yields cost 0); when both are
+  declared and the response carries token usage, token basis wins; when only second pricing is configured, token usage in the
+  response does not override it. Audio pricing uses flat base prices only (not `peak_hours` / `rates`);
+  `input_audio_seconds` records the finally adopted duration (0 = unknown).
+- **Accounting and deviation**: non-streaming (including streaming upstream returning non-SSE) accounts
+  synchronously before writing status, `Content-Type` and the response body; accounting failure returns 503 via
+  `writeUsageRecordError` and writes no response. For streaming after response bytes were written, an accounting
+  failure only logs the structured alert `logger.Error("audio usage loss alert", "error_category":
+  "audio_usage_record_failed", ...)` (the terminal gate drops the final event per existing semantics) and never
+  returns 503. A mid-stream error/abort accounts partial usage from the parsed fields plus the uploaded file
+  duration (second-priced models keep the uploaded duration floor; token-priced models have 0 tokens without
+  `done`).
+- **Not wired / non-goals**: no guardrails; request-log and log callback do not capture audio ingresses; no
+  `/v1/audio/translations`, no Gemini or other native audio protocol conversion, no async audio jobs; uploaded
+  file duration sniffing is limited to wav/mp3/flac/ogg.
+- **Limits**: request body `-max-request-body-mb` (default 200 MiB); non-2xx and 2xx body buffered up to 64 MiB.
+
+```bash
+curl http://127.0.0.1:8080/v1/audio/transcriptions \
+  -H "Authorization: Bearer <SK_TOKEN>" \
+  -F "model=whisper-1" \
+  -F "file=@audio.mp3" \
+  -F "response_format=json"
+```
+
+
 ### Batch API (POST /v1/batches, GET /v1/batches, GET /v1/batches/{batch_id}, POST /v1/batches/{batch_id}/cancel)
 
 A thin OpenAI-compatible batch passthrough: authenticate the `sk-ag-` data-plane key, resolve one
@@ -1740,7 +1916,7 @@ either upstream format (cross-protocol calls are translated by the gateway).
 Neither ingress streams: `stream: true` is rejected with `400`.
 
 These ingresses (and the internal routing calls made by the `decision` and `llm` strategies) are
-**not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits` and `/v1/rerank` are.
+**not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` are.
 
 **OpenAI Decisions request** — `model`, `input` (string or message array) and
 `questions` (1..128 items, `type` = `predicate` | `choice` | `score` | `box`;
@@ -1979,7 +2155,7 @@ A custom route requires an **effective custom price snapshot** before forwarding
 - **`quota_unit=cost` caveat**: custom traffic always records `0` tokens and never raises token usage; when the site uses `quota_unit=token`, token rules still participate at admission exactly as in `ReserveRequest` — **a custom request is still rejected when its quota bucket is already full (`used+reserved >= limit`)**, though an estimate of 0 never adds to an unfull bucket. Model daily quota (`ai_model.quota_day`, token bucket) behaves the same: custom requests never raise it, yet are rejected while it is full. **To cap custom spend by cost, the site must set `quota_unit=cost`**, so Org/Group/User/Key cost rules accumulate platform-currency spend.
 - Rate limits: reuse key-level RPM/TPM/concurrency limits and key × service-model RPM limits; custom token estimation and booking are `0` and TPM reserves the 1-token floor (like the realtime ingress), so TPM rules effectively never trigger. No upstream-model RPM/TPM bucket, circuit breaker or fallback chain (one candidate, one attempt).
 - Usage row: `ProviderModelID`/`ServiceModelID` point at the selected upstream and service model, `Model` is the upstream `model_id`, `Provider` is the upstream `provider`, `Endpoint` is always `/custom` (the route name is not written to the endpoint column), and `StatusCode`, `Latency`, `CreatedAt` are recorded normally; every token column is `0`; `UsageQuantity` records the billed quantity (`per_call`: 1 on 2xx; `field`: extracted quantity on 2xx; otherwise 0); `CountTowardQuota` is true; non-2xx still writes a row with zero amounts. Accounting runs with a context detached from cancellation and its own timeout so a client disconnect still books the row.
-- Admin `GET /admin/usage/logs` and `GET /admin/usage/export` (JSON and CSV, last column `usage_quantity`) gain the read-only `usage_quantity` field; the user-safe fields of `GET /api/user/usage/logs` do not include it; daily summaries gain no quantity dimension.
+- Admin `GET /admin/usage/logs` and `GET /admin/usage/export` (JSON and CSV) gain the read-only `usage_quantity` field (CSV column order now ends with `usage_quantity,input_characters,prompt_audio_tokens,completion_audio_tokens,input_audio_seconds`); the user-safe fields of `GET /api/user/usage/logs` do not include it; daily summaries gain no quantity dimension.
 - Guardrails, request-log capture, callbacks, session/turn identification are not wired in; custom traffic never joins existing inference ingresses' candidate lists.
 
 **Admin plane and CLI**
@@ -2025,9 +2201,9 @@ paths (`/admin/provider-models` and `/admin/service-models`); each filters the s
 | `model_name` | string | Display name. |
 | `url` | string | Upstream base URL. |
 | `credential_id` | integer | Credential referenced for the upstream key; `0` means none. |
-| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`, `openai-realtime`, `gemini-live`, `custom-passthrough`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols — including the two realtime protocols and `custom-passthrough` — are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §9). For `custom-passthrough`, `url` is the upstream base URL (absolute `http(s)`, no userinfo/query/fragment), with no `/v1` normalisation or tail appending; it is served only through the `/custom/{name}` prefix-mirror ingress (see "Custom API passthrough" in §2) and must be registered manually (discovery, protocol probing and connectivity probing do not support it). |
-| `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image`, `rerank`, `realtime` or `passthrough` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`; `openai-realtime` / `gemini-live` → `realtime`; `custom-passthrough` → `passthrough`). Same derivation as `GET /v1/models.mode` (`/v1/models` does not list `custom-passthrough` service models, so its value domain excludes `passthrough`). |
-| `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocols (`openai-decisions` / `systemone`), `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. |
+| `protocol_types` | array of string | Upstream protocol set (stored as `ai_model.protocol_type`, a JSON string array): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `openai-speech`, `openai-transcriptions`, `cohere-rerank`, `openai-realtime`, `gemini-live`, `custom-passthrough`. Only the three chat protocols (`openai-responses`, `anthropic-messages`, `openai-completions`) allow multiple values; the server deduplicates and sorts them in that priority order. Other protocols — including the two realtime protocols, the two audio protocols and `custom-passthrough` — are single-element sets. Forwarding picks a protocol from the set: the ingress protocol passes through when present, otherwise one is selected in the same priority order and translated. The set also determines how `url` is joined (see "Upstream URL joining" in §9): `openai-speech` posts to `<url>/audio/speech` and `openai-transcriptions` posts to `<url>/audio/transcriptions` (`url` must include `/v1`). Audio protocols keep `billing_mode=per_token` (audio pricing is driven by the audio base-price fields). For `custom-passthrough`, `url` is the upstream base URL (absolute `http(s)`, no userinfo/query/fragment), with no `/v1` normalisation or tail appending; it is served only through the `/custom/{name}` prefix-mirror ingress (see "Custom API passthrough" in §2) and must be registered manually (discovery, protocol probing and connectivity probing do not support it). |
+| `mode` | string | Read-only model type derived from `protocol_types`: `chat`, `embedding`, `decisions`, `image`, `rerank`, `realtime`, `speech`, `transcription` or `passthrough` (`openai-decisions` / `systemone` → `decisions`; `openai-images` → `image`; `cohere-rerank` → `rerank`; `openai-realtime` / `gemini-live` → `realtime`; `openai-speech` → `speech`; `openai-transcriptions` → `transcription`; `custom-passthrough` → `passthrough`). Same derivation as `GET /v1/models.mode` (`/v1/models` does not list `custom-passthrough` service models, so its value domain excludes `passthrough`). Priority is image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat. |
+| `billing_mode` | string | Billing basis: `per_token` (default, recorded as reported) or `input_only` (completion recorded as 0). Decision protocols (`openai-decisions` / `systemone`), `openai-embeddings`, `openai-images` and `cohere-rerank` default to `input_only` on creation. Audio protocols (`openai-speech` / `openai-transcriptions`) stay `per_token`; audio pricing follows the audio base-price fields regardless of `billing_mode`. |
 | `custom_http_headers` | object \| null | Allowed headers for passthrough (string values). |
 | `compat_options` | object | Model compatibility options for `/v1/responses` (see "Model compatibility options" in §2 `POST /v1/responses`); `{}` when unset. |
 | `quota_day` | integer | Model-level daily token quota; `-1` means unlimited. |
@@ -2072,8 +2248,8 @@ cascade-deleted together with its dependent rows (key bindings, key-level rate l
 | `model_name` | string | no | `""` | |
 | `url` | string | **yes** | — | Must be non-empty after trimming. |
 | `credential_id` | integer | no | `0` | Must reference an existing credential, else `400 credential <id> not found`. |
-| `protocol_types` | array of string | **yes** | — | Protocol set of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is also `protocol_types`). Single-protocol rows pass a one-element array; only the three chat protocols `openai-responses`, `anthropic-messages` and `openai-completions` may appear together. Unknown values or a mixed protocol family return `400`. The server deduplicates and sorts them as Responses > Messages > Completions. Valid values: `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `cohere-rerank`, `openai-realtime`, `gemini-live`, `custom-passthrough`. Realtime and custom passthrough models must be registered manually: discovery and protocol auto-probe never infer them. `custom-passthrough` is a single-element protocol whose `url` must be an absolute `http(s)` base URL with no userinfo, query or fragment, else `400` (see "Custom API passthrough" in §2). |
-| `billing_mode` | string | no | derived | `per_token` or `input_only`; decision, embedding, image and rerank models default to `input_only`. |
+| `protocol_types` | array of string | **yes** | — | Protocol set of the new upstream row (stored in `ai_model.protocol_type`; the **response** field is also `protocol_types`). Single-protocol rows pass a one-element array; only the three chat protocols `openai-responses`, `anthropic-messages` and `openai-completions` may appear together. Unknown values or a mixed protocol family return `400`. The server deduplicates and sorts them as Responses > Messages > Completions. Valid values: `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `openai-speech`, `openai-transcriptions`, `cohere-rerank`, `openai-realtime`, `gemini-live`, `custom-passthrough`. Realtime, audio (`openai-speech` / `openai-transcriptions`) and custom passthrough models must be registered manually: protocol auto-probe never infers them. `custom-passthrough` is a single-element protocol whose `url` must be an absolute `http(s)` base URL with no userinfo, query or fragment, else `400` (see "Custom API passthrough" in §2). |
+| `billing_mode` | string | no | derived | `per_token` or `input_only`; decision, embedding, image and rerank models default to `input_only`; audio models (`openai-speech` / `openai-transcriptions`) default to `per_token`. |
 | `custom_http_headers` | object | no | none | JSON object of string values; `null` stores an empty value. |
 | `compat_options` | object | no | `{}` | Strictly validated: unknown fields or out-of-range values yield `400` with a message naming the field (e.g. `compat_options.responses_route must be one of: chat, messages`). |
 | `quota_day` | integer | no | `-1` | |
@@ -2217,6 +2393,12 @@ credential resolution or outbound request: `{"ok": false, "error_kind": "network
 A custom passthrough model (`custom-passthrough`) likewise returns early before any credential
 resolution or outbound request: `{"ok": false, "error_kind": "network_unreachable", "message": "connectivity probe is not supported for custom-passthrough protocol …; no request was sent, verify the model through the custom API route"}`; no upstream request is sent and no new `error_kind` value is introduced.
 
+A speech model (`openai-speech`) or transcription model (`openai-transcriptions`) likewise returns early
+before any credential resolution or outbound request: `{"ok": false, "error_kind": "network_unreachable",
+"message": "connectivity probe is not supported for speech protocol \"openai-speech\"; no request was sent,
+verify the model through the corresponding audio endpoint"}` (transcription uses `transcription protocol
+"openai-transcriptions"`); no upstream request is sent and no new `error_kind` value is introduced.
+
 **A completed probe returns HTTP `200`**; success or failure lives in the body's `ok` field:
 
 | Body | Meaning |
@@ -2262,7 +2444,7 @@ Request body:
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `model_type` | string, required | `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. `custom-passthrough` is not supported and explicitly returns `400 model_type custom-passthrough is not supported for model discovery` without contacting any upstream. |
+| `model_type` | string, required | `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `openai-speech`, `openai-transcriptions` or `cohere-rerank`. `custom-passthrough` is not supported and explicitly returns `400 model_type custom-passthrough is not supported for model discovery` without contacting any upstream. |
 | `url` | string, required | Same semantics as an upstream `ai_model` row's `url`; the three chat protocols share one BaseUrl (a trailing `/` is trimmed; a trailing version segment such as `/v1` or `/v4` is kept and the protocol tail is appended directly, otherwise `/v1` is inserted), `gemini-generate-content` is the `/v1beta` base. |
 | `api_key` | string, optional | Used directly — for a key that has not been stored yet. Retained for compatibility. |
 | `credential_id` | number, optional | Resolve the credential's first header secret instead of passing a key. `0` means no credential. |
@@ -2288,8 +2470,8 @@ their aliases into this shape.
 `architecture.mode`) and is normalised to `chat` / `embedding` / `decisions`: upstream
 `evaluation` maps to `decisions`, and missing or unknown values omit the field (e.g. upstream
 entries without a `mode`). **Discovery `mode` never returns `image` or `rerank`** (the normalisation covers
-only those three values, unlike the `/v1/models` `mode` enum); pick `openai-images` or `cohere-rerank`
-manually in the console for those models. When creating a provider in the console, this field selects the
+only those three values, unlike the `/v1/models` `mode` enum); pick `openai-images`, `openai-speech`,
+`openai-transcriptions` or `cohere-rerank` manually in the console for those models. When creating a provider in the console, this field selects the
 model protocol automatically: `embedding` → `openai-embeddings`, `decisions` → `openai-decisions`,
 and anything else keeps the protocol chosen in the form.
 
@@ -3486,6 +3668,10 @@ Per-request usage details, newest first. Accepts the same time-range and id filt
       "total_tokens": 160,
       "prompt_cache_read_tokens": 0,
       "prompt_cache_write_tokens": 0,
+      "input_characters": 0,
+      "prompt_audio_tokens": 0,
+      "completion_audio_tokens": 0,
+      "input_audio_seconds": 0,
       "status_code": 200,
       "latency": 512,
       "currency": "CNY",
@@ -3515,8 +3701,19 @@ also carry `""`.
 `usage_quantity` is the billed quantity for custom pricing: `1` for `per_call` on an upstream 2xx,
 the non-negative integer extracted from the response field for `field` on an upstream 2xx, and `0` for
 token pricing, non-2xx upstream responses, extraction misses, or unbilled rows. The four token columns
-are always `0` for custom traffic. `GET /admin/usage/export` JSON rows include the field too, and CSV
-appends a `usage_quantity` column after the existing columns.
+are always `0` for custom traffic.
+
+Audio metering fields (all `0` for non-audio traffic): `input_characters` is the Speech input character
+count used by character pricing; `prompt_audio_tokens` is the Transcription input audio token count
+(`input_token_details.audio_tokens`); `completion_audio_tokens` is the Speech output audio token count
+derived from duration × speed × 20; `input_audio_seconds` is the finally adopted Transcription billing
+duration in seconds (0 = unknown). These fields exist only on the admin usage views
+(`GET /admin/usage/logs`, `GET /admin/usage/export` and the `calls` of `GET /admin/usage/turns`); the
+user-safe `GET /api/user/usage/logs` row does not include them, and `usage_sessions` / `usage_turns`
+aggregates do not add audio columns. `GET /admin/usage/export` JSON rows include the field too, and CSV
+appends `usage_quantity` followed by the four audio columns (`input_characters`,
+`prompt_audio_tokens`, `completion_audio_tokens`, `input_audio_seconds`) after the existing columns — so
+`usage_quantity` is no longer the last CSV column.
 
 Errors on both: `400` for an invalid date, `group_by`, or id filter; `500` on a database error.
 
@@ -3842,8 +4039,8 @@ Streams usage details (the same fields as `/admin/usage/logs`) as a downloadable
 | `format` | string | `csv` (default) or `json`. Anything else returns `400 format must be csv or json`. |
 | `start` / `end` / `user_id` / `group_id` / `api_key_id` / `provider_model_id` / `service_model_id` | — | Same semantics as `/admin/usage/logs`. |
 
-- `format=csv` → `text/csv` attachment with a header row (`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity`).
-- `format=json` → `{"logs": [ … ]}` streamed with the same row objects as `logs` (`agent`, `cost_vendor_nanos`, `cost_platform_nanos`, `usage_quantity` and `currency` included).
+- `format=csv` → `text/csv` attachment with a header row (`id,api_key_id,user_id,group_id,provider_model_id,service_model_id,model,provider,agent,prompt_tokens,completion_tokens,total_tokens,prompt_cache_read_tokens,prompt_cache_write_tokens,status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity,input_characters,prompt_audio_tokens,completion_audio_tokens,input_audio_seconds`).
+- `format=json` → `{"logs": [ … ]}` streamed with the same row objects as `logs` (`agent`, `cost_vendor_nanos`, `cost_platform_nanos`, `usage_quantity`, `currency` and the four audio metering fields included).
 
 Money amounts are **integer nanos** encoded as decimal digit strings in both formats (the CSV columns and JSON fields have the same names) — see §3.10 for the unit and the meaning of the two columns.
 
@@ -4409,7 +4606,7 @@ Scope and timing of the resolved identity:
 - **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the raw request JSON is parsed and **before Agent context prompt rewriting/injection and Responses history merging**, full identification runs (evaluating both `header` and `system_prompt` rules). The resulting canonical name is stored in the request context and used for **both**:
   1. **The usage `agent` dimension**: persisted to `llm_usage_logs.agent` and used by usage queries for `agent` filtering and `group_by=agent` aggregation (rule changes never rewrite historical usage rows);
   2. **Agent context prompt policies** (§3.17): matching policies by that `agent` for prompt rewriting and filter stripping. Policies therefore match the client identity derived from the original prompt, not from prompt text the gateway injected afterwards.
-- **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
+- **Non-chat ingresses** (such as `POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/rerank`, `/v1/decisions`, `/decisions`, `/v1/systemone`, `/systemone`): only request headers are supplied, so **only `header` rules are evaluated** and `system_prompt` rules are skipped.
 
 ##### Workdir rules (`agent_workdir_rules`)
 
@@ -4429,7 +4626,7 @@ Extraction and matching semantics:
 - **Three chat ingresses** (`POST /v1/chat/completions`, `POST /v1/messages`, `POST /v1/responses`): after the
   Agent is resolved and **before Agent context prompt rewriting/injection and Responses history merging**, a
   prompt text is built from the **pre-rewrite raw request body** and only that Agent's rules are evaluated.
-  **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/rerank`, `/v1/decisions`,
+  **Non-chat ingresses** (`POST /v1/embeddings`, `POST /v1/images/generations`, `POST /v1/images/edits`, `POST /v1/audio/speech`, `POST /v1/audio/transcriptions`, `POST /v1/rerank`, `/v1/decisions`,
   `/decisions`, `/v1/systemone`, `/systemone`) never extract, so `work_dir` stays an empty string.
 - **Prompt text scope**: system prompt first, then user message text in original order. The system prompt (or a
   Responses `instructions` string) counts as one part and each `user`/`system`/`developer` message text is its own
@@ -4889,7 +5086,7 @@ name-key clash records a `service_model` `skipped` warning with message
 | `provider_models[].provider` / `model_id` | string | `model_id` required; `(provider, model_id)` is the key. |
 | `provider_models[].url` | string | Required. |
 | `provider_models[].credential` | string | Credential **name**; empty = no credential. Must resolve to an existing/planned credential. |
-| `provider_models[].protocol_types` | array of string | Protocol set (stored in `ai_model.protocol_type`): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images` or `cohere-rerank`. |
+| `provider_models[].protocol_types` | array of string | Protocol set (stored in `ai_model.protocol_type`): `openai-completions`, `anthropic-messages`, `openai-responses`, `openai-decisions`, `systemone`, `gemini-generate-content`, `openai-embeddings`, `openai-images`, `openai-speech`, `openai-transcriptions`, `cohere-rerank`, `openai-realtime`, `gemini-live` or `custom-passthrough`. |
 | `provider_models[].model_name` | string | Optional display name. |
 | `provider_models[].quota_day` / `enabled` | integer / bool | Optional; defaults `-1` / `true`. |
 | `provider_models[].context_window` | integer | Optional capability declaration; must be `>= 0` (validated like `POST /admin/provider-models`) and is copied to the auto-created service model. |
@@ -5038,6 +5235,9 @@ columns are gone:
 | Field | Meaning |
 |-------|---------|
 | `base.input_nanos` / `base.output_nanos` / `base.cache_read_nanos` / `base.cache_write_nanos` | Base input / output / cache-read / cache-write price (nanos per million tokens, decimal string). The final fallback when no extension row matches a component; `0` is a valid price. |
+| `base.input_character_nanos` | Speech price per input character (nanos, decimal string). `> 0` selects the Speech character basis. |
+| `base.input_audio_nanos` / `base.output_audio_nanos` | Price per million input / output audio tokens (nanos, decimal string). A `0` value falls back to `base.input_nanos` / `base.output_nanos`. |
+| `base.input_second_nanos` / `base.output_second_nanos` | Transcription price per second (nanos, decimal string). `output_second_nanos > 0` takes precedence over `input_second_nanos` in the second basis. |
 | `rates[].component` | `input` / `output` / `cache_read` / `cache_write`. |
 | `rates[].period` | `peak` / `offpeak` / `""` (empty string = period-agnostic wildcard). |
 | `rates[].context_min_tokens` | Minimum prompt token count for the row to apply (integer, `>= 0`; `0` = base tier). |
@@ -5075,6 +5275,53 @@ Rate rows are unique on `(component, period, context_min_tokens)`. Pricing works
      of range) the request is billed at **peak** prices — fail closed, never a silent
      discount. Only models that opted in can take this path.
 
+#### Audio pricing (speech / transcription)
+
+Audio models (`openai-speech` / `openai-transcriptions` family) use the five audio base-price fields
+above next to the four text token prices. Their pricing always uses the **flat base prices** of the
+snapshot: `peak_hours` peak/off-peak periods and the `rates` extension tiers do **not** apply to audio
+pricing. Audio token prices of `0` fall back to the same-name text token prices (`input_audio_nanos` →
+`input_nanos`, `output_audio_nanos` → `output_nanos`). Upstream-reported `usage.cost > 0` still wins
+under `use_upstream_cost`; FX conversion, correction recomputation and quota cost rules are unchanged.
+`usage_quantity` stays `0` for audio traffic. Full endpoint behavior (SSE injection/decoding, media types
+and duration precedence) is in §2 `POST /v1/audio/speech` and `POST /v1/audio/transcriptions`.
+
+- **Speech basis**: if `base.input_character_nanos > 0` → character basis (`input_characters ×
+  input_character_nanos`, no completion charge); otherwise token basis: prompt tokens at `base.input_nanos`,
+  completion audio tokens at `base.output_audio_nanos` (fallback `base.output_nanos`).
+  `completion_tokens = completion_audio_tokens = floor(audio duration seconds × speed × 20)`; missing
+  duration or an invalid speed falls back to the upstream event's `output_tokens`. The character count
+  is computed from the final accounting target's provider name: `openai` counts Unicode code points
+  including whitespace, other names ignore whitespace.
+- **Transcription basis**: token basis when there is token usage (`prompt_tokens > 0` or
+  `completion_tokens > 0` or `prompt_audio_tokens > 0`) and the price declares any token price
+  (`input_nanos` / `output_nanos` / `input_audio_nanos` / `output_audio_nanos` > 0): input audio tokens
+  at `base.input_audio_nanos` (fallback `base.input_nanos`), other prompt tokens at `base.input_nanos`,
+  output tokens at `base.output_nanos`; otherwise second basis `round(seconds × rate)` with `rate` =
+  `base.output_second_nanos` if > 0 else `base.input_second_nanos` if > 0 else 0 (with no positive second
+  price, or an invalid/non-positive duration, the second basis yields cost 0; when both are declared and the
+  response carries token usage, token wins; declaring only second pricing means token usage does not
+  override it). `input_audio_seconds` records the finally adopted duration (0 = unknown); duration
+  precedence is usage duration → top-level `duration` → SRT/VTT timestamps (only when the response Content-Type
+  contains `text`) → uploaded file container.
+- **No audio columns in summaries**: `daily_usage_summaries` keeps its existing columns and its
+  zero-token skip guard is widened only to keep audio rows: a row is aggregated when
+  `total_tokens > 0` **or** any of `input_characters`, `prompt_audio_tokens`, `completion_audio_tokens`,
+  `input_audio_seconds` is > 0, and the projection path forwards all rows that count toward quota so
+  zero-token rows with any audio metering > 0 are aggregated. Request count and cost columns accumulate
+  normally; token columns accumulate the row's actual prompt/completion tokens (token-priced audio
+  requests can carry token values; character/second-priced rows without tokens are 0). Audio metering
+  itself lives only in the admin usage detail/export four fields; audio quantities are not visible in
+  the five derived daily tables (`daily_usage_models`, `daily_usage_keys`, `daily_usage_users`,
+  `daily_usage_groups`, `daily_usage_agents`) or in `usage_sessions` / `usage_turns`. Quota cost rules
+  read `llm_usage_logs.cost_platform_nanos` and therefore include audio cost; token quota rules see the
+  actual (possibly 0) token counts.
+- **Price correction**: correction snapshots and audit values include all nine base price fields; when
+  recomputing affected usage, the recorded `input_characters` / `prompt_audio_tokens` /
+  `completion_audio_tokens` / `input_audio_seconds` are passed into the pricing input alongside token
+  counts, and the model family (`speech` / `transcription`) selects the audio formula.
+
+
 **Changing a price is not correcting one.** To adjust the regular price,
 `POST /admin/provider-models/{id}/prices` appends a new snapshot (effective for new requests
 from `effective_at`, never rewriting history). If an existing snapshot was entered wrong,
@@ -5090,7 +5337,7 @@ A model whose `protocol_types` include `custom-passthrough` accepts **custom pri
 - `usage_field`: required for `field`, a dot-separated object-key/array-index path with non-empty segments (e.g. `usage.total_tokens` or `data.0.credits`); must be empty for `per_call`;
 - `usage_aggregate`: optional for `field`, `""` / `last` (default, keep the last hit) / `sum` (add across SSE frames); must be empty for `per_call`.
 
-A custom snapshot allows only `effective_at`, the fields above, and `currency` (defaulting to the model's); `base`, `rates` and a non-`{}` `peak_hours` all return `400`. The stored snapshot fixes `peak_hours` to `{}`; the model's peak-pricing switch, token prices and inference options such as `custom_http_headers` do not apply. Billed `quantity`: `1` for `per_call`; for `field`, the path is evaluated against a non-streaming response body (`application/json` or `+json`, capped at 8 MiB) or an SSE stream (`text/event-stream`, per-event cap 1 MiB) and the value must be a JSON number that is a non-negative integer (`12.0` accepted; strings, negatives, fractions and misses are not hits). Cost is `unit_price_nanos × quantity` (saturating to the int64 maximum), recorded on the usage row as `cost_vendor_nanos` and `usage_quantity`; `usage_quantity` is `0` for token pricing, non-2xx upstream responses, extraction misses or unbilled rows. An extraction miss logs the structured warning `custom usage field not found` and bills quantity `0` (zero cost); only upstream 2xx responses are billed, and 3xx/4xx/5xx record `usage_quantity = 0` with zero cost. A custom model with no effective snapshot returns `503 custom route pricing is not configured` before forwarding. To make a route free, configure `unit_price_nanos = "0"` explicitly. Protocol-aware billing: token-protocol models only select snapshots with an empty `pricing_mode` — a custom-priced snapshot left behind after switching a model away from `custom-passthrough` does not participate in token billing, and if no effective token snapshot remains billing fails closed (`no effective price`) instead of charging `0`; for a `custom-passthrough` model the newest effective snapshot must be custom-priced, otherwise billing fails closed (`no effective custom pricing`), mirroring the `503` preflight.
+A custom snapshot allows only `effective_at`, the fields above, and `currency` (defaulting to the model's); `base`, `rates` and a non-`{}` `peak_hours` all return `400` (a supplied `base` must have all nine base price fields zero, including the five audio fields). The stored snapshot fixes `peak_hours` to `{}`; the model's peak-pricing switch, token prices and inference options such as `custom_http_headers` do not apply. Billed `quantity`: `1` for `per_call`; for `field`, the path is evaluated against a non-streaming response body (`application/json` or `+json`, capped at 8 MiB) or an SSE stream (`text/event-stream`, per-event cap 1 MiB) and the value must be a JSON number that is a non-negative integer (`12.0` accepted; strings, negatives, fractions and misses are not hits). Cost is `unit_price_nanos × quantity` (saturating to the int64 maximum), recorded on the usage row as `cost_vendor_nanos` and `usage_quantity`; `usage_quantity` is `0` for token pricing, non-2xx upstream responses, extraction misses or unbilled rows. An extraction miss logs the structured warning `custom usage field not found` and bills quantity `0` (zero cost); only upstream 2xx responses are billed, and 3xx/4xx/5xx record `usage_quantity = 0` with zero cost. A custom model with no effective snapshot returns `503 custom route pricing is not configured` before forwarding. To make a route free, configure `unit_price_nanos = "0"` explicitly. Protocol-aware billing: token-protocol models only select snapshots with an empty `pricing_mode` — a custom-priced snapshot left behind after switching a model away from `custom-passthrough` does not participate in token billing, and if no effective token snapshot remains billing fails closed (`no effective price`) instead of charging `0`; for a `custom-passthrough` model the newest effective snapshot must be custom-priced, otherwise billing fails closed (`no effective custom pricing`), mirroring the `503` preflight.
 
 **Correction does not support custom pricing:** calling `POST /admin/model-prices/{id}/correct` (or the model-group correction) on a custom-priced snapshot returns `400 custom pricing does not support correction`; changing the price still works by appending a new snapshot (and never recomputes historical custom usage).
 
@@ -5156,21 +5403,28 @@ Validation shared by create and correction (English messages, always `400`):
   mean no schedule, otherwise it must be evaluable (rules above). A JSON `null` is rejected
   on correction as a missing required field; on create it decodes as an empty string (no
   schedule).
-- `base`: required on create and correction; must be a JSON object with all four fields
+- `base`: required on create and correction; must be a JSON object with all four text token fields
   `input_nanos` / `output_nanos` / `cache_read_nanos` / `cache_write_nanos` present and
   non-null (omitted, `null`, `{}`, or any missing/null field is `400`). Each value must be
   a valid non-negative decimal integer string (`^[0-9]+$` and within int64); JSON numbers,
-  negatives and malformed strings are `400`. There are no implicit zero defaults.
+  negatives and malformed strings are `400`. There are no implicit zero defaults for these four
+  fields. The five audio fields `input_character_nanos` / `input_audio_nanos` /
+  `output_audio_nanos` / `input_second_nanos` / `output_second_nanos` are optional: on create,
+  omitted/`null` stores `"0"`; on correction, omitted/`null` inherits the current snapshot value
+  (never silently zeroed) and an explicit value replaces it. Each audio value must also be a
+  non-negative decimal integer string (`^[0-9]+$`, within int64) or `400`. Responses always echo all
+  nine base fields.
 - `rates`: may be omitted or `[]` on create (on correction it must be present); each row
   requires `component` ∈ `input|output|cache_read|cache_write`, `period` ∈
   `""|peak|offpeak`, `context_min_tokens` integer `>= 0`, and a non-null
   `amount_nanos` non-negative decimal integer string (missing or `null` `amount_nanos` is
   `400`); duplicate `(component, period, context_min_tokens)` in one snapshot is `400`.
 - Correction additionally requires `peak_hours`, `base`, and `rates` explicitly (omitted or
-  `null` is `400`; the whole price is replaced, never silently zeroed), requires all four
-  `base` fields present and non-null (partial or `{}` base is `400`), and rejects any
-  request that contains `provider_model_id`, `currency`, or `effective_at` (regardless of
-  value) with `400`.
+  `null` is `400`; the whole price is replaced, never silently zeroed), requires the four text
+  token `base` fields present and non-null (partial or `{}` base is `400`), accepts the five audio
+  `base` fields as optional (omitted/`null` inherits the current snapshot value, explicit value
+  replaces it), and rejects any request that contains `provider_model_id`, `currency`, or
+  `effective_at` (regardless of value) with `400`.
 - The old six peak/off-peak price request fields are no longer read: unknown JSON fields are
   ignored, and a legacy body without `base` now returns `400` because `base` is required.
   Switch clients to `base + rates`.
@@ -5187,7 +5441,8 @@ Price object fields: `id`, `provider_model_id`, `currency`, `effective_at`,
 `per_call`/`field` = custom pricing), `unit_price_nanos` (decimal string; `"0"` for token pricing),
 `usage_field`, `usage_aggregate`, `usage_count` (number of usage
 rows referencing the snapshot; accurate in price lists and correction responses, `0` in
-create responses and the model's `current_price`), and `created_at`. The four custom-pricing
+create responses and the model's `current_price`), and `created_at`. `base` always carries all nine
+price keys (four text token + five audio; omitted audio values are echoed as `"0"`). The four custom-pricing
 fields are always present on every price response (empty strings or `"0"` for token pricing). `rates` is sorted by
 `(component, period, context_min_tokens)`. `DELETE` succeeds only for snapshots with
 `usage_count == 0`; referenced snapshots can only be corrected.
@@ -5196,11 +5451,14 @@ fields are always present on every price response (empty strings or `"0"` for to
 transaction; any failure rolls everything back, and the model's pricing cache is invalidated
 after commit:
 
-- Updates `peak_hours` and `base` and replaces all `rates` of the snapshot;
-  `provider_model_id`, `currency`, and `effective_at` stay unchanged.
+- Updates `peak_hours` and `base` (all nine base fields, including the five audio prices) and
+  replaces all `rates` of the snapshot; `provider_model_id`, `currency`, and `effective_at` stay
+  unchanged. The correction audit snapshot includes all nine base fields.
 - Scans `llm_usage_logs WHERE price_id = id`: recomputes and updates
   `pricing_source='computed'` rows; `pricing_source='upstream'` rows keep their amounts
-  and are counted in `skipped_upstream_count`.
+  and are counted in `skipped_upstream_count`. Recomputation passes the recorded
+  `input_characters` / `prompt_audio_tokens` / `completion_audio_tokens` / `input_audio_seconds` and
+  the model family into the pricing input so audio-priced rows are recomputed with the audio formula.
 - Reuses the recorded `pricing_period`; when `peak_hours` changed and the recorded period
   is non-empty, re-evaluates peak/off-peak at the row's `created_at` using the corrected
   schedule and the **current** `billing_calendar` and writes it back; a recorded `""`
@@ -5401,7 +5659,7 @@ routing, §2).
 (chat / embedding / rerank / decisions / image / custom-passthrough). A `down` row is allowed: each ingress filters
 candidates by protocol family (the image ingress keeps image-family leaf candidates only), and
 recursion resolves the family at the leaf `up` row. `mode` follows the recursively collected leaf
-families with priority image > embedding > rerank > decisions > realtime > passthrough > chat
+families with priority image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat
 (service models with a `passthrough` leaf candidate derive `passthrough`). Service models with
 `custom-passthrough` candidates do not participate in chat/embeddings and similar ingresses, are
 **not listed** by `/v1/models` (nor their aliases), and are reachable only through the data-plane
@@ -5415,7 +5673,7 @@ the admin plane does not enforce this.
 | `id` | integer | Server-assigned. |
 | `kind` | string | Read-only. Always `"down"` on this resource (upstream model responses return `"up"`). |
 | `protocol_type` | string | Always the empty string for a `down` row (`protocol_type` carries the protocol value only on `up` rows). |
-| `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); priority image > embedding > rerank > decisions > realtime > passthrough > chat (disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Same rules as `GET /v1/models.mode` and additionally may be `passthrough` (`/v1/models` does not list `custom-passthrough` service models, so its value domain excludes `passthrough`). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
+| `mode` | string | Read-only model type derived from the protocol families of leaf `up` targets reachable through `ai_model_targets` (recursive `down` candidates are followed); priority image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat (disabled flags are **not applied as filters** — candidates are not excluded from derivation on those grounds). Same rules as `GET /v1/models.mode` and additionally may be `passthrough` (`/v1/models` does not list `custom-passthrough` service models, so its value domain excludes `passthrough`). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `protocols` | string[] | Read-only sorted, de-duplicated leaf `up` candidate protocol set (for example `["openai-completions"]`); an empty array when there are no candidates. Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `reviewer_compatible` | boolean | Read-only; `true` iff `protocols` contains `openai-completions` (the assistant reviewer-model protocol whitelist). Returned **only** by the list response `GET /admin/service-models`; omitted from single-resource responses. |
 | `name` | string | Public name; echoed back to clients. `name_key` is derived from it. |
@@ -5772,8 +6030,9 @@ When request logs are enabled, each routing model call also gets its own request
 
 Request logs record the client-side request/response pair for a fixed set of inference
 ingresses (POST `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`,
-`/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`
-and `/v1/rerank` are not captured). Keyword guardrail matches in either body are replaced
+`/decisions`, `/v1/systemone` and `/systemone`; `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`,
+`/v1/rerank` and the audio ingresses (`/v1/audio/speech`, `/audio/speech`, `/v1/audio/transcriptions`,
+`/audio/transcriptions`) are not captured). Keyword guardrail matches in either body are replaced
 with masked fragments before storage. When enabled, every internal model call made by
 auto-routing (`decision` / `llm`) and by guardrails (`decision_model` / `llm_judge`) also gets
 its own row under the synthetic paths `/internal/routing/decision`, `/internal/routing/llm`,
@@ -7387,7 +7646,7 @@ newest-first ordering, and row-level isolation are unchanged. `/admin/usage/logs
 
 - **Count limit** — `settings.user_key_limit` (default `5`; `0` = unlimited). Exceeding it returns `400 key limit reached (limit N)`.
 - **Model scope** — a new or updated key may only bind downstream service models inside the member's effective allowlist: the owner's `users.allowed_model_ids` intersected with the effective group allowlist (`user_groups.allowed_model_ids_cap` ∩ `user_groups.allowed_model_ids` along the active ancestor chain). An empty layer means "not restricted"; when every layer is empty the user may bind any non-deleted downstream service model (whether enabled or not). Creating a key uses the user's current group; updating uses the key's `group_id` snapshot. Binding a service model outside the set returns `400 model not available for this user`; when an allowlist exists but the intersection has no models, it returns `400 no available models, please contact an administrator`.
-  A wildcard binding (`service_model_id: 0`) is rejected on this plane (`403 model not available for this user`) and does not affect the scope.
+  A wildcard binding (`service_model_id: 0`, "all models") is also selectable on this plane: the key can call the owner's effective allowlist (falls back to the owning group when the member is unset, to the parent group along the active ancestor chain when the group is unset, and to every enabled downstream model — including future ones — when no layer is set); runtime still narrows by that set, so it does not widen the scope. `0` must be exclusive: mixing positive ids or duplicating returns `400`; each binding item must explicitly provide `service_model_id` (missing returns `400 service_model_id is required`).
 - **MCP grant scope** — `mcp_servers` (§3.3) is readable on the user plane; on create or update it may only select servers and tools already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 mcp server not available for this user` or `403 mcp tool not available for this user`. The whole request is validated before any write.
 - **Agent grant scope** — `agents` (§3.3) on create or update may only select Agents already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 agent not available for this user`. The whole request is validated before any write.
 
@@ -7409,7 +7668,7 @@ The key object is the same shape as the admin key object (§3.3). `token` is ret
 |-------|------|----------|---------|-------|
 | `name` | string | no | `""` | |
 | `max_tokens` | integer | no | `0` | `<= 0` means no cap. |
-| `bindings` | array | no | none | `[{service_model_id}]`; every entry must be inside the member's effective allowlist (member allowlist ∩ group allowlist). The wildcard `service_model_id: 0` is not accepted here: `403 model not available for this user`. |
+| `bindings` | array | no | none | `[{service_model_id}]`; positive ids must be inside the member's effective allowlist (member allowlist ∩ group allowlist); `[{service_model_id: 0}]` alone means "all models" (runtime narrows by the owner's effective allowlist). Each item must explicitly provide `service_model_id` (missing returns `400 service_model_id is required`); mixing `0` with positive ids or duplicating returns `400`. |
 | `mcp_servers` | array | no | none | `[{server_id, allowed_tools}]`; must stay within the union of the user's existing grants. Empty `allowed_tools` means "all tools of this server" but cannot widen a narrowed tool ceiling. |
 | `agents` | array | no | none | `[{agent_id}]`; must stay within the union of the Agents already granted to the user's existing keys. |
 
@@ -7429,7 +7688,7 @@ Response `201 Created` — the key object with a one-time `token`.
 |--------|-----------|
 | 201 | Created. |
 | 400 | Invalid JSON; key limit reached; a model outside the allowed scope; no available models; an invalid binding set. |
-| 403 | `mcp_servers` / `agents` outside the user-level grant union; `bindings` containing `service_model_id: 0` (`model not available for this user`). |
+| 403 | `mcp_servers` / `agents` outside the user-level grant union. |
 | 404 | The target user does not exist. |
 
 #### GET /api/user/keys
@@ -7451,7 +7710,7 @@ Partial update.
 | `name` | string | |
 | `max_tokens` | integer | |
 | `enabled` | bool | |
-| `bindings` | array | When present, replaces all bindings; re-validated against the model scope. The wildcard `service_model_id: 0` is not accepted (`403 model not available for this user`). |
+| `bindings` | array | When present, replaces all bindings; re-validated against the model scope. `[{service_model_id: 0}]` alone means "all models", with the same rules as POST. |
 | `mcp_servers` | array | When present, replaces all MCP server grants; re-validated against the user-level union; `[]` clears them. |
 | `agents` | array | When present, replaces all Agent grants; re-validated against the user-level union; `[]` clears them. |
 
@@ -8039,7 +8298,8 @@ at most 1000 distinct values and values beyond the cap fold into an `overflow` s
 
 `endpoint` is a finite enumeration of inference ingresses (`/v1/chat/completions`,
 `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/rerank`,
-`/v1/images/generations`, `/v1/images/edits`, `/v1/decisions`, `/v1/systemone`); `/v1/models` and the
+`/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`,
+`/v1/decisions`, `/v1/systemone`); `/v1/models` and the
 Responses lifecycle routes are not counted. `model` is the downstream service-model name
 (same value as the `model` in `request.completed`), `provider_model` the upstream display
 name. Retries/fallbacks produce multiple `aigate_upstream_requests_total` increments but
@@ -8101,7 +8361,7 @@ The metrics above apply to the built-in threshold rules only.
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
 | 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
-| 429 | data plane | Rate or concurrency limit exceeded (the seven ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
+| 429 | data plane | Rate or concurrency limit exceeded (the nine ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test / management assistant | Data plane: a `fail_closed` guardrail failed (`guardrail_unavailable`), the guardrail engine is unavailable, or a custom passthrough route has no effective `custom-passthrough` price before forwarding (`custom route pricing is not configured`, §3.10); management assistant: service is shutting down (`assistant service is shutting down`, §3.21). |
 | 502 | data plane / admin plane | Data plane: upstream connection failure, an untranslatable upstream response, or custom passthrough missing a usable upstream credential (`upstream credential unavailable`) / upstream request failure (`upstream request failed`). Admin plane: Agent card discovery or refresh failure. |
@@ -8204,8 +8464,8 @@ See [docs/deploy.md](deploy.md) for the full runbook, including the warning to b
 
 | Topic | Detail |
 |-------|--------|
-| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/rerank` and `/custom/{name}*` are **not** captured in this release. |
-| Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses, embeddings/images/rerank, or `/custom/{name}*`. |
+| Request log capture | Request-log middleware covers the fixed POST paths `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/decisions`, `/decisions`, `/v1/systemone` and `/systemone`; when enabled it also writes internal model-call rows (`/internal/routing/decision`, `/internal/routing/llm`, `/internal/guardrail/decision`, `/internal/guardrail/llm`); `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/rerank`, `/v1/audio/speech`, `/audio/speech`, `/v1/audio/transcriptions`, `/audio/transcriptions` and `/custom/{name}*` are **not** captured in this release. |
+| Callback capture | Callback middleware captures only the three chat paths `/v1/chat/completions`, `/v1/messages` and `/v1/responses`; it does **not** capture the decisions/systemone ingresses, embeddings/images/rerank, audio ingresses (`/v1/audio/speech`, `/audio/speech`, `/v1/audio/transcriptions`, `/audio/transcriptions`), or `/custom/{name}*`. |
 | Upstream URL joining | See "Upstream URL joining" below. Trailing slashes on `url` are trimmed. |
 | SSRF policy | Outbound requests (upstreams and webhook receivers) always run through URL, dial and redirect validation. Private/loopback targets are **blocked by default**; allow them explicitly with `-allow-private-upstreams=true` (or `AIGATE_ALLOW_PRIVATE_UPSTREAMS=true`), or run with `-dev` where the default is `true`. The permanently denied set (cloud metadata, link-local, unspecified, multicast, TEST-NET) is blocked in every configuration. |
 | Body size | 200 MiB per request on the data plane by default (`-max-request-body-mb`), 1 MiB on the admin/user planes; larger bodies are rejected (`413` on the data plane, `400` on the admin/user planes) — never truncated. `/custom/{name}*` does not read or buffer request bodies and streams them to the upstream, so this limit does not apply. |
@@ -8232,6 +8492,8 @@ rules:
 | `gemini-generate-content` | `https://generativelanguage.googleapis.com/v1beta` | `<url>/models/{model}:generateContent` (streaming: `<url>/models/{model}:streamGenerateContent?alt=sse`) |
 | `openai-embeddings` | `<host>/v1` | `<url>/embeddings` |
 | `openai-images` | `<host>/v1` | `<url>/images/generations` or `<url>/images/edits` |
+| `openai-speech` | `<host>/v1` | `<url>/audio/speech` |
+| `openai-transcriptions` | `<host>/v1` | `<url>/audio/transcriptions` |
 | `cohere-rerank` | `<host>/v1` | `<url>/rerank` |
 | `openai-realtime` | `<host>` or `<host>/v<number>` | `<ws(s)://host>/v<number>/realtime?model=<urlencoded model_id>` (version normalisation same as the chat protocols) |
 | `gemini-live` | `https://generativelanguage.googleapis.com` (optional `/v1beta`) | `<ws(s)://host>/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent` (trailing slash and a trailing `/v1beta` are trimmed) |
@@ -8250,6 +8512,8 @@ and appends `/realtime?model=<urlencoded model_id>`; `gemini-live` trims a trail
 trailing `/v1beta`, converts `http(s)` to `ws(s)` and appends the BidiGenerateContent path.
 Upstream authentication uses `Authorization: Bearer <provider key>` for `openai-realtime` and
 `x-goog-api-key: <provider key>` for `gemini-live`; client headers never reach the upstream.
+
+`openai-speech` and `openai-transcriptions` use the upstream base URL with `/v1` (trailing slashes trimmed) and append `/audio/speech` / `/audio/transcriptions`; upstream auth uses `Authorization: Bearer <provider key>` plus model custom headers, and client headers never reach the upstream.
 
 `custom-passthrough` never normalises the base URL: with nothing after `/custom/{name}` the gateway
 requests the base URL itself; with a suffix, the raw escaped path (preserving `%2F` and similar) and query

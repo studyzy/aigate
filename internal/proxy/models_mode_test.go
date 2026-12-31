@@ -244,3 +244,31 @@ func seedMultiProtocolServiceModel(
 	}
 	return svc
 }
+
+// TestModelsMode_Audio 覆盖语音合成/转写协议族：候选上游为 openai-speech 的下游名在 /v1/models
+// 里的 mode 为 "speech"，openai-transcriptions 的下游名为 "transcription"。
+func TestModelsMode_Audio(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv(t, respondConstantJSON(http.StatusOK, okChatBody))
+	seedModeServiceModel(t, e, "svc-speech", "up-speech", model.ModelTypeSpeech)
+	seedModeServiceModel(t, e, "svc-transcriptions", "up-transcriptions", model.ModelTypeTranscriptions)
+	key, token := mustCreateKey(t, e.store, e.user.ID, 0)
+	mustBindServiceModels(t, e.store, key.ID, 0)
+
+	entries := listModelEntries(t, e, token)
+	want := map[string]string{"svc-speech": "speech", "svc-transcriptions": "transcription"}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		id, _ := entry["id"].(string)
+		if expected, ok := want[id]; ok {
+			seen[id] = true
+			if got, _ := entry["mode"].(string); got != expected {
+				t.Fatalf("entry %s mode = %q, want %q", id, got, expected)
+			}
+		}
+	}
+	if len(seen) != len(want) {
+		t.Fatalf("matched entries = %v, want both audio service models in %+v", seen, entries)
+	}
+}

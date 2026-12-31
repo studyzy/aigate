@@ -460,7 +460,17 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
 		}
-		base, msg := priceBaseFromRequest(req.Base)
+		groupRows, err := store.ListProviderModelGroup(r.Context(), id)
+		if err != nil {
+			writeLookupError(w, err, "model")
+			return
+		}
+		beforeSnap, err := store.GetProviderModelPriceSnapshot(r.Context(), priceID)
+		if err != nil {
+			writeLookupError(w, err, "price")
+			return
+		}
+		base, msg := priceBaseFromCorrection(req.Base, priceBaseFromModelPrice(beforeSnap.Price))
 		if msg != "" {
 			httpx.WriteError(w, http.StatusBadRequest, msg)
 			return
@@ -484,23 +494,18 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			writeInternalError(w, err)
 			return
 		}
-		groupRows, err := store.ListProviderModelGroup(r.Context(), id)
-		if err != nil {
-			writeLookupError(w, err, "model")
-			return
-		}
-		var beforeSnap model.PriceSnapshot
-		snapLoaded := false
-		if snap, err := store.GetProviderModelPriceSnapshot(r.Context(), priceID); err == nil {
-			beforeSnap, snapLoaded = snap, true
-		}
 		res, err := billing.CorrectPriceGroup(r.Context(), store, id, priceID, billing.PriceCorrection{
 			PeakHours: peakHours,
 			Base: billing.BasePrice{
-				Input:      base.InputNanos,
-				Output:     base.OutputNanos,
-				CacheRead:  base.CacheReadNanos,
-				CacheWrite: base.CacheWriteNanos,
+				Input:          base.InputNanos,
+				Output:         base.OutputNanos,
+				CacheRead:      base.CacheReadNanos,
+				CacheWrite:     base.CacheWriteNanos,
+				InputCharacter: base.InputCharacterNanos,
+				InputAudio:     base.InputAudioNanos,
+				OutputAudio:    base.OutputAudioNanos,
+				InputSecond:    base.InputSecondNanos,
+				OutputSecond:   base.OutputSecondNanos,
 			},
 			Rates: billingRates,
 		})
@@ -528,9 +533,7 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			invalidateModel(src, row.ID)
 		}
 		changes := []auditChange{{Field: "price_id", Before: nil, After: priceID}}
-		if snapLoaded {
-			changes = append(changes, priceCorrectionAuditChanges(beforeSnap, peakHours, base, rates)...)
-		}
+		changes = append(changes, priceCorrectionAuditChanges(beforeSnap, peakHours, base, rates)...)
 		if len(groupRows) > 0 {
 			setAudit(r, auditActionCorrect, auditResourceProviderModelGroupPrice, id,
 				providerModelGroupAuditName(&groupRows[0]), changes...)

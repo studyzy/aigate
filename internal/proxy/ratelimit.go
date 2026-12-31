@@ -27,6 +27,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/httpx"
@@ -565,6 +566,31 @@ func estimateRerankInputTokens(reqBody map[string]any) int {
 		}
 	}
 	n := (chars + 3) / 4
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// estimateSpeechInputCharacters 估算语音合成请求的输入字符数：取顶层 input 字符串的
+// Unicode 码点数（含空白）；缺失或非字符串返回 0。仅作准入估算，最终记账按 target 的
+// provider 决定是否忽略空白（见 speechInputCharacters）。
+func estimateSpeechInputCharacters(reqBody map[string]any) int {
+	s, ok := reqBody["input"].(string)
+	if !ok {
+		return 0
+	}
+	return utf8.RuneCountInString(s)
+}
+
+// estimateSpeechInputTokens 估算语音合成请求的输入 token：input 为字符串时按 UTF-8 码点数 / 4
+// 向上取整且至少 1；缺失或非字符串返回 0。不设输出预留。
+func estimateSpeechInputTokens(reqBody map[string]any) int {
+	s, ok := reqBody["input"].(string)
+	if !ok {
+		return 0
+	}
+	n := (utf8.RuneCountInString(s) + 3) / 4
 	if n < 1 {
 		n = 1
 	}

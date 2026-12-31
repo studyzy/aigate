@@ -62,8 +62,12 @@ const (
 	msgNotEmbeddingModel     = "model type %s does not support embeddings"
 	msgNotImageModel         = "model type %s does not support image generations"
 	msgNotRerankModel        = "model type %s does not support rerank"
-	msgInvalidDecisionInput  = "invalid decisions request: %s"
-	msgInvalidSystemOneInput = "invalid system one request: %s"
+	msgNotSpeechModel        = "model type %s does not support speech synthesis"
+	msgNotTranscriptionModel = "model type %s does not support audio transcription"
+	// msgTranscriptionModelRequired 是转写入口 model 表单缺失/重复/为文件时的统一文案。
+	msgTranscriptionModelRequired = "model is required as a single multipart form field"
+	msgInvalidDecisionInput       = "invalid decisions request: %s"
+	msgInvalidSystemOneInput      = "invalid system one request: %s"
 )
 
 // msgUpstreamStreamReadError 是上游流读取中断时返回给客户端的固定文案。

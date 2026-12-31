@@ -26,9 +26,12 @@ const (
 	ComponentCacheWrite = "cache_write"
 )
 
-// BasePrice 是价目快照的 4 个基础单价，单位为「每百万 token 的纳元数」。
+// BasePrice 是价目快照的基础单价：原四档为每百万 token 的纳元数，
+// 音频五列分别为每字符、每百万音频 token、每秒纳元。
 type BasePrice struct {
 	Input, Output, CacheRead, CacheWrite int64
+	// 音频端点基础价：输入字符、输入/输出音频 token、输入/输出音频秒。
+	InputCharacter, InputAudio, OutputAudio, InputSecond, OutputSecond int64
 }
 
 // Rate 是一行按（组件、时段、上下文最小 token 档位）覆盖基础价的扩展费率。
@@ -40,8 +43,11 @@ type Rate struct {
 }
 
 // Tokens 是本次请求的四档 token 数：Input 为未命中缓存的输入，其余为各分项。
+// InputCharacters 与 InputAudioSeconds 仅用于准入估算，不参与 EstimateTokensTotal。
 type Tokens struct {
 	Input, CacheRead, CacheWrite, Output int64
+	InputCharacters                      int64
+	InputAudioSeconds                    float64
 }
 
 // ToTokens 把上游的用量字段映射到四档计价口径（cache_write 单独成档，不再并入未命中）。

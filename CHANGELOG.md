@@ -8,6 +8,62 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Speech synthesis and transcription endpoints (OpenAI-compatible passthrough only).** Adds two upstream
+  protocol families `openai-speech` and `openai-transcriptions` (model `mode` values `speech` /
+  `transcription`) and four data-plane routes: `POST /v1/audio/speech`, `POST /audio/speech`,
+  `POST /v1/audio/transcriptions` and `POST /audio/transcriptions` (unversioned aliases share the handlers; both
+  routes record the usage `endpoint` under the `/v1/audio/...` canonical path). Authentication, model binding,
+  recursive routing, candidate filtering, quota, rate limits, circuit breaker/fallback and usage accounting reuse
+  the existing pipeline. Outbound paths are `{base}/audio/speech` and `{base}/audio/transcriptions` (`base`
+  includes `/v1`); the upstream wire protocol is OpenAI-compatible only — no Gemini or other native audio protocol
+  conversion, no Azure deployment shapes, no `/v1/audio/translations`. Request parameters are forwarded verbatim
+  (no voice/response_format/speed semantic validation by the gateway); speech replaces only the top-level
+  `model` and, when usage SSE is injected, adds `stream_format: "sse"` + `Accept-Encoding: identity`; the
+  gateway decodes `speech.audio.delta` base64 audio back to audio bytes for the caller, maps `response_format`
+  to media types (mp3→`audio/mpeg`, opus→`audio/opus`, aac/flac/wav/pcm likewise; default `audio/mpeg`) and
+  passes through caller-requested SSE or binary audio unchanged. Transcriptions accepts
+  `multipart/form-data` only (415/400 validation), rebuilds the multipart body replacing only the `model` form
+  field, buffers 2xx bodies up to 64 MiB, and streams SSE (`transcript.text.done` usage parsed) or buffers JSON /
+  text responses without rewriting response bytes.
+  Metering and billing: Speech uses the character basis when `base.input_character_nanos > 0` (input code points:
+  `openai` provider includes whitespace, other providers exclude it) and otherwise the audio-token basis
+  (`completion_tokens = completion_audio_tokens = floor(duration seconds × speed × 20)`, falling back to the
+  event `output_tokens` when duration is unavailable or speed invalid; prompt tokens at `base.input_nanos`,
+  output audio tokens at `base.output_audio_nanos` with fallback to `base.output_nanos`). Gateway injects usage
+  SSE per attempt only when the token-priced target (`input_character_nanos == 0`) declares some token price > 0
+  and the caller did not set `stream_format`. Transcriptions uses the token basis when token usage is present and
+  the price declares any token price (audio input tokens at `base.input_audio_nanos` with fallback
+  `base.input_nanos`), otherwise the second basis (`output_second_nanos` > 0 preferred over
+  `input_second_nanos`); duration precedence is usage duration → response top-level `duration` → SRT/VTT
+  timestamp (only when the response Content-Type contains `text`) → uploaded file container duration (wav/mp3/flac/ogg sniffing via the new pure-Go `internal/audiodur`,
+  never written back to the response). Audio pricing always uses flat base prices (never `peak_hours` or
+  `rates` tiers); audio token prices of 0 fall back to the same-name text token prices; upstream `usage.cost`
+  still wins under `use_upstream_cost`; FX, correction recomputation and quota cost rules are unchanged.
+  Schema and API: adds five `ai_model_prices` columns (`base_input_character_nanos`, `base_input_audio_nanos`,
+  `base_output_audio_nanos`, `base_input_second_nanos`, `base_output_second_nanos`) and four `llm_usage_logs`
+  columns (`input_characters`, `prompt_audio_tokens`, `completion_audio_tokens`, `input_audio_seconds`);
+  `GET /admin/usage/logs` and `GET /admin/usage/export` expose the four usage fields (CSV appends them after
+  `usage_quantity`, which is no longer the last column; JSON rows include them; user-safe usage rows and sessions/
+  turns do not). The admin price API and WebUI price editor accept the five new non-negative string base fields
+  (optional on create → `"0"`; on correction omitted/null inherits the current snapshot value; responses always
+  echo all nine base keys); price correction snapshots/recomputation include all nine fields and pass the four
+  usage fields plus model family into the pricing engine. `daily_usage_summaries` keeps its columns and only
+  widens its zero-token skip guard to rows with any audio metering > 0, and the projection path forwards all
+  quota-counted rows so zero-token audio rows are aggregated (token columns accumulate the row's actual
+  prompt/completion tokens — token-priced audio rows may be non-zero while character/second-priced rows
+  without tokens stay 0; request count and cost accumulate normally; the five derived daily tables and
+  sessions/turns add no audio columns); `usage_quantity` remains 0 for audio. MySQL upgrade adds
+  `sql/20261231-audio-endpoints.sql` (fresh installs use `sql/init.sql`; SQLite AutoMigrate); docs
+  (`API*.md`, `openapi.yaml` and the embedded snapshot, `deploy*.md`) are updated and `Version` /
+  `info.version` bump to `0.5.0`. Audio connectivity probes return HTTP 200 `ok:false`
+  (`network_unreachable`) early without contacting the upstream (use the audio endpoints for verification), and
+  audio models are not auto-probed. Guardrails, request-log capture and log callbacks do not cover audio
+  ingresses; audio metering columns are not added to `usage_sessions` / `usage_turns` (no per-session audio
+  aggregation); no new flag and no `aigatectl` command.
+  Acknowledged deviations: binary audio streams cannot withhold a terminal frame, so an accounting failure after
+  the response is already streaming logs `audio_usage_record_failed` (logger `audio usage loss alert`) instead of
+  returning 503 (SSE keeps the terminal gate; buffered results still return 503 on accounting failure).
+
 
 - **Configurable process logging via `internal/logger`.** Process log calls go through a new
   `internal/logger` wrapper (currently backed by the standard library `log/slog`), so the backend
@@ -344,6 +400,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   subscribes from the detail cursor instead of replaying from `after=0`; legacy detail fields
   (`messages`/`approvals`/`cards`) and existing SSE events are unchanged. Docs (`API*.md`,
   `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`) updated; no schema change or new route.
+- **Self-service "all models" key binding.** `POST`/`PUT /api/user/keys` now accept `bindings: [{"service_model_id": 0}]` ("all models") on the user plane, and the `/ui/my/keys` drawer exposes the 「所有模型」 / "All models" option (exclusive with positive model selections, editable on existing keys). The key sees exactly the owner's visible models: the member's `allowed_model_ids`, falling back to the owning group's effective allowlist, then to the parent group along the active ancestor chain, and to every enabled downstream model (including future ones) when no layer is set; runtime still narrows by that effective set. Every user-plane binding item must explicitly carry `service_model_id` (`400 service_model_id is required` when absent, so a misspelled field can never silently become a wildcard); mixing `0` with positive ids still returns `400`. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`) and tests updated; no schema change, no new route and no version bump.
 - **Model capability declarations no longer constrain forwarding.** Provider-model `context_window` and `max_output_tokens` remain declarations surfaced via `GET /v1/models` but no longer affect request handling: chat / Messages / Responses / Gemini passthrough requests are no longer capped or default-filled from the model declaration, and fallback no longer skips candidates whose `context_window` is below the estimated history. Key `max_tokens` limits, `compat_options` (`default_max_output_tokens` / `max_output_tokens_limit`) and the Anthropic required `max_tokens` defaults are unchanged; DB columns, admin API fields and `/v1/models` output are unchanged. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`), WebUI copy and this changelog updated; no schema change, no new flag and no version bump.
 - **Process logs are now configurable (default destination, format and level unchanged).** With no
   logging option set the gateway still writes `text` logs at `info` level to stderr, but

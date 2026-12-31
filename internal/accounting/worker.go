@@ -137,10 +137,9 @@ func applyOutboxRow(ctx context.Context, store *model.Store, row model.UsageOutb
 			if err := tx.UpsertUsageDailyStats(ctx, &entry); err != nil {
 				return fmt.Errorf("upsert usage daily stats: %w", err)
 			}
-			if entry.TotalTokens > 0 {
-				if err := tx.UpsertDailyUsage(ctx, &entry); err != nil {
-					return fmt.Errorf("upsert daily usage: %w", err)
-				}
+			// 零 token 但带音频计量的行也必须投影：全零守卫由 UpsertDailyUsage 内统一处理。
+			if err := tx.UpsertDailyUsage(ctx, &entry); err != nil {
+				return fmt.Errorf("upsert daily usage: %w", err)
 			}
 		}
 		if err := tx.MarkUsageOutboxDone(ctx, latest.ID, now); err != nil {

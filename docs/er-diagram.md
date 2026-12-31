@@ -278,6 +278,11 @@ erDiagram
         bigint base_output_nanos "基础输出单价(钠元/百万Token)"
         bigint base_cache_read_nanos "基础缓存读单价(钠元/百万Token)"
         bigint base_cache_write_nanos "基础缓存写单价(钠元/百万Token)"
+        bigint base_input_character_nanos "基础输入字符单价(纳元/字符)"
+        bigint base_input_audio_nanos "基础输入音频单价(纳元/音频Token)"
+        bigint base_output_audio_nanos "基础输出音频单价(纳元/音频Token)"
+        bigint base_input_second_nanos "基础输入音频时长单价(纳元/秒)"
+        bigint base_output_second_nanos "基础输出音频时长单价(纳元/秒)"
         varchar pricing_mode "计价方式(''=token/per_call/field)"
         bigint unit_price_nanos "自定义计价单价(纳元/次或单位)"
         varchar usage_field "field模式字段路径"
@@ -335,6 +340,10 @@ erDiagram
         bigint fx_rate_micros "记账汇率(微率)"
         boolean count_toward_quota "是否计入配额"
         bigint usage_quantity "自定义计价数量(per_call=1/field=提取值；token计价为0)"
+        int input_characters "输入字符数"
+        int prompt_audio_tokens "输入音频Token数"
+        int completion_audio_tokens "输出音频Token数"
+        double input_audio_seconds "输入音频时长(秒)"
         datetime created_at "创建时间"
     }
 

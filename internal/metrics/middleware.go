@@ -21,15 +21,17 @@ import (
 // inferenceEndpoints 是需要观测的推理 POST 路径白名单；endpoint 直接取请求路径，
 // 不依赖数据面私有 context key，也不引入 internal/proxy。
 var inferenceEndpoints = map[string]struct{}{
-	"/v1/chat/completions":   {},
-	"/v1/messages":           {},
-	"/v1/responses":          {},
-	"/v1/embeddings":         {},
-	"/v1/rerank":             {},
-	"/v1/images/generations": {},
-	"/v1/images/edits":       {},
-	"/v1/decisions":          {},
-	"/v1/systemone":          {},
+	"/v1/chat/completions":     {},
+	"/v1/messages":             {},
+	"/v1/responses":            {},
+	"/v1/embeddings":           {},
+	"/v1/rerank":               {},
+	"/v1/images/generations":   {},
+	"/v1/images/edits":         {},
+	"/v1/decisions":            {},
+	"/v1/systemone":            {},
+	"/v1/audio/speech":         {},
+	"/v1/audio/transcriptions": {},
 }
 
 // Middleware 观测白名单推理请求的在途数、客户端可见状态码与墙钟耗时；

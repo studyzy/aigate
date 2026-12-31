@@ -27,7 +27,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/metrics"
 )
 
-// inferencePaths 是计划固定的九个推理 POST 路径白名单。
+// inferencePaths 是计划固定的十一个推理 POST 路径白名单。
 var inferencePaths = []string{
 	"/v1/chat/completions",
 	"/v1/messages",
@@ -38,6 +38,8 @@ var inferencePaths = []string{
 	"/v1/images/edits",
 	"/v1/decisions",
 	"/v1/systemone",
+	"/v1/audio/speech",
+	"/v1/audio/transcriptions",
 }
 
 // serve 走真实 HTTP 处理链驱动一次中间件请求。
@@ -65,6 +67,12 @@ func TestMiddlewareCountsInferenceOnly(t *testing.T) {
 	for _, path := range inferencePaths {
 		serve(c, next, http.MethodPost, path)
 	}
+	// 无版本别名不在白名单内：直通处理但不产生请求指标。
+	for _, alias := range []string{"/audio/speech", "/audio/transcriptions"} {
+		if rec := serve(c, next, http.MethodPost, alias); rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", alias, rec.Code)
+		}
+	}
 	if rec := serve(c, next, http.MethodGet, "/v1/models"); rec.Code != http.StatusOK {
 		t.Fatalf("/v1/models status = %d, want 200", rec.Code)
 	}
@@ -74,11 +82,20 @@ func TestMiddlewareCountsInferenceOnly(t *testing.T) {
 
 	body := scrape(t, c)
 	for _, path := range inferencePaths {
-		assertSamples(t, body, fmt.Sprintf(`aigate_requests_total{endpoint=%q,status_code="200"} 1`, path))
+		assertSamples(t, body,
+			fmt.Sprintf(`aigate_requests_total{endpoint=%q,status_code="200"} 1`, path),
+			fmt.Sprintf(`aigate_inflight_requests{endpoint=%q} 0`, path),
+			fmt.Sprintf(`aigate_request_duration_seconds_count{endpoint=%q} 1`, path),
+		)
 	}
 	for _, path := range []string{"/v1/models", "/admin/settings"} {
 		if strings.Contains(body, path) {
 			t.Errorf("非白名单路径 %s 被观测: %s", path, body)
+		}
+	}
+	for _, alias := range []string{"/audio/speech", "/audio/transcriptions"} {
+		if strings.Contains(body, fmt.Sprintf(`endpoint=%q`, alias)) {
+			t.Errorf("非白名单别名 %s 被观测: %s", alias, body)
 		}
 	}
 	assertSamples(t, body, `aigate_requests_total{endpoint="",status_code=""} 0`)

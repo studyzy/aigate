@@ -6,7 +6,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   return original;
 });
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { UsageSummaryRow } from "@/api/types";
@@ -164,6 +164,35 @@ describe("ActivityHeatmap", () => {
     expect(screen.getByText("More")).toBeTruthy();
     expect(container.querySelectorAll("[data-date]")).toHaveLength(5);
     expect(screen.getByText("No usage in this range")).toBeTruthy();
+  });
+
+  it("用文字概览补齐色块无法表达的精确值", () => {
+    const { container } = render(
+      <ActivityHeatmap
+        start="2026-12-21"
+        end="2026-12-25"
+        rows={[
+          usageRow("2026-12-22", 10, "1000000000"),
+          usageRow("2026-12-24", 50, "2500000000"),
+          usageRow("2026-12-25", 0, "0"),
+        ]}
+        currency="USD"
+      />,
+    );
+    const stats = container.querySelector("dl") as HTMLElement;
+    const statValue = (label: string) =>
+      within(stats).getByText(label).closest("div")?.querySelector("dd")?.textContent;
+    expect(statValue("Active days")).toBe("2");
+    expect(statValue("Busiest day")).toBe("2026-12-24");
+    expect(statValue("Total tokens")).toBe("60");
+    expect(statValue("Cost")).toBe("$3.50");
+    expect(screen.queryByText("Daily activity is shaded by token usage. Choose another date range above to explore.")).toBeNull();
+  });
+
+  it("无数据时给出可操作的说明", () => {
+    render(<ActivityHeatmap start="2026-12-21" end="2026-12-25" rows={[]} currency="USD" />);
+    expect(screen.getByText("No usage in this range")).toBeTruthy();
+    expect(screen.getByText("Daily activity is shaded by token usage. Choose another date range above to explore.")).toBeTruthy();
   });
 
   it("只有 0 值行时也视为范围内无数据", () => {

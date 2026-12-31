@@ -398,6 +398,18 @@ describe("MyDashboardPage", () => {
     expect(screen.getByTestId("quota-rule-unit").textContent).toBe("Cost");
   });
 
+  it("keeps quota amounts compact and clarifies sub-one-percent usage", async () => {
+    apiState.usages = [monthUsage({ limit: 1400, unit: "cost", used: "1177815460" })];
+    renderPage();
+
+    expect(await screen.findByText("Used $1.1778 / $1,400.00")).toBeTruthy();
+    expect(screen.getByText("Used <1%")).toBeTruthy();
+    // 暗色主题的 slate 色阶是反相的，轨道不能再带 dark:bg-slate-800，否则会变成刺眼白条。
+    const track = screen.getByTestId("quota-card").querySelector(".h-2.w-full");
+    expect(track?.className).toContain("bg-slate-100");
+    expect(track?.className).not.toContain("dark:bg-slate-800");
+  });
+
   it("shows unlimited without a percentage when every active month rule is unlimited", async () => {
     apiState.usages = [monthUsage({ limit: -1, used: "1000" })];
     renderPage();
@@ -495,6 +507,26 @@ describe("MyDashboardPage", () => {
     expect(screen.queryByRole("button", { name: "By model" })).toBeTruthy();
   });
 
+  it("renders totals as stat cards and marks the sorted column for assistive tech", async () => {
+    renderPage();
+    await screen.findByText("codex");
+
+    const summary = screen.getByTestId("summary-card");
+    const cards = summary.querySelector("dl") as HTMLElement;
+    const cardValue = (label: string) =>
+      within(cards).getByText(label).closest("div")?.querySelector("dd")?.textContent;
+    expect(cardValue("Requests")).toBe("9");
+    expect(cardValue("Input tokens")).toBe("130");
+    expect(cardValue("Total cost")).toBe("$6.00");
+
+    const costHeader = within(summary).getByRole("columnheader", { name: /COST/i });
+    expect(costHeader.getAttribute("aria-sort")).toBe("descending");
+    expect(within(costHeader).getByRole("button", { name: "Cost" }).querySelector("svg")).toBeTruthy();
+    expect(
+      within(summary).getByRole("columnheader", { name: /REQUESTS/i }).getAttribute("aria-sort"),
+    ).toBe("none");
+  });
+
   it("sorts numeric summary columns by default and toggles direction", async () => {
     renderPage();
     await screen.findByText("codex");
@@ -560,6 +592,7 @@ describe("MyDashboardPage", () => {
     expect(within(logs).getByText("200")).toBeTruthy();
     expect(within(logs).getByText("$1.50")).toBeTruthy();
     expect(within(logs).getByText("60 items")).toBeTruthy();
+    expect(within(logs).getByText("Page 1 of 3")).toBeTruthy();
 
     const initialPageOneCalls = countPath(logsPath());
     fireEvent.click(within(logs).getByRole("button", { name: "Next" }));

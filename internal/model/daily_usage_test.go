@@ -503,3 +503,48 @@ func TestUpsertUsageDailyStats_RecordsAgentDimension(t *testing.T) {
 		t.Fatalf("codex Date = %s, want 2026-12-20 UTC", codex.Date)
 	}
 }
+
+// 仅含音频计量（TotalTokens=0 但字符数/音频 token/音频秒非 0）的行仍写入日聚合；
+// token 与音频计量全为 0 的行继续跳过。
+func TestUpsertDailyUsage_RecordsAudioOnlyRows(t *testing.T) {
+	t.Parallel()
+
+	store, dsn := newTestStoreAt(t)
+	db := openReadDB(t, dsn)
+	ctx := testCtx()
+
+	audio := &model.LLMUsageLog{
+		APIKeyID: 11, UserID: 22, GroupID: 33,
+		ProviderModelID: 44, ServiceModelID: 45,
+		TotalTokens:       0,
+		InputCharacters:   12,
+		CostPlatformNanos: 5000,
+		CreatedAt:         time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC),
+	}
+	if err := store.UpsertDailyUsage(ctx, audio); err != nil {
+		t.Fatalf("UpsertDailyUsage(audio): %v", err)
+	}
+	var rows []model.DailyUsageSummary
+	if err := db.Find(&rows).Error; err != nil {
+		t.Fatalf("read daily_usage_summaries: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("daily_usage_summaries rows = %d, want 1 (%+v)", len(rows), rows)
+	}
+	if rows[0].RequestCount != 1 || rows[0].TotalTokens != 0 || rows[0].CostPlatformNanos != 5000 {
+		t.Fatalf("audio-only row = %+v, want request_count=1 total_tokens=0 cost=5000", rows[0])
+	}
+
+	empty := &model.LLMUsageLog{
+		APIKeyID: 11, UserID: 22, GroupID: 33,
+		ProviderModelID: 44, ServiceModelID: 45,
+		TotalTokens: 0,
+		CreatedAt:   time.Date(2026, 12, 20, 11, 0, 0, 0, time.UTC),
+	}
+	if err := store.UpsertDailyUsage(ctx, empty); err != nil {
+		t.Fatalf("UpsertDailyUsage(empty): %v", err)
+	}
+	if n := countRows(t, db, &model.DailyUsageSummary{}, ""); n != 1 {
+		t.Fatalf("daily_usage_summaries rows after zero entry = %d, want 1", n)
+	}
+}

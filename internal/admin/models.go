@@ -642,7 +642,8 @@ func validModelType(t string) bool {
 	case model.ModelTypeOpenAI, model.ModelTypeAnthropic, model.ModelTypeResponses,
 		model.ModelTypeDecisions, model.ModelTypeSystemOne, model.ModelTypeGemini,
 		model.ModelTypeEmbeddings, model.ModelTypeImages, model.ModelTypeRerank,
-		protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive:
+		protocol.TypeOpenAIRealtime, protocol.TypeGeminiLive,
+		model.ModelTypeSpeech, model.ModelTypeTranscriptions:
 		return true
 	default:
 		return false
@@ -654,7 +655,8 @@ func modelTypeList() string {
 	return model.ModelTypeOpenAI + ", " + model.ModelTypeAnthropic + ", " + model.ModelTypeResponses +
 		", " + model.ModelTypeDecisions + ", " + model.ModelTypeSystemOne + ", " + model.ModelTypeGemini +
 		", " + model.ModelTypeEmbeddings + ", " + model.ModelTypeImages +
-		", " + protocol.TypeOpenAIRealtime + ", " + protocol.TypeGeminiLive + " or " + model.ModelTypeRerank
+		", " + protocol.TypeOpenAIRealtime + ", " + protocol.TypeGeminiLive +
+		", " + model.ModelTypeSpeech + ", " + model.ModelTypeTranscriptions + " or " + model.ModelTypeRerank
 }
 
 // billingModeOrDefault 把空值按 per_token 回显（加列前的存量行没有该字段）。

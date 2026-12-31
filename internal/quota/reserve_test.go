@@ -150,6 +150,17 @@ func TestEstimateTokensTotalSaturates(t *testing.T) {
 	}
 }
 
+// 音频估数字段不参与 token 总和：仍只累加原有四档。
+func TestEstimateTokensTotalIgnoresAudioFields(t *testing.T) {
+	got := quota.EstimateTokensTotal(billing.Tokens{
+		Input: 1, CacheRead: 2, CacheWrite: 3, Output: 4,
+		InputCharacters: 100, InputAudioSeconds: 25,
+	})
+	if got != 10 {
+		t.Fatalf("EstimateTokensTotal = %d, want 10", got)
+	}
+}
+
 // 非空但损坏的 key 级规则不能当成「无规则」静默放行。
 func TestReserveRequestRejectsMalformedKeyRules(t *testing.T) {
 	store := newTestStore(t)

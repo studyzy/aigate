@@ -214,12 +214,10 @@ function KeyDrawer({
     enabled: apiKey?.enabled ?? true,
     bindings: (apiKey?.bindings ?? []).map((b) => ({ service_model_id: b.service_model_id })),
   });
-  // 管理员授予的全模型绑定（id 0）不可经用户端改写，编辑时只读并在 PUT 中省略 bindings。
-  const bindingsLocked = (apiKey?.bindings ?? []).some((b) => b.service_model_id === 0);
-
   // 已绑定但当前不可选的模型（如被停用）也要展示并保留，避免编辑时静默解绑。
   const options: UserServiceModel[] = [...models];
   for (const binding of apiKey?.bindings ?? []) {
+    if (binding.service_model_id === 0) continue;
     if (!options.some((m) => m.id === binding.service_model_id)) {
       options.push({ id: binding.service_model_id, name: bindingName(binding, t) });
     }
@@ -231,7 +229,7 @@ function KeyDrawer({
           name: form.name,
           max_tokens: form.max_tokens,
           enabled: form.enabled,
-          ...(bindingsLocked ? {} : { bindings: form.bindings }),
+          bindings: form.bindings,
         }
       : { name: form.name, max_tokens: form.max_tokens, bindings: form.bindings };
     return api<ApiKey>(
@@ -250,13 +248,22 @@ function KeyDrawer({
 
   const set = <K extends keyof UserKeyInput>(key: K, value: UserKeyInput[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
+  // service_model_id=0 是通配项「所有模型」，与正 ID 互斥：勾选它清空其余，勾选其余时移除它。
   const toggleBinding = (id: number) =>
-    setForm((f) => ({
-      ...f,
-      bindings: f.bindings.some((b) => b.service_model_id === id)
-        ? f.bindings.filter((b) => b.service_model_id !== id)
-        : [...f.bindings, { service_model_id: id }],
-    }));
+    setForm((f) => {
+      if (id === 0) {
+        const all = f.bindings.some((b) => b.service_model_id === 0);
+        return { ...f, bindings: all ? [] : [{ service_model_id: 0 }] };
+      }
+      const bindings = f.bindings.filter((b) => b.service_model_id > 0);
+      return {
+        ...f,
+        bindings: bindings.some((b) => b.service_model_id === id)
+          ? bindings.filter((b) => b.service_model_id !== id)
+          : [...bindings, { service_model_id: id }],
+      };
+    });
+  const allModels = form.bindings.some((b) => b.service_model_id === 0);
 
   return (
     <Drawer
@@ -298,6 +305,16 @@ function KeyDrawer({
         ) : null}
         <div className="space-y-2">
           <div className="text-sm font-medium text-slate-700">{t("key.bindings")}</div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              aria-label={t("key.allModels")}
+              checked={allModels}
+              onChange={() => toggleBinding(0)}
+            />
+            <span>{t("key.allModels")}</span>
+            <span className="text-xs text-slate-500">{t("key.allModelsHint")}</span>
+          </label>
           {modelsLoaded && options.length === 0 ? (
             <p className="text-xs text-slate-500">{t("key.noModels")}</p>
           ) : (
@@ -308,7 +325,7 @@ function KeyDrawer({
                     type="checkbox"
                     aria-label={m.name}
                     checked={form.bindings.some((b) => b.service_model_id === m.id)}
-                    disabled={bindingsLocked}
+                    disabled={allModels}
                     onChange={() => toggleBinding(m.id)}
                   />
                   <span>{m.name}</span>

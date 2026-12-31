@@ -255,6 +255,120 @@ func TestProcessOutboxOnceAppliesProjections(t *testing.T) {
 	}
 }
 
+// TestProcessOutboxOnceProjectsZeroTokenAudioRows 验证投影路径不再用 total_tokens > 0
+// 门控跳过零 token 音频行：TotalTokens=0 但带字符/按秒音频计量的计入配额 outbox 行
+// 必须进入 daily_usage_summaries（请求数与成本正确），全零非音频行仍被 store 守卫跳过；
+// daily_usage_summaries 不新增音频计量列。
+func TestProcessOutboxOnceProjectsZeroTokenAudioRows(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+
+	charID := strings.Repeat("c", 64)
+	charEntry := model.LLMUsageLog{
+		UserID:            201,
+		APIKeyID:          202,
+		GroupID:           203,
+		ProviderModelID:   204,
+		ServiceModelID:    205,
+		Endpoint:          "/v1/audio/speech",
+		InputCharacters:   12,
+		StatusCode:        200,
+		CostVendorNanos:   500,
+		CostPlatformNanos: 700,
+		Currency:          "CNY",
+		CreatedAt:         now,
+	}
+	charEntry.SetCountTowardQuota(true)
+	mustInsertOutbox(t, store, charID, charEntry, now.Add(-time.Minute))
+
+	secondsID := strings.Repeat("d", 64)
+	secondsEntry := model.LLMUsageLog{
+		UserID:            211,
+		APIKeyID:          212,
+		GroupID:           213,
+		ProviderModelID:   214,
+		ServiceModelID:    215,
+		Endpoint:          "/v1/audio/transcriptions",
+		InputAudioSeconds: 1.5,
+		StatusCode:        200,
+		CostVendorNanos:   300,
+		CostPlatformNanos: 400,
+		Currency:          "CNY",
+		CreatedAt:         now,
+	}
+	secondsEntry.SetCountTowardQuota(true)
+	mustInsertOutbox(t, store, secondsID, secondsEntry, now.Add(-time.Minute))
+
+	zeroID := strings.Repeat("f", 64)
+	zeroEntry := model.LLMUsageLog{
+		UserID:          221,
+		APIKeyID:        222,
+		GroupID:         223,
+		ProviderModelID: 224,
+		ServiceModelID:  225,
+		Endpoint:        "/v1/chat/completions",
+		StatusCode:      200,
+		Currency:        "CNY",
+		CreatedAt:       now,
+	}
+	zeroEntry.SetCountTowardQuota(true)
+	mustInsertOutbox(t, store, zeroID, zeroEntry, now.Add(-time.Minute))
+
+	processed, dead, err := accounting.ProcessOutboxOnce(ctx, store, now)
+	if err != nil {
+		t.Fatalf("ProcessOutboxOnce: %v", err)
+	}
+	if processed != 3 || dead != 0 {
+		t.Fatalf("ProcessOutboxOnce = (%d, %d), want (3, 0)", processed, dead)
+	}
+	for _, id := range []string{charID, secondsID, zeroID} {
+		if got := readOutboxByUsageID(t, store, id); got.Status != model.UsageOutboxDone {
+			t.Fatalf("outbox %s status = %q, want done", id, got.Status)
+		}
+	}
+
+	// 仅两条带音频计量的零 token 行进入日汇总；全零非音频行被 store 守卫跳过。
+	if n := countWorkerRows(t, store, &model.DailyUsageSummary{}, ""); n != 2 {
+		t.Fatalf("daily_usage_summaries rows = %d, want 2", n)
+	}
+	if n := countWorkerRows(t, store, &model.DailyUsageSummary{}, "user_id = ?", 221); n != 0 {
+		t.Fatalf("daily_usage_summaries rows for all-zero entry = %d, want 0", n)
+	}
+
+	for _, tc := range []struct {
+		userID       uint
+		vendor, plat int64
+	}{
+		{201, 500, 700},
+		{211, 300, 400},
+	} {
+		var summary model.DailyUsageSummary
+		if err := store.UnscopedDB().Where("user_id = ?", tc.userID).First(&summary).Error; err != nil {
+			t.Fatalf("read daily summary user_id=%d: %v", tc.userID, err)
+		}
+		if summary.TotalTokens != 0 || summary.RequestCount != 1 ||
+			summary.CostVendorNanos != tc.vendor || summary.CostPlatformNanos != tc.plat {
+			t.Errorf("daily summary user_id=%d = %+v, want total_tokens=0 request_count=1 cost=%d/%d",
+				tc.userID, summary, tc.vendor, tc.plat)
+		}
+	}
+
+	cols, err := store.UnscopedDB().Migrator().ColumnTypes(&model.DailyUsageSummary{})
+	if err != nil {
+		t.Fatalf("column types daily_usage_summaries: %v", err)
+	}
+	names := make(map[string]bool, len(cols))
+	for _, c := range cols {
+		names[c.Name()] = true
+	}
+	for _, forbidden := range []string{"input_characters", "prompt_audio_tokens", "completion_audio_tokens", "input_audio_seconds"} {
+		if names[forbidden] {
+			t.Errorf("daily_usage_summaries unexpectedly has audio column %q", forbidden)
+		}
+	}
+}
+
 // TestProcessOutboxOnceFailureRetriesAndDead 验证非法 payload 每次失败都累加 attempts、
 // 按公式推后 next_attempt_at 并保持 pending，尝试到上限后置 dead 且写 last_error；
 // 死信重驱动为 pending、修正 payload 后可成功投递。

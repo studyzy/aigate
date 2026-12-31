@@ -47,9 +47,9 @@ const (
 	UsageAggregateSum = "sum"
 )
 
-// AIModelPrice 是一份上游模型价目快照的规则头：4 个基础价列（输入/输出/缓存读/缓存写）+ 峰谷时段，
+// AIModelPrice 是一份上游模型价目快照的规则头：基础价列（输入/输出/缓存读/缓存写与音频 5 列）+ 峰谷时段，
 // 扩展费率行见 AIModelPriceRate。自定义计价（per_call/field）使用 PricingMode、UnitPriceNanos、
-// UsageField 与 UsageAggregate，此时基础价与费率行必须为零；token 计价这四列为空/0。
+// UsageField 与 UsageAggregate，此时基础价与费率行必须为零；token 计价这些列为空/0。
 //
 // 单价语义为「每百万 token 的纳元数」，计价时 token × 单价 / 1_000_000 即得纳元；
 // 峰谷时段以 JSON 存在 PeakHours，空对象表示该价目没有时段配置。
@@ -65,11 +65,17 @@ type AIModelPrice struct {
 	BaseOutputNanos     int64     `gorm:"not null;default:0"`
 	BaseCacheReadNanos  int64     `gorm:"not null;default:0"`
 	BaseCacheWriteNanos int64     `gorm:"not null;default:0"`
-	PricingMode         string    `gorm:"size:16;not null;default:''"`
-	UnitPriceNanos      int64     `gorm:"not null;default:0"`
-	UsageField          string    `gorm:"size:255;not null;default:''"`
-	UsageAggregate      string    `gorm:"size:16;not null;default:''"`
-	CreatedAt           time.Time `gorm:"not null"`
+	// 音频端点基础价：输入字符、输入/输出音频 token、输入/输出音频秒（整数纳元）。
+	BaseInputCharacterNanos int64     `gorm:"not null;default:0"`
+	BaseInputAudioNanos     int64     `gorm:"not null;default:0"`
+	BaseOutputAudioNanos    int64     `gorm:"not null;default:0"`
+	BaseInputSecondNanos    int64     `gorm:"not null;default:0"`
+	BaseOutputSecondNanos   int64     `gorm:"not null;default:0"`
+	PricingMode             string    `gorm:"size:16;not null;default:''"`
+	UnitPriceNanos          int64     `gorm:"not null;default:0"`
+	UsageField              string    `gorm:"size:255;not null;default:''"`
+	UsageAggregate          string    `gorm:"size:16;not null;default:''"`
+	CreatedAt               time.Time `gorm:"not null"`
 }
 
 // TableName 显式指定表名（与 sql/init.sql 一致）。
@@ -184,7 +190,7 @@ func calendarDate(t time.Time) time.Time {
 	return utcDateLabel(t)
 }
 
-// validatePriceBase 校验规则头的 4 个基础价非负。
+// validatePriceBase 校验规则头的全部基础价非负。
 func validatePriceBase(p *AIModelPrice) error {
 	switch {
 	case p.BaseInputNanos < 0:
@@ -195,6 +201,16 @@ func validatePriceBase(p *AIModelPrice) error {
 		return invalidInput("base_cache_read_nanos must not be negative")
 	case p.BaseCacheWriteNanos < 0:
 		return invalidInput("base_cache_write_nanos must not be negative")
+	case p.BaseInputCharacterNanos < 0:
+		return invalidInput("base_input_character_nanos must not be negative")
+	case p.BaseInputAudioNanos < 0:
+		return invalidInput("base_input_audio_nanos must not be negative")
+	case p.BaseOutputAudioNanos < 0:
+		return invalidInput("base_output_audio_nanos must not be negative")
+	case p.BaseInputSecondNanos < 0:
+		return invalidInput("base_input_second_nanos must not be negative")
+	case p.BaseOutputSecondNanos < 0:
+		return invalidInput("base_output_second_nanos must not be negative")
 	}
 	return nil
 }
@@ -216,7 +232,9 @@ func ValidatePricePricing(p *AIModelPrice, rates []AIModelPriceRate) error {
 		if p.UnitPriceNanos < 0 {
 			return invalidInput("unit_price_nanos must not be negative")
 		}
-		if p.BaseInputNanos != 0 || p.BaseOutputNanos != 0 || p.BaseCacheReadNanos != 0 || p.BaseCacheWriteNanos != 0 {
+		if p.BaseInputNanos != 0 || p.BaseOutputNanos != 0 || p.BaseCacheReadNanos != 0 || p.BaseCacheWriteNanos != 0 ||
+			p.BaseInputCharacterNanos != 0 || p.BaseInputAudioNanos != 0 || p.BaseOutputAudioNanos != 0 ||
+			p.BaseInputSecondNanos != 0 || p.BaseOutputSecondNanos != 0 {
 			return invalidInput("base prices must be zero for custom pricing")
 		}
 		if len(rates) > 0 {
@@ -524,16 +542,23 @@ func (s *Store) ListAIModelPriceRates(ctx context.Context, priceID uint) ([]AIMo
 	return rates, nil
 }
 
-// UpdateAIModelPriceForCorrection 覆盖更新价目快照的 peak_hours 与 4 个基础价列（仅纠错路径使用）。
-func (s *Store) UpdateAIModelPriceForCorrection(ctx context.Context, id uint, peakHours string, baseInput, baseOutput, baseCacheRead, baseCacheWrite int64) error {
+// UpdateAIModelPriceForCorrection 覆盖更新价目快照的 peak_hours 与全部 9 个基础价列（仅纠错路径使用）。
+func (s *Store) UpdateAIModelPriceForCorrection(ctx context.Context, id uint, peakHours string,
+	baseInput, baseOutput, baseCacheRead, baseCacheWrite,
+	baseInputCharacter, baseInputAudio, baseOutputAudio, baseInputSecond, baseOutputSecond int64) error {
 	err := s.db.WithContext(ctx).Model(&AIModelPrice{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"peak_hours":             peakHours,
-			"base_input_nanos":       baseInput,
-			"base_output_nanos":      baseOutput,
-			"base_cache_read_nanos":  baseCacheRead,
-			"base_cache_write_nanos": baseCacheWrite,
+			"peak_hours":                 peakHours,
+			"base_input_nanos":           baseInput,
+			"base_output_nanos":          baseOutput,
+			"base_cache_read_nanos":      baseCacheRead,
+			"base_cache_write_nanos":     baseCacheWrite,
+			"base_input_character_nanos": baseInputCharacter,
+			"base_input_audio_nanos":     baseInputAudio,
+			"base_output_audio_nanos":    baseOutputAudio,
+			"base_input_second_nanos":    baseInputSecond,
+			"base_output_second_nanos":   baseOutputSecond,
 		}).Error
 	if err != nil {
 		return fmt.Errorf("update ai model price for correction: %w", err)

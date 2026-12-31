@@ -29,15 +29,17 @@ import (
 
 // 模型接口类型。
 const (
-	ModelTypeOpenAI     = protocol.TypeOpenAICompletions     // OpenAI 兼容对话端点（URL 带版本段时直接拼 /chat/completions，否则补 /v1）
-	ModelTypeAnthropic  = protocol.TypeAnthropicMessages     // Anthropic Messages（URL 带版本段时直接拼 /messages，否则补 /v1）
-	ModelTypeResponses  = protocol.TypeOpenAIResponses       // OpenAI Responses（URL 带版本段时直接拼 /responses，否则补 /v1）
-	ModelTypeDecisions  = protocol.TypeOpenAIDecisions       // OpenAI Decisions（URL 含 /v1，转发时拼 /decisions）
-	ModelTypeSystemOne  = protocol.TypeSystemOne             // TypeSafe System One（URL 含 /v1，转发时拼 /systemone）
-	ModelTypeGemini     = protocol.TypeGeminiGenerateContent // Google Gemini（URL 含 /v1beta，转发时拼 /models/{model}:generateContent）
-	ModelTypeEmbeddings = protocol.TypeOpenAIEmbeddings      // OpenAI 兼容嵌入（URL 含 /v1，转发时拼 /embeddings）
-	ModelTypeImages     = protocol.TypeOpenAIImages          // OpenAI 兼容生图（URL 含 /v1，转发时拼 /images/generations）
-	ModelTypeRerank     = protocol.TypeCohereRerank          // Cohere/OpenRouter 风格重排（URL 含 /v1，转发时拼 /rerank）
+	ModelTypeOpenAI         = protocol.TypeOpenAICompletions     // OpenAI 兼容对话端点（URL 带版本段时直接拼 /chat/completions，否则补 /v1）
+	ModelTypeAnthropic      = protocol.TypeAnthropicMessages     // Anthropic Messages（URL 带版本段时直接拼 /messages，否则补 /v1）
+	ModelTypeResponses      = protocol.TypeOpenAIResponses       // OpenAI Responses（URL 带版本段时直接拼 /responses，否则补 /v1）
+	ModelTypeDecisions      = protocol.TypeOpenAIDecisions       // OpenAI Decisions（URL 含 /v1，转发时拼 /decisions）
+	ModelTypeSystemOne      = protocol.TypeSystemOne             // TypeSafe System One（URL 含 /v1，转发时拼 /systemone）
+	ModelTypeGemini         = protocol.TypeGeminiGenerateContent // Google Gemini（URL 含 /v1beta，转发时拼 /models/{model}:generateContent）
+	ModelTypeEmbeddings     = protocol.TypeOpenAIEmbeddings      // OpenAI 兼容嵌入（URL 含 /v1，转发时拼 /embeddings）
+	ModelTypeImages         = protocol.TypeOpenAIImages          // OpenAI 兼容生图（URL 含 /v1，转发时拼 /images/generations）
+	ModelTypeRerank         = protocol.TypeCohereRerank          // Cohere/OpenRouter 风格重排（URL 含 /v1，转发时拼 /rerank）
+	ModelTypeSpeech         = protocol.TypeOpenAISpeech          // OpenAI 兼容语音合成（URL 含 /v1，转发时拼 /audio/speech）
+	ModelTypeTranscriptions = protocol.TypeOpenAITranscriptions  // OpenAI 兼容语音转写（URL 含 /v1，转发时拼 /audio/transcriptions）
 )
 
 // 计费口径（ai_model.billing_mode，仅 up 行使用）。

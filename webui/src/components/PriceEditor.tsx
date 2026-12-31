@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import type {
   CustomPriceInput,
+  PriceBase,
   PriceCorrectionInput,
   PriceCorrectionResp,
   PriceInput,
@@ -42,6 +43,43 @@ function parseCustomUnitPrice(raw: string): string | null {
   const text = raw.trim();
   if (!/^\d+$/.test(text)) return null;
   return BigInt(text) > MAX_CUSTOM_UNIT_PRICE_NANOS ? null : text;
+}
+
+/** AUDIO_BASE_FIELDS 是 5 个可选音频基础价输入；单位均为纳元，输入为空表示不向后端发送该键。 */
+const AUDIO_BASE_FIELDS: ReadonlyArray<{
+  key: "input_character_nanos" | "input_audio_nanos" | "output_audio_nanos" | "input_second_nanos" | "output_second_nanos";
+  hint: MessageKey;
+}> = [
+  { key: "input_character_nanos", hint: "price.audio.unit.inputCharacter" },
+  { key: "input_audio_nanos", hint: "price.audio.unit.inputAudio" },
+  { key: "output_audio_nanos", hint: "price.audio.unit.outputAudio" },
+  { key: "input_second_nanos", hint: "price.audio.unit.inputSecond" },
+  { key: "output_second_nanos", hint: "price.audio.unit.outputSecond" },
+];
+
+type AudioBaseKey = (typeof AUDIO_BASE_FIELDS)[number]["key"];
+type AudioBaseValues = Record<AudioBaseKey, string>;
+
+function emptyAudioBase(): AudioBaseValues {
+  return {
+    input_character_nanos: "",
+    input_audio_nanos: "",
+    output_audio_nanos: "",
+    input_second_nanos: "",
+    output_second_nanos: "",
+  };
+}
+
+function audioBaseFromPrice(base: PriceBase | null | undefined): AudioBaseValues {
+  const values = emptyAudioBase();
+  if (!base) return values;
+  for (const { key } of AUDIO_BASE_FIELDS) {
+    const value = base[key] ?? "";
+    // 后端响应总会回显全部 9 个 base 键（未配置音频价回显 "0"）；零值按空输入处理，
+    // 追加/纠错请求省略未配置的音频键，由后端默认值/继承语义补齐。
+    values[key] = value === "0" ? "" : value;
+  }
+  return values;
 }
 
 /** isCustomPassthrough 判断模型是否使用 custom-passthrough 协议（自定义计价走独立表单）。 */
@@ -108,6 +146,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
   const latest = prices[0] ?? null;
   const custom = isCustomPassthrough(model);
   const [draft, setDraft] = useState<TierDraft[]>(() => draftFromPrice(null, model.enable_peak_pricing));
+  const [audioBase, setAudioBase] = useState<AudioBaseValues>(emptyAudioBase);
   const [currency, setCurrency] = useState(model.currency);
   const [customMode, setCustomMode] = useState<"per_call" | "field">("per_call");
   const [unitPrice, setUnitPrice] = useState("0");
@@ -141,6 +180,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     if (latest) {
       setDraft(draftFromPrice(latest, peakEnabled));
       setPeakHours(latest.peak_hours || "{}");
+      setAudioBase(audioBaseFromPrice(latest.base));
       if (!model.currency) setCurrency(latest.currency);
       if (custom) {
         setCustomMode(latest.pricing_mode === "field" ? "field" : "per_call");
@@ -204,6 +244,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setEditingPrice(price);
     setDraft(draftFromPrice(price, peakEnabled));
     setPeakHours(price.peak_hours || "{}");
+    setAudioBase(audioBaseFromPrice(price.base));
   }
 
   function cancelCorrect() {
@@ -213,6 +254,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
     setEditingPrice(null);
     setDraft(draftFromPrice(latest, peakEnabled));
     setPeakHours(latest?.peak_hours || "{}");
+    setAudioBase(audioBaseFromPrice(latest?.base));
   }
 
   function submitCustom() {
@@ -279,7 +321,17 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
       }
       return;
     }
-    const base = compiled.base;
+    const base: PriceBase = { ...compiled.base };
+    for (const { key } of AUDIO_BASE_FIELDS) {
+      const raw = audioBase[key].trim();
+      if (raw === "") continue;
+      const parsed = parseCustomUnitPrice(raw);
+      if (parsed === null) {
+        setError(t("price.audio.invalid"));
+        return;
+      }
+      base[key] = parsed;
+    }
     const rates = compiled.rates;
     const schedule = parsePeakHours(peakHours);
     if (peakEditorVisible && schedule.windows.length > 0 && schedule.timezone === "") {
@@ -393,6 +445,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
           };
           setDraft(draftFromPrice(corrected, peakEnabled));
           setPeakHours(corrected.peak_hours || "{}");
+          setAudioBase(audioBaseFromPrice(corrected.base));
         }
         setEditingPrice(null);
         setHydrated(true);
@@ -423,6 +476,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
         setEditingPrice(null);
         setDraft(draftFromPrice(remaining, peakEnabled));
         setPeakHours(remaining?.peak_hours || "{}");
+        setAudioBase(audioBaseFromPrice(remaining?.base));
         setPending(null);
         setConfirmStep(null);
       }
@@ -591,6 +645,7 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                           <PriceTierSummary
                             tiers={draftFromPrice(price, peakEnabled)}
                             showPeak={peakEnabled}
+                            base={price.base}
                           />
                         )}
                       </div>
@@ -689,7 +744,26 @@ export function PriceEditor({ model, onClose }: { model: ProviderModel; onClose:
                 ) : null}
               </>
             ) : (
-              <PriceTierEditor tiers={draft} onChange={setDraft} peakEnabled={peakEnabled} currency={activeCurrency} />
+              <>
+                <PriceTierEditor tiers={draft} onChange={setDraft} peakEnabled={peakEnabled} currency={activeCurrency} />
+                <div className="space-y-3 rounded-lg border border-line p-3" data-testid="price-audio-base">
+                  <div>
+                    <div className="mb-1 text-sm font-medium text-slate-700">{t("price.audio.section")}</div>
+                    <p className="text-xs text-slate-500">{t("price.audio.hint")}</p>
+                  </div>
+                  {AUDIO_BASE_FIELDS.map(({ key, hint }) => (
+                    <Field key={key} label={key} hint={t(hint)}>
+                      <Input
+                        type="text"
+                        inputMode="numeric"
+                        value={audioBase[key]}
+                        onChange={(e) => setAudioBase((prev) => ({ ...prev, [key]: e.target.value }))}
+                        data-testid={"price-base-" + key}
+                      />
+                    </Field>
+                  ))}
+                </div>
+              </>
             )}
 
             {!custom && peakEditorVisible ? (

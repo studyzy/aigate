@@ -61,3 +61,20 @@ func TestCohereRerankTypeConstant(t *testing.T) {
 		t.Fatalf("协议标识超出 32 字节约定: %d", len(protocol.TypeCohereRerank))
 	}
 }
+
+// TestOpenAIAudioProtocolConstants 钉死音频协议的字面量与长度约定：
+// 它们同时出现在落库协议集合、管理面白名单与文档三处。
+func TestOpenAIAudioProtocolConstants(t *testing.T) {
+	if protocol.TypeOpenAISpeech != "openai-speech" {
+		t.Fatalf("TypeOpenAISpeech = %q", protocol.TypeOpenAISpeech)
+	}
+	if protocol.TypeOpenAITranscriptions != "openai-transcriptions" {
+		t.Fatalf("TypeOpenAITranscriptions = %q", protocol.TypeOpenAITranscriptions)
+	}
+	if len(protocol.TypeOpenAISpeech) > 32 {
+		t.Fatalf("协议标识超出 32 字节约定: %d", len(protocol.TypeOpenAISpeech))
+	}
+	if len(protocol.TypeOpenAITranscriptions) > 32 {
+		t.Fatalf("协议标识超出 32 字节约定: %d", len(protocol.TypeOpenAITranscriptions))
+	}
+}

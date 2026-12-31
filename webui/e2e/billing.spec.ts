@@ -176,6 +176,11 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
     output_nanos: "4000000000",
     cache_read_nanos: "15000000",
     cache_write_nanos: "50000000",
+    input_character_nanos: "0",
+    input_audio_nanos: "0",
+    output_audio_nanos: "0",
+    input_second_nanos: "0",
+    output_second_nanos: "0",
   });
   expect(firstPrice.rates).toHaveLength(1);
   expect(firstPrice.rates[0]).toMatchObject({

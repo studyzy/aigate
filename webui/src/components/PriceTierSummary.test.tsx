@@ -17,12 +17,13 @@ import { setLang, translate } from "@/i18n";
 import { PriceTierSummary } from "./PriceTierSummary";
 import { draftFromPrice } from "./priceTiers";
 
-function makePrice(rates: PriceRate[] = []): ProviderModelPrice {
+function makePrice(rates: PriceRate[] = [], baseOverrides: Partial<PriceBase> = {}): ProviderModelPrice {
   const base: PriceBase = {
     input_nanos: "1000000000",
     output_nanos: "4000000000",
     cache_read_nanos: "0",
     cache_write_nanos: "0",
+    ...baseOverrides,
   };
   return {
     id: 1,
@@ -83,5 +84,32 @@ describe("PriceTierSummary", () => {
     const row = screen.getByTestId("price-row-tier");
     expect(row).toHaveTextContent(translate("en", "price.tier.atLeast", { tokens: 128000 }));
     expect(within(row).getAllByText("Input 2").length).toBeGreaterThan(0);
+  });
+
+  it("renders nonzero audio base prices", () => {
+    const price = makePrice([], {
+      input_character_nanos: "10000",
+      output_audio_nanos: "12000000",
+    });
+    const tiers = draftFromPrice(price, true);
+    render(<PriceTierSummary tiers={tiers} showPeak base={price.base} />);
+    const audio = screen.getByTestId("price-row-audio");
+    expect(audio).toHaveTextContent("Input char 0.00001");
+    expect(audio).toHaveTextContent("Audio output token 0.012");
+    expect(audio).not.toHaveTextContent("Audio input token");
+    expect(audio).not.toHaveTextContent("Input audio second");
+  });
+
+  it("hides the audio row when all audio base prices are zero", () => {
+    const price = makePrice([], {
+      input_character_nanos: "0",
+      input_audio_nanos: "0",
+      output_audio_nanos: "0",
+      input_second_nanos: "0",
+      output_second_nanos: "0",
+    });
+    const tiers = draftFromPrice(price, true);
+    render(<PriceTierSummary tiers={tiers} showPeak base={price.base} />);
+    expect(screen.queryByTestId("price-row-audio")).toBeNull();
   });
 });
