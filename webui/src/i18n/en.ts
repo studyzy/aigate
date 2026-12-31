@@ -1461,7 +1461,7 @@ export const en = {
   "agentContext.mode.replace": "Replace",
   "agentContext.mode.clear": "Clear",
   "memory.title": "Memory library",
-  "memory.hint": "Bindings map an sk-ag- API key to a MemoryCore identity (user / team / agent / task). They take effect only when the gateway runs with -memory=core.",
+  "memory.hint": "By default every key without its own binding is isolated and accumulated under its owner user's same-name account in Memory (requires the gateway to run with -memory=core and auto-provisioning enabled). Bindings below are exceptions only: enabled overrides the identity with the given user / team / agent triple, enabled=false disables memory for that key, and deleting a binding restores the default per-user mapping rather than disabling it.",
   "memory.new": "New binding",
   "memory.edit": "Edit binding",
   "memory.apiKey": "API key",

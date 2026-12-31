@@ -7477,10 +7477,17 @@ see [docs/CLI.md](CLI.md)) and in the WebUI at `/ui/finops` ([docs/WEBUI.zh-CN.m
 ### 3.20 Memory identity bindings
 
 Maps each AIGate data-plane key (`api_keys.id`) to the Memory Core identity (user/team/agent/task)
-used for memory injection and write-back. Administrators maintain the mapping here; the data plane
-only reads it through an in-process snapshot, so a successful write triggers an immediate snapshot
-reload when the memory engine is assembled. Deleting an API key cascades the logical delete of its
-binding in the same transaction.
+used for memory injection and write-back. By default, a key **without** its own binding is resolved
+from the identity auto-mapped to its owner user (`api_keys.user_id` → `memory_user_mappings`, filled
+by auto-provisioning when the gateway runs with `-memory=core` and `auto_provision` enabled).
+Bindings here are exceptions only. Resolution priority is:
+`internal keys (excluded, highest priority) > enabled=false (memory off) > enabled=true (override) > automatic owner-user mapping`;
+when none matches, the request fails open (no injection, no write-back) and the gateway enqueues
+background provisioning for the owner. **Deleting a binding restores the default per-user mapping
+rather than turning memory off** — use `enabled=false` to disable memory for a key.
+Administrators maintain the mapping here; the data plane only reads it through an in-process
+snapshot, so a successful write triggers an immediate snapshot reload when the memory engine is
+assembled. Deleting an API key cascades the logical delete of its binding in the same transaction.
 
 | Method | Path | Notes |
 |--------|------|-------|

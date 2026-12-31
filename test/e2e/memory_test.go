@@ -17,7 +17,8 @@ package e2e
 
 // Memory Core 冒烟：在默认 -memory=none 网关下预置凭据、模型、密钥与绑定后，
 // 换用 -memory=core + 配置文件的网关验证读侧注入、L0/Skill 回流、工具调用中间态不回流、
-// 以及 Core 停服后数据面仍返回 200。mock Core 只实现契约的 5 个 /v3 端点。
+// 以及 Core 停服后数据面仍返回 200。mock Core 实现契约的 5 个 /v3 数据端点与按用户自动开通
+// 所需的 /v3/meta/* 元数据端点。
 
 import (
 	"bytes"
@@ -43,6 +44,10 @@ const (
 	memoryTaskID         = "e2e-task"
 	memoryWriteTimeout   = 15 * time.Second
 	memoryContextOpenTag = "<aigate_memory_context>"
+	// 自动开通（auto_provision）相关固定值。
+	memoryAdminUserKeyE2E = "sk-mem-admin-e2e"
+	memoryDefaultUserKey  = "sk-mem-testdefaultkey000000000000000"
+	memoryInternalKeyName = "memory-core-llm"
 )
 
 // openAIToolCallsBody 是工具调用中间态：最终答复回流必须跳过。
@@ -59,17 +64,58 @@ type memoryCoreCall struct {
 	Body   map[string]any
 }
 
-// memoryCoreMock 是进程内的假 MemoryCore：实现契约的 5 个 /v3 端点，
-// 返回 code=0 信封，并记录请求路径、请求头与 body 供断言。
+// memoryMetaUser 是 mock Core 元数据库里的一位用户（user/create 时创建，返回固定 default_user_key）。
+type memoryMetaUser struct {
+	UserID         string
+	Username       string
+	UserType       string
+	ExternalID     string
+	DefaultUserKey string
+}
+
+// memoryMetaTeam 是 mock Core 元数据库里的个人 team。
+type memoryMetaTeam struct {
+	TeamID      string
+	Name        string
+	OwnerUserID string
+	Status      string
+}
+
+// memoryMetaAgent 是 mock Core 元数据库里的 default agent。
+type memoryMetaAgent struct {
+	AgentID     string
+	TeamID      string
+	OwnerUserID string
+	Name        string
+	Status      string
+}
+
+// memoryCoreMock 是进程内的假 MemoryCore：实现契约的 5 个 /v3 数据端点与开通所需的 /v3/meta/*
+// 元数据端点，返回 code=0 信封，并记录请求路径、请求头与 body 供断言；元数据有状态，支持幂等查询与创建。
 type memoryCoreMock struct {
 	mu        sync.Mutex
 	calls     []memoryCoreCall
 	server    *httptest.Server
 	closeOnce sync.Once
+
+	metaUsers    map[string]*memoryMetaUser
+	externalIDs  map[string]string
+	teams        map[string]*memoryMetaTeam
+	teamByOwner  map[string]string
+	agents       map[string]*memoryMetaAgent
+	agentByOwner map[string]string
+	metaSeq      int
 }
 
 func newMemoryCoreMock() *memoryCoreMock {
-	m := &memoryCoreMock{}
+	m := &memoryCoreMock{
+		metaUsers:    map[string]*memoryMetaUser{},
+		externalIDs:  map[string]string{},
+		teams:        map[string]*memoryMetaTeam{},
+		teamByOwner:  map[string]string{},
+		agents:       map[string]*memoryMetaAgent{},
+		agentByOwner: map[string]string{},
+	}
 	dataByPath := map[string]string{
 		"/v3/skill/listing":          `{"listing":"<available_skills>\n- id=skill-e2e, name=e2e-skill, desc=E2E_MEMORY_SKILL\n</available_skills>"}`,
 		"/v3/core/read":              `{"content":"E2E_MEMORY_L3"}`,
@@ -102,6 +148,22 @@ func newMemoryCoreMock() *memoryCoreMock {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"code":0,"message":"","request_id":"e2e-core","data":%s}`, data)
 		})
+	}
+	metaPaths := []string{
+		"/v3/meta/auth/verify",
+		"/v3/meta/user/find-by-external",
+		"/v3/meta/user/get",
+		"/v3/meta/user/create",
+		"/v3/meta/team/list",
+		"/v3/meta/team/create",
+		"/v3/meta/agent/list",
+		"/v3/meta/agent/create",
+		"/v3/meta/user-key/list",
+		"/v3/meta/user-key/create",
+		"/v3/meta/user-key/revoke",
+	}
+	for _, path := range metaPaths {
+		mux.HandleFunc(path, m.handleMeta)
 	}
 	m.server = httptest.NewServer(mux)
 	return m
@@ -148,6 +210,240 @@ func (m *memoryCoreMock) totalCalls() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.calls)
+}
+
+// metaUserByExternal 按 external_id 查找 mock Core 已创建的用户实体。
+func (m *memoryCoreMock) metaUserByExternal(externalID string) (memoryMetaUser, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	userID, ok := m.externalIDs[externalID]
+	if !ok {
+		return memoryMetaUser{}, false
+	}
+	u := m.metaUsers[userID]
+	if u == nil {
+		return memoryMetaUser{}, false
+	}
+	return *u, true
+}
+
+// metaTeamByOwner 按属主 user_id 查找 mock Core 已创建的个人 team。
+func (m *memoryCoreMock) metaTeamByOwner(ownerUserID string) (memoryMetaTeam, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	teamID, ok := m.teamByOwner[ownerUserID]
+	if !ok {
+		return memoryMetaTeam{}, false
+	}
+	team := m.teams[teamID]
+	if team == nil {
+		return memoryMetaTeam{}, false
+	}
+	return *team, true
+}
+
+// metaAgentByOwner 按属主 user_id 查找 mock Core 已创建的 default agent。
+func (m *memoryCoreMock) metaAgentByOwner(ownerUserID string) (memoryMetaAgent, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	agentID, ok := m.agentByOwner[ownerUserID]
+	if !ok {
+		return memoryMetaAgent{}, false
+	}
+	agent := m.agents[agentID]
+	if agent == nil {
+		return memoryMetaAgent{}, false
+	}
+	return *agent, true
+}
+
+// handleMeta 响应 /v3/meta/* 元数据端点：auth/verify 固定返回 system_admin；
+// 用户/团队/agent 维护进程内状态，支持幂等查询与确定性创建，供自动开通流程使用。
+func (m *memoryCoreMock) handleMeta(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, "read body failed", http.StatusBadRequest)
+		return
+	}
+	var bodyMap map[string]any
+	if err := json.Unmarshal(body, &bodyMap); err != nil {
+		bodyMap = map[string]any{}
+	}
+	m.mu.Lock()
+	m.calls = append(m.calls, memoryCoreCall{
+		Path:   r.URL.Path,
+		Method: r.Method,
+		Header: r.Header.Clone(),
+		Body:   bodyMap,
+	})
+	m.mu.Unlock()
+
+	writeOK := func(data any) {
+		payload, err := json.Marshal(map[string]any{
+			"code": 0, "message": "", "request_id": "e2e-core", "data": data,
+		})
+		if err != nil {
+			http.Error(w, "encode response failed", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(payload)
+	}
+	userEntity := func(u *memoryMetaUser) map[string]any {
+		return map[string]any{
+			"user_id":          u.UserID,
+			"username":         u.Username,
+			"user_type":        u.UserType,
+			"external_id":      u.ExternalID,
+			"default_user_key": u.DefaultUserKey,
+		}
+	}
+
+	switch r.URL.Path {
+	case "/v3/meta/auth/verify":
+		writeOK(map[string]any{"valid": true, "user": map[string]any{"user_type": "system_admin"}})
+	case "/v3/meta/user/find-by-external":
+		externalID, _ := bodyMap["external_id"].(string)
+		m.mu.Lock()
+		userID, ok := m.externalIDs[externalID]
+		var entity map[string]any
+		if ok {
+			if u := m.metaUsers[userID]; u != nil {
+				entity = userEntity(u)
+			} else {
+				ok = false
+			}
+		}
+		m.mu.Unlock()
+		if !ok {
+			writeOK(nil)
+			return
+		}
+		writeOK(entity)
+	case "/v3/meta/user/get":
+		userID, _ := bodyMap["user_id"].(string)
+		m.mu.Lock()
+		u := m.metaUsers[userID]
+		var entity map[string]any
+		if u != nil {
+			entity = userEntity(u)
+		}
+		m.mu.Unlock()
+		if entity == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":404,"message":"user not found","request_id":"e2e-core","data":null}`))
+			return
+		}
+		writeOK(entity)
+	case "/v3/meta/user/create":
+		username, _ := bodyMap["username"].(string)
+		externalID, _ := bodyMap["external_id"].(string)
+		candidate, _ := bodyMap["user_id"].(string)
+		m.mu.Lock()
+		userID := ""
+		if candidate != "" && m.metaUsers[candidate] == nil {
+			userID = candidate
+		}
+		for userID == "" {
+			m.metaSeq++
+			userID = fmt.Sprintf("usr-auto-%d", m.metaSeq)
+			if m.metaUsers[userID] != nil {
+				userID = ""
+			}
+		}
+		u := &memoryMetaUser{
+			UserID:         userID,
+			Username:       username,
+			UserType:       "normal",
+			ExternalID:     externalID,
+			DefaultUserKey: memoryDefaultUserKey,
+		}
+		m.metaUsers[userID] = u
+		if externalID != "" {
+			m.externalIDs[externalID] = userID
+		}
+		entity := userEntity(u)
+		m.mu.Unlock()
+		writeOK(entity)
+	case "/v3/meta/team/list":
+		owner, _ := bodyMap["user_id"].(string)
+		m.mu.Lock()
+		items := []map[string]any{}
+		if team := m.teams[m.teamByOwner[owner]]; team != nil {
+			items = append(items, map[string]any{
+				"team_id": team.TeamID, "name": team.Name,
+				"owner_user_id": team.OwnerUserID, "status": team.Status,
+			})
+		}
+		m.mu.Unlock()
+		writeOK(map[string]any{"items": items, "total": len(items)})
+	case "/v3/meta/team/create":
+		name, _ := bodyMap["name"].(string)
+		owner, _ := bodyMap["owner_user_id"].(string)
+		m.mu.Lock()
+		team := m.teams[m.teamByOwner[owner]]
+		if team == nil {
+			m.metaSeq++
+			teamID := fmt.Sprintf("team-auto-%d", m.metaSeq)
+			team = &memoryMetaTeam{TeamID: teamID, Name: name, OwnerUserID: owner, Status: "active"}
+			m.teams[teamID] = team
+			m.teamByOwner[owner] = teamID
+		}
+		entity := map[string]any{
+			"team_id": team.TeamID, "name": team.Name,
+			"owner_user_id": team.OwnerUserID, "status": team.Status,
+		}
+		m.mu.Unlock()
+		writeOK(entity)
+	case "/v3/meta/agent/list":
+		owner, _ := bodyMap["owner_user_id"].(string)
+		teamID, _ := bodyMap["team_id"].(string)
+		m.mu.Lock()
+		items := []map[string]any{}
+		if agent := m.agents[m.agentByOwner[owner]]; agent != nil && (teamID == "" || agent.TeamID == teamID) {
+			items = append(items, map[string]any{
+				"agent_id": agent.AgentID, "team_id": agent.TeamID,
+				"owner_user_id": agent.OwnerUserID, "name": agent.Name, "status": agent.Status,
+			})
+		}
+		m.mu.Unlock()
+		writeOK(map[string]any{"items": items, "total": len(items)})
+	case "/v3/meta/agent/create":
+		teamID, _ := bodyMap["team_id"].(string)
+		owner, _ := bodyMap["owner_user_id"].(string)
+		name, _ := bodyMap["name"].(string)
+		m.mu.Lock()
+		agent := m.agents[m.agentByOwner[owner]]
+		if agent == nil {
+			m.metaSeq++
+			agentID := fmt.Sprintf("agt-auto-%d", m.metaSeq)
+			agent = &memoryMetaAgent{AgentID: agentID, TeamID: teamID, OwnerUserID: owner, Name: name, Status: "active"}
+			m.agents[agentID] = agent
+			m.agentByOwner[owner] = agentID
+		}
+		entity := map[string]any{
+			"agent_id": agent.AgentID, "team_id": agent.TeamID,
+			"owner_user_id": agent.OwnerUserID, "name": agent.Name, "status": agent.Status,
+		}
+		m.mu.Unlock()
+		writeOK(entity)
+	case "/v3/meta/user-key/list":
+		writeOK(map[string]any{"items": []any{}, "total": 0})
+	case "/v3/meta/user-key/create":
+		m.mu.Lock()
+		m.metaSeq++
+		seq := m.metaSeq
+		m.mu.Unlock()
+		writeOK(map[string]any{
+			"key_id":    fmt.Sprintf("uk-tmp-%d", seq),
+			"key_value": fmt.Sprintf("sk-mem-tmp-%d", seq),
+		})
+	case "/v3/meta/user-key/revoke":
+		writeOK(map[string]any{"revoked": true})
+	default:
+		http.NotFound(w, r)
+	}
 }
 
 // postChatWithSessionHeader 向 /v1/chat/completions 发起请求并携带 X-AIGate-Session-Id。
@@ -507,6 +803,346 @@ func TestE2E_MemoryCoreIntegration(t *testing.T) {
 			t.Errorf("upstream system with Core down = %q, want unchanged base system", system)
 		}
 	})
+}
+
+// memoryCallByPathUser 返回 mock Core 在 path 上收到的、body.user_id 等于 userID 的调用快照。
+func memoryCallByPathUser(core *memoryCoreMock, path, userID string) []memoryCoreCall {
+	var out []memoryCoreCall
+	for _, call := range core.callsPath(path) {
+		if got, _ := call.Body["user_id"].(string); got == userID {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// assertMemoryTriple 校验 Core 调用体里的 user_id/team_id/agent_id 等于期望三元组。
+func assertMemoryTriple(t *testing.T, call memoryCoreCall, wantUser, wantTeam, wantAgent string) {
+	t.Helper()
+	for field, want := range map[string]string{"user_id": wantUser, "team_id": wantTeam, "agent_id": wantAgent} {
+		if got, _ := call.Body[field].(string); got != want {
+			t.Errorf("core %s body %s = %q, want %q", call.Path, field, got, want)
+		}
+	}
+}
+
+// TestE2EMemoryAutoProvisionAndInternalKey 覆盖按属主用户自动开通与隔离、显式绑定优先级、
+// memory-core-llm 专用 key 排除，以及删除绑定恢复默认按用户映射的语义前提。
+func TestE2E_MemoryAutoProvisionAndInternalKey(t *testing.T) {
+	bin := requireEnv(t, envBinKey)
+	dsn := requireEnv(t, envDSNKey)
+	cliBin := requireEnv(t, envCLIBinKey)
+
+	core := newMemoryCoreMock()
+	t.Cleanup(core.close)
+	upstream := newUpstreamMock(kindOpenAI)
+	t.Cleanup(upstream.Close)
+
+	// 步骤 1 先在默认（-memory=none）网关下预置：Core 凭据、管理员 user_key 凭据、
+	// 下游模型、用户 B 及其 Key（无 memory_bindings 行）、专用 LLM Key 与显式绑定 Key。
+	defaultGW := startGateway(t, bin, dsn)
+	_, serviceModelID, downstreamName := newDownstream(
+		t, defaultGW.baseURL, "memory-auto-e2e-model", upstream.URL()+"/v1", "openai-completions", nil)
+
+	credID := m3bCreateCredential(t, defaultGW.baseURL, adminToken, "memory-core-auto-e2e", memoryCoreTokenE2E)
+	var adminUserKeyCred struct {
+		ID uint `json:"id"`
+	}
+	adminCLI(t, cliBin, defaultGW.baseURL, &adminUserKeyCred,
+		"credentials", "create", "--data", "@"+cliDataFile(t, "memory-admin-user-key-cred.json", map[string]any{
+			"name": "memory-core-admin-user-key",
+			"secrets": []map[string]any{
+				{"key": "x-tdai-user-key", "value": memoryAdminUserKeyE2E, "location": "header"},
+			},
+		}))
+	if adminUserKeyCred.ID == 0 {
+		t.Fatal("credentials create response is missing id for the admin user key credential")
+	}
+
+	userB := createUser(t, defaultGW.baseURL, "e2e-memory-userb", 0)
+	keyB := createKey(t, defaultGW.baseURL, map[string]any{
+		"name":       "memory-e2e-userb-key",
+		"user_id":    userB.ID,
+		"group_id":   0,
+		"max_tokens": 0,
+		"bindings":   []map[string]any{{"service_model_id": serviceModelID}},
+	})
+	if keyB.Token == "" {
+		t.Fatal("keys create response for user B is missing the one-time plaintext token")
+	}
+
+	internalKey := createKey(t, defaultGW.baseURL, map[string]any{
+		"name":       memoryInternalKeyName,
+		"user_id":    1,
+		"group_id":   0,
+		"max_tokens": 0,
+		"bindings":   []map[string]any{{"service_model_id": serviceModelID}},
+	})
+	if internalKey.Token == "" {
+		t.Fatal("keys create response for memory-core-llm is missing the one-time plaintext token")
+	}
+
+	boundKey := createKey(t, defaultGW.baseURL, map[string]any{
+		"name":       "memory-e2e-userb-bound-key",
+		"user_id":    userB.ID,
+		"group_id":   0,
+		"max_tokens": 0,
+		"bindings":   []map[string]any{{"service_model_id": serviceModelID}},
+	})
+	if boundKey.Token == "" {
+		t.Fatal("keys create response for the explicitly bound key is missing the one-time plaintext token")
+	}
+	adminCLI(t, cliBin, defaultGW.baseURL, new(struct{}),
+		"memory-binding", "create", "--data", "@"+cliDataFile(t, "memory-binding-explicit.json", map[string]any{
+			"api_key_id":     boundKey.ID,
+			"memory_user_id": memoryMemoryUserID,
+			"team_id":        memoryTeamID,
+			"agent_id":       memoryAgentID,
+			"task_id":        memoryTaskID,
+		}))
+
+	// 断言用户 B 的 Key 没有手工内存绑定（默认路径的唯一前提）。
+	db := openE2EDB(t, dsn)
+	var bindingCount int
+	if err := db.QueryRow(rebind("SELECT COUNT(*) FROM memory_bindings WHERE api_key_id = ?"), keyB.ID).Scan(&bindingCount); err != nil {
+		t.Fatalf("failed to count memory_bindings for user B key: %v", err)
+	}
+	if bindingCount != 0 {
+		t.Fatalf("user B key has %d memory_bindings rows, want 0", bindingCount)
+	}
+	defaultGW.stop()
+
+	// 步骤 2：以 -memory=core + 自动开通配置启动网关。
+	configPath := filepath.Join(t.TempDir(), "memory-auto-config.json")
+	config := map[string]any{
+		"endpoint":                     core.url(),
+		"credential_id":                credID,
+		"service_id":                   memoryServiceID,
+		"timeout_ms":                   2000,
+		"cache_ttl_seconds":            0,
+		"inject":                       true,
+		"extract":                      true,
+		"admin_user_key_credential_id": adminUserKeyCred.ID,
+		"auto_provision":               true,
+		"meta_timeout_ms":              2000,
+	}
+	if err := os.WriteFile(configPath, mustJSON(t, config), 0o600); err != nil {
+		t.Fatalf("failed to write the memory auto config file: %v", err)
+	}
+	gateway := startGatewayAt(t, bin, dsn, gatewayPort(t),
+		"-memory=core", "-memory-config-file", configPath)
+
+	// 步骤 3：启动存量扫描开通用户 B（user/team/agent 创建 + 映射落库 active）。
+	externalIDB := fmt.Sprintf("aigate:%d", userB.ID)
+	var metaUserB memoryMetaUser
+	waitFor(t, "mock Core creates the Core user/team/agent for user B", 10*time.Second, func() error {
+		u, ok := core.metaUserByExternal(externalIDB)
+		if !ok {
+			return fmt.Errorf("mock Core has no user for external_id %s", externalIDB)
+		}
+		if _, ok := core.metaTeamByOwner(u.UserID); !ok {
+			return fmt.Errorf("mock Core has no team for %s", u.UserID)
+		}
+		if _, ok := core.metaAgentByOwner(u.UserID); !ok {
+			return fmt.Errorf("mock Core has no agent for %s", u.UserID)
+		}
+		metaUserB = u
+		return nil
+	})
+	teamB, ok := core.metaTeamByOwner(metaUserB.UserID)
+	if !ok {
+		t.Fatalf("mock Core lost the team for %s", metaUserB.UserID)
+	}
+	agentB, ok := core.metaAgentByOwner(metaUserB.UserID)
+	if !ok {
+		t.Fatalf("mock Core lost the agent for %s", metaUserB.UserID)
+	}
+	if metaUserB.DefaultUserKey != memoryDefaultUserKey {
+		t.Fatalf("user/create default_user_key = %q, want %q", metaUserB.DefaultUserKey, memoryDefaultUserKey)
+	}
+
+	waitFor(t, "memory_user_mappings row for user B is active with the provisioned triple", 10*time.Second, func() error {
+		var status, memoryUserID, teamID, agentID, userKeyEnc string
+		err := db.QueryRow(rebind(
+			"SELECT status, memory_user_id, team_id, agent_id, user_key_enc FROM memory_user_mappings WHERE user_id = ?"),
+			userB.ID).Scan(&status, &memoryUserID, &teamID, &agentID, &userKeyEnc)
+		if err != nil {
+			return fmt.Errorf("query memory_user_mappings for user B: %w", err)
+		}
+		if memoryUserID != metaUserB.UserID || teamID != teamB.TeamID || agentID != agentB.AgentID {
+			return fmt.Errorf("mapping triple = (%q,%q,%q), want (%q,%q,%q)", memoryUserID, teamID, agentID,
+				metaUserB.UserID, teamB.TeamID, agentB.AgentID)
+		}
+		if status != "active" {
+			return fmt.Errorf("mapping status = %q, want active", status)
+		}
+		if userKeyEnc == "" {
+			return fmt.Errorf("mapping user_key_enc is empty, want the persisted default_user_key")
+		}
+		return nil
+	})
+
+	// 共享 mock Core 的会话断言只按我们的会话标识过滤，避免受到同库其他用户开通/请求的干扰。
+	if n := core.countPath("/v3/meta/user-key/create"); n != 0 {
+		t.Fatalf("mock Core received %d /v3/meta/user-key/create calls, want 0 when default_user_key is persisted", n)
+	}
+
+	// 步骤 4：用户 B 的 Key 无绑定行，按属主用户自动映射：读侧注入、写侧回流传同一三元组。
+	sessionB := "e2e-session-user-b"
+	waitFor(t, "user B first request injects memory context via the auto mapping", 10*time.Second, func() error {
+		status, body := postChatWithSessionHeader(t, gateway.baseURL, keyB.Token, sessionB, map[string]any{
+			"model": downstreamName,
+			"messages": []map[string]string{
+				{"role": "system", "content": "base system"},
+				{"role": "user", "content": "user b question"},
+			},
+		})
+		if status != http.StatusOK {
+			return fmt.Errorf("chat from user B expected 200, got %d, response: %s", status, body)
+		}
+		system := upstreamChatSystem(t, upstream.lastRequest().Body)
+		if !strings.Contains(system, memoryContextOpenTag) {
+			return fmt.Errorf("upstream system missing %q yet: %q", memoryContextOpenTag, system)
+		}
+		return nil
+	})
+	readCallsB := memoryCallByPathUser(core, "/v3/core/read", metaUserB.UserID)
+	if len(readCallsB) == 0 {
+		t.Fatal("mock Core received no /v3/core/read call with user B's provisioned user_id")
+	}
+	assertMemoryTriple(t, readCallsB[0], metaUserB.UserID, teamB.TeamID, agentB.AgentID)
+	if got, _ := readCallsB[0].Body["session_id"].(string); got != sessionB {
+		t.Errorf("core /v3/core/read body session_id = %q, want %q", got, sessionB)
+	}
+
+	waitFor(t, "mock Core receives /v3/conversation/add with user B's provisioned triple", 10*time.Second, func() error {
+		for _, call := range memoryCallByPathUser(core, "/v3/conversation/add", metaUserB.UserID) {
+			if got, _ := call.Body["session_id"].(string); got == sessionB {
+				return nil
+			}
+		}
+		return fmt.Errorf("mock Core has no /v3/conversation/add for session %s with user_id %s", sessionB, metaUserB.UserID)
+	})
+	for _, call := range memoryCallByPathUser(core, "/v3/conversation/add", metaUserB.UserID) {
+		if got, _ := call.Body["session_id"].(string); got != sessionB {
+			continue
+		}
+		assertMemoryTriple(t, call, metaUserB.UserID, teamB.TeamID, agentB.AgentID)
+		if _, hasTask := call.Body["task_id"]; hasTask {
+			t.Errorf("auto mapping /v3/conversation/add must not carry task_id: %v", call.Body)
+		}
+	}
+
+	// 步骤 5：memory-core-llm 专用 key 不注入、不回流；先发它的请求，再用显式绑定 Key 的写入作为顺序栅栏。
+	sessionInternal := "e2e-session-internal"
+	status, body := postChatWithSessionHeader(t, gateway.baseURL, internalKey.Token, sessionInternal, map[string]any{
+		"model": downstreamName,
+		"messages": []map[string]string{
+			{"role": "system", "content": "base system"},
+			{"role": "user", "content": "internal key request"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("chat with memory-core-llm expected 200, got %d, response: %s", status, body)
+	}
+	if system := upstreamChatSystem(t, upstream.lastRequest().Body); system != "base system" {
+		t.Errorf("upstream system for memory-core-llm = %q, want unchanged base system", system)
+	}
+
+	// 显式绑定 Key：admin 的三元组覆盖自动映射，仍按显式三元组（含 task_id）注入与回流。
+	sessionBound := "e2e-session-bound"
+	status, body = postChatWithSessionHeader(t, gateway.baseURL, boundKey.Token, sessionBound, map[string]any{
+		"model": downstreamName,
+		"messages": []map[string]string{
+			{"role": "system", "content": "base system"},
+			{"role": "user", "content": "bound key question"},
+		},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("chat with explicitly bound key expected 200, got %d, response: %s", status, body)
+	}
+	if system := upstreamChatSystem(t, upstream.lastRequest().Body); !strings.Contains(system, memoryContextOpenTag) {
+		t.Errorf("explicit binding lost its memory injection: %q", system)
+	}
+	waitFor(t, "mock Core receives the bound key's /v3/conversation/add with the explicit triple", 10*time.Second, func() error {
+		for _, call := range core.callsPath("/v3/conversation/add") {
+			if got, _ := call.Body["session_id"].(string); got != sessionBound {
+				continue
+			}
+			for field, want := range map[string]string{
+				"user_id":  memoryMemoryUserID,
+				"team_id":  memoryTeamID,
+				"agent_id": memoryAgentID,
+				"task_id":  memoryTaskID,
+			} {
+				if got, _ := call.Body[field].(string); got != want {
+					return fmt.Errorf("bound key /v3/conversation/add body %s = %q, want %q", field, got, want)
+				}
+			}
+			return nil
+		}
+		return fmt.Errorf("mock Core has no /v3/conversation/add for session %s", sessionBound)
+	})
+
+	// 显式绑定 Key 的写入已到达：同一回调队列按序处理，此时再断言专用 key 既无注入也无回流。
+	for _, call := range core.snapshot() {
+		if got, _ := call.Body["session_id"].(string); got == sessionInternal {
+			t.Errorf("mock Core received %s for memory-core-llm session: %v", call.Path, call.Body)
+		}
+	}
+	for _, call := range core.callsPath("/v3/conversation/add") {
+		if strings.Contains(fmt.Sprintf("%v", call.Body), "internal key request") {
+			t.Errorf("mock Core wrote the memory-core-llm conversation turn: %v", call.Body)
+		}
+	}
+
+	// 步骤 6：删除显式绑定恢复默认按用户映射而非关闭。
+	var bindings struct {
+		Items []struct {
+			ID       uint `json:"id"`
+			APIKeyID uint `json:"api_key_id"`
+		} `json:"items"`
+	}
+	adminCLI(t, cliBin, gateway.baseURL, &bindings, "memory-binding", "list")
+	var boundBindingID uint
+	for _, it := range bindings.Items {
+		if it.APIKeyID == uint(boundKey.ID) {
+			boundBindingID = it.ID
+		}
+	}
+	if boundBindingID == 0 {
+		t.Fatalf("memory-binding list did not include the explicit binding for key %d", boundKey.ID)
+	}
+	adminCLI(t, cliBin, gateway.baseURL, new(struct{}), "memory-binding", "delete", "--id", fmt.Sprintf("%d", boundBindingID))
+	sessionRestored := "e2e-session-binding-restored"
+	waitFor(t, "deleting the binding restores the default per-user auto mapping for the key", 10*time.Second, func() error {
+		status, body := postChatWithSessionHeader(t, gateway.baseURL, boundKey.Token, sessionRestored, map[string]any{
+			"model": downstreamName,
+			"messages": []map[string]string{
+				{"role": "system", "content": "base system"},
+				{"role": "user", "content": "restored mapping question"},
+			},
+		})
+		if status != http.StatusOK {
+			return fmt.Errorf("chat after binding deletion expected 200, got %d, response: %s", status, body)
+		}
+		calls := memoryCallByPathUser(core, "/v3/core/read", metaUserB.UserID)
+		for _, call := range calls {
+			if got, _ := call.Body["session_id"].(string); got == sessionRestored {
+				return nil
+			}
+		}
+		return fmt.Errorf("mock Core has no /v3/core/read with user B's provisioned user_id for session %s", sessionRestored)
+	})
+	for _, call := range memoryCallByPathUser(core, "/v3/core/read", metaUserB.UserID) {
+		if got, _ := call.Body["session_id"].(string); got != sessionRestored {
+			continue
+		}
+		assertMemoryTriple(t, call, metaUserB.UserID, teamB.TeamID, agentB.AgentID)
+		if _, hasTask := call.Body["task_id"]; hasTask {
+			t.Errorf("restored auto mapping /v3/core/read must not carry task_id: %v", call.Body)
+		}
+	}
 }
 
 func formatMemoryCoreCount(path string, got, want int) error {

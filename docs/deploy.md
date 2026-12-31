@@ -496,7 +496,7 @@ skill injection and archival are inactive.
 | `TDAI_GATEWAY_API_KEY` | Strong random token. Save the same value as an AIGate credential (`credential_id`) and send it as `Authorization: Bearer <token>`; never write it into the AIGate memory config JSON. |
 | `TDAI_SKILL_ENABLED=true` (or config file `skill.enabled: true`) | Enables the skill module. Core disables it by default; `/v3/skill/*` returns `404` while it is disabled, so skill listing and skill conversation writes do not work. |
 | `V3_STRICT_ISOLATION=1` | Enforce team/agent/user isolation on the L0–L3 `/v3` data-plane endpoints; requests missing `team_id`, `agent_id` or `user_id` are rejected with `422`. Recommended for all deployments. |
-| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | LLM used by L1→L3 extraction and skill extraction. Without a working LLM configuration, memory is accepted but not actually extracted. |
+| `MEMORY_LLM_API_KEY` / `MEMORY_LLM_BASE_URL` / `MEMORY_LLM_MODEL` | LLM used by L1→L3 extraction and skill extraction. When Core is started from the deploy script (`start-memory-core.sh`), the generated yaml reads **`MEMORY_LLM_*`** — editing `TDAI_LLM_*` has no effect because the container `-e` whitelist does not pass it through. Without a working LLM configuration, memory is accepted but not actually extracted. Point `MEMORY_LLM_BASE_URL` at the gateway's `/v1` address (e.g. `http://172.27.0.1:8080/v1` — the container network does not resolve `host.docker.internal` unless you add an `extra_hosts` entry), and make sure the generated yaml's `llm.timeoutMs` is **`240000`** instead of `300000`: Core's non-streaming timeout otherwise races AIGate's 5-minute upstream timeout and triggers fallback retries while Core has already aborted. |
 | `x-tdai-service-id` | Sent by AIGate on every request; must equal AIGate's `service_id` (for example `aigate`). Required in standalone deployments too. |
 | Deployment mode | `standalone` (SQLite/file store, default port `8420`). |
 
@@ -545,8 +545,12 @@ JSON object; unknown fields, trailing content and out-of-range values reject sta
 | `cache_ttl_seconds` | `300` | Read-side cache TTL, `0`–`86400`; `0` disables read caching. |
 | `inject` | `true` | Read-side injection switch. Set `false` to only write memory back. |
 | `extract` | `true` | Write-side extraction switch. Set `false` to only inject memory. |
+| `admin_user_key_credential_id` | `0` | Credential holding the Core `system_admin` `user_key` (a credential with a **single** `location=header` secret item whose value is that `user_key`; AIGate sends it as `x-tdai-user-key`). Required (non-zero) when `auto_provision` is enabled; validated at startup with `POST /v3/meta/auth/verify` (`valid` and `user.user_type == "system_admin"`) and resolved on every request. Leave `0` when auto-provisioning is off. |
+| `auto_provision` | `true` when `admin_user_key_credential_id` is set, else `false` | Enables automatic per-owner-user mapping: the gateway creates a same-name Core meta user + personal team + default agent for every enabled AIGate user/project (background provisioner, `memory_user_mappings` stores the mapping and the encrypted `default_user_key`), and keys without their own binding inherit the owner's mapping. Explicit `auto_provision=true` without `admin_user_key_credential_id` rejects startup. |
+| `internal_api_key_ids` | empty | Extra AIGate API key IDs whose requests are excluded from memory injection and write-back (highest priority, cannot be overridden by `memory_bindings`). The gateway additionally auto-discovers the admin-owned key named `memory-core-llm` on every snapshot reload; list exists as an explicit safety net. |
+| `meta_timeout_ms` | `5000` | Per-request timeout for Core meta (`/v3/meta/*`) calls, `500`–`30000`. |
 
-Example `/etc/aigate/memory.json` (no plaintext token — only `credential_id`):
+Example `/etc/aigate/memory.json` (no plaintext token — only credential ids; per-user auto mapping with a dedicated Core admin `user_key` credential):
 
 ```json
 {
@@ -557,7 +561,11 @@ Example `/etc/aigate/memory.json` (no plaintext token — only `credential_id`):
   "char_budget": 6000,
   "cache_ttl_seconds": 300,
   "inject": true,
-  "extract": true
+  "extract": true,
+  "admin_user_key_credential_id": 8,
+  "auto_provision": true,
+  "internal_api_key_ids": [42],
+  "meta_timeout_ms": 5000
 }
 ```
 
@@ -581,6 +589,30 @@ The token is encrypted at rest when a master key is configured and is never echo
 Use the returned `id` as `credential_id`. Keep the token out of the memory config file and out of
 the process command line.
 
+**1b. Create the Core admin `user_key` credential (for per-user auto mapping).** The provisioner
+calls `/v3/meta/*` with a Core `system_admin` `user_key` sent as `x-tdai-user-key`. Create a
+**separate** credential that holds only that `user_key` as its single `header` secret, keyed
+`x-tdai-user-key` (never reuse `credential_id`, which carries the `TDAI_GATEWAY_API_KEY` Bearer
+token):
+
+```bash
+cat > /tmp/memory-admin-user-key-credential.json <<'JSON'
+{
+  "name": "memory-core-admin-user-key",
+  "secrets": [
+    {"key": "x-tdai-user-key", "value": "<system_admin_user_key>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-admin-user-key-credential.json
+```
+
+In Core, obtain the `system_admin` `user_key` for the same `service_id` (for example via
+`POST /v3/meta/user-key/create` with an instance `system_admin` key and the Layer 1 Bearer + `x-tdai-service-id`).
+A `user_key` is not a gateway API key and must never be handed to ordinary users. Use the returned
+credential `id` as `admin_user_key_credential_id`. The gateway validates it at startup with
+`POST /v3/meta/auth/verify` (must be `system_admin`) and resolves it on every request.
+
 **2. Start AIGate with the integration enabled.**
 
 ```bash
@@ -594,9 +626,20 @@ bin/aigate -db-type mysql -db-dsn '<dsn>' \
 Omit `-allow-private-upstreams=true` only when Core is reachable at a public address; see
 "Network and security" below.
 
-**3. Pre-create the identity in MemoryPanel and add the binding.** In TencentDB Agent Memory's
-MemoryPanel, create the user, team, agent and (optional) task first; Core validates the isolation
-IDs. Then map one AIGate `sk-ag-` API key to them with `aigatectl`:
+**3. Per-user auto mapping and optional bindings.** With `auto_provision: true`, existing enabled
+AIGate users/projects are provisioned by a startup scan and new users when they are created: for
+each, the gateway creates a same-name Core meta user (`auth_provider: "aigate"`, `external_id:
+"aigate:<users.id>"`), a personal team and a `default` agent, stores the mapping (and the encrypted
+`default_user_key`) in `memory_user_mappings`, and immediately reloads its in-process snapshot.
+Every key **without** its own `memory_bindings` row then uses its owner user's mapping; because the
+triple is keyed by `users.id`, renaming a user keeps the memory space, and a disabled/deleted user
+loses automatic mapping. No manual member sync is needed — the data plane also enqueues an
+auto-provisioning request on the first miss and fails open for that request.
+
+`memory_bindings` rows are exceptions only and resolve as: `internal keys (excluded) > enabled=false
+(memory off) > enabled=true (override) > automatic owner-user mapping`. **Deleting a binding
+restores the default per-user mapping; use `enabled=false` to turn memory off for a key.** To
+override one key with an explicit identity (for example a shared legacy space), create a binding:
 
 ```bash
 cat > /tmp/memory-binding.json <<'JSON'
@@ -617,6 +660,27 @@ bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
 `task_id` is optional. There is one active binding per API key; use
 `aigatectl memory-binding list`, `update --id <id> --data @file`, and `delete --id <id>` to manage
 it. Changing the binding (for example to another agent) takes effect on the next request.
+
+**4. Core-side LLM through a dedicated gateway key (prevents a self-loop).** Core's L1→L3 and
+skill extraction calls must go through a dedicated AIGate API key owned by `admin`:
+
+- `name`: **`memory-core-llm`** (the gateway auto-discovers this name under `admin` on every
+  snapshot reload and excludes it from memory injection and write-back; list its key id in
+  `internal_api_key_ids` as an explicit safety net); `max_tokens: 0` (never smaller than 32000 —
+  Core extraction requests ask for `maxTokens: 32000` and a smaller key cap truncates the JSON);
+  `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0` (unlimited) and no expiry; bind the
+  extraction model (for example `hai/deepseek-flash`).
+- Core `.env` (`deploy/global-images/.env`) must set **`MEMORY_LLM_BASE_URL`**,
+  **`MEMORY_LLM_API_KEY`** (the dedicated `sk-ag-…`) and **`MEMORY_LLM_MODEL`**; editing
+  `TDAI_LLM_*` has no effect on the script-started container. Keep the core image tag pinned and
+  rerun `./start-memory-core.sh` to recreate the container (data stays in the named volume).
+- Raise Core's per-instance quota before onboarding many users: call
+  `POST /v3/meta/config/instance/set` with the Layer 1 Bearer + `x-tdai-service-id` +
+  `x-tdai-user-key: <system_admin user_key>` and body
+  `{"module":"quota","param_name":"max_teams_per_instance","param_value":"2000"}` (and
+  `max_users_per_instance` likewise); the Core defaults are 100 / 500.
+- Enable the exclusion and restart AIGate **before** pointing Core's `MEMORY_LLM_*` at the gateway,
+  so no extraction prompt is ever written back into a memory space.
 
 **What the gateway does.** Before forwarding `/v1/chat/completions`, `/v1/messages` and
 `/v1/responses`, the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and

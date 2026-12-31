@@ -6800,8 +6800,13 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 ### 3.20 Memory 身份绑定
 
 把每个 AIGate 数据面密钥（`api_keys.id`）映射到 Memory Core 身份（user/team/agent/task），
-供记忆注入与回流使用。映射由管理员在此维护；数据面只经进程内快照读取，因此写成功后在
-装配了记忆引擎的实例会立即刷新快照。删除 API Key 时会在同一事务内级联逻辑删除其绑定。
+供记忆注入与回流使用。**默认所有未单独绑定的 Key 都按属主用户自动映射**（`api_keys.user_id` →
+`memory_user_mappings`，由网关在 `-memory=core` 且开启自动开通时后台补齐）；下方绑定仅作例外。
+解析优先级为：`内部专用 Key 排除（最高）> enabled=false（关闭记忆）> enabled=true（覆盖）> 属主用户自动映射`；
+全部未命中时本次请求 fail-open（不注入、不回流），并由网关投递后台开通。**删除绑定会恢复默认按用户映射
+而非关闭记忆**，若要关闭某个 Key 的记忆请设 `enabled=false`。映射由管理员在此维护；数据面只经
+进程内快照读取，因此写成功后在装配了记忆引擎的实例会立即刷新快照。删除 API Key 时会在同一事务内
+级联逻辑删除其绑定。
 
 | 方法 | 路径 | 说明 |
 |------|------|------|

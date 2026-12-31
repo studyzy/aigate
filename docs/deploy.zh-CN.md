@@ -410,13 +410,13 @@ Skill 注入与归档不会工作。
 | `TDAI_GATEWAY_API_KEY` | 强随机 token。与 AIGate 凭据（`credential_id`）保存为同一个值，请求时以 `Authorization: Bearer <token>` 发送；禁止写入 AIGate 的记忆配置 JSON。 |
 | `TDAI_SKILL_ENABLED=true`（或配置文件 `skill.enabled: true`） | 启用 Skill 模块。Core 默认关闭；关闭期间 `/v3/skill/*` 返回 `404`，Skill 列表读取与 Skill 会话写入全部失效。 |
 | `V3_STRICT_ISOLATION=1` | 对 L0–L3 的 `/v3` 数据面接口强制 team/agent/user 隔离；缺少 `team_id`、`agent_id` 或 `user_id` 的请求返回 `422`。建议所有部署开启。 |
-| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | 供 L1→L3 抽取与 Skill 抽取使用的 LLM。未配置可用 LLM 时，记忆虽被写入但不会被真正提取。 |
+| `MEMORY_LLM_API_KEY` / `MEMORY_LLM_BASE_URL` / `MEMORY_LLM_MODEL` | 供 L1→L3 抽取与 Skill 抽取使用的 LLM。由部署脚本 `start-memory-core.sh` 启动时，生成的 yaml 只读 **`MEMORY_LLM_*`**——改 `TDAI_LLM_*` 无效，因为容器 `-e` 白名单不会透传它。未配置可用 LLM 时，记忆虽被写入但不会被真正提取。`MEMORY_LLM_BASE_URL` 指向网关的 `/v1` 地址（如 `http://172.27.0.1:8080/v1`；容器网络未配 `extra_hosts` 时解析不到 `host.docker.internal`），并保证生成的 yaml 中 `llm.timeoutMs` 为 **`240000`** 而非 `300000`——否则 Core 非流式超时与 AIGate 上游 5 分钟超时同值竞争，Core 已中止而网关触发 fallback 重发。 |
 | `x-tdai-service-id` | AIGate 每个请求都会携带；值必须等于 AIGate 的 `service_id`（例如 `aigate`），standalone 部署下同样必填。 |
 | 部署模式 | `standalone`（SQLite/文件存储，默认端口 `8420`）。 |
 
 例如，可在 Core 自身进程环境中设置 `TDAI_GATEWAY_HOST=0.0.0.0`、`TDAI_GATEWAY_PORT=8420`、
 `TDAI_GATEWAY_API_KEY=<token>`、`TDAI_SKILL_ENABLED=true`、`V3_STRICT_ISOLATION=1` 与
-`TDAI_LLM_*`。这些说明不修改任何 Core 源文件。
+`MEMORY_LLM_*`（不是 `TDAI_LLM_*`）。这些说明不修改任何 Core 源文件。
 
 **验收命令**（把主机与 token 换成你的实际值）：
 
@@ -457,8 +457,12 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
 | `cache_ttl_seconds` | `300` | 读侧缓存 TTL，`0`–`86400`；`0` 表示禁用读侧缓存。 |
 | `inject` | `true` | 读侧注入开关；设为 `false` 时只回写记忆。 |
 | `extract` | `true` | 写侧抽取/回写开关；设为 `false` 时只注入记忆。 |
+| `admin_user_key_credential_id` | `0` | 保存 Core 该实例 `system_admin` 的 `user_key` 的凭据（该凭据只含**一条** `location=header` 的 SecretItem，value 即该 `user_key`；AIGate 以 `x-tdai-user-key` 发送）。`auto_provision` 开启时必填（非 0）；启动期用 `POST /v3/meta/auth/verify` 校验（`valid` 且 `user.user_type == "system_admin"`），运行时每次请求解析。关闭自动开通时保持 `0`。 |
+| `auto_provision` | 配置了 `admin_user_key_credential_id` 时默认 `true`，否则 `false` | 开启按属主用户自动映射：后台开通器为每个启用的 AIGate 用户/项目创建 Core 同名 meta 用户、个人 team 与 default agent（`memory_user_mappings` 保存映射与加密的 `default_user_key`），没有手工绑定的 Key 继承属主映射。显式 `auto_provision=true` 却未设 `admin_user_key_credential_id` 会拒绝启动。 |
+| `internal_api_key_ids` | 空 | 额外的内部专用 LLM Key ID 列表：这些 Key 的请求既不注入也不回流（最高优先级，不能被 `memory_bindings` 覆盖）。网关每次快照刷新还会自动按名识别 admin 名下名为 `memory-core-llm` 的 Key；该列表作为显式兜底。 |
+| `meta_timeout_ms` | `5000` | Core 元数据（`/v3/meta/*`）请求的单次超时，`500`–`30000`。 |
 
-配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用 `credential_id`）：
+配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用凭据 ID；开启按用户自动映射并配置 Core 管理员 `user_key` 凭据）：
 
 ```json
 {
@@ -469,7 +473,11 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
   "char_budget": 6000,
   "cache_ttl_seconds": 300,
   "inject": true,
-  "extract": true
+  "extract": true,
+  "admin_user_key_credential_id": 8,
+  "auto_provision": true,
+  "internal_api_key_ids": [42],
+  "meta_timeout_ms": 5000
 }
 ```
 
@@ -492,6 +500,28 @@ bin/aigatectl credentials create --data @/tmp/memory-credential.json
 配置主密钥后 token 以密文落库，任何接口都不会回显明文。把返回的 `id` 填入 `credential_id`。
 token 不得写进记忆配置文件，也不得出现在进程命令行参数中。
 
+**1b. 创建 Core 管理员 `user_key` 凭据（按用户自动映射用）。** 开通器调用 `/v3/meta/*` 时用 Core
+`system_admin` 的 `user_key` 作为 `x-tdai-user-key`。另建一条**独立**凭据，只放这一条 `header`
+SecretItem（`key` 为 `x-tdai-user-key`，value 为该 `user_key`），绝不复用保存 `TDAI_GATEWAY_API_KEY`
+Bearer token 的 `credential_id`：
+
+```bash
+cat > /tmp/memory-admin-user-key-credential.json <<'JSON'
+{
+  "name": "memory-core-admin-user-key",
+  "secrets": [
+    {"key": "x-tdai-user-key", "value": "<system_admin_user_key>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-admin-user-key-credential.json
+```
+
+在 Core 侧（同一个 `service_id` 下）取该实例 `system_admin` 的 `user_key`（例如用实例 `system_admin`
+key 调 `POST /v3/meta/user-key/create`，带 Layer 1 Bearer + `x-tdai-service-id`）。`user_key` 不是网关
+API Key，**绝不能分发给普通用户**。把返回的凭据 `id` 填入 `admin_user_key_credential_id`；启动期会用
+`POST /v3/meta/auth/verify` 校验它确为 `system_admin`，运行时每次请求实时解析。
+
 **2. 启用集成并启动 AIGate。**
 
 ```bash
@@ -504,9 +534,16 @@ bin/aigate -db-type mysql -db-dsn '<dsn>' \
 
 仅当 Core 使用公网可达地址时才能省略 `-allow-private-upstreams=true`；见下文「网络与安全」。
 
-**3. 在 MemoryPanel 预置身份并添加绑定。** 先在 TencentDB Agent Memory 的 MemoryPanel 中创建好
-user、team、agent 与可选的 task（Core 会校验这些隔离 ID），再用 `aigatectl` 把一把 AIGate
-`sk-ag-` API Key 映射到它们：
+**3. 按用户自动映射与可选绑定。** 开启 `auto_provision: true` 后，启动存量扫描会为已有且启用的
+AIGate 用户/项目逐个开通，新用户创建时也会异步开通：网关为每位创建一个 Core 同名 meta 用户
+（`auth_provider: "aigate"`、`external_id: "aigate:<users.id>"`）、个人 team 与 `default` agent，把映射
+（以及加密的 `default_user_key`）写入 `memory_user_mappings` 并立即刷新进程内快照。**没有**
+`memory_bindings` 行的 Key 都会使用属主用户的映射；三元组按 `users.id` 锚定，用户改名不丢记忆空间，
+禁用或软删后不再自动映射。无需手工同步成员：数据面首次未命中时也会投递后台开通，并让该次请求 fail-open。
+
+`memory_bindings` 仅作例外覆盖，解析优先级为：`内部专用 Key 排除 > enabled=false（关闭记忆）> enabled=true（覆盖）> 属主用户自动映射`。
+**删除绑定会恢复默认按用户映射；如需关闭某个 Key 的记忆请用 `enabled=false`。** 只覆盖单个 Key 为
+指定身份（例如沿用旧共享空间）时再创建绑定：
 
 ```bash
 cat > /tmp/memory-binding.json <<'JSON'
@@ -526,6 +563,23 @@ bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
 `memory_user_id`、`team_id`、`agent_id` 必填，且不得包含空白字符或 `|`；`task_id` 可选。每个 API Key
 同时只能有一条生效绑定；可用 `aigatectl memory-binding list`、`update --id <id> --data @file` 与
 `delete --id <id>` 管理。修改绑定（例如换到另一个 agent）后，下一次请求即按新绑定执行。
+
+**4. Core 抽取 LLM 走 AIGate 专用 Key（防自我循环）。** Core 的 L1→L3 与 Skill 抽取调用必须走
+`admin` 名下的一把专用 API Key：
+
+- `name`：**`memory-core-llm`**（网关每次快照刷新都会自动识别 admin 名下该名称并把它排除在记忆
+  注入与回流之外；可再在 `internal_api_key_ids` 写它的 key ID 作显式兜底）；`max_tokens: 0`
+  （**绝不能小于 32000**：Core 抽取请求带 `maxTokens: 32000`，较小的 key 上限会截断 JSON）；
+  `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0`（不限）且不过期；绑定抽取模型（如
+  `hai/deepseek-flash`）。
+- Core `.env`（`deploy/global-images/.env`）需设置 **`MEMORY_LLM_BASE_URL`**、**`MEMORY_LLM_API_KEY`**
+  （专用 `sk-ag-…`）与 **`MEMORY_LLM_MODEL`**；改 `TDAI_LLM_*` 对脚本启动的容器无效。固定当前 Core 镜像
+  tag 后重跑 `./start-memory-core.sh` 重建容器（数据保存在 named volume 不丢）。
+- 用户较多前先调大 Core 实例配额：用 Layer 1 Bearer + `x-tdai-service-id` + `x-tdai-user-key: <system_admin user_key>`
+  调 `POST /v3/meta/config/instance/set`，请求体为
+  `{"module":"quota","param_name":"max_teams_per_instance","param_value":"2000"}`（`max_users_per_instance` 同理）；
+  Core 默认值为 100 / 500。
+- 必须**先**上线并重启启用排除规则的 AIGate，**再**把 Core 的 `MEMORY_LLM_*` 指向网关，避免抽取提示词被回流进记忆空间。
 
 **网关行为。** 在转发 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses` 之前，网关并发读取
 `/v3/core/read`、`/v3/scenario/ls` 与 `/v3/skill/listing`，把 `<aigate_memory_context>` 块追加到

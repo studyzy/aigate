@@ -1461,7 +1461,7 @@ export const zhCN: Record<MessageKey, string> = {
   "agentContext.mode.replace": "替换",
   "agentContext.mode.clear": "清空",
   "memory.title": "记忆库",
-  "memory.hint": "绑定把 sk-ag- API Key 映射到 MemoryCore 的身份（用户 / 团队 / 智能体 / 任务）；仅当网关以 -memory=core 启动时生效。",
+  "memory.hint": "默认所有未单独绑定的 Key 会按属主用户在 Memory 同名账号下自动隔离与沉淀（需网关以 -memory=core 启动且开启自动开通）；下方绑定仅作例外：启用时覆盖为指定三元组，停用（enabled=false）时关闭该 Key 的记忆；删除绑定会恢复默认按用户映射而非关闭。",
   "memory.new": "新建绑定",
   "memory.edit": "编辑绑定",
   "memory.apiKey": "API Key",
