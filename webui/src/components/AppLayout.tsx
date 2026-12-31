@@ -187,7 +187,7 @@ function NotificationBell() {
       theme="default"
       variant="text"
       aria-label={t("notification.bell")}
-      className="relative"
+      className="aigate-notification-bell relative"
       style={{ width: 32, height: 32, padding: 0 }}
       onClick={() => navigate("/my/notifications")}
     >
