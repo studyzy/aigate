@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, Checkbox, DatePicker, Input, Select, Table, type TableProps } from "tdesign-react";
 
 import type {
   AgentResponse,
@@ -19,10 +20,12 @@ import type {
 import { useMe } from "@/components/MeContext";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
 import { TokenDialog } from "@/components/TokenDialog";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Table, type Column } from "@/components/ui/Table";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -61,42 +64,51 @@ export function KeysPage() {
   const groupName = new Map<number, string>();
   (groups.data?.user_groups ?? []).forEach((g) => groupName.set(g.id, g.name));
 
-  const columns: Column<ApiKey>[] = [
+  const columns: TableProps<ApiKey>["columns"] = [
     {
-      key: "name",
-      header: t("key.name"),
-      render: (k) => (
-        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/keys/" + k.id}>
-          {k.name}
+      colKey: "name",
+      title: t("key.name"),
+      cell: ({ row }) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/keys/" + row.id}>
+          {row.name}
         </Link>
       ),
     },
-    { key: "prefix", header: t("key.prefix"), render: (k) => <span className="font-mono text-xs">{k.proxy_token_prefix}…</span> },
-    { key: "user", header: t("key.user"), render: (k) => userName.get(k.user_id) ?? "#" + k.user_id },
-    { key: "group", header: t("key.group"), render: (k) => groupName.get(k.group_id) ?? "—" },
     {
-      key: "models",
-      header: t("key.bindings"),
-      render: (k) => <KeyBindingsCell bindings={k.bindings} onOpen={() => setViewingBindings(k)} />,
+      colKey: "prefix",
+      title: t("key.prefix"),
+      cell: ({ row }) => <span className="font-mono text-xs">{row.proxy_token_prefix}…</span>,
+    },
+    { colKey: "user", title: t("key.user"), cell: ({ row }) => userName.get(row.user_id) ?? "#" + row.user_id },
+    { colKey: "group", title: t("key.group"), cell: ({ row }) => groupName.get(row.group_id) ?? "—" },
+    {
+      colKey: "models",
+      title: t("key.bindings"),
+      cell: ({ row }) => <KeyBindingsCell bindings={row.bindings} onOpen={() => setViewingBindings(row)} />,
     },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (k) => (k.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>,
     },
-    { key: "expires", header: t("key.expiresAt"), render: (k) => (k.expires_at ? formatDateTime(k.expires_at) : t("common.never")) },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (k) => (
+      colKey: "expires",
+      title: t("key.expiresAt"),
+      cell: ({ row }) => (row.expires_at ? formatDateTime(row.expires_at) : t("common.never")),
+    },
+    {
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(k)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" onClick={() => setRotating(k)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setRotating(row)}>
             {t("key.rotate")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(k)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -104,26 +116,31 @@ export function KeysPage() {
     },
   ];
 
+  const rows = list.data?.keys ?? [];
+  const emptyNode = (
+    <EmptyState
+      title={t("key.emptyTitle")}
+      description={t("key.emptyHint")}
+      action={<Button theme="primary" onClick={() => setCreating(true)}>{t("key.new")}</Button>}
+    />
+  );
+
   return (
     <section>
-      <PageHeader title={t("key.title")} actions={<Button onClick={() => setCreating(true)}>{t("key.new")}</Button>} />
+      <PageHeader
+        title={t("key.title")}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("key.new")}</Button>}
+      />
       {list.isError ? (
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        emptyNode
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.keys ?? []}
-          rowKey={(k) => k.id}
-          empty={
-            <EmptyState
-              title={t("key.emptyTitle")}
-              description={t("key.emptyHint")}
-              action={<Button onClick={() => setCreating(true)}>{t("key.new")}</Button>}
-            />
-          }
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -198,7 +215,7 @@ function KeyBindingsCell({
   if (bindings.length === 0) return <>—</>;
   if (bindings.length === 1) return <>{bindingName(bindings[0], t)}</>;
   return (
-    <Button variant="ghost" size="none" aria-haspopup="dialog" onClick={onOpen}>
+    <Button theme="default" variant="text" size="small" aria-haspopup="dialog" onClick={onOpen}>
       {t("key.bindingsCount", { count: bindings.length })}
     </Button>
   );
@@ -339,10 +356,15 @@ function KeyDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || form.name.trim() === ""}>
+          <Button
+            theme="primary"
+            tag="button"
+            onClick={() => save.mutate()}
+            disabled={save.isPending || form.name.trim() === ""}
+          >
             {t("common.save")}
           </Button>
         </>
@@ -350,48 +372,47 @@ function KeyDrawer({
     >
       <div className="space-y-3">
         <Field label={t("key.name")}>
-          <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <Input value={form.name} onChange={(value) => set("name", value)} />
         </Field>
         <Field label={t("key.user")}>
-          <Select value={form.user_id} onChange={(e) => selectOwner(Number(e.target.value))}>
-            <option value={0}>{t("common.select")}</option>
-            {isAdmin
-              ? users.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.username}
-                  </option>
-                ))
-              : null}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({t("project.tag")})
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={form.user_id}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: 0, label: t("common.select") },
+              ...(isAdmin ? users.map((u) => ({ value: u.id, label: u.username })) : []),
+              ...projects.map((p) => ({ value: p.id, label: p.name + " (" + t("project.tag") + ")" })),
+            ]}
+            onChange={(value) => selectOwner(Number(value))}
+          />
         </Field>
         {isAdmin ? (
           <Field label={t("key.group")}>
-            <Select value={form.group_id} onChange={(e) => set("group_id", Number(e.target.value))}>
-              <option value={0}>{t("common.select")}</option>
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={form.group_id}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("common.select") },
+                ...groups.map((g) => ({ value: g.id, label: g.name })),
+              ]}
+              onChange={(value) => set("group_id", Number(value))}
+            />
           </Field>
         ) : null}
         <Field label={t("key.maxTokens")}>
-          <Input type="number" min={0} value={form.max_tokens} onChange={(e) => set("max_tokens", Number(e.target.value))} />
+          <Input
+            type="number"
+            value={String(form.max_tokens)}
+            onChange={(value) => set("max_tokens", Number(value))}
+          />
         </Field>
         <div className="flex items-end gap-3">
           <div className="flex-1">
             <Field label={t("key.rpm")} hint={t("model.rpmHint")}>
               <Input
                 type="number"
-                min={0}
-                value={form.rpm_limit}
-                onChange={(e) => set("rpm_limit", Number(e.target.value))}
+                value={String(form.rpm_limit)}
+                onChange={(value) => set("rpm_limit", Number(value))}
               />
             </Field>
           </div>
@@ -399,18 +420,24 @@ function KeyDrawer({
             <Field label={t("key.tpm")}>
               <Input
                 type="number"
-                min={0}
-                value={form.tpm_limit}
-                onChange={(e) => set("tpm_limit", Number(e.target.value))}
+                value={String(form.tpm_limit)}
+                onChange={(value) => set("tpm_limit", Number(value))}
               />
             </Field>
           </div>
         </div>
         <Field label={t("key.expiresAt")} hint={t("common.never")}>
-          <Input
-            type="date"
-            value={form.expires_at ? form.expires_at.slice(0, 10) : ""}
-            onChange={(e) => set("expires_at", e.target.value ? e.target.value + "T00:00:00Z" : null)}
+          <DatePicker
+            mode="date"
+            allowInput
+            needConfirm={false}
+            clearable
+            format="YYYY-MM-DD"
+            value={toPickerText("date", form.expires_at)}
+            onChange={(value) => {
+              const date = fromPickerValue("date", value);
+              set("expires_at", date ? date + "T00:00:00Z" : null);
+            }}
           />
         </Field>
         <div>
@@ -419,31 +446,29 @@ function KeyDrawer({
         </div>
         <div className="space-y-2">
           <div className="text-sm font-medium text-slate-700">{t("key.bindings")}</div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              aria-label={t("key.allModels")}
-              data-testid="binding-all-models"
+          <div data-testid="binding-all-models" className="flex items-center gap-2 text-sm">
+            <Checkbox
               checked={allModels}
               onChange={() => toggleBinding(0)}
+              label={t("key.allModels")}
             />
-            <span>{t("key.allModels")}</span>
             <span className="text-xs text-slate-500">{t("key.allModelsHint")}</span>
-          </label>
+          </div>
           <div className="space-y-1">
             {(serviceModels.data?.service_models ?? []).map((m) => (
-              <label key={m.id} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  aria-label={m.name}
-                  data-testid={"binding-model-" + m.id}
+              <div
+                key={m.id}
+                data-testid={"binding-model-" + m.id}
+                className="flex items-center gap-2 text-sm"
+              >
+                <Checkbox
                   checked={form.bindings.some((b) => b.service_model_id === m.id)}
                   disabled={allModels}
                   onChange={() => toggleBinding(m.id)}
+                  label={m.name}
                 />
-                <span>{m.name}</span>
                 {m.enabled === false ? <span className="text-xs text-slate-500">{t("common.disabled")}</span> : null}
-              </label>
+              </div>
             ))}
           </div>
         </div>
@@ -451,36 +476,37 @@ function KeyDrawer({
           <div className="text-sm font-medium text-slate-700">{t("key.modelRateLimits")}</div>
           {modelRows.map((row, index) => (
             <div key={index} className="grid grid-cols-[1.6fr_1fr_1fr_auto] gap-2">
-              <Select
-                value={row.name}
-                data-testid={"model-limit-name-" + index}
-                onChange={(e) => setModelRow(index, { name: e.target.value })}
-              >
-                <option value="">{t("key.selectModel")}</option>
-                {(serviceModels.data?.service_models ?? []).map((m) => (
-                  <option key={m.id} value={m.name}>
-                    {m.name}
-                  </option>
-                ))}
-              </Select>
-              <Input
-                type="number"
-                min={0}
-                value={row.rpm}
-                placeholder={t("key.rpm")}
-                data-testid={"model-limit-rpm-" + index}
-                onChange={(e) => setModelRow(index, { rpm: Number(e.target.value) })}
-              />
-              <Input
-                type="number"
-                min={0}
-                value={row.tpm}
-                placeholder={t("key.tpm")}
-                data-testid={"model-limit-tpm-" + index}
-                onChange={(e) => setModelRow(index, { tpm: Number(e.target.value) })}
-              />
+              <div data-testid={"model-limit-name-" + index}>
+                <Select
+                  value={row.name}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: "", label: t("key.selectModel") },
+                    ...(serviceModels.data?.service_models ?? []).map((m) => ({ value: m.name, label: m.name })),
+                  ]}
+                  onChange={(value) => setModelRow(index, { name: String(value ?? "") })}
+                />
+              </div>
+              <div data-testid={"model-limit-rpm-" + index}>
+                <Input
+                  type="number"
+                  value={String(row.rpm)}
+                  placeholder={t("key.rpm")}
+                  onChange={(value) => setModelRow(index, { rpm: Number(value) })}
+                />
+              </div>
+              <div data-testid={"model-limit-tpm-" + index}>
+                <Input
+                  type="number"
+                  value={String(row.tpm)}
+                  placeholder={t("key.tpm")}
+                  onChange={(value) => setModelRow(index, { tpm: Number(value) })}
+                />
+              </div>
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
+                size="small"
                 onClick={() => setModelRows((rows) => rows.filter((_, i) => i !== index))}
               >
                 ×
@@ -488,7 +514,8 @@ function KeyDrawer({
             </div>
           ))}
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
             onClick={() => setModelRows((rows) => [...rows, { name: "", rpm: 0, tpm: 0 }])}
           >
             {t("key.addModelLimit")}
@@ -575,24 +602,27 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
         const tools = (catalog?.data?.tools ?? []).filter((tool) => tool.allowed);
         return (
           <div key={srv.id} className="rounded-md border border-line p-2">
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" aria-label={srv.name} checked={grant !== undefined} onChange={() => toggleServer(srv.id)} />
-              <span>{srv.name}</span>
+            <div className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={grant !== undefined}
+                onChange={() => toggleServer(srv.id)}
+                label={srv.name}
+              />
               <span className="font-mono text-xs text-slate-500">{srv.prefix}</span>
-            </label>
+            </div>
             {grant ? (
               <div className="mt-2 pl-6">
-                <label className="mb-1 flex items-center gap-2 text-xs text-slate-500">
-                  <input
-                    type="checkbox"
-                    aria-label={t("key.mcpToolsHint")}
-                    data-testid={"mcp-allow-all-" + srv.id}
+                <div
+                  data-testid={"mcp-allow-all-" + srv.id}
+                  className="mb-1 flex items-center gap-2 text-xs text-slate-500"
+                >
+                  <Checkbox
                     checked={grant.allowed_tools.length === 0}
                     disabled={tools.length === 0}
                     onChange={() => toggleAllowAll(srv.id, tools.map((tool) => tool.name))}
+                    label={t("key.mcpToolsHint")}
                   />
-                  {t("key.mcpToolsHint")}
-                </label>
+                </div>
                 {catalog?.isError ? <p className="text-xs text-red-600 dark:text-red-400">{t("key.mcpToolsFailed")}</p> : null}
                 {catalog?.isLoading ? <p className="text-xs text-slate-500">{t("key.mcpToolsLoading")}</p> : null}
                 {catalog?.isSuccess && tools.length === 0 ? (
@@ -600,15 +630,13 @@ function MCPGrantEditor({ value, onChange }: { value: KeyMCPServerGrant[]; onCha
                 ) : null}
                 <div className="space-y-1">
                   {tools.map((tool) => (
-                    <label key={tool.name} className="flex items-center gap-2 text-sm" title={tool.description}>
-                      <input
-                        type="checkbox"
-                        aria-label={tool.name}
+                    <div key={tool.name} className="flex items-center gap-2 text-sm" title={tool.description}>
+                      <Checkbox
                         checked={grant.allowed_tools.includes(tool.name)}
                         onChange={() => toggleTool(srv.id, tool.name)}
+                        label={tool.name}
                       />
-                      {tool.name}
-                    </label>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -643,16 +671,14 @@ function AgentGrantEditor({ value, onChange }: { value: KeyAgentGrant[]; onChang
         <p className="text-xs text-slate-500">{t("key.noAgents")}</p>
       ) : null}
       {(agents.data?.agents ?? []).map((agent) => (
-        <label key={agent.id} className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            aria-label={agent.name}
+        <div key={agent.id} className="flex items-center gap-2 text-sm">
+          <Checkbox
             checked={value.some((g) => g.agent_id === agent.id)}
             onChange={() => toggle(agent.id)}
+            label={agent.name}
           />
-          <span>{agent.name}</span>
           {agent.enabled === false ? <span className="text-xs text-slate-500">{t("common.disabled")}</span> : null}
-        </label>
+        </div>
       ))}
     </div>
   );

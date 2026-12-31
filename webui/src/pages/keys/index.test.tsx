@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { MeContext } from "@/components/MeContext";
+import { changeInput, clickCheckbox, selectOptionIn } from "@/test/tdesign";
 
 import { KeysPage } from "./index";
 
@@ -122,7 +123,11 @@ async function openEditor(keyName: string) {
 }
 
 function checkbox(testId: string) {
-  return screen.getByTestId(testId) as HTMLInputElement;
+  // TDesign Checkbox 的 data-testid 落在我们的外层容器上，真实 input 在其内部。
+  const root = screen.getByTestId(testId);
+  const input = root.matches('input[type="checkbox"]') ? root : root.querySelector('input[type="checkbox"]');
+  if (!input) throw new Error("checkbox not found: " + testId);
+  return input as HTMLInputElement;
 }
 
 function savedBindings(method: "PUT" | "POST") {
@@ -151,7 +156,7 @@ describe("KeysPage model bindings", () => {
 
     expect((await screen.findByTestId("binding-model-2")) as HTMLInputElement).toBeTruthy();
     expect(checkbox("binding-model-2").checked).toBe(true);
-    fireEvent.click(checkbox("binding-all-models"));
+    await clickCheckbox("All models");
 
     expect(checkbox("binding-all-models").checked).toBe(true);
     for (const m of serviceModels) {
@@ -159,7 +164,7 @@ describe("KeysPage model bindings", () => {
       expect(checkbox("binding-model-" + m.id).checked).toBe(false);
     }
 
-    fireEvent.click(checkbox("binding-all-models"));
+    await clickCheckbox("All models");
     expect(checkbox("binding-all-models").checked).toBe(false);
     for (const m of serviceModels) {
       expect(checkbox("binding-model-" + m.id).disabled).toBe(false);
@@ -176,7 +181,8 @@ describe("KeysPage model bindings", () => {
     renderPage();
     await openEditor("plain-key");
 
-    fireEvent.click(await screen.findByTestId("binding-all-models"));
+    await screen.findByTestId("binding-all-models");
+    await clickCheckbox("All models");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -188,7 +194,8 @@ describe("KeysPage model bindings", () => {
     renderPage();
     await openEditor("plain-key");
 
-    fireEvent.click(await screen.findByTestId("binding-model-4"));
+    await screen.findByTestId("binding-model-4");
+    await clickCheckbox("e2e-vision");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -246,7 +253,9 @@ describe("KeysPage model bindings", () => {
 
     fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit key" });
-    expect(within(drawer).getByRole("option", { name: "Ops (project)" })).toBeTruthy();
+    const ownerInput = within(drawer).getByLabelText("User") as HTMLInputElement;
+    await selectOptionIn(ownerInput, "Ops (project)");
+    expect(ownerInput).toHaveValue("Ops (project)");
   });
 
   it("scopes group admin key editing to projects and skips MCP/agent admin queries", async () => {
@@ -256,11 +265,11 @@ describe("KeysPage model bindings", () => {
     expect(within(drawer).queryByText("Agents")).toBeNull();
     expect(within(drawer).queryByText("MCP servers")).toBeNull();
     expect(within(drawer).queryByLabelText("Group")).toBeNull();
-    const ownerOptions = within(within(drawer).getByLabelText("User"))
-      .getAllByRole("option")
-      .map((option) => option.textContent);
-    expect(ownerOptions).toContain("Ops (project)");
-    expect(ownerOptions).not.toContain("admin");
+    const ownerInput = within(drawer).getByLabelText("User") as HTMLInputElement;
+    await selectOptionIn(ownerInput, "Ops (project)");
+    expect(ownerInput).toHaveValue("Ops (project)");
+    // 组管理员只能把密钥指派给项目，owner 下拉不暴露 admin 用户。
+    await expect(selectOptionIn(ownerInput, "admin")).rejects.toThrow("TDesign option not found: admin");
     const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));
     expect(paths).not.toContain("/admin/mcp/servers");
     expect(paths).not.toContain("/admin/agents");
@@ -281,8 +290,8 @@ describe("KeysPage model bindings", () => {
     renderPage("group_admin");
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "scoped-key" } });
-    fireEvent.change(within(drawer).getByLabelText("User"), { target: { value: "2" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "scoped-key");
+    await selectOptionIn(within(drawer).getByLabelText("User") as HTMLElement, "Ops (project)");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -333,7 +342,7 @@ describe("KeysPage Agent grants", () => {
     // 既有授权默认勾选。
     expect((within(drawer).getByLabelText("planner") as HTMLInputElement).checked).toBe(true);
 
-    fireEvent.click(weather);
+    await clickCheckbox("weather");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -352,7 +361,7 @@ describe("KeysPage Agent grants", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "fresh");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -392,11 +401,11 @@ describe("KeysPage MCP tool grants", () => {
     renderPage();
     await openEditor("plain-key");
 
-    const allowAll = await screen.findByTestId("mcp-allow-all-1") as HTMLInputElement;
-    expect(allowAll.checked).toBe(false);
+    await screen.findByTestId("mcp-allow-all-1");
+    expect(checkbox("mcp-allow-all-1").checked).toBe(false);
     expect((screen.getByLabelText("list_repos") as HTMLInputElement).checked).toBe(true);
 
-    fireEvent.click(screen.getByLabelText("list_repos"));
+    await clickCheckbox("list_repos");
     expect(screen.queryByTestId("mcp-allow-all-1")).toBeNull();
     expect((screen.getByLabelText("github") as HTMLInputElement).checked).toBe(false);
 
@@ -413,10 +422,10 @@ describe("KeysPage MCP tool grants", () => {
     renderPage();
     await openEditor("plain-key");
 
-    const allowAll = await screen.findByTestId("mcp-allow-all-1") as HTMLInputElement;
-    expect(allowAll.checked).toBe(true);
-    fireEvent.click(allowAll);
-    expect((screen.getByTestId("mcp-allow-all-1") as HTMLInputElement).checked).toBe(false);
+    await screen.findByTestId("mcp-allow-all-1");
+    expect(checkbox("mcp-allow-all-1").checked).toBe(true);
+    await clickCheckbox("Leave every tool unchecked");
+    expect(checkbox("mcp-allow-all-1").checked).toBe(false);
     expect((screen.getByLabelText("list_repos") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText("create_issue") as HTMLInputElement).checked).toBe(true);
 

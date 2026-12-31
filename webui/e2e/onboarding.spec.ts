@@ -1,6 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 import {
+  chooseSelect,
+  clickCheckbox,
   createCredential,
   createCredentialInDialog,
   createDecisionModel,
@@ -88,8 +90,9 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   // 密钥页页头与空态各有一个 New key，同样取第一个。
   await page.getByRole("button", { name: "New key" }).first().click();
   await page.getByLabel("Name").fill("e2e-key");
-  await page.getByLabel("User").selectOption({ label: "e2e-user" });
-  await page.getByLabel("e2e-chat").check();
+  await chooseSelect(page, { label: "User" }, "e2e-user");
+  await clickCheckbox(page, "e2e-chat");
+  await expect(page.getByRole("checkbox", { name: "e2e-chat", exact: true })).toBeChecked();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("token-value")).toBeVisible();
   await expect(page.getByTestId("token-value")).toHaveText(/^sk-ag-/);

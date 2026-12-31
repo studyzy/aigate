@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, login, seed } from "./helpers";
+import { ADMIN_TOKEN, clickCheckbox, login, seed } from "./helpers";
 
 // run.sh 拉起 mock-mcp.mjs 并导出该地址；直跑 playwright 时回落到约定端口。
 const MCP_URL = process.env.WEBUI_MCP_MOCK_URL ?? "http://127.0.0.1:19091/mcp";
@@ -37,7 +37,8 @@ test("新建 → 测试连接 → 配置密钥授权 → 列表可见", async ({
   await keyRow.getByRole("button", { name: "Edit", exact: true }).click();
   const keyDialog = page.getByRole("dialog");
   await expect(keyDialog.getByText("MCP servers")).toBeVisible();
-  await keyDialog.getByRole("checkbox", { name: SERVER_NAME, exact: true }).check();
+  await clickCheckbox(keyDialog, SERVER_NAME);
+  await expect(keyDialog.getByRole("checkbox", { name: SERVER_NAME, exact: true })).toBeChecked();
   await keyDialog.getByRole("button", { name: "Save" }).click();
   await expect(keyDialog).toHaveCount(0);
 

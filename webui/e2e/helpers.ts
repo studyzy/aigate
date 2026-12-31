@@ -351,6 +351,16 @@ export async function chooseSelect(
 }
 
 /**
+ * clickCheckbox 驱动 TDesign Checkbox：原生 input 被 1px 隐藏并由可见 label 承接点击，
+ * 直接对 input 调 check() 会被可见装饰节点拦截；这里按可见 label 文本点击根 label 触发勾选。
+ */
+export async function clickCheckbox(scope: Page | Locator, label: string | RegExp): Promise<void> {
+  const box = scope.locator("label.t-checkbox").filter({ hasText: label });
+  await expect(box).toHaveCount(1);
+  await box.click();
+}
+
+/**
  * fillDateTime 驱动 TDesign DatePicker（allowInput + needConfirm=false；手动输入必须 Enter 提交）。
  * 输入后 Enter；由调用方原有 URL/状态断言确认生效。TimePicker 请用 fillTime。
  */
