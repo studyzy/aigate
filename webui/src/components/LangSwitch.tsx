@@ -1,39 +1,30 @@
-import { useI18n, type Lang } from "@/i18n";
+import { Select } from "tdesign-react";
+import { InternetIcon } from "tdesign-icons-react";
 
-function GlobeIcon() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      aria-hidden="true"
-      className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <circle cx="10" cy="10" r="7" />
-      <path d="M3 10h14M10 3a11.5 11.5 0 010 14M10 3a11.5 11.5 0 000 14" />
-    </svg>
-  );
-}
+import { useI18n, type Lang } from "@/i18n";
 
 export function LangSwitch() {
   const { pref, setLang, t } = useI18n();
+  const options = [
+    { value: "system", label: t("lang.system") },
+    { value: "en", label: t("lang.en") },
+    { value: "zh-CN", label: t("lang.zh-CN") },
+  ];
   return (
-    <label className="flex items-center gap-1.5 text-sm text-slate-600 sm:gap-2">
-      <GlobeIcon />
-      <span className="hidden font-medium sm:inline">{t("lang.label")}</span>
-      <select
-        aria-label={t("lang.label")}
-        className="h-9 max-w-[104px] rounded-lg border border-line bg-surface px-2 text-[13px] text-slate-700 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20 sm:max-w-none"
-        value={pref}
-        onChange={(e) => setLang(e.target.value as Lang)}
-      >
-        <option value="system">{t("lang.system")}</option>
-        <option value="en">{t("lang.en")}</option>
-        <option value="zh-CN">{t("lang.zh-CN")}</option>
-      </select>
-    </label>
+    <div data-testid="lang-switch" className="w-[112px] sm:w-[128px]">
+      <label className="flex items-center gap-1.5 text-sm text-slate-600 sm:gap-2">
+        <span aria-hidden="true" data-switch-icon="lang" className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+          <InternetIcon size={16} />
+        </span>
+        <span className="sr-only font-medium sm:not-sr-only">{t("lang.label")}</span>
+        <Select
+          value={pref}
+          options={options}
+          onChange={(value) => setLang(value as Lang)}
+          popupProps={{ destroyOnClose: true }}
+          size="medium"
+        />
+      </label>
+    </div>
   );
 }

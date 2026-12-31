@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-import { login } from "./helpers";
+import { chooseSelect, login } from "./helpers";
 
 test("switches theme to dark, persists it, and applies before first paint", async ({ page }) => {
   await login(page);
-  await page.getByLabel("Theme").selectOption("dark");
+  await chooseSelect(page, { testId: "theme-switch" }, "Dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   expect(bg).toBe("rgb(21, 21, 23)");
@@ -23,7 +23,7 @@ test("system theme follows prefers-color-scheme", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await login(page);
   const select = page.getByLabel("Theme");
-  await expect(select).toHaveValue("system");
+  await expect(select).toHaveValue("System");
   await expect(page.locator("html")).toHaveClass(/dark/);
 
   await page.emulateMedia({ colorScheme: "light" });
