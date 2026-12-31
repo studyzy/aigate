@@ -238,3 +238,19 @@ func TestFlattenYAMLConfig(t *testing.T) {
 		}
 	})
 }
+
+// TestExampleConfigCoversAllLeaves：etc 全量示例必须覆盖映射表全部叶子键，新增配置项漏写示例时失败。
+func TestExampleConfigCoversAllLeaves(t *testing.T) {
+	flat, err := flattenYAMLConfig("../../etc/aigate.example.yaml")
+	if err != nil {
+		t.Fatalf("flattenYAMLConfig(etc example) err = %v", err)
+	}
+	if len(flat) != len(yamlLeaves) {
+		t.Fatalf("etc example has %d keys, want %d", len(flat), len(yamlLeaves))
+	}
+	for _, leaf := range yamlLeaves {
+		if _, ok := flat[leaf.key]; !ok {
+			t.Errorf("etc example missing key %q (%s)", leaf.key, leaf.path)
+		}
+	}
+}

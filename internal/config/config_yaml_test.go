@@ -249,6 +249,15 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 	}
 }
 
+// TestLoad_ExampleConfigs：仓库内两份示例 YAML 必须始终能被新嵌套加载器成功加载。
+func TestLoad_ExampleConfigs(t *testing.T) {
+	for _, p := range []string{"../../etc/aigate.example.yaml", "../../docs/aigate.example.yaml"} {
+		if _, err := config.Load([]string{"-config", p, "-dev"}); err != nil {
+			t.Fatalf("Load(-config %s -dev) err = %v", p, err)
+		}
+	}
+}
+
 // TestLoad_PrecedenceFlagEnvYAMLDefault：同一键按默认值 < YAML < 环境变量 < 命令行优先级覆盖。
 func TestLoad_PrecedenceFlagEnvYAMLDefault(t *testing.T) {
 	t.Setenv("AIGATE_ADDR", "")
