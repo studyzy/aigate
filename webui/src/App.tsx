@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { RouterProvider } from "react-router-dom";
 
+import { TDesignBridge } from "./components/td/TDesignBridge";
 import { ToastProvider } from "./components/ui/Toast";
 import { useI18n } from "./i18n";
 import { setLocale } from "./lib/format";
@@ -21,10 +22,12 @@ function LocaleSync() {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <ToastProvider>
-        <LocaleSync />
-        <RouterProvider router={router} />
-      </ToastProvider>
+      <TDesignBridge>
+        <ToastProvider>
+          <LocaleSync />
+          <RouterProvider router={router} />
+        </ToastProvider>
+      </TDesignBridge>
     </QueryClientProvider>
   );
 }
