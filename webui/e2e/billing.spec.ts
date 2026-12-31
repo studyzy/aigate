@@ -335,8 +335,10 @@ test("edits billing calendar and currency rates", async ({ page, request }) => {
   await expect(page.getByRole("heading", { name: "Billing calendar" })).toBeVisible();
 
   // 固定用 2026 的日期：切换年份后按年取数据，刷新后仍停在该年。
+  // 跨年后默认年份可能晚于 2026，故按当前显示年份选择向前或向后翻页。
   while ((await page.getByTestId("calendar-year").innerText()) !== "2026") {
-    await page.getByRole("button", { name: "Next year" }).click();
+    const shown = Number(await page.getByTestId("calendar-year").innerText());
+    await page.getByRole("button", { name: shown < 2026 ? "Next year" : "Previous year" }).click();
   }
 
   const holiday = page.getByTestId("calendar-day-2026-01-01");
