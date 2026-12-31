@@ -39,6 +39,7 @@ var yamlLeaves = []yamlLeaf{
 	// server
 	{"server.addr", "addr", "string"},
 	{"server.proxy-addr", "proxy-addr", "string"},
+	{"server.debug-addr", "debug-addr", "string"},
 	{"server.timezone", "timezone", "string"},
 	{"server.dev", "dev", "bool"},
 	// database

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Loopback-only pprof debug server.** New `server.debug-addr` (`-debug-addr` / `AIGATE_DEBUG_ADDR`, default empty = disabled) starts a dedicated `http.ServeMux` serving only `/debug/pprof/*` on a loopback IP literal (`127.0.0.0/8` or `::1`, port `0`..`65535`); wildcards (`:6060`, `0.0.0.0`, `[::]`) and hostnames (`localhost`) are rejected at startup.
 - **Configurable slow SQL log threshold.** New `logging.slow-sql-threshold-ms` (`-log-slow-sql-threshold-ms` / `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS`, default `200` ms, `0` disables slow SQL logging) controls GORM's slow-query threshold; SQL errors are unaffected.
 - **DeepSeek Tools API proxy.** Adds four data-plane routes: `POST /v1/tools/search`,
   `POST /v1/tools/fetch` and their `/{provider}` mirrors (canonical paths default to provider

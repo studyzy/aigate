@@ -38,6 +38,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/callback"
 	"github.com/tencentcloud/aigate/internal/config"
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/debugsrv"
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/finops"
 	"github.com/tencentcloud/aigate/internal/guardrail"
@@ -645,6 +646,14 @@ func run() error {
 		}
 		// http.Server.Shutdown 不跟踪也不关闭 hijack 的连接：注册回调在停机时关闭在途隧道与 inspect 连接。
 		proxySrv.RegisterOnShutdown(agentProxy.Close)
+	}
+	debugSrv, err := debugsrv.Start(cfg.DebugAddr)
+	if err != nil {
+		return fmt.Errorf("start debug server: %w", err)
+	}
+	if debugSrv != nil {
+		addCleanup(func(ctx context.Context) { _ = debugSrv.Shutdown(ctx) })
+		logger.Info("pprof debug server listening", "addr", debugSrv.Addr())
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

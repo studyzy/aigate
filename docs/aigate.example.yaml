@@ -9,6 +9,7 @@
 server:
   addr: ":8080"
   proxy-addr: ""
+  debug-addr: ""
   timezone: Asia/Shanghai
 
 database:

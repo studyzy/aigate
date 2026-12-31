@@ -200,13 +200,14 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`debug-addr` 非回环 IP 字面量/主机名/通配地址或端口非法、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
 | `-config` | `AIGATE_CONFIG` | （空） | YAML 总配置文件路径；为空则不解析任何配置文件（不隐式发现 `aigate.yaml` 等）。指定后文件缺失/不可读、YAML 语法错误、未知键（含值为 `null` 的未知键）、已知键值为 `null` 或类型不符都会拒绝启动；`config` 不能写入 YAML。见「YAML 配置文件」。 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址，不能为空。 |
 | `-proxy-addr` | `AIGATE_PROXY_ADDR` | （空） | Agent HTTPS 透明代理监听地址；为空（默认）时关闭，不监听、不生成 CA、无新增启动依赖；非空时额外启动独立代理监听（仅代理语义，不暴露管理面/数据面/WebUI 路由），启动日志输出 `agent proxy listening`（带 `addr`）。**只应绑定受信内网地址，不要暴露公网**；代理 URL 为 `http://`，Basic 凭据明文经内网一跳。CA 生成与失败拒绝启动见下文「Agent 透明代理（HTTPS 前向代理）」。 |
+| `-debug-addr` | `AIGATE_DEBUG_ADDR` | （空） | pprof 调试 HTTP 服务监听地址；为空（默认）时关闭。非空仅接受回环 IP 字面量（`127.0.0.0/8` 或 `::1`）加端口 `0`..`65535`（端口 `0` 表示随机分配），如 `127.0.0.1:6060`；拒绝 `:6060`、`0.0.0.0`、`[::]`、`localhost` 及域名。使用独立 `http.ServeMux` 只暴露 `/debug/pprof/*`（不含 `/healthz` 与业务路由），随网关优雅停机。 |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite`、`mysql`、`postgres`、`kingbase` 或 `opengauss`。 |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径、MySQL DSN 或 PostgreSQL DSN（`postgres`、`kingbase`、`opengauss`），不能为空。 |
 | `-dev` | `AIGATE_DEV` | `false` | 开发模式。只放宽两项默认值：允许缺主密钥（明文存储 + 启动告警），`-allow-private-upstreams` 默认 `true`；其余一律严格，显式 flag/环境变量仍优先。不要用于生产。 |
@@ -321,6 +322,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | --- | --- | --- | --- |
 | `server.addr` | `-addr` | `AIGATE_ADDR` | string |
 | `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.debug-addr` | `-debug-addr` | `AIGATE_DEBUG_ADDR` | string |
 | `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
 | `server.dev` | `-dev` | `AIGATE_DEV` | bool |
 | `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |

@@ -48,6 +48,12 @@ server:
   # 只应绑定受信内网地址，不要暴露公网；代理 URL 为 http://，Basic 凭据明文经内网一跳。
   proxy-addr: ""
 
+  # pprof 调试 HTTP 服务监听地址（仅暴露 /debug/pprof/，不挂业务路由）。
+  # 对应 flag: -debug-addr ｜ 环境变量: AIGATE_DEBUG_ADDR
+  # 默认值: ""（关闭）。非空仅接受回环 IP 字面量加端口（如 "127.0.0.1:6060"，端口 0 表示随机分配），
+  # 拒绝 ":6060"、"0.0.0.0"、"localhost" 及域名，非法值拒绝启动。
+  debug-addr: ""
+
   # 业务时区（IANA 名称），用于配额窗口与日聚合标签。
   # 对应 flag: -timezone ｜ 环境变量: AIGATE_TIMEZONE
   # 默认值: Asia/Shanghai；必须是可加载的 IANA 时区名，否则拒绝启动。

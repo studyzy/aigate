@@ -26,6 +26,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/debugsrv"
 	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/mcp"
 )
@@ -86,6 +87,7 @@ type Config struct {
 	ConfigFile                   string        `mapstructure:"-"`                               // YAML 配置文件路径（-config / AIGATE_CONFIG；不来自 YAML/viper）
 	Addr                         string        `mapstructure:"addr"`                            // 监听地址，如 127.0.0.1:8080
 	ProxyAddr                    string        `mapstructure:"proxy-addr"`                      // Agent HTTPS 透明代理监听地址（空 = 关闭）
+	DebugAddr                    string        `mapstructure:"debug-addr"`                      // pprof 调试服务监听地址（仅回环 IP 字面量，空 = 关闭）
 	DBType                       string        `mapstructure:"db-type"`                         // sqlite | mysql | postgres | kingbase | opengauss
 	DBDSN                        string        `mapstructure:"db-dsn"`                          // SQLite 文件路径；MySQL DSN；PostgreSQL 协议 DSN（postgres/kingbase/opengauss）
 	Timezone                     string        `mapstructure:"timezone"`                        // IANA 时区名（配额窗口与日聚合的业务口径）
@@ -246,6 +248,9 @@ func (c *Config) validate() error {
 	}
 	if c.LogSlowSQLThresholdMS < 0 {
 		return fmt.Errorf("log-slow-sql-threshold-ms must be >= 0 (0 = disable slow SQL logging)")
+	}
+	if err := debugsrv.ValidateAddr(c.DebugAddr); err != nil {
+		return fmt.Errorf("debug-addr: %w", err)
 	}
 	// 请求日志三项配置：非法值一律在启动期拒绝，禁止静默归一（design：请求日志插件能力）。
 	if c.RequestLog == "" {

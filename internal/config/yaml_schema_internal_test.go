@@ -33,20 +33,20 @@ func writeSchemaYAML(t *testing.T, content string) string {
 	return path
 }
 
-// TestYAMLSchemaBuild：叶子表 49 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
+// TestYAMLSchemaBuild：叶子表 50 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
 func TestYAMLSchemaBuild(t *testing.T) {
-	if got := len(yamlLeaves); got != 49 {
-		t.Fatalf("len(yamlLeaves) = %d, want 49", got)
+	if got := len(yamlLeaves); got != 50 {
+		t.Fatalf("len(yamlLeaves) = %d, want 50", got)
 	}
 	schema := defaultYAMLSchema
-	if got := len(schema.leaves); got != 49 {
-		t.Fatalf("len(schema.leaves) = %d, want 49", got)
+	if got := len(schema.leaves); got != 50 {
+		t.Fatalf("len(schema.leaves) = %d, want 50", got)
 	}
-	if got := len(schema.leafByPath); got != 49 {
-		t.Fatalf("len(schema.leafByPath) = %d, want 49", got)
+	if got := len(schema.leafByPath); got != 50 {
+		t.Fatalf("len(schema.leafByPath) = %d, want 50", got)
 	}
-	if got := len(schema.pathByKey); got != 49 {
-		t.Fatalf("len(schema.pathByKey) = %d, want 49", got)
+	if got := len(schema.pathByKey); got != 50 {
+		t.Fatalf("len(schema.pathByKey) = %d, want 50", got)
 	}
 	for _, leaf := range yamlLeaves {
 		if schema.sections[leaf.path] {
@@ -97,8 +97,8 @@ func TestYAMLSchemaMatchesConfig(t *testing.T) {
 		}
 		fieldKinds[tag] = configFieldKind(t, field)
 	}
-	if got := len(fieldKinds); got != 49 {
-		t.Errorf("Config mapstructure tag count = %d, want 49", got)
+	if got := len(fieldKinds); got != 50 {
+		t.Errorf("Config mapstructure tag count = %d, want 50", got)
 	}
 	leafKinds := map[string]string{}
 	for _, leaf := range yamlLeaves {

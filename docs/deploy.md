@@ -246,7 +246,7 @@ outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-day
 `max-request-body-mb` outside `1`..`1024`, a non-positive
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
 non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, a proxy
-CA load/decrypt failure while `proxy-addr` is set, an empty `request-log`/`callback`
+CA load/decrypt failure while `proxy-addr` is set, an invalid `debug-addr` (non-loopback, hostname, wildcard or malformed port), an empty `request-log`/`callback`
 name or an invalid config object/path for either or
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
 object/path, a malformed master key, a missing master key when `-dev` is not
@@ -268,6 +268,7 @@ overridden still refuses to start.
 | `-config` | `AIGATE_CONFIG` | (empty) | Path to the YAML configuration file; empty means no file is read (no implicit discovery of `aigate.yaml` etc.). A missing/unreadable file, YAML syntax error, unknown key (including an unknown key with value `null`), known key with a `null` value, or type mismatch refuses to start; `config` cannot be written in YAML. See "YAML configuration file". |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address. Must not be empty. |
 | `-proxy-addr` | `AIGATE_PROXY_ADDR` | (empty) | Agent HTTPS forward-proxy listen address. Empty (the default) disables the proxy: no listener, no CA generation, no extra startup dependency. Non-empty starts an independent proxy listener that serves only proxy semantics (`CONNECT host:443`) and exposes no `/admin/*`, `/v1/*` or WebUI routes; startup logs `agent proxy listening` with `addr`. **Bind it to a trusted internal address only; never expose it publicly.** The proxy URL is plain `http://` (the Basic credential crosses the internal hop in plaintext); issue dedicated revocable keys for the proxy. CA generation and startup refusal are described under "Agent HTTPS forward proxy" and in [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md). |
+| `-debug-addr` | `AIGATE_DEBUG_ADDR` | (empty) | Loopback-only pprof debug HTTP server listen address. Empty (the default) disables it. Non-empty must be a loopback IP literal (`127.0.0.0/8` or `::1`) with port `0`..`65535` (port `0` picks a free port), e.g. `127.0.0.1:6060`; `:6060`, `0.0.0.0`, `[::]`, `localhost` and DNS names are rejected. Uses a dedicated `http.ServeMux` exposing only `/debug/pprof/*` (never `/healthz` or business routes) and shuts down gracefully with the gateway. |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite`, `mysql`, `postgres`, `kingbase` or `opengauss`. |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path, MySQL DSN, or PostgreSQL DSN (`postgres`, `kingbase`, `opengauss`). Must not be empty. |
 | `-dev` | `AIGATE_DEV` | `false` | Development mode. Relaxes exactly two defaults: a missing master key is allowed (plaintext storage plus a startup warning), and `-allow-private-upstreams` defaults to `true`. Everything else stays strict, and an explicit flag or env value still overrides. Do not use in production. |
@@ -404,6 +405,7 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 49 op
 | --- | --- | --- | --- |
 | `server.addr` | `-addr` | `AIGATE_ADDR` | string |
 | `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.debug-addr` | `-debug-addr` | `AIGATE_DEBUG_ADDR` | string |
 | `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
 | `server.dev` | `-dev` | `AIGATE_DEV` | bool |
 | `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |
