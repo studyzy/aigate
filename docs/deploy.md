@@ -502,7 +502,7 @@ skill injection and archival are inactive.
 
 For example, Core can be started with `TDAI_GATEWAY_HOST=0.0.0.0`,
 `TDAI_GATEWAY_PORT=8420`, `TDAI_GATEWAY_API_KEY=<token>`, `TDAI_SKILL_ENABLED=true`,
-`V3_STRICT_ISOLATION=1` and the `TDAI_LLM_*` settings in its own process environment. No Core
+`V3_STRICT_ISOLATION=1` and the `MEMORY_LLM_*` settings (`MEMORY_LLM_BASE_URL` / `MEMORY_LLM_API_KEY` / `MEMORY_LLM_MODEL`) in its own process environment. No Core
 source files are modified by these instructions.
 
 **Acceptance checks** (replace the host and token with your own values):
@@ -545,7 +545,7 @@ JSON object; unknown fields, trailing content and out-of-range values reject sta
 | `cache_ttl_seconds` | `300` | Read-side cache TTL, `0`–`86400`; `0` disables read caching. |
 | `inject` | `true` | Read-side injection switch. Set `false` to only write memory back. |
 | `extract` | `true` | Write-side extraction switch. Set `false` to only inject memory. |
-| `admin_user_key_credential_id` | `0` | Credential holding the Core `system_admin` `user_key` (a credential with a **single** `location=header` secret item whose value is that `user_key`; AIGate sends it as `x-tdai-user-key`). Required (non-zero) when `auto_provision` is enabled; validated at startup with `POST /v3/meta/auth/verify` (`valid` and `user.user_type == "system_admin"`) and resolved on every request. Leave `0` when auto-provisioning is off. |
+| `admin_user_key_credential_id` | `0` | Credential holding the Core `system_admin` `user_key` (its **first header secret item** — `location=header` (or empty) — holds that `user_key`; AIGate sends it as `x-tdai-user-key`). Required (non-zero) when `auto_provision` is enabled; validated at startup with `POST /v3/meta/auth/verify` (`valid` and `user.user_type == "system_admin"`) and resolved on every request. Leave `0` when auto-provisioning is off. |
 | `auto_provision` | `true` when `admin_user_key_credential_id` is set, else `false` | Enables automatic per-owner-user mapping: the gateway creates a same-name Core meta user + personal team + default agent for every enabled AIGate user/project (background provisioner, `memory_user_mappings` stores the mapping and the encrypted `default_user_key`), and keys without their own binding inherit the owner's mapping. Explicit `auto_provision=true` without `admin_user_key_credential_id` rejects startup. |
 | `internal_api_key_ids` | empty | Extra AIGate API key IDs whose requests are excluded from memory injection and write-back (highest priority, cannot be overridden by `memory_bindings`). The gateway additionally auto-discovers the admin-owned key named `memory-core-llm` on every snapshot reload; list exists as an explicit safety net. |
 | `meta_timeout_ms` | `5000` | Per-request timeout for Core meta (`/v3/meta/*`) calls, `500`–`30000`. |
@@ -666,7 +666,7 @@ skill extraction calls must go through a dedicated AIGate API key owned by `admi
 
 - `name`: **`memory-core-llm`** (the gateway auto-discovers this name under `admin` on every
   snapshot reload and excludes it from memory injection and write-back; list its key id in
-  `internal_api_key_ids` as an explicit safety net); `max_tokens: 0` (never smaller than 32000 —
+  `internal_api_key_ids` as an explicit safety net); `max_tokens: 0` (unlimited; if non-zero it must be >= 32000 —
   Core extraction requests ask for `maxTokens: 32000` and a smaller key cap truncates the JSON);
   `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0` (unlimited) and no expiry; bind the
   extraction model (for example `hai/deepseek-flash`).

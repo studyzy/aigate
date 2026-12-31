@@ -457,7 +457,7 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
 | `cache_ttl_seconds` | `300` | 读侧缓存 TTL，`0`–`86400`；`0` 表示禁用读侧缓存。 |
 | `inject` | `true` | 读侧注入开关；设为 `false` 时只回写记忆。 |
 | `extract` | `true` | 写侧抽取/回写开关；设为 `false` 时只注入记忆。 |
-| `admin_user_key_credential_id` | `0` | 保存 Core 该实例 `system_admin` 的 `user_key` 的凭据（该凭据只含**一条** `location=header` 的 SecretItem，value 即该 `user_key`；AIGate 以 `x-tdai-user-key` 发送）。`auto_provision` 开启时必填（非 0）；启动期用 `POST /v3/meta/auth/verify` 校验（`valid` 且 `user.user_type == "system_admin"`），运行时每次请求解析。关闭自动开通时保持 `0`。 |
+| `admin_user_key_credential_id` | `0` | 保存 Core 该实例 `system_admin` 的 `user_key` 的凭据（取该凭据的**首条 header 密钥**，即首条 `location=header` 或为空位置的 SecretItem，其 value 即该 `user_key`；AIGate 以 `x-tdai-user-key` 发送）。`auto_provision` 开启时必填（非 0）；启动期用 `POST /v3/meta/auth/verify` 校验（`valid` 且 `user.user_type == "system_admin"`），运行时每次请求解析。关闭自动开通时保持 `0`。 |
 | `auto_provision` | 配置了 `admin_user_key_credential_id` 时默认 `true`，否则 `false` | 开启按属主用户自动映射：后台开通器为每个启用的 AIGate 用户/项目创建 Core 同名 meta 用户、个人 team 与 default agent（`memory_user_mappings` 保存映射与加密的 `default_user_key`），没有手工绑定的 Key 继承属主映射。显式 `auto_provision=true` 却未设 `admin_user_key_credential_id` 会拒绝启动。 |
 | `internal_api_key_ids` | 空 | 额外的内部专用 LLM Key ID 列表：这些 Key 的请求既不注入也不回流（最高优先级，不能被 `memory_bindings` 覆盖）。网关每次快照刷新还会自动按名识别 admin 名下名为 `memory-core-llm` 的 Key；该列表作为显式兜底。 |
 | `meta_timeout_ms` | `5000` | Core 元数据（`/v3/meta/*`）请求的单次超时，`500`–`30000`。 |
@@ -569,7 +569,7 @@ bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
 
 - `name`：**`memory-core-llm`**（网关每次快照刷新都会自动识别 admin 名下该名称并把它排除在记忆
   注入与回流之外；可再在 `internal_api_key_ids` 写它的 key ID 作显式兜底）；`max_tokens: 0`
-  （**绝不能小于 32000**：Core 抽取请求带 `maxTokens: 32000`，较小的 key 上限会截断 JSON）；
+  （`0` 表示不限制；若非 0 必须 ≥ 32000：Core 抽取请求带 `maxTokens: 32000`，较小的 key 上限会截断 JSON）；
   `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0`（不限）且不过期；绑定抽取模型（如
   `hai/deepseek-flash`）。
 - Core `.env`（`deploy/global-images/.env`）需设置 **`MEMORY_LLM_BASE_URL`**、**`MEMORY_LLM_API_KEY`**
