@@ -9,6 +9,9 @@ import { useState } from "react";
 import { Select } from "tdesign-react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { pressEscape } from "@/test/tdesign";
+import { useFullscreenEsc } from "@/components/useFullscreenEsc";
+import { ToastProvider, useToast } from "@/components/ui/Toast";
+import { useModalA11y } from "@/components/ui/useModalA11y";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog } from "./Dialog";
 import { Drawer } from "./Drawer";
@@ -179,5 +182,180 @@ describe("ConfirmDialog and Drawer adapter contract", () => {
     fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
     await waitFor(() => expect(document.querySelectorAll("li.t-select-option").length).toBe(0));
     expect(screen.getByRole("dialog", { name: "Filter drawer" })).toBeInTheDocument();
+  });
+});
+
+describe("Toast layer contract", () => {
+  it("renders status/alert toasts above an open Dialog with a z-[6000] container", async () => {
+    function ToastButtons() {
+      const toast = useToast();
+      return (
+        <>
+          <button type="button" onClick={() => toast("Saved inside dialog", "success")}>Trigger success toast</button>
+          <button type="button" onClick={() => toast("Failed inside dialog", "error")}>Trigger error toast</button>
+        </>
+      );
+    }
+    const { container } = render(
+      <ToastProvider>
+        <Dialog open title="Toast dialog" ariaLabel="Toast dialog" onClose={() => {}}>
+          <ToastButtons />
+        </Dialog>
+      </ToastProvider>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Toast dialog" });
+    await waitFocusInOverlay(dialog);
+
+    fireEvent.click(screen.getByRole("button", { name: "Trigger success toast" }));
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent("Saved inside dialog");
+    const layer = status.closest<HTMLElement>(".fixed");
+    expect(layer).not.toBeNull();
+    expect(layer!.classList.contains("z-[6000]")).toBe(true);
+    const layerNodes = Array.from(container.querySelectorAll<HTMLElement>("div")).filter((el) => el.classList.contains("z-[6000]"));
+    expect(layerNodes).toEqual([layer]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Trigger error toast" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Failed inside dialog");
+    expect(alert.closest(".fixed")).toBe(layer);
+  });
+});
+
+describe("Drawer mask and unmount contract", () => {
+  it("Drawer mask click closes only when closeOnOverlayClick is enabled", async () => {
+    const onClose = vi.fn();
+    const view = render(
+      <Drawer open title="Mask drawer" onClose={onClose}>
+        <p>mask body</p>
+      </Drawer>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Mask drawer" });
+    const mask = dialog.closest<HTMLElement>(".t-drawer")!.querySelector<HTMLElement>(".t-drawer__mask");
+    expect(mask).not.toBeNull();
+    fireEvent.click(mask!);
+    expect(onClose).not.toHaveBeenCalled();
+    view.unmount();
+
+    const onCloseEnabled = vi.fn();
+    render(
+      <Drawer open title="Mask drawer enabled" closeOnOverlayClick={true} onClose={onCloseEnabled}>
+        <p>mask body</p>
+      </Drawer>,
+    );
+    const enabledDialog = await screen.findByRole("dialog", { name: "Mask drawer enabled" });
+    const enabledMask = enabledDialog.closest<HTMLElement>(".t-drawer")!.querySelector<HTMLElement>(".t-drawer__mask");
+    expect(enabledMask).not.toBeNull();
+    fireEvent.click(enabledMask!);
+    expect(onCloseEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it("Drawer unmounts on close (destroyOnClose) and resets inner form state on reopen", async () => {
+    function StatefulField() {
+      const [value, setValue] = useState("");
+      return <input aria-label="draft field" value={value} onChange={(e) => setValue(e.target.value)} />;
+    }
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>Open drawer</button>
+          <Drawer open={open} title="Destroy drawer" onClose={() => setOpen(false)}>
+            <StatefulField />
+          </Drawer>
+        </>
+      );
+    }
+    render(<Harness />);
+    const trigger = screen.getByRole("button", { name: "Open drawer" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const drawer = await screen.findByRole("dialog", { name: "Destroy drawer" });
+    await waitFocusInOverlay(drawer);
+    const input = screen.getByLabelText("draft field");
+    fireEvent.change(input, { target: { value: "typed draft" } });
+    expect(input).toHaveValue("typed draft");
+
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Destroy drawer" })).toBeNull(), { timeout: 3000 });
+
+    fireEvent.click(trigger);
+    const reopened = await screen.findByRole("dialog", { name: "Destroy drawer" });
+    await waitFocusInOverlay(reopened);
+    expect(screen.getByLabelText("draft field")).toHaveValue("");
+  });
+});
+
+describe("Overlay keyboard and cross-stack contract", () => {
+  it("ConfirmDialog busy ignores Enter and keeps Cancel clickable", async () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    render(<ConfirmDialog open title="Busy confirm" busy onConfirm={onConfirm} onCancel={onCancel} />);
+    const dlg = await screen.findByRole("alertdialog", { name: "Busy confirm" });
+    await waitFocusInOverlay(dlg);
+
+    const active = (document.activeElement as HTMLElement | null) ?? document.body;
+    fireEvent.keyDown(active, { key: "Enter", code: "Enter" });
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    expect(cancel).toBeEnabled();
+    fireEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("one Escape closes only the new Dialog while an old useModalA11y modal stays open", async () => {
+    const legacyOnClose = vi.fn();
+    const dialogOnClose = vi.fn();
+    function LegacyModal() {
+      const ref = useModalA11y<HTMLDivElement>(true, legacyOnClose);
+      return <div ref={ref} role="dialog" aria-label="legacy-modal" tabIndex={-1}>legacy</div>;
+    }
+    render(
+      <>
+        <LegacyModal />
+        <Dialog open title="New dialog" ariaLabel="New dialog" onClose={dialogOnClose}>
+          <p>new body</p>
+        </Dialog>
+      </>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "New dialog" });
+    await waitFocusInOverlay(dialog);
+
+    await pressEscape();
+    expect(dialogOnClose).toHaveBeenCalledTimes(1);
+    expect(legacyOnClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "legacy-modal" })).toBeInTheDocument();
+  });
+
+  it("Escape closes an open Drawer without exiting fullscreen", async () => {
+    const onExit = vi.fn();
+    function Harness() {
+      const [fullscreen, setFullscreen] = useState(false);
+      const [drawerOpen, setDrawerOpen] = useState(false);
+      useFullscreenEsc(fullscreen, () => { onExit(); setFullscreen(false); });
+      return (
+        <>
+          <button type="button" onClick={() => setFullscreen(true)}>Enter fullscreen</button>
+          <button type="button" onClick={() => setDrawerOpen(true)}>Open settings drawer</button>
+          {fullscreen ? <div data-testid="fullscreen-active">fullscreen</div> : null}
+          <Drawer open={drawerOpen} title="Settings" onClose={() => setDrawerOpen(false)}>
+            <p>settings body</p>
+          </Drawer>
+        </>
+      );
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    expect(screen.getByTestId("fullscreen-active")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open settings drawer" }));
+    const drawer = await screen.findByRole("dialog", { name: "Settings" });
+    await waitFocusInOverlay(drawer);
+
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull(), { timeout: 3000 });
+    expect(onExit).not.toHaveBeenCalled();
+    expect(screen.getByTestId("fullscreen-active")).toBeInTheDocument();
   });
 });
