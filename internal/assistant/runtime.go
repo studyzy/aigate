@@ -161,15 +161,18 @@ type AdminAuth struct {
 	AuthHeaders   http.Header
 }
 
-// SessionDetail 是会话详情视图：会话行、消息历史投影、审批视图/卡片与活跃运行。
+// SessionDetail 是会话详情视图：会话行、消息历史投影、审批视图/卡片、活跃运行、有序消息时间线
+// 与活动 run 已持久化事件的最大序号（游标）。
 // 审批视图与卡片均不含 arguments_enc/args_sha256 等内部字段或明文秘密。
 type SessionDetail struct {
-	Session   *model.AssistantSession `json:"session"`
-	Messages  []HistoryMessage        `json:"messages"`
-	Approvals []ApprovalView          `json:"approvals"`
-	Cards     []*ApprovalCard         `json:"cards"`
-	ActiveRun *model.AssistantRun     `json:"active_run,omitempty"`
-	Summary   SessionSummary          `json:"summary"`
+	Session          *model.AssistantSession `json:"session"`
+	Messages         []HistoryMessage        `json:"messages"`
+	Approvals        []ApprovalView          `json:"approvals"`
+	Cards            []*ApprovalCard         `json:"cards"`
+	ActiveRun        *model.AssistantRun     `json:"active_run,omitempty"`
+	ActiveRunLastSeq int64                   `json:"active_run_last_seq"`
+	Timeline         []TimelineItem          `json:"timeline"`
+	Summary          SessionSummary          `json:"summary"`
 }
 
 // 运行期事件载荷（Task 15 可据此解码；Broker 会再次脱敏/持久化）。
@@ -1142,24 +1145,10 @@ func (m *eventMapper) publishToolResult(choice trpcmodel.Choice) {
 	}
 	m.seenToolResults[id] = struct{}{}
 	result := sanitizeEventJSONField(m.service.sanitizer, []byte(content))
-	status := "completed"
-	errText := ""
-	if len(result) > 0 {
-		var decoded map[string]any
-		if err := json.Unmarshal(result, &decoded); err == nil {
-			if ok, exists := decoded["ok"].(bool); exists && !ok {
-				// 只有完整错误信封（ok:false 且带 error/status 字段）才判为错误；
-				// 普通成功数据中的 ok:false 业务字段不改变工具执行状态。
-				_, hasError := decoded["error"]
-				_, hasStatus := decoded["status"]
-				if hasError || hasStatus {
-					status = "error"
-					if message, ok := decoded["error"].(string); ok {
-						errText = truncateRunes(m.service.sanitizer.SanitizeText(message), 512)
-					}
-				}
-			}
-		}
+	// 与历史重建共用同一错误信封判定：仅完整错误信封（ok:false 且带 error/status）才算 error。
+	status, errText := timelineToolResultStatus(result)
+	if errText != "" {
+		errText = truncateRunes(m.service.sanitizer.SanitizeText(errText), 512)
 	}
 	name := strings.TrimSpace(msg.ToolName)
 	if name != "" {
@@ -1456,6 +1445,37 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 	if err != nil {
 		return nil, err
 	}
+	// 必须先读活动 run 的 run 事件、再读审批视图：审批行总是先于 approval_required 事件落库，
+	// 因此时间线快照中已有的审批事件，其审批行必能被随后的会话历史/审批读取看到。
+	// 解码失败的已落库事件跳过并告警（仅记 run_id/seq），游标仍取已持久化事件的最大 seq。
+	active, err := s.store.GetActiveAssistantRun(ctx, adminID, sessionID)
+	if err != nil {
+		if errors.Is(err, model.ErrAssistantNotFound) {
+			active = nil
+		} else {
+			return nil, err
+		}
+	}
+	activeLastSeq := int64(0)
+	activeRunEvents := make([]Event, 0)
+	if active != nil {
+		rows, err := s.store.ListAssistantRunEvents(ctx, active.ID, 0)
+		if err != nil {
+			return nil, err
+		}
+		activeRunEvents = make([]Event, 0, len(rows))
+		for i := range rows {
+			if rows[i].Seq > activeLastSeq {
+				activeLastSeq = rows[i].Seq
+			}
+			ev, decodeErr := decodeRunEvent(rows[i])
+			if decodeErr != nil {
+				logger.Warn("skip corrupt assistant run event", "run_id", rows[i].RunID, "seq", rows[i].Seq)
+				continue
+			}
+			activeRunEvents = append(activeRunEvents, ev)
+		}
+	}
 	messages := make([]HistoryMessage, 0)
 	views := make([]ApprovalView, 0)
 	if s.sessionService != nil {
@@ -1468,14 +1488,6 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 		}
 		if views == nil {
 			views = make([]ApprovalView, 0)
-		}
-	}
-	active, err := s.store.GetActiveAssistantRun(ctx, adminID, sessionID)
-	if err != nil {
-		if errors.Is(err, model.ErrAssistantNotFound) {
-			active = nil
-		} else {
-			return nil, err
 		}
 	}
 	cards := make([]*ApprovalCard, 0)
@@ -1502,6 +1514,33 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 			cards = append(cards, card)
 		}
 	}
+	approvalCards := make(map[string]*ApprovalCard, len(cards))
+	for i := range cards {
+		if cards[i] == nil || cards[i].ApprovalID == "" {
+			continue
+		}
+		approvalCards[cards[i].ApprovalID] = cards[i]
+	}
+	runs, err := s.store.ListAssistantSessionRuns(ctx, adminID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	sessionEvents, err := s.store.ListAssistantSessionEvents(ctx, adminID, sessionID, 0)
+	if err != nil {
+		return nil, err
+	}
+	activeRunID := ""
+	if active != nil {
+		activeRunID = active.ID
+	}
+	timeline := buildTimeline(timelineInput{
+		runs:            runs,
+		activeRunID:     activeRunID,
+		sessionEvents:   sessionEvents,
+		approvals:       views,
+		approvalCards:   approvalCards,
+		activeRunEvents: activeRunEvents,
+	})
 	summary := SessionSummary{
 		LastMessagePreview:   assistantLastMessagePreview(messages),
 		PendingApprovalCount: 0,
@@ -1512,12 +1551,14 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 		}
 	}
 	return &SessionDetail{
-		Session:   session,
-		Messages:  messages,
-		Approvals: views,
-		Cards:     cards,
-		ActiveRun: active,
-		Summary:   summary,
+		Session:          session,
+		Messages:         messages,
+		Approvals:        views,
+		Cards:            cards,
+		ActiveRun:        active,
+		ActiveRunLastSeq: activeLastSeq,
+		Timeline:         timeline,
+		Summary:          summary,
 	}, nil
 }
 

@@ -99,6 +99,27 @@ describe("parseSseStream", () => {
     await parseSseStream(never.stream.getReader(), (event) => ignored.push(event), { signal: already.signal });
     expect(ignored).toHaveLength(0);
   });
+
+  it("normalises non-positive ids to no id so broadcast-only events remain applicable", async () => {
+    const events: AssistantEvent[] = [];
+    await parseSseStream(
+      streamOf([
+        "event: message_delta\ndata: {\"id\":0,\"run_id\":\"run-1\",\"type\":\"message_delta\",\"payload\":{\"content\":\"x\"}}\n\n",
+        "id: 0\nevent: message_delta\ndata: {\"id\":0,\"run_id\":\"run-1\",\"type\":\"message_delta\",\"payload\":{\"content\":\"y\"}}\n\n",
+        "id: 3\nevent: message_delta\ndata: {\"id\":0,\"run_id\":\"run-1\",\"type\":\"message_delta\",\"payload\":{\"content\":\"z\"}}\n\n",
+        "id: 4\nevent: message_delta\ndata: {\"run_id\":\"run-1\",\"type\":\"message_delta\",\"payload\":{\"content\":\"w\"}}\n\n",
+      ]).getReader(),
+      (event) => events.push(event),
+    );
+    expect(events).toEqual([
+      { type: "message_delta", payload: { content: "x" }, run_id: "run-1" },
+      { type: "message_delta", payload: { content: "y" }, run_id: "run-1" },
+      { type: "message_delta", payload: { content: "z" }, run_id: "run-1" },
+      { id: 4, type: "message_delta", payload: { content: "w" }, run_id: "run-1" },
+    ]);
+    expect("id" in events[0]).toBe(false);
+    expect("id" in events[1]).toBe(false);
+  });
 });
 
 describe("subscribeRun", () => {

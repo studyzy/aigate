@@ -94,7 +94,8 @@ type AssistantSessionListDTO struct {
 	PageSize int                   `json:"page_size"`
 }
 
-// AssistantRunDTO 是会话详情内嵌的活跃运行对外表示（不含租约/实例等内部调度字段）。
+// AssistantRunDTO 是会话详情内嵌的活跃运行对外表示（不含租约/实例等内部调度字段）；
+// last_event_seq 为活动 run 已持久化事件的最大序号（SSE 重连游标）。
 type AssistantRunDTO struct {
 	ID              string     `json:"id"`
 	SessionID       string     `json:"session_id"`
@@ -105,16 +106,18 @@ type AssistantRunDTO struct {
 	ErrorMessage    string     `json:"error_message,omitempty"`
 	StartedAt       time.Time  `json:"started_at"`
 	EndedAt         *time.Time `json:"ended_at,omitempty"`
+	LastEventSeq    int64      `json:"last_event_seq"`
 }
 
 // AssistantSessionDetailDTO 是 `GET /admin/assistant/sessions/{id}` 的响应：
-// 会话、消息历史投影、审批视图、审批卡片与活跃运行。
+// 会话、消息历史投影、审批视图、审批卡片、活跃运行与有序消息时间线。
 type AssistantSessionDetailDTO struct {
 	Session   AssistantSessionDTO        `json:"session"`
 	Messages  []assistant.HistoryMessage `json:"messages"`
 	Approvals []assistant.ApprovalView   `json:"approvals"`
 	Cards     []*assistant.ApprovalCard  `json:"cards"`
 	ActiveRun *AssistantRunDTO           `json:"active_run,omitempty"`
+	Timeline  []assistant.TimelineItem   `json:"timeline"`
 }
 
 // ApprovalDTO 是审批决策响应：仅含界面/状态机需要且已脱敏的字段，
@@ -257,7 +260,7 @@ func NewAssistantSessionListDTO(list *assistant.SessionList, page, pageSize int)
 }
 
 // NewAssistantRunDTO 把运行实体映射为对外 DTO；nil 返回 nil。
-func NewAssistantRunDTO(row *model.AssistantRun) *AssistantRunDTO {
+func NewAssistantRunDTO(row *model.AssistantRun, lastEventSeq int64) *AssistantRunDTO {
 	if row == nil {
 		return nil
 	}
@@ -271,15 +274,17 @@ func NewAssistantRunDTO(row *model.AssistantRun) *AssistantRunDTO {
 		ErrorMessage:    row.ErrorMessage,
 		StartedAt:       row.StartedAt.UTC(),
 		EndedAt:         utcTimePtr(row.EndedAt),
+		LastEventSeq:    lastEventSeq,
 	}
 }
 
-// NewAssistantSessionDetailDTO 组装会话详情；消息/审批/卡片恒为非 nil 切片。
+// NewAssistantSessionDetailDTO 组装会话详情；消息/审批/卡片/时间线恒为非 nil 切片。
 func NewAssistantSessionDetailDTO(detail *assistant.SessionDetail) AssistantSessionDetailDTO {
 	out := AssistantSessionDetailDTO{
 		Messages:  make([]assistant.HistoryMessage, 0),
 		Approvals: make([]assistant.ApprovalView, 0),
 		Cards:     make([]*assistant.ApprovalCard, 0),
+		Timeline:  make([]assistant.TimelineItem, 0),
 	}
 	if detail == nil {
 		return out
@@ -296,7 +301,10 @@ func NewAssistantSessionDetailDTO(detail *assistant.SessionDetail) AssistantSess
 	if detail.Cards != nil {
 		out.Cards = detail.Cards
 	}
-	out.ActiveRun = NewAssistantRunDTO(detail.ActiveRun)
+	if detail.Timeline != nil {
+		out.Timeline = detail.Timeline
+	}
+	out.ActiveRun = NewAssistantRunDTO(detail.ActiveRun, detail.ActiveRunLastSeq)
 	return out
 }
 

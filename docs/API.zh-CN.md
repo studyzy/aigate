@@ -6686,7 +6686,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 | PUT | `/admin/assistant/config` | 200 | 保存完整配置（`enabled`、模型、阈值、超时、显式重建/接管） |
 | GET | `/admin/assistant/sessions` | 200 | 当前管理员的会话分页（`page`、`page_size`） |
 | POST | `/admin/assistant/sessions` | 201 | 新建会话（`title`、`mode`；空 `mode` 默认 `manual`） |
-| GET | `/admin/assistant/sessions/{id}` | 200 | 会话详情：会话、消息投影、审批、审批卡片、活跃运行 |
+| GET | `/admin/assistant/sessions/{id}` | 200 | 会话详情：会话、消息投影、审批、审批卡片、活跃运行、有序消息时间线 |
 | PUT | `/admin/assistant/sessions/{id}` | 200 | 改名或切换审批模式（下一运行生效） |
 | DELETE | `/admin/assistant/sessions/{id}` | 200 | 取消活跃运行并软删会话（`{"ok": true}`） |
 | POST | `/admin/assistant/sessions/{id}/messages` | 202 | 提交消息并启动运行：`{"run_id": "...", "mode": "..."}` |
@@ -6737,7 +6737,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 - `GET /admin/assistant/sessions` 仅列出当前管理员自己的未软删会话，按 `updated_at DESC, id ASC` 排序，返回 `{"sessions": [...], "total": N, "page": 1, "page_size": 50}`；`page` 默认 1、`page_size` 默认 50（上限 500），非法值返回 400（`invalid page` / `invalid page_size`）。每个会话项带 `last_message_preview`（最近一条 `user`/`assistant` 消息内容，脱敏、折叠空白并截断到 80 rune；无消息为空串）与 `pending_approval_count`（仍为 `pending` 的审批数），会话列表因此无需逐会话请求即可为所有已加载会话显示预览与待确认徽标。
 - `POST /admin/assistant/sessions` 接受可选 `title`（脱敏并截断到 191 rune）与可选 `mode`（`manual`/`auto_review`/`full_auto`；省略/空值默认 `manual`）。每管理员未软删会话上限 200（`429 assistant session limit reached`）。标题为空时首条消息会自动生成脱敏且 ≤40 字符的标题。
 - `PUT /admin/assistant/sessions/{id}` 接受可选的 `title` 和/或 `mode`（指针语义：未传保持原值，显式空/非法 `mode` 返回 400）；新模式在**下一次**运行启动时快照，已有活跃运行或待决审批保持原模式。`DELETE` 先取消活跃运行与待决审批，再软删会话。
-- `GET /admin/assistant/sessions/{id}` 返回 `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ...}`；内嵌 `session` 与列表项一样带 `last_message_preview`/`pending_approval_count` 摘要。`messages`/`approvals`/`cards` 恒为数组（非 null），`active_run` 仅在存在活跃运行时输出。消息只投影脱敏后的 `user`/`assistant`/`tool` 历史（`tool_calls[].arguments`/`result` 为脱敏 JSON 值，`status` 为 `requested` 或 `completed`）；审批视图/卡片不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或秘密值。创建/更新会话响应不计算摘要，两字段分别为 `last_message_preview: ""` 与 `pending_approval_count: 0`。
+- `GET /admin/assistant/sessions/{id}` 返回 `{"session": ..., "messages": [...], "approvals": [...], "cards": [...], "active_run": ..., "timeline": [...]}`；内嵌 `session` 与列表项一样带 `last_message_preview`/`pending_approval_count` 摘要。`messages`/`approvals`/`cards`/`timeline` 恒为数组（非 null），`active_run` 仅在存在活跃运行时输出且此时带 `last_event_seq`（见下文「消息时间线与游标」）。消息只投影脱敏后的 `user`/`assistant`/`tool` 历史（`tool_calls[].arguments`/`result` 为脱敏 JSON 值，`status` 为 `requested` 或 `completed`）；审批视图/卡片不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或秘密值。创建/更新会话响应不计算摘要，两字段分别为 `last_message_preview: ""` 与 `pending_approval_count: 0`。
 - `POST /admin/assistant/sessions/{id}/messages` 请求 `{"content": "..."}`（`content` 必填且 ≤16 KiB；空/空白/超限返回 400），成功返回 **202** `{"run_id": "run_...", "mode": "..."}`（仅这两个字段）。错误：不存在/越权 404；助手禁用或未就绪 409（`assistant is disabled` / `assistant is not ready`）；同会话已有活跃运行 409（`assistant run already active`）；每管理员 2 条/全站 16 条活跃运行上限 429（`assistant run limit reached`）；运行启动失败或内部错误 500（固定 `assistant run failed to start`）；停机中 503（`assistant service is shutting down`）。取消接口幂等（无活跃运行也返回 `{"ok": true}`），并取消待决审批。
 - 运行生命周期：运行类型为 `running`，终止状态为 `completed`/`failed`/`cancelled`/`aborted`；等待审批时运行行仍为 `running`。租约 60 秒、每 15 秒续租；实例崩溃/重启后陈旧运行标记 `aborted`，待决审批置为过期；已批准未执行的审批标记 `aborted` 且**绝不会**自动执行。运行最长 30 分钟（`run_timeout`）；优雅停机时在途运行取消（`server_shutdown`）。
 - 模型/工具调用：每次工具调用经受限进程内 mux，只暴露助手工具目录（不含 `/admin/assistant/*`、`/v1`、`/mcp`、`/a2a`、`/ui`、`/admin/import`）；模型调用仍经过数据面内部处理（护栏、Agent 上下文策略、配额/限流、路由缓存、用量记账、webhook 事件），但**不经过**外层请求日志/回调/metrics 中间件。
@@ -6746,6 +6746,46 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 - **决策模型自动审查**：`auto_review` 档选中 `mode=decisions` 审查服务模型时，由该决策模型裁决每个待审批操作；其 predicate 概率 `p` 按 `risk_score = round(p*100)` 映射为 0–100 风险分，沿用既有 `risk_threshold`（风险分 ≥ 阈值拒绝）。概率缺失/越界、`refusal`、非 200、响应体非法、传输错误或超时等任何异常一律 fail-closed 拒绝；LLM 审查路径行为不变。
 
 > **反向代理提示**：SSE 通过 `X-Accel-Buffering: no` 关闭代理缓冲。为了让对话界面及时收到审批卡片，代理读超时必须大于审批超时（`approval_timeout_seconds`，默认 600 秒），且单次运行最长可达 30 分钟；请为 `/admin/assistant/sessions/*/stream` 调大读/写超时并关闭响应缓冲。每 15 秒的心跳（`: keepalive`）用于保持空闲连接。**实时事件扇出仅在进程内生效**：运行只向连接在同一网关副本上的 SSE 订阅者推送实时事件。持久化事件在重连时可按 `after`/`Last-Event-ID` 从数据库回放，但同一对话的请求若分散到不同副本，实时文本增量与审批卡片不会及时出现，且不落库的 `secret_once` 明文无法送达。请为 `/admin/assistant/*` 配置会话粘性（sticky routing），使同一对话的消息、SSE、审批决策与取消请求落到执行其运行的实例。
+
+#### 消息时间线与游标
+
+- 会话详情新增 `timeline`（恒为数组，顺序即展示顺序）与活跃运行的 `last_event_seq`（本次详情快照对应的该 run 已持久化运行事件最大 `seq`；无事件为 0；解码失败被跳过的已落库事件不进入 `timeline` 但仍计入游标）。`timeline` 是后端权威的唯一顺序：覆盖用户消息、助手文本段、工具调用（内嵌审批卡、文件与结果）、兜底工具结果/审批/文件、错误与停止标记，运行中与已结束会话同构；旧的 `messages`/`approvals`/`cards` 字段输出保持不变（仅兼容旧消费者），前端只渲染 `timeline`。条目只含脱敏数据，绝不含 `secret_once` 明文、`arguments_enc`、`args_sha256` 或 `admin_user_id`。
+- 条目公共字段为 `id`、`kind` 与可选 `run_id`；按 `kind` 取用额外字段（空值省略）：
+
+| `kind` | 额外字段 | 说明 |
+|--------|----------|------|
+| `user_message` | `content` | 用户消息 |
+| `assistant_text` | `content` | 助手一段文本（同一 run 内每次工具调用前后各成一段） |
+| `tool_call` | `tool_call_id`、可选 `tool_name`/`operation`/`arguments`、`status`（`requested`/`completed`/`error`）、可选 `result`/`error`/`approval`/`files` | 一次工具调用的完整块：请求参数、内嵌审批、内嵌文件与结果 |
+| `tool_result` | 可选 `tool_call_id`/`tool_name`/`result`/`error`、`status` | 仅用于无法挂到工具调用的孤立工具结果（兜底） |
+| `approval` | `approval_id`、`approval` | 仅用于找不到对应工具调用的审批（兜底）；`approval` 与 `tool_call` 内嵌的 `{card, approval?}` 同结构 |
+| `file` | `file` | 仅用于找不到对应工具调用的文件（兜底）；`file` 为 `FileReady` 结构 |
+| `error` | 可选 `code`/`message` | 运行失败/中止的错误卡 |
+| `stopped` | — | 运行被停止的标记 |
+
+  `approval` 内嵌的 `card` 复用审批卡片安全视图、`approval` 复用审批安全视图；`files` 元素与 `file` 为 `FileReady` 结构（`operation`、`method`、`path`、可选 `query`/`filename_hint`；时间线条目不含 `tool_call_id`）。`arguments`/`result` 为脱敏后的 JSON 值。工具结果状态判定与 `tool_result` 事件一致：结果 JSON 是对象且 `ok === false` 且带 `error` 或 `status` 字段时 `status=error`、`error` 取脱敏后的 `error` 文本；否则为 `completed`（只带业务字段的 `{"ok":false}` 仍是 `completed`）。同一 `tool_call` 出现多条结果时以最后一条覆盖。
+- 稳定 ID 规则（用于详情快照与 SSE 增量按 ID 合并去重）：
+
+| 条目 | ID |
+|------|----|
+| 会话事件投影的 user_message / assistant_text | `msg:<session_event_id>:<choice_index>:user` / `msg:<session_event_id>:<choice_index>:text` |
+| 活动 run 的流式文本段 | `run:<run_id>:text:<n>`，`n` = 1 + 该 run 已创建的 `tool_call` 条目数 |
+| tool_call | `tc:<run_id>:<tool_call_id>`；`tool_call_id` 为空时历史为 `tc-ev:<session_event_id>:<choice_index>:<tool_call_index>`、活动 run 为 `tc-ev:<run_id>:<seq>` |
+| 孤立 tool_result | `tr:<session_event_id>:<choice_index>`（活动 run 为 `tr:<run_id>:<seq>`） |
+| 兜底 approval | `approval:<approval_id>` |
+| 兜底 file | 活动 run 为 `file:<run_id>:<seq>`；历史为 `file:<session_event_id>:<choice_index>:<file_index>` |
+| error | `run:<run_id>:error` |
+| stopped | `run:<run_id>:stopped` |
+
+  ID 在整个会话内唯一；异常数据导致重复时按出现顺序追加 `#<n>` 后缀兜底，正常路径严格按上表。同一 run 内相同 `tool_call_id` 的调用合并到同一条 `tool_call` 条目（更新字段而不新增）。
+- 顺序与归位：
+  - 全部 run 按 `(started_at, id)` 正序输出各自条目块。
+  - 已结束 run 按会话事件行 ID 正序重建：`user` 产出 `user_message`；`assistant` 先产出非空 `assistant_text`、再按 `tool_calls` 顺序为每个调用产出 `tool_call`（`status=requested`，同 `tool_call_id` 合并更新）；`tool` 结果回填该 run 内最近一个匹配 `tool_call_id` 的 `tool_call`（写入 `result`/`status`/`error`/`files`），找不到则产出孤立 `tool_result`（其文件以紧跟其后的兜底 `file` 条目保留）。该 run 的审批按 `(created_at, id)` 挂载：优先挂到同 `tool_call_id` 且尚无审批的 `tool_call`；同一调用有多条审批或找不到工具调用时作为兜底 `approval:<id>` 紧跟该工具调用（找不到则追加在该 run 末尾、终态标记之前）。
+  - 活动 run 块内先放该 run 的会话事件 `user` 消息（按事件行序）；其余只按该 run 的 run 事件 `seq` 正序重建（忽略该 run 在会话事件中已落库的 assistant/tool 消息，避免与 run 事件重复）：`message_delta` 追加到当前末尾的 `assistant_text`（否则新建 `run:<run_id>:text:<n>`）；`tool_call` 按 `tc:<run_id>:<tool_call_id>` 新建或更新已有条目；`tool_result` 按 `tool_call_id` 回填对应 `tool_call`（找不到则产出孤立 `tool_result`）；`file_ready` 按载荷的 `tool_call_id` 挂到 `tool_call.files`（按 `operation`+`method`+`path`+`query` 去重；找不到或无 `tool_call_id` 时产出兜底 `file:<run_id>:<seq>`）；`error` 保证 `run:<run_id>:error` 存在；`approval_required`/`approval_resolved`/`done` 不产生条目（审批经审批行挂载，状态以审批行当前值为准）。`secret_once` 不落库，构造器看不到也不进入 `timeline`。
+  - 终态标记追加在该 run 末尾：`failed` 或带非空 `error_code` 的 `aborted` → `error`（`code`/`message` 取 run 行）；`cancelled` 或无错误码的 `aborted` → `stopped`；`completed` 不追加。
+  - 无法归到任何 run 的会话事件（`requestID` 为空或找不到对应 run）按 `created_at` 与 run 的 `started_at` 混合排序，在对应时间点产出独立条目（消息 ID 仍为 `msg:<event_id>:...`）；找不到归属 run 的审批以兜底 `approval` 追加在时间线末尾（按 `(created_at, id)` 排序）。
+  - 历史文件卡从会话事件的 `role=tool` 结果 JSON 重建：要求 `file_ready === true`、非空 `operation`/`path` 且存在 `query` 键；缺少 `query` 的旧结果不生成文件卡（避免生成丢失下载参数的错误链接）。活动 run 的文件卡来自带 `tool_call_id` 的 `file_ready` 事件。
+- 会话详情刷新后，客户端以 `active_run.last_event_seq` 作为 SSE 的 `after` 游标，只叠加游标之后的事件，使详情快照与流式增量不重叠；刷新后游标前移，已纳入快照的事件不会重复应用。
 
 #### SSE 事件类型与载荷字段
 
@@ -6762,8 +6802,8 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 | `tool_result` | `tool_call_id`、可选 `tool_name`、`result`（脱敏 JSON 值）、`status`（`completed`/`error`）、可选 `error`（脱敏截断） |
 | `approval_required` | `ApprovalCard`：`approval_id`、可选 `session_id`/`run_id`/`tool_call_id`/`tool_name`、`mode`、可选 `source`、`operation`（`id`、`method`、`path`、`label`）、`target`（`resource_ids`、`query_target_ids`）、`changes`（`field`、可选 `from`/`to`/`sensitive`）、可选 `impact_label`、`destructive`、可选 `reason`/`raw_arguments`（已脱敏/掩码）/`masked_field_count`、可选 `secret_fields`/`required_secret_fields`（仅字段名；`secret_fields` 列出卡片可填写的全部秘密字段，`required_secret_fields` 只列必须填写的子集）、可选 `status`/`decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`、可选 `decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`、`timeout_seconds` |
 | `approval_resolved` | `approval_id`、`status`、可选 `outcome`（`approved`/`denied`/`expired`/`cancelled`/`executed`/`failed`/`aborted`）、可选 `decided_by`、`risk_score`、可选 `risk_level`/`risk_threshold`/`reason`/`decided_at`/`executed_at`/`executed`/`http_status`、`expires_at`；`card` 仅在 `full_auto` 自动批准时携带。同一个审批每次数据库状态迁移恰好发一次 resolved 事件 |
-| `file_ready` | `operation`、`method`、`path`、可选 `query`/`filename_hint`（指向既有导出接口；模型不读取导出正文） |
-| `secret_once` | `values`（一次性明文映射；仅在线订阅者可见，不落库、不进模型上下文、无 `id:` 行） |
+| `file_ready` | `operation`、`method`、`path`、可选 `query`/`filename_hint`（指向既有导出接口；模型不读取导出正文）、可选 `tool_call_id`（关联的工具调用 ID，前端据此把文件卡内嵌到对应工具调用块；时间线条目亦按此锚定） |
+| `secret_once` | `values`（一次性明文映射；仅在线订阅者可见，不落库、不进模型上下文、无 `id:` 行、不进入 `timeline`）、可选 `tool_call_id`（关联的工具调用 ID，前端按 `${run_id}:${tool_call_id}` 把明文卡内嵌到对应工具调用块；缺省时回退到该 run 最后一个工具调用块） |
 | `error` | `code`、`message`（脱敏，≤512 字符）。稳定 code 含 `rate_limited`、`quota_exceeded`、`model_auth_error`、`model_error`、`runner_error`、`run_timeout`、`lease_expired`、`server_shutdown`、`start_failed` |
 | `done` | `status`（`completed`/`failed`/`cancelled`/`aborted`）；每次运行恰好发一次，写完即关闭 SSE |
 
@@ -6808,7 +6848,7 @@ filename="showback-projects-<period>.csv"`（或 `showback-groups-<period>.csv`�
 
 #### 安全说明
 
-- **秘密**：内部密钥明文永不返回（配置接口只暴露前缀/状态）；审批 `arguments_enc` 静态加密并在终态清空；审批 `secrets` 值绝不回显于决策响应、事件、审计行或日志；`secret_once` 明文只经在线 SSE 交付，不落库、不进入模型上下文。会话标题与原因均脱敏截断。
+- **秘密**：内部密钥明文永不返回（配置接口只暴露前缀/状态）；审批 `arguments_enc` 静态加密并在终态清空；审批 `secrets` 值绝不回显于决策响应、事件、审计行或日志；`secret_once` 明文只经在线 SSE 交付，不落库、不进入模型上下文、不进入详情 `timeline`。会话标题与原因均脱敏截断。
 - **归属**：会话、审批与 SSE/详情流按当前管理员隔离；他人资源按 404 处理。SSE 断开不取消运行；切换会话模式不会绕过已有待决审批；审批执行前再次校验授权，缺少必要秘密字段或未知操作不会执行。
 - **工具**：助手只能经受限进程内 mux 调用生成的工具目录内操作；`/admin/assistant/*`、`/v1`、`/ui`、`/mcp`、`/a2a` 与 `/admin/import` 不在该 mux 中。所有出站调用仍走数据面的 SSRF 与权限校验；助手无法调用自身接口修改配置。
 - **数据暴露**：对话内容与工具结果会发送到所选助手模型上游，也可能到达审查模型或路由流程使用的决策/评判模型；若开启 tokenize 类护栏，内容可能按护栏现有 TTL 策略进入 tokenvault。助手发起的模型调用不经过外层请求日志/回调/metrics 中间件，但仍计入用量、配额与限流；用量记在内部密钥与属主配额上。

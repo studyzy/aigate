@@ -74,7 +74,7 @@ export interface AssistantSessionList {
   page_size: number;
 }
 
-/** AssistantRun 是会话详情内嵌的活跃运行视图。 */
+/** AssistantRun 是会话详情内嵌的活跃运行视图；last_event_seq 为活动 run 已持久化事件的最大序号。 */
 export interface AssistantRun {
   id: string;
   session_id: string;
@@ -85,6 +85,7 @@ export interface AssistantRun {
   error_message?: string;
   started_at: string;
   ended_at?: string;
+  last_event_seq?: number;
 }
 
 /** HistoryToolCall 是历史投影中的一次工具调用。 */
@@ -197,12 +198,51 @@ export interface ApprovalResolvedEvent {
   card?: ApprovalCardData;
 }
 
+/** TimelineItemKind 是时间线条目种类（与后端 TimelineItem.Kind 对齐）。 */
+export type TimelineItemKind =
+  | "user_message"
+  | "assistant_text"
+  | "tool_call"
+  | "tool_result"
+  | "approval"
+  | "file"
+  | "error"
+  | "stopped";
+
+/** TimelineApproval 是工具调用内嵌的审批卡与审批视图。 */
+export interface TimelineApproval {
+  card: ApprovalCardData;
+  approval?: ApprovalView;
+}
+
+/** TimelineItem 对齐会话详情 timeline 条目与前端增量 reducer 的稳定 ID 条目。 */
+export interface TimelineItem {
+  id: string;
+  kind: TimelineItemKind;
+  run_id?: string;
+  content?: string;
+  tool_call_id?: string;
+  tool_name?: string;
+  operation?: string;
+  arguments?: unknown;
+  status?: string;
+  result?: unknown;
+  error?: string;
+  approval?: TimelineApproval;
+  files?: FileReadyPayload[];
+  approval_id?: string;
+  file?: FileReadyPayload;
+  code?: string;
+  message?: string;
+}
+
 /** AssistantSessionDetail 对齐会话详情响应。 */
 export interface AssistantSessionDetail {
   session: AssistantSession;
   messages: HistoryMessage[];
   approvals: ApprovalView[];
   cards: ApprovalCardData[];
+  timeline: TimelineItem[];
   active_run?: AssistantRun;
 }
 
@@ -246,12 +286,14 @@ export interface FileReadyPayload {
   method: string;
   path: string;
   query?: string;
+  tool_call_id?: string;
   filename_hint?: string;
 }
 
 /** SecretOncePayload 对齐 secret_once 事件载荷。 */
 export interface SecretOncePayload {
   values: Record<string, string>;
+  tool_call_id?: string;
 }
 
 /** ToolCallPayload 对齐 tool_call 事件载荷。 */

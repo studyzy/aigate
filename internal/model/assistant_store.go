@@ -19,7 +19,7 @@
 //
 // owner 过滤约定：仅带 adminID 参数的方法在 SQL 中按 admin_user_id 做行级过滤，越权与
 // 不存在同样返回 ErrAssistantNotFound（会话 CRUD/列表与状态更新、GetActiveAssistantRun、
-// RequestAssistantRunCancel、ListAssistantSessionEvents、GetAssistantApproval、
+// RequestAssistantRunCancel、ListAssistantSessionEvents、ListAssistantSessionRuns、GetAssistantApproval、
 // ListAssistantSessionApprovals、DecideAssistantApproval）。
 // 其余方法不含 adminID 参数，不做 owner 过滤，按其作用域分为三类：
 //   - runID/sessionID 维度的运行/事件/审批方法（RenewAssistantRunLease、FinishAssistantRun、
@@ -557,6 +557,22 @@ func (s *Store) ListAssistantSessionEvents(ctx context.Context, adminID uint, se
 	}
 	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
 		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return rows, nil
+}
+
+// ListAssistantSessionRuns 按 owner 校验会话后返回该会话的全部运行（started_at、id 正序），
+// 用于时间线构建；无运行返回非 nil 空切片，会话不存在/非本人返回 ErrAssistantNotFound。
+func (s *Store) ListAssistantSessionRuns(ctx context.Context, adminID uint, sessionID string) ([]AssistantRun, error) {
+	if _, err := s.GetAssistantSession(ctx, adminID, sessionID); err != nil {
+		return nil, err
+	}
+	rows := make([]AssistantRun, 0)
+	if err := s.db.WithContext(ctx).
+		Where("session_id = ?", sessionID).
+		Order("started_at ASC, id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list assistant session runs: %w", err)
 	}
 	return rows, nil
 }

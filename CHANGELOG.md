@@ -412,6 +412,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JSON object strings. Both example configs (`etc/aigate.example.yaml`,
   `docs/aigate.example.yaml`) and the docs are updated. No new dependency and no version bump.
 
+- **Admin Assistant chat timeline.** `GET /admin/assistant/sessions/{id}` now returns an ordered
+  `timeline` array (same shape for active and finished runs) covering user messages, assistant text
+  segments, tool calls with embedded approval/file/result data, fallback tool results/approvals/files,
+  error and stopped markers, plus `active_run.last_event_seq` as the SSE resume cursor; `file_ready`
+  and `secret_once` payloads gain an optional `tool_call_id` anchor (the file export tool result JSON
+  also gains `query` so historical file cards can be rebuilt). The WebUI renders the assistant chat as
+  a single auto-sticking timeline (approval/file/secret cards inline in their tool-call blocks) and
+  subscribes from the detail cursor instead of replaying from `after=0`; legacy detail fields
+  (`messages`/`approvals`/`cards`) and existing SSE events are unchanged. Docs (`API*.md`,
+  `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`) updated; no schema change or new route.
 - **Self-service "all models" key binding.** `POST`/`PUT /api/user/keys` now accept `bindings: [{"service_model_id": 0}]` ("all models") on the user plane, and the `/ui/my/keys` drawer exposes the 「所有模型」 / "All models" option (exclusive with positive model selections, editable on existing keys). The key sees exactly the owner's visible models: the member's `allowed_model_ids`, falling back to the owning group's effective allowlist, then to the parent group along the active ancestor chain, and to every enabled downstream model (including future ones) when no layer is set; runtime still narrows by that effective set. Every user-plane binding item must explicitly carry `service_model_id` (`400 service_model_id is required` when absent, so a misspelled field can never silently become a wildcard); mixing `0` with positive ids still returns `400`. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`) and tests updated; no schema change, no new route and no version bump.
 - **Model capability declarations no longer constrain forwarding.** Provider-model `context_window` and `max_output_tokens` remain declarations surfaced via `GET /v1/models` but no longer affect request handling: chat / Messages / Responses / Gemini passthrough requests are no longer capped or default-filled from the model declaration, and fallback no longer skips candidates whose `context_window` is below the estimated history. Key `max_tokens` limits, `compat_options` (`default_max_output_tokens` / `max_output_tokens_limit`) and the Anthropic required `max_tokens` defaults are unchanged; DB columns, admin API fields and `/v1/models` output are unchanged. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`), WebUI copy and this changelog updated; no schema change, no new flag and no version bump.
 - **Process logs are now configurable (default destination, format and level unchanged).** With no
@@ -516,3 +526,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   button when the user scrolls up; message bubbles cap their width for readability. The settings
   drawer now presents an assistant status summary, sectioned cards, inline field validation with
   focus on the first invalid field, a fixed footer save action, and a clearer dedicated-key card.
+
+### Fixed
+
+- **Admin Assistant refresh duplication and pinned bottom cards.** Refreshing or switching back to a
+  running assistant session no longer duplicates already-persisted text (the stream resumes from
+  `active_run.last_event_seq` and events already included in the detail snapshot are ignored), and
+  approval cards, file cards, one-time plaintext cards, errors and stopped markers no longer stay
+  pinned below the streaming output: they render in chronological order inside the single chat
+  timeline (the fixed footer above the composer is removed) and auto-scroll keeps sticking to the
+  bottom after window resize, minimize/restore and fullscreen changes.
