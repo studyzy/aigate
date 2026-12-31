@@ -763,7 +763,7 @@ func (h *Handler) forwardAnthropicWithFallback(
 			outcome = h.anthropicPassthroughAttempt(w, r, attemptCtx, key, target, rawBody,
 				primary.ServiceModelName, isStream, start, inboundHeaders, canFallback)
 		} else {
-			// 换模型时按目标模型重新收敛输出预算：不同模型的窗口与上限不同。
+			// 换模型时按目标模型改写 model 并保持密钥上限。
 			// 主模型被熔断跳过时第一次尝试就是兜底模型，所以判据是「是不是主模型」而不是循环次数。
 			body := rewrittenBody
 			if isFallbackTarget(primary, target) {

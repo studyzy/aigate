@@ -588,9 +588,9 @@ func (h *Handler) forwardChatWithFallback(
 		// 响应头必须在首字节之前写：流式路线开始写 SSE 之后就没有机会再改了。
 		setFallbackHeader(w, primary, target)
 
-		// 换模型必须重新按目标模型收敛输出预算与 body：不同模型的窗口与上限不同，
-		// 沿用上一个模型的 body 会让上游直接 400。主模型被熔断跳过时，第一次尝试就是兜底模型，
-		// 判据是「是不是主模型」而不是循环次数，否则 body 仍按主模型收敛，切过去立刻 400。
+		// 换模型必须重新改写 model 并保持密钥级上限：沿用上一个模型的 body 会让新上游
+		// 收到错误的模型名。主模型被熔断跳过时，第一次尝试就是兜底模型，
+		// 判据是「是不是主模型」而不是循环次数，否则 body 仍按主模型改写，切过去立刻出错。
 		body := modifiedBody
 		if isFallbackTarget(primary, target) {
 			body = h.rewriteBodyForTarget(reqBody, key, target)
@@ -815,13 +815,12 @@ func (h *Handler) fallbackChainFor(
 	return chain, nil
 }
 
-// rewriteBodyForTarget 按目标模型重新收敛输出预算并改写 model 字段。
+// rewriteBodyForTarget 改写 model 并保持密钥级上限。
 //
-// 换模型不能沿用上一个模型的 body：不同模型的 context_window / max_output_tokens 不同，
+// 换模型不能沿用上一个模型的 model 字段：不同模型的 model 名不同，
 // 原样下发会让新上游直接 400（正是 fallback 要避免的「切过去立刻失败」）。
 func (h *Handler) rewriteBodyForTarget(reqBody map[string]any, key *model.APIKey, target *model.Resolved) []byte {
 	enforceMaxTokens(reqBody, key.MaxTokens)
-	capOutputBudgetByModel(reqBody, target)
 	reqBody["model"] = target.ModelID
 	body, err := json.Marshal(reqBody)
 	if err != nil {
@@ -868,11 +867,8 @@ func (h *Handler) prepareForward(
 		return nil, nil, false
 	}
 
-	// 强制 max_tokens 上限，并把上游 model 名替换为绑定的原始 ID。
+	// 改写 model 并保持密钥级上限：把上游 model 名替换为绑定的原始 ID。
 	enforceMaxTokens(reqBody, key.MaxTokens)
-	// 模型声明的输出/上下文上限同样是约束：客户端自报的 max_tokens 常常大于上游真实能力，
-	// 原样下发会被上游 400。这里在密钥级上限之后再收紧一次（只压低，不放大）。
-	capOutputBudgetByModel(reqBody, res)
 	reqBody["model"] = res.ModelID
 	modifiedBody, err := json.Marshal(reqBody)
 	if err != nil {

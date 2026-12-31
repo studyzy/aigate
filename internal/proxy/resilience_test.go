@@ -267,9 +267,9 @@ func TestResilience_L3_ResponsesFallbackNeverInjectsChatMaxTokens(t *testing.T) 
 			wantOutput: nil,
 		},
 		{
-			name:       "client max_tokens alias is migrated and tightened to the fallback limit",
+			name:       "client max_tokens alias is migrated and preserved",
 			raw:        `{"model":"primary-responses","input":"hi","max_tokens":99999}`,
-			wantOutput: float64(43210),
+			wantOutput: float64(99999),
 		},
 	}
 	for _, tc := range tests {
@@ -311,7 +311,7 @@ func TestResilience_L3_ResponsesFallbackNeverInjectsChatMaxTokens(t *testing.T) 
 			if _, ok := body["max_completion_tokens"]; ok {
 				t.Fatalf("fallback Responses upstream must never receive max_completion_tokens: %v", body)
 			}
-			// 客户端没给预算时兜底模型也不得凭空补一个：切模型只允许收紧，不允许新增字段。
+			// 客户端没给预算时兜底模型也不得凭空补一个：切模型不新增字段，也不按模型声明改写客户端预算。
 			got, present := body["max_output_tokens"]
 			if tc.wantOutput == nil {
 				if present {

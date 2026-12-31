@@ -558,7 +558,6 @@ func (h *Handler) runGeminiPreCall(
 		}
 		rb["stream"] = isStream
 		enforceMaxTokens(rb, key.MaxTokens)
-		capOutputBudgetByModel(rb, primary)
 		rb["model"] = primary.ModelID
 		out.rawBody = newRaw
 		out.openAIBody = rb
@@ -656,7 +655,7 @@ func (h *Handler) forwardGeminiWithFallback(
 			for k, v := range openAIBody {
 				bodyMap[k] = v
 			}
-			// 换模型时按目标模型重新收敛输出预算：不同模型的窗口与上限不同。
+			// 换模型时按目标模型改写 model 并保持密钥上限。
 			if isFallbackTarget(primary, target) {
 				rewritten := h.rewriteBodyForTarget(bodyMap, key, target)
 				if rewritten == nil {
@@ -716,10 +715,10 @@ const (
 	geminiStreamCopyBuffer         = 32 * 1024
 )
 
-// buildGeminiPassthroughBody 在原生直通 body 上只收敛 generationConfig.maxOutputTokens（只压不增，兼容 max_output_tokens 别名），
+// buildGeminiPassthroughBody 在原生直通 body 上只按密钥 max_tokens 上限收敛 generationConfig.maxOutputTokens（只压不增，兼容 max_output_tokens 别名），
 // 其余字段（contents / systemInstruction / tools / toolConfig / sessionId / thoughtSignature / 未知字段）原样保留。
 // 不注入 model 或 stream：上游模型由 URL 路径决定，流式由 action 与 ?alt=sse 决定。
-func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *model.Resolved, openAIBody map[string]any) ([]byte, error) {
+func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, openAIBody map[string]any) ([]byte, error) {
 	var req map[string]any
 	if err := json.Unmarshal(inboundBody, &req); err != nil {
 		return nil, fmt.Errorf("parse gemini passthrough body: %w", err)
@@ -739,12 +738,6 @@ func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *mo
 	limit := 0
 	if keyMaxTokens > 0 {
 		limit = keyMaxTokens
-	}
-	// 客户端提供了有效 orig 时才叠加模型输出上限；未提供 orig 时不因模型 MaxOutputTokens 主动补齐。
-	if orig > 0 && target != nil && target.MaxOutputTokens > 0 {
-		if ml := target.MaxOutputTokens; limit == 0 || ml < limit {
-			limit = ml
-		}
 	}
 	if limit > 0 && (orig <= 0 || orig > float64(limit)) {
 		if gc == nil {
@@ -870,7 +863,7 @@ func (h *Handler) geminiPassthroughAttempt(
 	start time.Time,
 	canFallback bool,
 ) (attemptOutcome, bool) {
-	outBody, err := buildGeminiPassthroughBody(rawBody, key.MaxTokens, target, openAIBody)
+	outBody, err := buildGeminiPassthroughBody(rawBody, key.MaxTokens, openAIBody)
 	if err != nil {
 		logger.Error("gemini passthrough body rewrite failed", "error", err, "model", target.ModelID, "downstream", downstreamName)
 		writeGeminiError(w, http.StatusInternalServerError, msgInternalError)

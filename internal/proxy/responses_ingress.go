@@ -212,12 +212,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if resolved.ModelType == model.ModelTypeResponses {
 		cleanPassthroughHistory(reqBody, resolved.Compat)
 	}
-	// 模型声明的输出/上下文上限是转发约束，不只是展示字段：客户端按「能力表」自报的
-	// max_output_tokens 常常大于上游真实上限（管理端把最大输出配成 1024000 时尤其如此），
-	// 原样下发会被上游 400。这里按模型声明再收敛一次，只收紧、不放大。
-	capResponsesOutputBudgetByModel(reqBody, resolved)
-
-	// 配额准入（预占）：排在输出预算收敛之后、密钥限流准入与护栏 pre_call 之前。
+	// 配额准入（预占）：排在 body 定型（兼容选项与密钥上限）之后、密钥限流准入与护栏 pre_call 之前。
 	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
@@ -225,7 +220,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	r = r.WithContext(withQuotaState(r.Context(), qst))
 	defer qst.refundUnsettled()
 
-	// 密钥限流准入（设计 §5.4a）：排在输出预算收敛之后、护栏 pre_call 与 background 分支
+	// 密钥限流准入（设计 §5.4a）：排在 body 定型（兼容选项与密钥上限）之后、护栏 pre_call 与 background 分支
 	// 之前，background 请求同样必经；超限已写出 429，直接返回。
 	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
@@ -473,8 +468,8 @@ func (h *Handler) forwardResponsesWithFallback(
 		canFallback := h.nextFallbackWritable(chain, tried)
 
 		if isFallbackTarget(primary, target) {
-			// 换模型必须按新目标重新施加它自己的兼容选项与输出预算：
-			// 沿用上一个模型的收敛结果，会让新上游直接 400（正是要避免的「切过去立刻失败」）。
+			// 换模型必须按新目标重新施加兼容选项与密钥上限：
+			// 沿用上一个模型的兼容选项与密钥上限，会让新上游直接 400（正是要避免的「切过去立刻失败」）。
 			// 主模型被熔断跳过时第一次尝试就是兜底模型，所以判据是「是不是主模型」而不是循环次数。
 			h.prepareBodyForTarget(key, target, reqBody)
 		}
@@ -537,10 +532,10 @@ func (h *Handler) forwardResponsesWithFallback(
 	}
 }
 
-// prepareBodyForTarget 按目标模型重新施加兼容选项与输出预算（fallback 换模型时调用）。
+// prepareBodyForTarget 按目标模型重新施加兼容选项与密钥上限（fallback 换模型时调用）。
 //
-// 顺序与 handleResponses 的第 4/5 步保持一致：兼容选项默认值 → 密钥上限 → 模型级收敛。
-// 三步都「只收紧、不放大」，因此对同一个 body 重复执行是幂等的。
+// 顺序与 handleResponses 的第 4/5 步保持一致：兼容选项默认值 → 密钥上限。
+// 两步都「只收紧、不放大」，因此对同一个 body 重复执行是幂等的。
 func (h *Handler) prepareBodyForTarget(key *model.APIKey, target *model.Resolved, reqBody map[string]any) {
 	// 本函数只服务 /v1/responses 的 fallback，协议固定为 Responses：不能按字段猜协议，
 	// 否则缺少预算字段的合法请求会在换模型后被注入 chat 专用的 max_tokens。
@@ -552,7 +547,6 @@ func (h *Handler) prepareBodyForTarget(key *model.APIKey, target *model.Resolved
 	if target.ModelType == model.ModelTypeResponses {
 		cleanPassthroughHistory(reqBody, target.Compat)
 	}
-	capResponsesOutputBudgetByModel(reqBody, target)
 }
 
 // usesMessagesRoute 报告该模型是否走 Responses ⇄ Messages 直译路线（而不是 chat 转换）。
