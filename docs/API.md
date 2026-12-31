@@ -327,7 +327,12 @@ full and no attempt was made the response is `429` (breaker-only skips keep `502
 occurred the existing failure semantics remain). For `background: true` Responses, the primary
 upstream is reserved before the queued row is created (full → `429`, no row). `/v1/decisions`,
 `/v1/systemone`, internal routing calls made by the `decision` and `llm` strategies, the MCP
-plane and `GET /v1/models` are **not** rate limited.
+plane and `GET /v1/models` are **not** rate limited. `/v1/embeddings`, `/v1/images/generations`,
+`/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` use the same
+buckets (the Org, effective user/project and key tiers, key × service model, upstream model,
+and the concurrency caps); `/v1/tools/search`, `/v1/tools/fetch`,
+`/{provider}/v1/tools/search` and `/{provider}/v1/tools/fetch` use the Org, effective user/project
+and key tiers and the concurrency caps only (no key × service model or upstream bucket).
 
 #### Hierarchy budgets and rate limits
 
@@ -460,7 +465,9 @@ headers, no new webhook events.
 
 An upstream whose bucket is full is skipped for the next candidate; all full with no attempt →
 `429` (breaker-only skips keep `502`). `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` use the same buckets (the Org, effective user/project and key tiers, key ×
-service model, upstream model, and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
+service model, upstream model, and the concurrency caps); `/v1/tools/search`, `/v1/tools/fetch`,
+`/{provider}/v1/tools/search` and `/{provider}/v1/tools/fetch` use the Org, effective user/project
+and key tiers and the concurrency caps only (no key × service model or upstream bucket). `/v1/decisions`, `/v1/systemone`, internal routing calls made by
 the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not** rate limited.
 
 **Known limitations**
@@ -1340,7 +1347,10 @@ An upstream whose bucket is full is skipped for the next candidate; all full wit
 creating the queued row (full → `429`, no row), and its concurrency slot is released when the
 background job settles. `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` use the same
 buckets (the Org, effective user/project and key tiers, key × service model, upstream model,
-and the concurrency caps). `/v1/decisions`, `/v1/systemone`, internal routing
+and the concurrency caps); `/v1/tools/search`, `/v1/tools/fetch`,
+`/{provider}/v1/tools/search` and `/{provider}/v1/tools/fetch` use the Org, effective user/project
+and key tiers and the concurrency caps only (no key × service model or upstream bucket).
+`/v1/decisions`, `/v1/systemone`, internal routing
 calls made by the `decision` and `llm` strategies, the MCP plane and `GET /v1/models` are **not**
 rate limited.
 
@@ -1917,7 +1927,11 @@ either upstream format (cross-protocol calls are translated by the gateway).
 Neither ingress streams: `stream: true` is rejected with `400`.
 
 These ingresses (and the internal routing calls made by the `decision` and `llm` strategies) are
-**not** rate limited; only `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions` and `/v1/rerank` are.
+**not** rate limited; `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`,
+`/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`,
+`/v1/rerank`, `/v1/tools/search`, `/v1/tools/fetch`, `/{provider}/v1/tools/search` and
+`/{provider}/v1/tools/fetch` are rate limited (the Tools routes use the Org/user/key buckets and
+concurrency caps only; see §2 "429 rate limiting").
 
 **OpenAI Decisions request** — `model`, `input` (string or message array) and
 `questions` (1..128 items, `type` = `predicate` | `choice` | `score` | `box`;
@@ -8542,7 +8556,7 @@ The metrics above apply to the built-in threshold rules only.
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
 | 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
-| 429 | data plane | Rate or concurrency limit exceeded (the nine ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). The Tools proxy (`/v1/tools/search`, `/v1/tools/fetch` and their `/{provider}` mirrors) uses the same Org/user/key buckets and concurrency limits (no key x model bucket and no upstream bucket; §2 "DeepSeek Tools API proxy"). |
+| 429 | data plane | Rate or concurrency limit exceeded (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/rerank`, `/v1/tools/search`, `/v1/tools/fetch`, `/{provider}/v1/tools/search`, `/{provider}/v1/tools/fetch`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). The Tools proxy uses the Org/user/key buckets and concurrency limits only (no key x model bucket and no upstream bucket; §2 "DeepSeek Tools API proxy"). |
 | 500 | all planes | Internal error. |
 | 503 | data plane / guardrail admin test / management assistant | Data plane: a `fail_closed` guardrail failed (`guardrail_unavailable`), the guardrail engine is unavailable, a custom passthrough route has no effective `custom-passthrough` price before forwarding (`custom route pricing is not configured`, §3.10), or the Tools proxy has no effective `per_call` price before forwarding (`tools pricing is not configured`); management assistant: service is shutting down (`assistant service is shutting down`, §3.21). |
 | 502 | data plane / admin plane | Data plane: upstream connection failure, an untranslatable upstream response, or custom passthrough / the Tools proxy missing a usable upstream credential (`upstream credential unavailable`) / upstream request failure (`upstream request failed`). Admin plane: Agent card discovery or refresh failure. |

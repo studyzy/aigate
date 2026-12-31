@@ -301,7 +301,7 @@ Responses 错误体（见 §2）；
 上游桶满时跳到候选链的下一个候选；全部已满且未发起任何尝试时返回 `429`（仅熔断跳过仍为
 `502`；一旦发起过尝试，既有失败语义不变）。`background: true` 的 Responses 在创建 queued 行
 之前先预留主上游（满 → `429`，不建行）。`/v1/decisions`、`/v1/systemone`、`decision` / `llm`
-策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶。
+策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）；`/v1/tools/search`、`/v1/tools/fetch`、`/{provider}/v1/tools/search` 与 `/{provider}/v1/tools/fetch` 接入 Org / 用户 / 密钥层桶与并发上限（无密钥 × 服务模型桶与上游桶）。
 
 #### 层级预算与限流
 
@@ -431,7 +431,7 @@ Org、有效用户/项目、密钥三层桶（分组限流与并发上限是沿�
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `/v1/decisions`、`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models`
-**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+**不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）；`/v1/tools/search`、`/v1/tools/fetch`、`/{provider}/v1/tools/search` 与 `/{provider}/v1/tools/fetch` 接入 Org / 用户 / 密钥层桶与并发上限（无密钥 × 服务模型桶与上游桶）。
 
 **已知限制**
 
@@ -1255,7 +1255,7 @@ Responses 错误体，chat 沿用 OpenAI 风格错误体，`/v1/messages` 则用
 
 上游桶满时跳到下一个候选；全部已满且未发起任何尝试 → `429`（仅熔断跳过仍为 `502`）。
 `background: true` 在创建 queued 行之前先预留主上游（满 → `429`，不建行），其并发槽位在后台任务结束时释放。`/v1/decisions`、
-`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）。
+`/v1/systemone`、`decision` / `llm` 策略发起的内部调用、MCP 面与 `GET /v1/models` **不接入**限流；`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 接入同一套桶（层级桶、密钥 × 服务模型、上游桶与并发上限）；`/v1/tools/search`、`/v1/tools/fetch`、`/{provider}/v1/tools/search` 与 `/{provider}/v1/tools/fetch` 接入 Org / 用户 / 密钥层桶与并发上限（无密钥 × 服务模型桶与上游桶）。
 
 **不支持的能力**
 
@@ -1661,8 +1661,8 @@ curl -X POST "http://127.0.0.1:8080/v1/batches/batch_1/cancel?model=down-batch" 
 
 两条入口都**不支持流式**：请求体出现 `stream: true` 直接返回 `400`。
 
-这两条入口（以及 `decision` / `llm` 策略发起的内部调用）**不接入**限流；只有
-`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions` 与 `/v1/rerank` 接入。
+这两条入口（以及 `decision` / `llm` 策略发起的内部调用）**不接入**限流；
+`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank`、`/v1/tools/search`、`/v1/tools/fetch`、`/{provider}/v1/tools/search` 与 `/{provider}/v1/tools/fetch` 接入（其中 Tools 路由仅使用 Org / 用户 / 密钥层桶与并发上限，见 §2「429 限流」）。
 
 #### 请求：OpenAI Decisions 形态
 
@@ -7841,7 +7841,7 @@ aigate_alert_state{rule="error_rate"} 0
 | 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.21。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
 | 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.21）。 |
-| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 九个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。Tools 代理（`/v1/tools/search`、`/v1/tools/fetch` 及 `/{provider}` 镜像）使用同一套 Org/用户/密钥级桶与并发上限（无密钥 × 模型桶与上游桶，§2「DeepSeek Tools API 代理」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank`、`/v1/tools/search`、`/v1/tools/fetch`、`/{provider}/v1/tools/search`、`/{provider}/v1/tools/fetch`）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。Tools 代理使用 Org/用户/密钥级桶与并发上限（无密钥 × 模型桶与上游桶，§2「DeepSeek Tools API 代理」）。 |
 | 500 | 全部层面 | 内部错误。 |
 | 503 | 数据面 / 护栏测试接口 / 管理助手 | 数据面：`fail_closed` 护栏失败（`guardrail_unavailable`）、护栏引擎不可用、自定义透传转发前没有生效的 `custom-passthrough` 价目（`custom route pricing is not configured`，§3.10），或 Tools 代理转发前无生效 `per_call` 价目（`tools pricing is not configured`）；管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
 | 502 | 数据面 / 管理面 | 数据面：上游连接失败、上游响应无法转换，或自定义透传 / Tools 代理缺少可用上游凭据（`upstream credential unavailable`）/ 上游请求失败（`upstream request failed`）。管理面：Agent 卡片的发现或刷新失败。 |
