@@ -14,7 +14,6 @@
 package metrics
 
 import (
-	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -24,6 +23,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // 标签维度名，用于按维度维护基数上限。
@@ -249,7 +250,7 @@ func (s *seriesLimiter) clamp(dimension, value string) string {
 	clamped, limited := s.limiter(dimension).clamp(value)
 	if limited {
 		s.warn.Do(func() {
-			slog.Warn("metrics label series limit reached; using overflow series", "limit", maxSeries, "label", dimension)
+			logger.Warn("metrics label series limit reached; using overflow series", "limit", maxSeries, "label", dimension)
 		})
 	}
 	return clamped

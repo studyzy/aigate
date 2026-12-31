@@ -15,18 +15,18 @@ package memory
 
 // 本文件实现写侧回流插件：作为 callback.Plugin 由 callback.Dispatcher 异步批量投递，
 // 对每个最终答复事件按绑定身份把用户/助手对话切块写入 Core 的 L0 与 Skill 会话。
-// 所有失败只 slog.Warn（不重试、不返回给 Dispatcher），绝不阻塞或影响数据面；
+// 所有失败只 logger.Warn（不重试、不返回给 Dispatcher），绝不阻塞或影响数据面；
 // 构造直接传入 Client/BindingEngine/Config，不占用 callback 注册表。
 
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/tencentcloud/aigate/internal/callback"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -85,7 +85,7 @@ func (p *Plugin) deliverOne(ctx context.Context, e callback.Event) {
 	}
 	sessionID := effectiveSessionID(e)
 	if sessionID == "" {
-		slog.Warn("memory: skip event without session id or request id", "path", e.Path)
+		logger.Warn("memory: skip event without session id or request id", "path", e.Path)
 		return
 	}
 	ids, ok := p.eng.Identity(e.APIKeyID, sessionID)
@@ -97,7 +97,7 @@ func (p *Plugin) deliverOne(ctx context.Context, e callback.Event) {
 	ids.SpaceID = p.cfg.ServiceID
 
 	if e.Truncated {
-		slog.Warn("memory: skip truncated event", "path", e.Path, "api_key_id", e.APIKeyID)
+		logger.Warn("memory: skip truncated event", "path", e.Path, "api_key_id", e.APIKeyID)
 		return
 	}
 	if !is2xxStatus(e.StatusCode) || e.Error != "" ||
@@ -109,12 +109,12 @@ func (p *Plugin) deliverOne(ctx context.Context, e callback.Event) {
 		return
 	}
 	if err := p.postConversation(ctx, turn, ids); err != nil {
-		slog.Warn("memory: write conversation turn failed",
+		logger.Warn("memory: write conversation turn failed",
 			"path", e.Path, "api_key_id", e.APIKeyID, "session_id", sessionID, "error", err)
 		return
 	}
 	if err := p.postSkillConversation(ctx, turn, ids); err != nil {
-		slog.Warn("memory: write skill conversation turn failed",
+		logger.Warn("memory: write skill conversation turn failed",
 			"path", e.Path, "api_key_id", e.APIKeyID, "session_id", sessionID, "error", err)
 	}
 }
@@ -124,7 +124,7 @@ func (p *Plugin) warnUnboundOnce(apiKeyID uint) {
 	if _, loaded := p.warned.LoadOrStore(apiKeyID, struct{}{}); loaded {
 		return
 	}
-	slog.Warn("memory: api key has no enabled binding, skipping conversation write", "api_key_id", apiKeyID)
+	logger.Warn("memory: api key has no enabled binding, skipping conversation write", "api_key_id", apiKeyID)
 }
 
 // postConversation 按每批不超过 100 条串行写 L0；任一批失败立即返回错误（调用方跳过 Skill）。

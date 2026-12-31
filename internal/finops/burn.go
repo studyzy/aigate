@@ -17,12 +17,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"math/big"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
 	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/quota"
 )
@@ -49,7 +49,7 @@ func (e *Evaluator) evaluateBurn(ctx context.Context, now time.Time, st *model.S
 	targets, err := e.burnTargets(ctx, now)
 	if err != nil {
 		// 枚举失败时不做任何状态迁移/清理，避免把临时读取失败误判为规则被删除。
-		slog.Warn("finops burn evaluation: enumerate targets failed", "error", err)
+		logger.Warn("finops burn evaluation: enumerate targets failed", "error", err)
 		return
 	}
 
@@ -60,7 +60,7 @@ func (e *Evaluator) evaluateBurn(ctx context.Context, now time.Time, st *model.S
 
 	states, err := e.store.ListFinOpsAlertStates(ctx, model.FinOpsAlertTypeBurn)
 	if err != nil {
-		slog.Warn("finops burn evaluation: list alert states failed", "error", err)
+		logger.Warn("finops burn evaluation: list alert states failed", "error", err)
 	} else {
 		for _, row := range states {
 			if _, ok := valid[row.AlertKey]; ok {
@@ -167,7 +167,7 @@ func (e *Evaluator) cleanupBurnState(ctx context.Context, row model.FinOpsAlertS
 			"resolved_at": now.UTC(),
 		})
 		if err != nil {
-			slog.Warn("finops burn cleanup: resolve state failed", "alert_key", row.AlertKey, "error", err)
+			logger.Warn("finops burn cleanup: resolve state failed", "alert_key", row.AlertKey, "error", err)
 			return
 		}
 		if !ok {
@@ -179,7 +179,7 @@ func (e *Evaluator) cleanupBurnState(ctx context.Context, row model.FinOpsAlertS
 		return
 	}
 	if err := e.store.DeleteFinOpsAlertState(ctx, row.AlertKey); err != nil {
-		slog.Warn("finops burn cleanup: delete state failed", "alert_key", row.AlertKey, "error", err)
+		logger.Warn("finops burn cleanup: delete state failed", "alert_key", row.AlertKey, "error", err)
 	}
 }
 
@@ -187,7 +187,7 @@ func (e *Evaluator) cleanupBurnState(ctx context.Context, row model.FinOpsAlertS
 func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *model.Setting, t burnTarget) {
 	state, err := e.store.GetFinOpsAlertState(ctx, t.alertKey)
 	if err != nil {
-		slog.Warn("finops burn evaluation: get alert state failed", "alert_key", t.alertKey, "error", err)
+		logger.Warn("finops burn evaluation: get alert state failed", "alert_key", t.alertKey, "error", err)
 		return
 	}
 
@@ -199,7 +199,7 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 				"resolved_at": now.UTC(),
 			})
 			if err != nil {
-				slog.Warn("finops burn evaluation: resolve old window failed", "alert_key", t.alertKey, "error", err)
+				logger.Warn("finops burn evaluation: resolve old window failed", "alert_key", t.alertKey, "error", err)
 				return
 			}
 			if ok {
@@ -207,7 +207,7 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 			}
 		}
 		if err := e.deleteBurnStateInOldWindow(ctx, t.alertKey, state.WindowStart); err != nil {
-			slog.Warn("finops burn evaluation: delete old window state failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops burn evaluation: delete old window state failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		state = nil
@@ -227,12 +227,12 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 
 	spent, err := e.burnSpent(ctx, t)
 	if err != nil {
-		slog.Warn("finops burn evaluation: sum spent failed", "alert_key", t.alertKey, "error", err)
+		logger.Warn("finops burn evaluation: sum spent failed", "alert_key", t.alertKey, "error", err)
 		return
 	}
 	// 规则写入时已按 MaxCostLimit 校验；异常数据直接跳过，避免预算纳元溢出。
 	if t.rule.Limit > quota.MaxCostLimit {
-		slog.Warn("finops burn evaluation: cost limit out of range",
+		logger.Warn("finops burn evaluation: cost limit out of range",
 			"alert_key", t.alertKey, "limit", t.rule.Limit)
 		return
 	}
@@ -272,7 +272,7 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 		})
 		encoded, err := json.Marshal(payload)
 		if err != nil {
-			slog.Warn("finops burn evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops burn evaluation: marshal trigger payload failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		windowStart := t.windowStart
@@ -289,7 +289,7 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 			TriggerPayload: string(encoded),
 		})
 		if err != nil {
-			slog.Warn("finops burn evaluation: insert alert state failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops burn evaluation: insert alert state failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		if !inserted {
@@ -306,7 +306,7 @@ func (e *Evaluator) evaluateBurnTarget(ctx context.Context, now time.Time, st *m
 			"resolved_at": now.UTC(),
 		})
 		if err != nil {
-			slog.Warn("finops burn evaluation: resolve alert failed", "alert_key", t.alertKey, "error", err)
+			logger.Warn("finops burn evaluation: resolve alert failed", "alert_key", t.alertKey, "error", err)
 			return
 		}
 		if !ok {

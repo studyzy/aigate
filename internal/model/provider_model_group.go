@@ -17,12 +17,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // lockProviderModelGroupTx 用无副作用 UPDATE 获取 (provider, model_id) 模型组的写锁：
@@ -210,7 +211,7 @@ func (s *Store) CreateProviderModelGroup(ctx context.Context, rows []AIModel, ze
 				return err
 			}
 			if res.Skipped {
-				slog.Warn("auto service model skipped: name key already taken",
+				logger.Warn("auto service model skipped: name key already taken",
 					"provider", provider, "model_id", modelID)
 			}
 			return nil
@@ -583,7 +584,7 @@ func (s *Store) AddProviderModelVariant(ctx context.Context, representativeID, c
 			if res, err := ensureAutoServiceModelsTx(tx, groupRows); err != nil {
 				return err
 			} else if res.Skipped {
-				slog.Warn("auto service model skipped: name key already taken",
+				logger.Warn("auto service model skipped: name key already taken",
 					"provider", rep.Provider, "model_id", rep.ModelID)
 			}
 			return nil

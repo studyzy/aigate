@@ -28,12 +28,12 @@ package auth
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/httpx"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -124,7 +124,7 @@ func requireRole(store *model.Store, next http.Handler, roles ...string) http.Ha
 				return
 			}
 			// 后端点不可用：以 503 明示（日志留细节），避免被误读为「凭据无效」。
-			slog.Error("auth backend error", "error", err)
+			logger.Error("auth backend error", "error", err)
 			httpx.WriteError(w, http.StatusServiceUnavailable, "authentication backend unavailable")
 			return
 		}

@@ -25,10 +25,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // bindingSnapshotTTL 是未指定或非正 TTL 时使用的后台快照刷新周期（与护栏/策略快照一致）。
@@ -110,7 +111,7 @@ func (e *BindingEngine) Reload() {
 		return
 	}
 	if err := e.reload(context.Background()); err != nil {
-		slog.Warn("刷新 Memory 绑定快照失败，保留旧快照", "error", err)
+		logger.Warn("刷新 Memory 绑定快照失败，保留旧快照", "error", err)
 	}
 }
 
@@ -177,7 +178,7 @@ func (e *BindingEngine) refreshLoop(ctx context.Context) {
 		select {
 		case <-ticker.C:
 			if err := e.reload(ctx); err != nil {
-				slog.Warn("刷新 Memory 绑定快照失败，保留旧快照", "error", err)
+				logger.Warn("刷新 Memory 绑定快照失败，保留旧快照", "error", err)
 			}
 		case <-ctx.Done():
 			return

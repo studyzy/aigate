@@ -17,13 +17,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // Redis 键前缀与超时口径：window 键保存实例 5m 快照，lock 键按规则选主。
@@ -166,7 +167,7 @@ func (a *Aggregator) Fleet(ctx context.Context) (WindowSnapshot, error) {
 			key := keys[start+i]
 			fields, err := cmd.Result()
 			if err != nil {
-				slog.Warn("skip alert window read failure", "key", key, "error", err)
+				logger.Warn("skip alert window read failure", "key", key, "error", err)
 				continue
 			}
 			if len(fields) == 0 {
@@ -175,7 +176,7 @@ func (a *Aggregator) Fleet(ctx context.Context) (WindowSnapshot, error) {
 			snap, err := decodeSnapshot(fields)
 			if err != nil {
 				// 滚动升级期间桶数变化或残留/损坏的键不得让其它实例的快照一起作废。
-				slog.Warn("skip invalid alert window", "key", key, "error", err)
+				logger.Warn("skip invalid alert window", "key", key, "error", err)
 				continue
 			}
 			addSnapshot(&fleet, snap)

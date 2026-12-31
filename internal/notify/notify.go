@@ -12,7 +12,7 @@
 //
 
 // Package notify 提供通知收件人解析、站内通知落库与 SMTP 邮件异步投递。
-// 只依赖 model、provider（SSRF 安全拨号）、标准库与 slog；不依赖 HTTP 层与数据面，
+// 只依赖 model、provider（SSRF 安全拨号）、标准库与 logger；不依赖 HTTP 层与数据面，
 // 供告警、审批等业务以 best-effort 方式产生通知。
 package notify
 
@@ -21,7 +21,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -144,7 +144,7 @@ func (s *Service) Send(ctx context.Context, item Item, target Target) error {
 	cfg, cfgErr := s.store.GetSMTPSettings(ctx)
 	if cfgErr != nil {
 		// 读取/解密失败不等同于「未配置」：记录错误，行保持 pending 由 worker 重查后决定 skipped。
-		slog.Warn("load smtp settings for notification failed", "error", cfgErr)
+		logger.Warn("load smtp settings for notification failed", "error", cfgErr)
 	}
 	smtpReady := cfgErr == nil && SMTPConfigured(cfg)
 	now := s.now()
@@ -189,10 +189,10 @@ func (s *Service) enqueue(ctx context.Context, notificationID, userID uint) {
 	default:
 		// 队列满时的状态回写不能因调用方取消而丢失，否则该行会停在 pending 且不在队列中。
 		if err := s.store.UpdateNotificationEmail(context.WithoutCancel(ctx), notificationID, model.NotificationEmailFailed, emailQueueFullReason, 0); err != nil {
-			slog.Warn("mark notification email failed after queue full failed",
+			logger.Warn("mark notification email failed after queue full failed",
 				"notification_id", notificationID, "user_id", userID, "error", err)
 		}
-		slog.Warn("notification email queue full", "user_id", userID)
+		logger.Warn("notification email queue full", "user_id", userID)
 	}
 }
 

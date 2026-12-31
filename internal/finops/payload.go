@@ -15,12 +15,12 @@ package finops
 
 import (
 	"encoding/json"
-	"log/slog"
 	"math/big"
 	"strconv"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -116,7 +116,7 @@ func thresholdAmount(budgetNanos int64, thresholdPercent int) float64 {
 func mergeResolvedPayload(snapshotJSON string, current map[string]any) (map[string]any, bool) {
 	var snapshot map[string]any
 	if err := json.Unmarshal([]byte(snapshotJSON), &snapshot); err != nil {
-		slog.Warn("finops alert resolved payload: decode trigger payload failed", "error", err)
+		logger.Warn("finops alert resolved payload: decode trigger payload failed", "error", err)
 		return nil, false
 	}
 	if snapshot == nil {

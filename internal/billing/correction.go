@@ -17,11 +17,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -511,7 +511,7 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 		return 0, err
 	}
 	if skipped > 0 {
-		slog.Warn("usage daily derived cost deltas skipped missing rows",
+		logger.Warn("usage daily derived cost deltas skipped missing rows",
 			"price_id", priceID, "skipped", skipped)
 	}
 	return affected, nil

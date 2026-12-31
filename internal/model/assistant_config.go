@@ -17,12 +17,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // 助手全局配置的固定行 ID 与默认值。
@@ -297,7 +297,7 @@ func (s *Store) AssistantKeyReady(ctx context.Context, cfg *AssistantConfig) (bo
 	}
 	_, _, reason, err := assistantInternalKeyState(ctx, s.db, cfg)
 	if err != nil {
-		slog.Warn("assistant internal key readiness lookup failed", "error", err)
+		logger.Warn("assistant internal key readiness lookup failed", "error", err)
 		return false, "internal key lookup failed"
 	}
 	if reason != "" {
@@ -309,7 +309,7 @@ func (s *Store) AssistantKeyReady(ctx context.Context, cfg *AssistantConfig) (bo
 	required := assistantConfigBindingIDs(cfg.ServiceModelID, cfg.ReviewerServiceModelID)
 	ok, err := assistantKeyHasBindings(ctx, s.db, cfg.InternalKeyID, required)
 	if err != nil {
-		slog.Warn("assistant internal key binding lookup failed", "error", err)
+		logger.Warn("assistant internal key binding lookup failed", "error", err)
 		return false, "internal key lookup failed"
 	}
 	if !ok {

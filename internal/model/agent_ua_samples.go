@@ -17,13 +17,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -91,7 +92,7 @@ func (s *Store) RecordAgentUASample(ctx context.Context, userAgent string, at ti
 		if res.RowsAffected == 0 {
 			// 上限告警只写有界摘要：完整 UA 由客户端控制，可能含控制字符或敏感数据，直接落日志会放大日志并伪造日志行。
 			digest := sha256.Sum256([]byte(ua))
-			slog.Warn("agent ua sample dropped: capacity reached",
+			logger.Warn("agent ua sample dropped: capacity reached",
 				"cap", MaxAgentUASamples, "ua_digest", fmt.Sprintf("%x", digest)[:16])
 		}
 		return nil

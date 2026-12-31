@@ -15,13 +15,14 @@ package routemetrics
 
 import (
 	"context"
-	"log/slog"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // routeKeyPrefix 是运行态指标在共享 Redis 中的固定前缀，避免与其它业务 key 冲突。
@@ -124,7 +125,7 @@ func (r *redisMetrics) trip(err error) {
 	}
 	r.mu.Unlock()
 	if warn {
-		slog.Warn("routemetrics redis command failed; failing open", "error", err, "cooldown", failCooldown)
+		logger.Warn("routemetrics redis command failed; failing open", "error", err, "cooldown", failCooldown)
 	}
 }
 
@@ -213,14 +214,14 @@ func (r *redisMetrics) Snapshot(ctx context.Context, providerModelIDs []uint) ma
 	for i, id := range providerModelIDs {
 		state := out[id]
 		if n, err := cmds[i].inflight.Result(); err != nil {
-			slog.Warn("routemetrics: read inflight count failed", "provider_model_id", id, "error", err)
+			logger.Warn("routemetrics: read inflight count failed", "provider_model_id", id, "error", err)
 		} else {
 			state.Inflight = int(n)
 		}
 		state.TTFT = parseLatencySamples(cmds[i].ttft, id, LatencyTTFT)
 		state.Total = parseLatencySamples(cmds[i].total, id, LatencyTotal)
 		if n, err := cmds[i].cooldown.Result(); err != nil {
-			slog.Warn("routemetrics: read cooldown state failed", "provider_model_id", id, "error", err)
+			logger.Warn("routemetrics: read cooldown state failed", "provider_model_id", id, "error", err)
 		} else {
 			state.Cooldown = n > 0
 		}
@@ -233,7 +234,7 @@ func (r *redisMetrics) Snapshot(ctx context.Context, providerModelIDs []uint) ma
 func parseLatencySamples(cmd *redis.StringSliceCmd, providerModelID uint, kind LatencyKind) []int64 {
 	vals, err := cmd.Result()
 	if err != nil {
-		slog.Warn("routemetrics: read latency samples failed", "provider_model_id", providerModelID, "kind", string(kind), "error", err)
+		logger.Warn("routemetrics: read latency samples failed", "provider_model_id", providerModelID, "kind", string(kind), "error", err)
 		return nil
 	}
 	if len(vals) == 0 {
@@ -243,7 +244,7 @@ func parseLatencySamples(cmd *redis.StringSliceCmd, providerModelID uint, kind L
 	for _, v := range vals {
 		ms, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
-			slog.Warn("routemetrics: skip malformed latency sample", "provider_model_id", providerModelID, "kind", string(kind), "value", v, "error", err)
+			logger.Warn("routemetrics: skip malformed latency sample", "provider_model_id", providerModelID, "kind", string(kind), "value", v, "error", err)
 			continue
 		}
 		samples = append(samples, ms)

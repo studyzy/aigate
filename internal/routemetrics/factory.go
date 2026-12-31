@@ -16,10 +16,11 @@ package routemetrics
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 // New 按 URL 选择实现：空串 → 内存实现；非空 → 自建 Redis client（Ping 2s 超时，失败只告警）。
@@ -37,7 +38,7 @@ func New(redisURL string) (Metrics, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := client.Ping(ctx).Err(); err != nil {
-		slog.Warn("redis ping failed; route metrics fail open until redis recovers", "error", err)
+		logger.Warn("redis ping failed; route metrics fail open until redis recovers", "error", err)
 	}
 	return newRedisMetrics(client, true), nil
 }

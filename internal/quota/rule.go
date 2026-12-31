@@ -18,7 +18,7 @@
 // 核心语义：
 //   - 窗口按业务时区（model.BusinessLocation）计算自然日/月/年；custom 按锚点滚动；
 //   - 规则当前不生效（start 未到 / end 已过）一律 fail-closed（判定超限并拒绝）；
-//   - 配置读取故障（DB error）一律 fail-open（记 slog 警告并放行），仅限读取故障。
+//   - 配置读取故障（DB error）一律 fail-open（记 logger 警告并放行），仅限读取故障。
 package quota
 
 import (

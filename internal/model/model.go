@@ -19,8 +19,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"os"
 	"strings"
 	"time"
 
@@ -29,7 +27,9 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
+	gormlogger "gorm.io/gorm/logger"
+
+	"github.com/tencentcloud/aigate/internal/logger"
 )
 
 const (
@@ -102,10 +102,10 @@ func openConfig(dbType string) *gorm.Config {
 // newDBLogger 构造 GORM 日志器：警告级别、忽略 record-not-found 噪声，并开启
 // ParameterizedQueries —— 只打印占位符 SQL、不做参数回填，避免密钥类明文（api_key /
 // credential secrets / webhook secret）随失败语句或慢查询进入日志。
-func newDBLogger() logger.Interface {
-	return logger.New(log.New(os.Stderr, "\r\n", log.LstdFlags), logger.Config{
+func newDBLogger() gormlogger.Interface {
+	return gormlogger.New(logger.NewStdLogger(logger.LevelWarn), gormlogger.Config{
 		SlowThreshold:             200 * time.Millisecond,
-		LogLevel:                  logger.Warn,
+		LogLevel:                  gormlogger.Warn,
 		IgnoreRecordNotFoundError: true,
 		ParameterizedQueries:      true,
 	})

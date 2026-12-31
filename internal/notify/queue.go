@@ -15,10 +15,10 @@ package notify
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -96,11 +96,11 @@ func (s *Service) pruneOnce() {
 	before := s.now().Add(-s.retention)
 	n, err := s.store.DeleteNotificationsBefore(context.Background(), before)
 	if err != nil {
-		slog.Warn("prune notifications failed", "error", err)
+		logger.Warn("prune notifications failed", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("pruned notifications", "rows", n, "retention", s.retention.String())
+		logger.Info("pruned notifications", "rows", n, "retention", s.retention.String())
 	}
 }
 
@@ -110,14 +110,14 @@ func (s *Service) deliver(notificationID uint) {
 	ctx := context.Background()
 	n, err := s.store.GetNotificationByID(ctx, notificationID)
 	if err != nil {
-		slog.Warn("load notification for email failed, skipping",
+		logger.Warn("load notification for email failed, skipping",
 			"notification_id", notificationID, "error", err)
 		return
 	}
 	u, err := s.store.GetUserByID(ctx, n.UserID)
 	if err != nil {
 		// 临时存储故障不等同于「收件人不存在/已禁用」：记日志并保持 pending，留待后续重查。
-		slog.Warn("load notification recipient failed, leaving pending",
+		logger.Warn("load notification recipient failed, leaving pending",
 			"notification_id", n.ID, "user_id", n.UserID, "error", err)
 		return
 	}
@@ -133,7 +133,7 @@ func (s *Service) deliver(notificationID uint) {
 	cfg, err := s.store.GetSMTPSettings(ctx)
 	if err != nil {
 		// 读取/解密失败不等同于「未配置」：记日志并保持 pending，避免永久丢弃可重试的通知。
-		slog.Warn("load smtp settings for notification failed, leaving pending",
+		logger.Warn("load smtp settings for notification failed, leaving pending",
 			"notification_id", n.ID, "error", err)
 		return
 	}
@@ -158,7 +158,7 @@ func (s *Service) deliver(notificationID uint) {
 		cancel()
 		if sendErr == nil {
 			if err := s.store.UpdateNotificationEmail(ctx, n.ID, model.NotificationEmailSent, "", attempts); err != nil {
-				slog.Warn("update notification email status failed",
+				logger.Warn("update notification email status failed",
 					"notification_id", n.ID, "status", model.NotificationEmailSent, "error", err)
 			}
 			return
@@ -170,7 +170,7 @@ func (s *Service) deliver(notificationID uint) {
 		}
 		if attempt < maxAttempts {
 			wait := s.backoffFor(attempt)
-			slog.Warn("notification email send failed, retrying",
+			logger.Warn("notification email send failed, retrying",
 				"notification_id", n.ID, "user_id", n.UserID, "attempt", attempt, "backoff", wait.String())
 			timer := time.NewTimer(wait)
 			select {
@@ -189,11 +189,11 @@ func (s *Service) deliver(notificationID uint) {
 		errText = truncateRunes(redactSecret(lastErr.Error(), cfg.Password), maxEmailErrorRunes)
 	}
 	if err := s.store.UpdateNotificationEmail(ctx, n.ID, model.NotificationEmailFailed, errText, attempts); err != nil {
-		slog.Warn("update notification email status failed",
+		logger.Warn("update notification email status failed",
 			"notification_id", n.ID, "status", model.NotificationEmailFailed, "error", err)
 	}
 	if lastErr != nil {
-		slog.Warn("notification email exhausted retries",
+		logger.Warn("notification email exhausted retries",
 			"notification_id", n.ID, "user_id", n.UserID, "attempts", attempts, "error", errText)
 	}
 }
@@ -201,7 +201,7 @@ func (s *Service) deliver(notificationID uint) {
 // markSkipped 把通知行标为 skipped 并写入跳过原因。
 func (s *Service) markSkipped(notificationID uint, reason string) {
 	if err := s.store.UpdateNotificationEmail(context.Background(), notificationID, model.NotificationEmailSkipped, reason, 0); err != nil {
-		slog.Warn("update notification email status failed",
+		logger.Warn("update notification email status failed",
 			"notification_id", notificationID, "status", model.NotificationEmailSkipped, "error", err)
 	}
 }

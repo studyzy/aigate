@@ -17,9 +17,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -315,7 +315,7 @@ func collectSoftAlerts(
 		}
 		used, err := ruleUsage(ctx, rule, from, to, tokens, cost)
 		if err != nil {
-			slog.Warn("soft quota usage read failed, skipping alert",
+			logger.Warn("soft quota usage read failed, skipping alert",
 				"error", err, "scope", scope, "scope_id", scopeID, "rule_index", i)
 			continue
 		}
@@ -343,7 +343,7 @@ func collectSoftAlerts(
 			WindowStart: from.Unix(),
 		})
 		if err != nil {
-			slog.Warn("record soft quota alert failed",
+			logger.Warn("record soft quota alert failed",
 				"error", err, "scope", scope, "scope_id", scopeID, "rule_index", i)
 			continue
 		}

@@ -20,12 +20,12 @@ package finops
 
 import (
 	"context"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/event"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -108,7 +108,7 @@ func (e *Evaluator) Stop(ctx context.Context) {
 		select {
 		case <-e.done:
 		case <-ctx.Done():
-			slog.Warn("finops alert evaluator stop timed out", "error", ctx.Err())
+			logger.Warn("finops alert evaluator stop timed out", "error", ctx.Err())
 		}
 	})
 }
@@ -135,7 +135,7 @@ func (e *Evaluator) EvaluateOnce(ctx context.Context) {
 	now := e.clock()
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
-		slog.Warn("finops alert evaluation: get settings failed", "error", err)
+		logger.Warn("finops alert evaluation: get settings failed", "error", err)
 		return
 	}
 	if !st.CostAlertEnabled {
@@ -154,7 +154,7 @@ func (e *Evaluator) emitAlert(ctx context.Context, eventType string, payload map
 		return
 	}
 	if err := e.notifier.NotifyAlert(ctx, eventType, payload); err != nil {
-		slog.Warn("finops alert notification failed", "event_type", eventType, "error", err)
+		logger.Warn("finops alert notification failed", "event_type", eventType, "error", err)
 	}
 }
 

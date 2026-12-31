@@ -19,13 +19,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -140,14 +140,14 @@ func (d *Dispatcher) Submit(evt Event) {
 	defer d.mu.RUnlock()
 	if d.closed {
 		n := d.dropped.Add(1)
-		slog.Warn("webhook dispatcher stopped, dropping event", "type", evt.Type, "dropped_total", n)
+		logger.Warn("webhook dispatcher stopped, dropping event", "type", evt.Type, "dropped_total", n)
 		return
 	}
 	select {
 	case d.ch <- evt:
 	default:
 		n := d.dropped.Add(1)
-		slog.Warn("webhook event queue full, dropping event", "type", evt.Type, "dropped_total", n)
+		logger.Warn("webhook event queue full, dropping event", "type", evt.Type, "dropped_total", n)
 	}
 }
 
@@ -185,11 +185,11 @@ func (d *Dispatcher) pruneOnce() {
 	before := time.Now().UTC().Add(-d.retention)
 	n, err := d.store.PruneWebhookDeliveries(context.Background(), before)
 	if err != nil {
-		slog.Warn("prune webhook deliveries failed", "error", err)
+		logger.Warn("prune webhook deliveries failed", "error", err)
 		return
 	}
 	if n > 0 {
-		slog.Info("pruned webhook deliveries", "rows", n, "retention", d.retention.String())
+		logger.Info("pruned webhook deliveries", "rows", n, "retention", d.retention.String())
 	}
 }
 
@@ -199,7 +199,7 @@ func (d *Dispatcher) dispatch(evt Event) {
 	ctx := context.Background()
 	hooks, err := d.store.ListEnabledWebhooks(ctx)
 	if err != nil {
-		slog.Error("load webhook subscriptions failed, dropping event", "error", err, "type", evt.Type)
+		logger.Error("load webhook subscriptions failed, dropping event", "error", err, "type", evt.Type)
 		return
 	}
 	for i := range hooks {
@@ -219,18 +219,18 @@ func (d *Dispatcher) deliver(ctx context.Context, hook *model.Webhook, evt Event
 		CreatedAt: time.Now().UTC(),
 	}
 	if err := d.store.CreateWebhookDelivery(ctx, row); err != nil {
-		slog.Error("create webhook delivery failed", "error", err, "webhook_id", hook.ID, "type", evt.Type)
+		logger.Error("create webhook delivery failed", "error", err, "webhook_id", hook.ID, "type", evt.Type)
 		return
 	}
 
 	deliveryID := strconv.FormatUint(uint64(row.ID), 10)
 	body, err := json.Marshal(Event{ID: deliveryID, Type: evt.Type, CreatedAt: evt.CreatedAt, Data: evt.Data})
 	if err != nil {
-		slog.Error("encode webhook delivery payload failed", "error", err, "delivery_id", deliveryID)
+		logger.Error("encode webhook delivery payload failed", "error", err, "delivery_id", deliveryID)
 		return
 	}
 	if _, err := d.store.UpdateWebhookDelivery(ctx, row.ID, map[string]any{"payload": string(body)}); err != nil {
-		slog.Error("persist webhook delivery payload failed", "error", err, "delivery_id", deliveryID)
+		logger.Error("persist webhook delivery payload failed", "error", err, "delivery_id", deliveryID)
 	}
 
 	status := model.DeliveryStatusFailed
@@ -249,7 +249,7 @@ func (d *Dispatcher) deliver(ctx context.Context, hook *model.Webhook, evt Event
 		lastStatus = code
 		lastError = truncateRunes(postErr.Error(), maxErrorRunes)
 		if attempt < d.maxAttempts {
-			slog.Warn("webhook delivery attempt failed, retrying",
+			logger.Warn("webhook delivery attempt failed, retrying",
 				"delivery_id", deliveryID, "webhook_id", hook.ID, "type", evt.Type,
 				"attempt", attempt, "last_status", code, "backoff", d.backoffFor(attempt))
 			time.Sleep(d.backoffFor(attempt))
@@ -262,11 +262,11 @@ func (d *Dispatcher) deliver(ctx context.Context, hook *model.Webhook, evt Event
 		"last_status": lastStatus,
 		"last_error":  lastError,
 	}); err != nil {
-		slog.Error("finalize webhook delivery failed", "error", err, "delivery_id", deliveryID)
+		logger.Error("finalize webhook delivery failed", "error", err, "delivery_id", deliveryID)
 		return
 	}
 	if status == model.DeliveryStatusFailed {
-		slog.Warn("webhook delivery exhausted retries",
+		logger.Warn("webhook delivery exhausted retries",
 			"delivery_id", deliveryID, "webhook_id", hook.ID, "type", evt.Type,
 			"attempts", attempts, "last_status", lastStatus, "last_error", lastError)
 	}

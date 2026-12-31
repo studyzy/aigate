@@ -16,11 +16,11 @@ package quota
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/billing"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -174,7 +174,7 @@ func checkGlobal(
 		return store.SumUsageCostNanosInWindow(ctx, filter, from, to)
 	}
 	warn := func(err error) {
-		slog.Warn(
+		logger.Warn(
 			"global quota usage read failed, allowing request",
 			"error",
 			err,
@@ -195,7 +195,7 @@ func CheckModelDaily(ctx context.Context, store *model.Store, providerModelID ui
 	}
 	used, err := store.SumModelDailyTokens(ctx, providerModelID)
 	if err != nil {
-		slog.Warn("model daily quota usage read failed, allowing request",
+		logger.Warn("model daily quota usage read failed, allowing request",
 			"error", err, "provider_model_id", providerModelID)
 		return allowed()
 	}
@@ -227,7 +227,7 @@ func CheckUser(ctx context.Context, store *model.Store, userID, groupID uint, ru
 		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{UserID: userID, GroupID: groupID}, from, to)
 	}
 	warn := func(err error) {
-		slog.Warn(
+		logger.Warn(
 			"user quota usage read failed, allowing request",
 			"error",
 			err,
@@ -255,7 +255,7 @@ func CheckKey(ctx context.Context, store *model.Store, apiKeyID uint, rules []Ru
 		return store.SumUsageCostNanosInWindow(ctx, model.UsageFilter{APIKeyID: apiKeyID}, from, to)
 	}
 	warn := func(err error) {
-		slog.Warn("key quota usage read failed, allowing request", "error", err, "api_key_id", apiKeyID)
+		logger.Warn("key quota usage read failed, allowing request", "error", err, "api_key_id", apiKeyID)
 	}
 	return checkRules(ctx, rules, now, kindKey, sum, sumCost, warn)
 }
@@ -284,7 +284,7 @@ func CheckRequest(
 ) (Status, []SoftAlert) {
 	orgRules, err := ResolveOrgRules(ctx, store)
 	if err != nil {
-		slog.Warn("resolve org quota rules failed, allowing request", "error", err)
+		logger.Warn("resolve org quota rules failed, allowing request", "error", err)
 	} else if st := checkGlobal(ctx, store, scopeSite, 0, orgRules, now, kindGlobal); st.Exceeded {
 		return fillCurrency(ctx, store, st), nil
 	}
@@ -297,7 +297,7 @@ func CheckRequest(
 
 	groupLayers, err := ResolveGroupRuleLayers(ctx, store, key.GroupID)
 	if err != nil {
-		slog.Warn("resolve group quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
+		logger.Warn("resolve group quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
 	} else {
 		// 根→叶逐层判定：首层超限即返回；每层独立查该组子树用量，失败只跳过本层。
 		for _, layer := range groupLayers {
@@ -309,7 +309,7 @@ func CheckRequest(
 
 	userRules, err := ResolveUserRules(ctx, store, key.UserID, key.GroupID, now)
 	if err != nil {
-		slog.Warn("resolve user quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
+		logger.Warn("resolve user quota rules failed, allowing request", "error", err, "group_id", key.GroupID)
 	} else if st := CheckUser(ctx, store, key.UserID, 0, userRules, now); st.Exceeded {
 		return fillCurrency(ctx, store, st), nil
 	}
@@ -333,7 +333,7 @@ func checkGroupLayer(ctx context.Context, store *model.Store, layer GroupRuleLay
 		return store.SumGroupIDsCostNanosInWindow(ctx, layer.SubtreeIDs, from, to)
 	}
 	warn := func(err error) {
-		slog.Warn("group quota usage read failed, allowing layer",
+		logger.Warn("group quota usage read failed, allowing layer",
 			"error", err, "group_id", layer.GroupID)
 	}
 	return checkRules(ctx, layer.Rules, now, kindGroup, sum, sumCost, warn)
@@ -349,7 +349,7 @@ func fillCurrency(ctx context.Context, store *model.Store, st Status) Status {
 	}
 	settlement, err := settlementCurrency(ctx, store)
 	if err != nil {
-		slog.Warn("resolve settlement currency for quota rejection failed", "error", err)
+		logger.Warn("resolve settlement currency for quota rejection failed", "error", err)
 		return st
 	}
 	st.Currency = settlement
