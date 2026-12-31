@@ -19,8 +19,42 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
+
+// TestCreateProjectTriggersMemoryHook 断言创建启用项目成功后触发回调且 userID 正确。
+func TestCreateProjectTriggersMemoryHook(t *testing.T) {
+	got := make(chan uint, 8)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithMemoryUserCreated(func(id uint) {
+		got <- id
+	}))
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/projects", adminToken, map[string]any{
+		"name": "hook-project",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[projectResp](t, body)
+	select {
+	case id := <-got:
+		if id != created.ID {
+			t.Fatalf("hook project userID = %d, want %d", id, created.ID)
+		}
+	default:
+		t.Fatal("memory user hook was not called for enabled project")
+	}
+
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/projects", adminToken, map[string]any{
+		"name":    "hook-project-disabled",
+		"enabled": false,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	select {
+	case id := <-got:
+		t.Fatalf("unexpected hook call for disabled project: %d", id)
+	default:
+	}
+}
 
 // projectResp 是 Project API 的测试响应结构。
 type projectResp struct {

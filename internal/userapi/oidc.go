@@ -166,7 +166,7 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 // 授权码换 token、ID Token 校验、自动建号与会话下发。
 // 任何失败都只把浏览器重建到登录页错误提示；失败阶段与错误原因以 logger 记录，
 // 绝不记录或返回 state、nonce、code、code_verifier、token、client_secret 等敏感值。
-func handleOIDCCallback(store *model.Store) http.HandlerFunc {
+func handleOIDCCallback(store *model.Store, onUserCreated func(uint)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		query := r.URL.Query()
@@ -243,6 +243,10 @@ func handleOIDCCallback(store *model.Store) http.HandlerFunc {
 			logger.Warn("oidc callback failed", "stage", "ensure user", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
+		}
+		// Enqueue 幂等：复用既有用户时调用同样安全，可用于补偿尚未开通的映射。
+		if onUserCreated != nil && user != nil {
+			onUserCreated(user.ID)
 		}
 
 		// ⑧ 下发与密码登录一致的会话。

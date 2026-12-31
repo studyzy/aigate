@@ -49,6 +49,7 @@ import (
 // opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
 // WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调，
 // WithAgentProxyEnabled 注入代理监听是否启用（影响管理面 proxy_enabled 与 CA 下载）。
+// WithMemoryUserCreated 注入新建启用用户/项目后的回调（用于 Memory 自动开通，nil 时不触发）。
 // WithRouterStrategies 注入路由策略目录与校验能力（未注入时策略目录返回 503）；
 // WithRouterPreviewer 注入路由预览能力（未注入时预览端点返回 503）。
 func Register(
@@ -122,7 +123,7 @@ func Register(
 	m.HandleFunc("PUT /admin/credentials/{id}", handleUpdateCredential(store))
 	m.HandleFunc("DELETE /admin/credentials/{id}", handleDeleteCredential(store))
 
-	m.HandleFunc("POST /admin/users", handleCreateUser(store))
+	m.HandleFunc("POST /admin/users", handleCreateUser(store, cfg.onUserCreated))
 	m.HandleFunc("DELETE /admin/users/{id}", handleDeleteUser(store))
 
 	m.HandleFunc("POST /admin/user-groups", handleCreateGroup(store))
@@ -172,7 +173,7 @@ func Register(
 	m.HandleFunc("DELETE /admin/webhooks/{id}", handleDeleteWebhook(store))
 	m.HandleFunc("GET /admin/webhooks/{id}/deliveries", handleListWebhookDeliveries(store))
 
-	m.HandleFunc("POST /admin/import", handleImport(store, cfg.routerStrategies))
+	m.HandleFunc("POST /admin/import", handleImport(store, cfg.routerStrategies, cfg.onUserCreated))
 
 	// MCP 服务器管理：只在装配了 gw 时注册（子树继承 auth.RequireAdmin）。
 	if gw != nil {
@@ -252,7 +253,7 @@ func Register(
 	registerScoped(mux, store, "DELETE /admin/keys/{id}", handleDeleteKey(store))
 	registerScoped(mux, store, "POST /admin/keys/{id}/rotate", handleRotateKey(store))
 	registerScoped(mux, store, "GET /admin/projects", handleListProjects(store))
-	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store))
+	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store, cfg.onUserCreated))
 	registerScoped(mux, store, "PUT /admin/projects/{id}", handleUpdateProject(store))
 	registerScoped(mux, store, "DELETE /admin/projects/{id}", handleDeleteProject(store))
 	registerScoped(mux, store, "GET /admin/quota-requests", handleListQuotaRequests(store))
@@ -275,6 +276,7 @@ type RegisterOption func(*registerOptions)
 // registerOptions 收集 Register 的可选装配配置。
 type registerOptions struct {
 	onBindingChanged  func()
+	onUserCreated     func(uint)
 	assistant         *assistant.Service
 	agentProxyEnabled bool
 	routerStrategies  RouterStrategies
@@ -307,6 +309,13 @@ func WithAssistant(service *assistant.Service) RegisterOption {
 func WithMemoryBindingChanged(fn func()) RegisterOption {
 	return func(o *registerOptions) {
 		o.onBindingChanged = fn
+	}
+}
+
+// WithMemoryUserCreated 注入新建启用用户/项目成功后的回调（生产传 Provisioner.Enqueue）。
+func WithMemoryUserCreated(fn func(uint)) RegisterOption {
+	return func(o *registerOptions) {
+		o.onUserCreated = fn
 	}
 }
 

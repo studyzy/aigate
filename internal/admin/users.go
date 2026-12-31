@@ -76,7 +76,7 @@ type userUpdateRequest struct {
 	Password            *string `json:"password"`
 }
 
-func handleCreateUser(store *model.Store) http.HandlerFunc {
+func handleCreateUser(store *model.Store, onUserCreated func(uint)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req userCreateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
@@ -193,6 +193,10 @@ func handleCreateUser(store *model.Store) http.HandlerFunc {
 			}
 			u = updated
 			setAudit(r, auditActionCreate, auditResourceUser, u.ID, u.Username, userCreateAuditChanges(u)...)
+		}
+		// 用户启用且写库成功后再触发回调；开通器内部也会校验 Enabled，保持幂等。
+		if onUserCreated != nil && u.Enabled {
+			onUserCreated(u.ID)
 		}
 		httpx.WriteJSON(w, http.StatusCreated, toUserResponse(u))
 	}

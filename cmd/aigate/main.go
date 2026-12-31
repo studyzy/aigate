@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -268,8 +269,9 @@ func run() error {
 	// Memory 集成：-memory=core 时校验 Core 凭据（不打印明文）、构造实时 TokenFunc、
 	// 创建 Client 并启动绑定快照引擎；-memory=none 不构造/启动任何记忆组件，保持既有行为。
 	var (
-		memoryClient     *memory.Client
-		memoryBindingEng *memory.BindingEngine
+		memoryClient      *memory.Client
+		memoryBindingEng  *memory.BindingEngine
+		memoryProvisioner *memory.Provisioner
 	)
 	if cfg.Memory == "core" {
 		var tokenFunc memory.TokenFunc
@@ -288,13 +290,58 @@ func run() error {
 			}
 		}
 		memoryClient = memory.NewClient(memCfg, tokenFunc)
+
+		// 管理员 user_key 实时解析：凭据轮换/禁用无需重启，禁止缓存明文快照。
+		adminUserKeyToken := func(ctx context.Context) (string, error) {
+			return model.ResolveCredentialSecret(ctx, store, memCfg.AdminUserKeyCredentialID)
+		}
+		metaClient := memory.NewMetaClient(memCfg, tokenFunc)
+
+		engineOpts := make([]memory.EngineOption, 0, 2)
+		if memCfg.AutoProvision {
+			sysKey, err := adminUserKeyToken(context.Background())
+			if err != nil {
+				return fmt.Errorf("resolve memory admin user key credential %d: %w", memCfg.AdminUserKeyCredentialID, err)
+			}
+			if sysKey == "" {
+				return fmt.Errorf("resolve memory admin user key credential %d: credential is empty", memCfg.AdminUserKeyCredentialID)
+			}
+			// 启动期只读校验：确认该 user_key 有效且为 system_admin，避免开通时才发现权限不足。
+			verifyCtx, cancelVerify := context.WithTimeout(context.Background(), 10*time.Second)
+			verifyErr := verifyMemoryAdminUserKey(verifyCtx, metaClient, sysKey)
+			cancelVerify()
+			if verifyErr != nil {
+				return verifyErr
+			}
+			engineOpts = append(engineOpts, memory.WithUserMappingStore(memoryUserMappingStore{store: store}))
+		}
+		// 内部专用 LLM key 排除与 AutoProvision 解耦：仅 core 模式即排除 memory-core-llm 与显式配置的 key。
+		internalAPIKeyIDs := append([]uint(nil), memCfg.InternalAPIKeyIDs...)
+		engineOpts = append(engineOpts, memory.WithInternalKeyResolver(func(ctx context.Context) ([]uint, error) {
+			ids, err := listInternalMemoryLLMKeys(ctx, store)
+			if err != nil {
+				return nil, err
+			}
+			return append(ids, internalAPIKeyIDs...), nil
+		}))
+
 		// Memory 身份绑定引擎：全进程唯一实例。首次加载失败必须拒绝启动，
 		// 否则绑定快照长期为空且后台 TTL 刷新不会运行。
-		memoryBindingEng = memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second)
+		memoryBindingEng = memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second, engineOpts...)
 		if err := memoryBindingEng.Start(); err != nil {
 			return fmt.Errorf("start memory binding engine: %w", err)
 		}
 		defer memoryBindingEng.Stop()
+
+		memoryProvisioner = memory.NewProvisioner(memCfg, memory.ProvisionerDeps{
+			Meta:           metaClient,
+			Dir:            memoryUserDirectory{store: store},
+			Repo:           memoryUserMappingRepo{store: store},
+			AdminUserKeyFn: adminUserKeyToken,
+			Reload:         memoryBindingEng.Reload,
+		})
+		memoryProvisioner.Start()
+		addCleanup(func(ctx context.Context) { memoryProvisioner.Stop(ctx) })
 	}
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
@@ -554,6 +601,13 @@ func run() error {
 	if memoryBindingEng != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
 	}
+	if memoryProvisioner != nil {
+		adminOpts = append(adminOpts, admin.WithMemoryUserCreated(memoryProvisioner.Enqueue))
+	}
+	userapiOpts := []userapi.Option{userapi.WithAgentIconsProvider(agentUAEng.Profiles)}
+	if memoryProvisioner != nil {
+		userapiOpts = append(userapiOpts, userapi.WithUserCreatedHook(memoryProvisioner.Enqueue))
+	}
 	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng, adminOpts...)
 	if err != nil {
 		return err
@@ -577,7 +631,7 @@ func run() error {
 	restrictedAdminMux := http.NewServeMux()
 	admin.Register(restrictedAdminMux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, adminOpts...)
 	restrictedUserMux := http.NewServeMux()
-	userapi.Register(restrictedUserMux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
+	userapi.Register(restrictedUserMux, store, loginLimiter, userapiOpts...)
 	toolHandler := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
 	rt, err := assistant.NewRuntime(assistant.RuntimeDeps{
 		Store:        store,
@@ -602,7 +656,7 @@ func run() error {
 	usageWorker.Start()
 	addCleanup(func(ctx context.Context) { usageWorker.Stop(ctx) })
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
-	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
+	userapi.Register(mux, store, loginLimiter, userapiOpts...)
 
 	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底分发供应商前缀的批处理别名、Files 与 Tools 路由，
 	// 其余未匹配路径保持 404。
@@ -766,6 +820,10 @@ func run() error {
 	// 排空 Memory 回流事件：按同一停机预算在观测回调之后调用；未启用时不执行。
 	if memoryDispatcher != nil {
 		memoryDispatcher.Stop(shutdownCtx)
+	}
+	// 停止 Memory 按用户开通器：与上面组件共用同一停机预算，且早于 store.Close。
+	if memoryProvisioner != nil {
+		memoryProvisioner.Stop(shutdownCtx)
 	}
 	// 评估循环停止后才能卸载事件投递器，否则最后一轮 alert 事件会落到 no-op 出口。
 	eval.Stop(shutdownCtx)
@@ -956,6 +1014,28 @@ func (s memoryBindingStore) ListBindings(ctx context.Context) ([]memory.Binding,
 		})
 	}
 	return bindings, nil
+}
+
+// verifyMemoryAdminUserKey 通过只读 auth/verify 校验 sysKey 是有效的 system_admin user_key。
+// auth/verify 只校验 Layer 1 Bearer（由 MetaClient 的 tokenFunc 注入），不携带 x-tdai-user-key。
+func verifyMemoryAdminUserKey(ctx context.Context, metaClient *memory.MetaClient, sysKey string) error {
+	data, err := metaClient.PostMeta(ctx, "/v3/meta/auth/verify", map[string]any{"user_key": sysKey}, "")
+	if err != nil {
+		return fmt.Errorf("verify memory admin user key: %w", err)
+	}
+	var parsed struct {
+		Valid bool `json:"valid"`
+		User  struct {
+			UserType string `json:"user_type"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return fmt.Errorf("decode memory auth/verify response: %w", err)
+	}
+	if !parsed.Valid || parsed.User.UserType != "system_admin" {
+		return errors.New("memory admin_user_key_credential_id does not reference a system_admin user key")
+	}
+	return nil
 }
 
 // registerMCPGateway 装配 MCP/Agent 网关并注册其运行时路由，返回 MCP Gateway 供停机排空。
