@@ -31,6 +31,8 @@ import (
 	trpcevent "trpc.group/trpc-go/trpc-agent-go/event"
 	trpcmodel "trpc.group/trpc-go/trpc-agent-go/model"
 
+	"gorm.io/gorm"
+
 	"github.com/tencentcloud/aigate/internal/assistant"
 	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/model"
@@ -2120,5 +2122,83 @@ func TestRuntimeSessionListAndDetailSummaries(t *testing.T) {
 	}
 	if detail.Summary != first {
 		t.Fatalf("detail summary = %+v, want %+v", detail.Summary, first)
+	}
+}
+
+// TestSessionDetailSnapshotIncludesApprovalWithRunEvent 校验详情快照先读活动 run 事件、再读审批视图：
+// 在读取 run 事件时注入新建审批行与 approval_required 事件，时间线必须挂载对应待审批项。
+func TestSessionDetailSnapshotIncludesApprovalWithRunEvent(t *testing.T) {
+	env := newRuntimeTestEnv(t, &fakeRunnerFactory{}, nil)
+	ctx := context.Background()
+	store := env.fixture.store
+	adminID := env.fixture.admin.ID
+	sessionID := "detail-approval-race"
+	runID := "detail-approval-race-run"
+	approvalID := "appr-detail-race"
+	runtimeCreateSession(t, store, adminID, "", model.AssistantModeManual, sessionID)
+	runtimeClaimRun(t, store, adminID, sessionID, runID, model.AssistantModeManual, time.Now().UTC())
+
+	const callbackName = "test:inject-approval-before-run-events"
+	injected := false
+	if err := store.UnscopedDB().Callback().Query().Before("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if injected {
+			return
+		}
+		if _, ok := tx.Statement.Dest.(*[]model.AssistantRunEvent); !ok {
+			return
+		}
+		injected = true
+		now := time.Now().UTC()
+		if err := store.CreateAssistantApproval(ctx, &model.AssistantApproval{
+			ID: approvalID, AdminUserID: adminID, SessionID: sessionID, RunID: runID,
+			ToolCallID: "call-detail-race", ToolName: "aigate_items", Operation: "PUT /admin/items/1",
+			ArgsSHA256: strings.Repeat("c", 64), ModeSnapshot: model.AssistantModeManual,
+			Status: model.AssistantApprovalStatusPending, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute),
+		}); err != nil {
+			tx.AddError(err)
+			return
+		}
+		raw, err := json.Marshal(assistant.Event{
+			ID: 1, RunID: runID, Type: assistant.EventTypeApprovalRequired,
+			Payload: json.RawMessage(`{"approval_id":"appr-detail-race"}`),
+		})
+		if err != nil {
+			tx.AddError(err)
+			return
+		}
+		if err := store.AppendAssistantRunEvent(ctx, runID, 1, raw); err != nil {
+			tx.AddError(err)
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = store.UnscopedDB().Callback().Query().Before("gorm:query").Remove(callbackName)
+	})
+
+	detail, err := env.runtime.Service.SessionDetail(ctx, adminID, sessionID, assistant.AdminAuth{
+		AdminUsername: env.fixture.admin.Username,
+	})
+	if err != nil {
+		t.Fatalf("SessionDetail: %v", err)
+	}
+	if !injected {
+		t.Fatal("test fixture did not inject approval + approval_required before run-event query")
+	}
+	if detail.ActiveRun == nil || detail.ActiveRun.ID != runID || detail.ActiveRunLastSeq < 1 {
+		t.Fatalf("detail active run/cursor = %+v/%d, want run %s with approval_required at seq 1", detail.ActiveRun, detail.ActiveRunLastSeq, runID)
+	}
+	mounted := false
+	for _, item := range detail.Timeline {
+		if item.Approval == nil || item.Approval.Approval == nil || item.Approval.Approval.ID != approvalID {
+			continue
+		}
+		mounted = true
+		if item.Approval.Approval.Status != model.AssistantApprovalStatusPending {
+			t.Fatalf("timeline approval status = %q, want pending", item.Approval.Approval.Status)
+		}
+	}
+	if !mounted {
+		t.Fatalf("timeline missing approval %s although approval_required is in run-event snapshot (cursor=%d, approvals=%+v)", approvalID, detail.ActiveRunLastSeq, detail.Approvals)
 	}
 }

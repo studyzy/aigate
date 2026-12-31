@@ -56,8 +56,13 @@ export async function parseSseStream(
       type,
       payload: isRecord(parsed.payload) ? parsed.payload : {},
     };
-    if (typeof parsed.id === "number") event.id = parsed.id;
-    else if (typeof headerId === "string" && /^\d+$/.test(headerId)) event.id = Number(headerId);
+    // 仅正数 seq 视为持久化事件 id；id=0 的广播事件与临时事件统一表示为无 id。
+    if (typeof parsed.id === "number" && Number.isFinite(parsed.id) && parsed.id > 0) {
+      event.id = parsed.id;
+    } else if (typeof parsed.id !== "number" && typeof headerId === "string" && /^\d+$/.test(headerId)) {
+      const id = Number(headerId);
+      if (Number.isFinite(id) && id > 0) event.id = id;
+    }
     if (typeof parsed.run_id === "string") event.run_id = parsed.run_id;
     onEvent(event);
   };

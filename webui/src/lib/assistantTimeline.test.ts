@@ -15,6 +15,7 @@ import {
   buildStoppedSnapshot,
   filenameForReady,
   shouldApplyTimelineEvent,
+  timelineEventSeq,
 } from "./assistantTimeline";
 
 function makeCard(overrides: Partial<ApprovalCardData> = {}): ApprovalCardData {
@@ -259,6 +260,9 @@ describe("assistantTimeline", () => {
     expect(shouldApplyTimelineEvent(evt(4, "run-1", "message_delta", { content: "x" }), 2, 4)).toBe(false);
     expect(shouldApplyTimelineEvent(evt(5, "run-1", "message_delta", { content: "x" }), 2, 4)).toBe(true);
     expect(shouldApplyTimelineEvent(evt(undefined, "run-1", "error", { code: "x", message: "y" }), 2, 4)).toBe(true);
+    expect(shouldApplyTimelineEvent(evt(0, "run-1", "message_delta", { content: "x" }), 2, 4)).toBe(true);
+    expect(timelineEventSeq(evt(0, "run-1", "message_delta", { content: "x" }))).toBeUndefined();
+    expect(timelineEventSeq(evt(5, "run-1", "message_delta", { content: "x" }))).toBe(5);
   });
 
   it("stoppedOverlay", () => {

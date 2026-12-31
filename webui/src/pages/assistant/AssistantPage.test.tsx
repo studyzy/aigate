@@ -1057,6 +1057,39 @@ describe("AssistantPage", () => {
     expect(screen.queryByText("olddup new")).toBeNull();
   });
 
+  it("appliesBroadcastOnlyEvent: applies an SSE event with id 0 and keeps it across detail refresh", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    const baseTimeline = [
+      timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "question" }),
+      timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "old" }),
+    ];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun({ last_event_seq: 2 }),
+        timeline: baseTimeline,
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("old")).toBeTruthy();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(sseFrame({ id: 0, type: "message_delta", run_id: "run-1", payload: { content: " broadcast" } }));
+    expect(await screen.findByText("old broadcast")).toBeTruthy();
+
+    // 无 id 的广播事件不随详情游标推进被裁剪。
+    details.s1 = {
+      ...details.s1,
+      active_run: makeActiveRun({ last_event_seq: 3 }),
+      timeline: baseTimeline,
+    };
+    const before = sessionGetCount();
+    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
+    expect(await screen.findByText("old broadcast")).toBeTruthy();
+  });
+
   it("rejectsDuplicateSeq: applies a repeated sequence once and keeps keyed secrets single", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {

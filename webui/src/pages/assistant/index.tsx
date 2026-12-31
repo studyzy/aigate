@@ -35,6 +35,7 @@ import {
   applyStoppedOverlay,
   buildStoppedSnapshot,
   shouldApplyTimelineEvent,
+  timelineEventSeq,
 } from "@/lib/assistantTimeline";
 import { TimelineList, type FileCardData, type SecretCardData } from "./TimelineList";
 import {
@@ -274,7 +275,7 @@ export function AssistantPage({
     if (newRunId !== prevRunId) {
       kept = newRunId ? NO_EVENTS : currentEvents.filter((event) => event.run_id !== prevRunId);
     } else {
-      kept = currentEvents.filter((event) => typeof event.id !== "number" || event.id > cursor);
+      kept = currentEvents.filter((event) => shouldApplyTimelineEvent(event, cursor, 0));
     }
     if (kept.length !== currentEvents.length) {
       setOverlayBySession((prev) => {
@@ -289,7 +290,8 @@ export function AssistantPage({
     }
     let maxApplied = 0;
     for (const event of kept) {
-      if (typeof event.id === "number" && event.id > maxApplied) maxApplied = event.id;
+      const seq = timelineEventSeq(event);
+      if (seq !== undefined && seq > maxApplied) maxApplied = seq;
     }
     const scope = lastAppliedScopeRef.current;
     const scopeChanged = scope?.sessionId !== selectedId || scope?.runId !== newRunId;
@@ -370,7 +372,8 @@ export function AssistantPage({
         return;
       }
       if (!shouldApplyTimelineEvent(event, cursorRef.current, lastAppliedSeqRef.current)) return;
-      if (typeof event.id === "number") lastAppliedSeqRef.current = event.id;
+      const seq = timelineEventSeq(event);
+      if (seq !== undefined) lastAppliedSeqRef.current = seq;
       if (event.type === "approval_required") {
         setAnnouncement(tRef.current("assistant.approval.statusPending"));
       }
@@ -460,8 +463,10 @@ export function AssistantPage({
     const events = overlayBySession[selectedId];
     if (!events || events.length === 0) return NO_EVENTS;
     return events.filter(
-      (event) =>
-        typeof event.id !== "number" || (Boolean(detailActiveRunId) && event.id > activeRunCursor),
+      (event) => {
+        const seq = timelineEventSeq(event);
+        return seq === undefined || (Boolean(detailActiveRunId) && seq > activeRunCursor);
+      },
     );
   }, [selectedId, overlayBySession, detailActiveRunId, activeRunCursor]);
 

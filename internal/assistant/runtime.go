@@ -1445,20 +1445,9 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 	if err != nil {
 		return nil, err
 	}
-	messages := make([]HistoryMessage, 0)
-	views := make([]ApprovalView, 0)
-	if s.sessionService != nil {
-		messages, views, err = s.sessionService.History(ctx, adminID, sessionID)
-		if err != nil {
-			return nil, err
-		}
-		if messages == nil {
-			messages = make([]HistoryMessage, 0)
-		}
-		if views == nil {
-			views = make([]ApprovalView, 0)
-		}
-	}
+	// 必须先读活动 run 的 run 事件、再读审批视图：审批行总是先于 approval_required 事件落库，
+	// 因此时间线快照中已有的审批事件，其审批行必能被随后的会话历史/审批读取看到。
+	// 解码失败的已落库事件跳过并告警（仅记 run_id/seq），游标仍取已持久化事件的最大 seq。
 	active, err := s.store.GetActiveAssistantRun(ctx, adminID, sessionID)
 	if err != nil {
 		if errors.Is(err, model.ErrAssistantNotFound) {
@@ -1467,8 +1456,6 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 			return nil, err
 		}
 	}
-	// 先读活动 run 的 run 事件（再读审批行），使时间线快照包含已读取事件对应的审批。
-	// 解码失败的已落库事件跳过并告警（仅记 run_id/seq），游标仍取已持久化事件的最大 seq。
 	activeLastSeq := int64(0)
 	activeRunEvents := make([]Event, 0)
 	if active != nil {
@@ -1487,6 +1474,20 @@ func (s *Service) SessionDetail(ctx context.Context, adminID uint, sessionID str
 				continue
 			}
 			activeRunEvents = append(activeRunEvents, ev)
+		}
+	}
+	messages := make([]HistoryMessage, 0)
+	views := make([]ApprovalView, 0)
+	if s.sessionService != nil {
+		messages, views, err = s.sessionService.History(ctx, adminID, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if messages == nil {
+			messages = make([]HistoryMessage, 0)
+		}
+		if views == nil {
+			views = make([]ApprovalView, 0)
 		}
 	}
 	cards := make([]*ApprovalCard, 0)

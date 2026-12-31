@@ -41,8 +41,13 @@ function replaceItem(items: TimelineItem[], index: number, item: TimelineItem): 
   return next;
 }
 
+/** timelineEventSeq 返回事件的正数持久化 seq；无 id 或非正 id（广播/临时事件）返回 undefined。 */
+export function timelineEventSeq(event: AssistantEvent): number | undefined {
+  return typeof event.id === "number" && Number.isFinite(event.id) && event.id > 0 ? event.id : undefined;
+}
+
 function numericSeq(event: AssistantEvent): number | undefined {
-  return typeof event.id === "number" && Number.isFinite(event.id) ? event.id : undefined;
+  return timelineEventSeq(event);
 }
 
 // 无数字 seq 的事件用本地递增键兜底，保证 ID 不碰撞。
@@ -54,8 +59,9 @@ function nextLocalSeq(items: TimelineItem[], idPrefix: string): number {
 
 /** shouldApplyTimelineEvent 判断事件是否在详情游标与已应用 seq 之后：无数字 id 始终应用。 */
 export function shouldApplyTimelineEvent(event: AssistantEvent, cursor: number, lastAppliedSeq: number): boolean {
-  if (typeof event.id !== "number" || !Number.isFinite(event.id)) return true;
-  return event.id > Math.max(cursor, lastAppliedSeq);
+  const seq = timelineEventSeq(event);
+  if (seq === undefined) return true;
+  return seq > Math.max(cursor, lastAppliedSeq);
 }
 
 function applyMessageDelta(items: TimelineItem[], event: AssistantEvent, runId: string): TimelineItem[] {
