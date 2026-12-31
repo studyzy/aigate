@@ -224,6 +224,11 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     -- usage_quantity: custom pricing quantity (1 for per_call, extracted value for field);
     -- 0 for token-billed rows, non-2xx or unbilled requests.
     `usage_quantity`            BIGINT          NOT NULL DEFAULT 0,
+    -- 音频计量：输入字符数、输入/输出音频 token 与输入音频秒；非音频行为 0。
+    `input_characters`          INT             NOT NULL DEFAULT 0,
+    `prompt_audio_tokens`       INT             NOT NULL DEFAULT 0,
+    `completion_audio_tokens`   INT             NOT NULL DEFAULT 0,
+    `input_audio_seconds`       DOUBLE          NOT NULL DEFAULT 0,
     `created_at`                DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_llm_usage_logs_usage_id` (`usage_id`),
@@ -656,6 +661,12 @@ CREATE TABLE IF NOT EXISTS `ai_model_prices` (
     `base_output_nanos`       BIGINT          NOT NULL DEFAULT 0,
     `base_cache_read_nanos`   BIGINT          NOT NULL DEFAULT 0,
     `base_cache_write_nanos`  BIGINT          NOT NULL DEFAULT 0,
+    -- 音频端点基础价：输入字符、输入/输出音频 token、输入/输出音频秒（整数纳元）。
+    `base_input_character_nanos` BIGINT      NOT NULL DEFAULT 0,
+    `base_input_audio_nanos`     BIGINT      NOT NULL DEFAULT 0,
+    `base_output_audio_nanos`    BIGINT      NOT NULL DEFAULT 0,
+    `base_input_second_nanos`    BIGINT      NOT NULL DEFAULT 0,
+    `base_output_second_nanos`   BIGINT      NOT NULL DEFAULT 0,
     -- pricing_mode: '' = token pricing, per_call, field; custom modes keep base columns and rate rows empty
     `pricing_mode`            VARCHAR(16)     NOT NULL DEFAULT '',
     `unit_price_nanos`        BIGINT          NOT NULL DEFAULT 0,

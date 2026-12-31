@@ -16,6 +16,7 @@ package queryparams_test
 // 黑盒单测：列表类接口的查询参数解析口径（管理面与用户面共用）。
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -514,6 +515,44 @@ func TestParseTimeRange(t *testing.T) {
 	} {
 		if _, _, err := queryparams.ParseTimeRange(req(query)); err == nil || err.Error() != want {
 			t.Errorf("%s: err = %v, want %q", query, err, want)
+		}
+	}
+}
+
+// ToUsageLogRow 透出音频计量四项：JSON 键存在且值与实体一致。
+func TestToUsageLogRow(t *testing.T) {
+	entry := &model.LLMUsageLog{
+		ID:                    1,
+		TotalTokens:           0,
+		InputCharacters:       12,
+		PromptAudioTokens:     3,
+		CompletionAudioTokens: 4,
+		InputAudioSeconds:     1.5,
+	}
+	row := queryparams.ToUsageLogRow(entry, "")
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatalf("marshal row: %v", err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("unmarshal row: %v", err)
+	}
+	want := map[string]float64{
+		"input_characters":        12,
+		"prompt_audio_tokens":     3,
+		"completion_audio_tokens": 4,
+		"input_audio_seconds":     1.5,
+	}
+	for key, w := range want {
+		v, ok := got[key]
+		if !ok {
+			t.Errorf("ToUsageLogRow JSON 缺少键 %q", key)
+			continue
+		}
+		f, ok := v.(float64)
+		if !ok || f != w {
+			t.Errorf("ToUsageLogRow[%q] = %v, want %v", key, v, w)
 		}
 	}
 }

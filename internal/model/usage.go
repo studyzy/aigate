@@ -101,8 +101,13 @@ type LLMUsageLog struct {
 	CountTowardQuota *bool `gorm:"not null;default:true;column:count_toward_quota"`
 	// UsageQuantity 是自定义计价的计费数量：per_call 恒为 1，field 为响应提取到的数量；
 	// token 计价与非 2xx / 未计费行为 0。
-	UsageQuantity int64     `gorm:"not null;default:0"`
-	CreatedAt     time.Time `gorm:"not null;index"`
+	UsageQuantity int64 `gorm:"not null;default:0"`
+	// 音频计量：输入字符数、输入/输出音频 token 与输入音频秒；非音频行为 0。
+	InputCharacters       int       `gorm:"not null;default:0"`
+	PromptAudioTokens     int       `gorm:"not null;default:0"`
+	CompletionAudioTokens int       `gorm:"not null;default:0"`
+	InputAudioSeconds     float64   `gorm:"not null;default:0"`
+	CreatedAt             time.Time `gorm:"not null;index"`
 	// ReportedCost 是上游自报的本次请求成本（usage.cost），非持久化：
 	// logUsage 用它把自报值带给记账入口计价，不落库。
 	ReportedCost *float64 `gorm:"-"`
@@ -177,9 +182,10 @@ func (s *Store) InsertUsageLog(ctx context.Context, entry *LLMUsageLog) error {
 	return nil
 }
 
-// UpsertDailyUsage 按日聚合累计用量（total_tokens<=0 时跳过）。
+// UpsertDailyUsage 按日聚合累计用量（token 与音频计量全为 0 时跳过）。
 func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error {
-	if entry.TotalTokens <= 0 {
+	if entry.TotalTokens <= 0 && entry.InputCharacters <= 0 && entry.PromptAudioTokens <= 0 &&
+		entry.CompletionAudioTokens <= 0 && entry.InputAudioSeconds <= 0 {
 		return nil
 	}
 	// 聚合日期取明细 CreatedAt 的业务日，避免异步落库跨零点错日；零值（调用方未设置）回落当前时刻。
