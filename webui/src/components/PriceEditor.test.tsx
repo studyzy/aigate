@@ -583,8 +583,8 @@ describe("PriceEditor", () => {
     }
   });
 
-  it("prefills saved audio base prices and includes them in correction payloads", async () => {
-    const base = makePrice().base;
+	it("prefills saved audio base prices and includes them in correction payloads", async () => {
+		const base = makePrice().base;
     const original = makePrice({
       base: { ...base, input_character_nanos: "10000", output_audio_nanos: "12000000" },
     });
@@ -607,13 +607,43 @@ describe("PriceEditor", () => {
       expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/)).toHaveLength(1),
     );
     const body = postBody(/^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/);
-    expect(body.base).toMatchObject({
-      input_character_nanos: "10000",
-      output_audio_nanos: "24000000",
-    });
+		expect(body.base).toMatchObject({
+			input_character_nanos: "10000",
+			output_audio_nanos: "24000000",
+		});
+	});
+
+  it("omits zero audio base prices echoed by the server from correction payloads", async () => {
+    STATE.prices = [
+      makePrice({
+        base: {
+          ...makePrice().base,
+          input_character_nanos: "0",
+          input_audio_nanos: "0",
+          output_audio_nanos: "0",
+          input_second_nanos: "0",
+          output_second_nanos: "0",
+        },
+      }),
+    ];
+    renderEditor(makeModel());
+    await screen.findByTestId("price-row-correct-7");
+    await waitFor(() =>
+      expect((screen.getByTestId("price-base-input_character_nanos") as HTMLInputElement).value).toBe(""),
+    );
+    fireEvent.click(screen.getByTestId("price-row-correct-7"));
+    expect((screen.getByTestId("price-base-output_audio_nanos") as HTMLInputElement).value).toBe("");
+    fireEvent.click(screen.getByTestId("price-submit-correct"));
+    const confirm = await screen.findByRole("alertdialog");
+    fireEvent.click(within(confirm).getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(calls("POST", /^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/)).toHaveLength(1),
+    );
+    const body = postBody(/^\/admin\/provider-model-groups\/1\/prices\/7\/correct$/);
+    expect(body.base).toEqual(makePrice().base);
   });
 
-  it("rejects an invalid audio base price without posting", async () => {
+	it("rejects an invalid audio base price without posting", async () => {
     renderEditor(makeModel());
     await screen.findByTestId("price-base-input");
     fireEvent.change(screen.getByTestId("price-base-input_character_nanos"), { target: { value: "1.5" } });

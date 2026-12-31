@@ -961,7 +961,7 @@ paths:
         - **记账与偏差**：仅 2xx 产生用量，非 2xx 原样透传状态码、上游错误体（≤1 MiB 缓冲）并记状态行；
           SSE 响应沿用尾帧门，记账成功才放行最后一个事件（失败丢弃终态）；**二进制音频流直通无法扣终态帧**——
           记账在流结束后执行，失败时无法改写已发出的 200 响应，只记录服务端告警
-          `slog.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)`，不新增
+          `logger.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)`，不新增
           重试或 503（显式偏差）。缓冲结果（非 2xx）记账失败按既有 `writeUsageRecordError` 返回 503 且不写响应。
           仅 2xx 有响应体时流式中途错误按 200 记部分用量并记服务端告警。
         - **不接入与不承诺**：不接护栏；请求日志（requestlog）与日志回调（Langfuse/OTLP）不采集音频入口；
@@ -1128,7 +1128,7 @@ paths:
           记录最终采用的时长秒（0 表示未知）。
         - **记账与偏差**：非流式（含流式上游返回非 SSE）先同步记账成功再写状态码、`Content-Type` 与响应体，
           记账失败按 `writeUsageRecordError` 返回 503 且不写响应；流式已写出响应后的记账失败只记录独立告警
-          `slog.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)`（尾帧门按
+          `logger.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)`（尾帧门按
           既有语义丢弃终态），不返回 503。流式中途错误/中止用已解析到的 usage 与上传文件时长记部分用量
           （按秒模型有上传时长保底；token 模型无 done 时 tokens 为 0）。
         - **不接入与不承诺**：不接护栏；请求日志与日志回调不采集音频入口；不做 `/v1/audio/translations`、

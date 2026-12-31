@@ -132,6 +132,13 @@ func (e *LLMUsageLog) SetCountTowardQuota(v bool) {
 	e.CountTowardQuota = &v
 }
 
+// HasBillableVolume 报告该用量是否含可计费量（token 或音频计量）。
+// 日聚合写入（UpsertDailyUsage）与价目纠错重算共用同一判定，避免两处口径漂移。
+func (e LLMUsageLog) HasBillableVolume() bool {
+	return e.TotalTokens > 0 || e.InputCharacters > 0 || e.PromptAudioTokens > 0 ||
+		e.CompletionAudioTokens > 0 || e.InputAudioSeconds > 0
+}
+
 // DailyUsageSummary 按（日期，用户，密钥，上游模型，下游模型，分组）聚合的日用量，
 // 配额实时查询的数据源。
 //
@@ -184,8 +191,7 @@ func (s *Store) InsertUsageLog(ctx context.Context, entry *LLMUsageLog) error {
 
 // UpsertDailyUsage 按日聚合累计用量（token 与音频计量全为 0 时跳过）。
 func (s *Store) UpsertDailyUsage(ctx context.Context, entry *LLMUsageLog) error {
-	if entry.TotalTokens <= 0 && entry.InputCharacters <= 0 && entry.PromptAudioTokens <= 0 &&
-		entry.CompletionAudioTokens <= 0 && entry.InputAudioSeconds <= 0 {
+	if !entry.HasBillableVolume() {
 		return nil
 	}
 	// 聚合日期取明细 CreatedAt 的业务日，避免异步落库跨零点错日；零值（调用方未设置）回落当前时刻。

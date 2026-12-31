@@ -492,7 +492,7 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 				if err != nil {
 					return 0, err
 				}
-				if !unprojected && row.CountsTowardQuota() && row.TotalTokens > 0 {
+				if !unprojected && row.CountsTowardQuota() && row.HasBillableVolume() {
 					date := model.LocalDate(row.CreatedAt)
 					key := dailyDeltaKey{
 						Date:            date,

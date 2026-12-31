@@ -1657,7 +1657,7 @@ joining").
   event is withheld until accounting succeeds (dropped on failure). **Binary audio streams are passed through
   directly and cannot withhold a terminal frame**: accounting runs after the stream ends; if it fails the already
   sent 200 response cannot be rewritten, so the gateway only logs the structured alert
-  `slog.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)` (no new retry table,
+  `logger.Error("audio usage loss alert", "error_category", "audio_usage_record_failed", ...)` (no new retry table,
   flag or 503 — explicit deviation). Buffered results (non-2xx) account before writing the response; an
   accounting failure returns 503 via `writeUsageRecordError` and writes no response. A mid-stream error after a 2xx
   response starts is accounted as status 200 with partial usage and logged.
@@ -1737,7 +1737,7 @@ record the usage row `endpoint` as `/v1/audio/transcriptions`.
 - **Accounting and deviation**: non-streaming (including streaming upstream returning non-SSE) accounts
   synchronously before writing status, `Content-Type` and the response body; accounting failure returns 503 via
   `writeUsageRecordError` and writes no response. For streaming after response bytes were written, an accounting
-  failure only logs the structured alert `slog.Error("audio usage loss alert", "error_category":
+  failure only logs the structured alert `logger.Error("audio usage loss alert", "error_category":
   "audio_usage_record_failed", ...)` (the terminal gate drops the final event per existing semantics) and never
   returns 503. A mid-stream error/abort accounts partial usage from the parsed fields plus the uploaded file
   duration (second-priced models keep the uploaded duration floor; token-priced models have 0 tokens without

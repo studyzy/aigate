@@ -74,7 +74,10 @@ function audioBaseFromPrice(base: PriceBase | null | undefined): AudioBaseValues
   const values = emptyAudioBase();
   if (!base) return values;
   for (const { key } of AUDIO_BASE_FIELDS) {
-    values[key] = base[key] ?? "";
+    const value = base[key] ?? "";
+    // 后端响应总会回显全部 9 个 base 键（未配置音频价回显 "0"）；零值按空输入处理，
+    // 追加/纠错请求省略未配置的音频键，由后端默认值/继承语义补齐。
+    values[key] = value === "0" ? "" : value;
   }
   return values;
 }

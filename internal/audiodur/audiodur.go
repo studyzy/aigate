@@ -66,6 +66,7 @@ type Tracker struct {
 	// MP3 状态
 	mp3State         int // 0=待判定 ID3/首帧，1=跳过 ID3v2 载荷，2=解析音频帧
 	mp3SkipRemaining int64
+	mp3Done          bool // 已遇到合法尾部元数据标签，停止解析并保留已累计时长
 
 	// FLAC 状态
 	flacDone         bool
@@ -385,7 +386,8 @@ func syncsafeInt(b []byte) int64 {
 }
 
 func (t *Tracker) feedMP3() {
-	if t.invalid {
+	if t.invalid || t.mp3Done {
+		t.buf = nil
 		return
 	}
 	b := t.buf
@@ -455,6 +457,15 @@ func (t *Tracker) feedMP3() {
 			t.buf = nil
 			return
 		}
+		// 帧边界处识别合法尾部元数据标签（ID3v1 / APEv2），干净停止解析并保留已累计时长。
+		if tag, pending := mp3TrailingTag(b); tag {
+			t.mp3Done = true
+			t.buf = nil
+			return
+		} else if pending {
+			t.buf = b
+			return
+		}
 		if b[0] != 0xFF {
 			t.fail()
 			return
@@ -476,6 +487,25 @@ func (t *Tracker) feedMP3() {
 		b = b[frameLen:]
 		t.buf = b
 	}
+}
+
+// mp3TrailingTag 在帧边界判定尾部元数据标签：tag=true 表示识别到 ID3v1（"TAG"）或
+// APEv2（"APETAGEX"）标签；pending=true 表示已收到的字节仍可能是标签前缀，需要等待更多数据；
+// 两者皆 false 表示不是标签，由调用方按音频帧头继续校验。
+func mp3TrailingTag(b []byte) (tag, pending bool) {
+	switch b[0] {
+	case 'T':
+		if len(b) < len("TAG") {
+			return false, prefixMatch(b, "TAG")
+		}
+		return string(b[:len("TAG")]) == "TAG", false
+	case 'A':
+		if len(b) < len("APETAGEX") {
+			return false, prefixMatch(b, "APETAGEX")
+		}
+		return string(b[:len("APETAGEX")]) == "APETAGEX", false
+	}
+	return false, false
 }
 
 // parseMP3Header 解析 4 字节 MPEG 音频帧头，返回整帧字节数、每帧采样数、采样率与合法性。

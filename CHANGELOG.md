@@ -58,9 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `info.version` bump to `0.5.0`. Audio connectivity probes return HTTP 200 `ok:false`
   (`network_unreachable`) early without contacting the upstream (use the audio endpoints for verification), and
   audio models are not auto-probed. Guardrails, request-log capture and log callbacks do not cover audio
-  ingresses; audio traffic is excluded from session/turn aggregation; no new flag and no `aigatectl` command.
+  ingresses; audio metering columns are not added to `usage_sessions` / `usage_turns` (no per-session audio
+  aggregation); no new flag and no `aigatectl` command.
   Acknowledged deviations: binary audio streams cannot withhold a terminal frame, so an accounting failure after
-  the response is already streaming logs `audio_usage_record_failed` (slog `audio usage loss alert`) instead of
+  the response is already streaming logs `audio_usage_record_failed` (logger `audio usage loss alert`) instead of
   returning 503 (SSE keeps the terminal gate; buffered results still return 503 on accounting failure).
 
 

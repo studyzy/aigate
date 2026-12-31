@@ -255,3 +255,87 @@ func TestDefaultRequestShapeReserveUsesOutputReserve(t *testing.T) {
 		t.Fatalf("requestShape TPMReserveTokens = %d, want %d", shape.TPMReserveTokens, want)
 	}
 }
+
+// TestAudioTPMReserveParity 钉住语音合成与语音转写入口的限流 TPM 预留：路由预过滤与准入阶段
+// 使用同一预估口径（speech 只算输入 token 无输出预留；transcription 固定 Input=1），
+// 不得回落到 chat 入口的「输入 + 输出预留」公式。
+func TestAudioTPMReserveParity(t *testing.T) {
+	t.Parallel()
+
+	store := newParityStore(t)
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		kind IngressKind
+		body map[string]any
+		path string
+	}{
+		{
+			name: "speech",
+			kind: KindSpeech,
+			body: map[string]any{"model": "tts-model", "input": "audio parity test"},
+			path: "/v1/audio/speech",
+		},
+		{
+			name: "transcription",
+			kind: KindTranscription,
+			body: map[string]any{"model": "asr-model", "__aigate_audio_seconds": 1.5},
+			path: "/v1/audio/transcriptions",
+		},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := reserveTokensFor(tc.kind, tc.body)
+			if tc.kind == KindSpeech && (want <= 1 || want >= 100) {
+				t.Fatalf("speech reserve = %d, want small positive (no output reserve)", want)
+			}
+			if tc.kind == KindTranscription && want != 1 {
+				t.Fatalf("transcription reserve = %d, want 1", want)
+			}
+			if chat := reserveTokensFor(KindChat, tc.body); want == chat {
+				t.Fatalf("audio reserve = %d equals chat reserve", want)
+			}
+			svc := &model.AIModel{
+				Name: "audio-parity-svc-" + tc.name, Enabled: true,
+				RoutingStrategy: "simple-shuffle", RoutingStrategyArgs: "{}",
+			}
+			if err := store.CreateServiceModel(ctx, svc); err != nil {
+				t.Fatalf("create service model: %v", err)
+			}
+			candidates := []model.Candidate{{ProviderModelID: uint(31 + i), TPMLimit: 10000}}
+			key := &model.APIKey{ID: uint(9200 + i)}
+			h := &Handler{store: store, rateLimiter: ratelimit.NewMemory()}
+
+			routed := h.routingTPMReserve(ctx, key, svc.ID, candidates, tc.body, tc.kind)
+			if routed != want {
+				t.Fatalf("routingTPMReserve(%v) = %d, want %d", tc.kind, routed, want)
+			}
+			resolved := &model.Resolved{
+				ProviderModelID: uint(31 + i),
+				ServiceModelID:  svc.ID,
+				Candidates:      candidates,
+			}
+			r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			st, ok := h.admitKeyRateLimit(httptest.NewRecorder(), r, key, resolved, tc.body, tc.kind)
+			if !ok || st == nil {
+				t.Fatalf("admitKeyRateLimit(%v) = (%+v, %v), want allowed", tc.kind, st, ok)
+			}
+			if admitted := st.reserve(); admitted != routed {
+				t.Fatalf("%v admission reserve = %d, routing reserve = %d, want equal", tc.kind, admitted, routed)
+			}
+			if tc.kind == KindSpeech {
+				// 密钥 TPM 上限封顶后路由与准入仍一致。
+				cappedKey := &model.APIKey{ID: uint(9210 + i), TPMLimit: 2}
+				h2 := &Handler{store: store, rateLimiter: ratelimit.NewMemory()}
+				routed2 := h2.routingTPMReserve(ctx, cappedKey, svc.ID, candidates, tc.body, tc.kind)
+				if routed2 != 2 {
+					t.Fatalf("capped speech routingTPMReserve = %d, want 2", routed2)
+				}
+				st2, ok := h2.admitKeyRateLimit(httptest.NewRecorder(), r, cappedKey, resolved, tc.body, tc.kind)
+				if !ok || st2 == nil || st2.reserve() != routed2 {
+					t.Fatalf("capped speech admitKeyRateLimit = (%+v, %v), want reserve %d", st2, ok, routed2)
+				}
+			}
+		})
+	}
+}

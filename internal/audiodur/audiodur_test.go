@@ -111,6 +111,20 @@ func buildID3Tag(payloadLen int) []byte {
 	return out
 }
 
+// buildID3v1Tag 构造 128 字节 ID3v1 尾标签（以 "TAG" 开头，其余填充 0）。
+func buildID3v1Tag() []byte {
+	tag := make([]byte, 128)
+	copy(tag, "TAG")
+	return tag
+}
+
+// buildAPEv2Tag 构造带 "APETAGEX" 魔数的 APEv2 标签头（最小 32 字节）。
+func buildAPEv2Tag() []byte {
+	tag := make([]byte, 32)
+	copy(tag, "APETAGEX")
+	return tag
+}
+
 // buildFLAC 构造 fLaC 魔数 + 34 字节 STREAMINFO 的最小合法 FLAC 头。
 func buildFLAC(sampleRate uint32, totalSamples uint64) []byte {
 	out := make([]byte, 0, 42)
@@ -261,6 +275,49 @@ func TestMP3(t *testing.T) {
 	copy(frame, []byte{0xFF, 0xFB, 0x92, 0x00})
 	writeAll(t, padded, frame)
 	assertDuration(t, padded, 1152.0/44100.0)
+}
+
+// TestMP3TrailingMetadata 钉住帧边界处的合法尾部元数据标签（ID3v1 / APEv2）应干净停止解析，
+// 保留已解析帧的时长并支持增量写入与嗅探。
+func TestMP3TrailingMetadata(t *testing.T) {
+	want := 2 * 1152.0 / 44100.0
+	cases := []struct {
+		name string
+		tail []byte
+	}{
+		{"id3v1", buildID3v1Tag()},
+		{"apev2", buildAPEv2Tag()},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := append(buildMP3Frames(2), tc.tail...)
+			one := audiodur.NewFormat("mp3")
+			writeAll(t, one, data)
+			assertDuration(t, one, want)
+
+			byByte := audiodur.NewFormat("mp3")
+			writeByteByByte(t, byByte, data)
+			assertDuration(t, byByte, want)
+
+			sniff := audiodur.NewSniffer()
+			writeAll(t, sniff, data)
+			assertDuration(t, sniff, want)
+		})
+	}
+}
+
+// TestMP3NonTagTrailingJunkAndMidFrameCorruption 钉住未识别垃圾字节与中途帧头损坏仍判无效。
+func TestMP3NonTagTrailingJunkAndMidFrameCorruption(t *testing.T) {
+	junk := append(buildMP3Frames(2), []byte("this is not a recognized tag")...)
+	tr := audiodur.NewFormat("mp3")
+	writeAll(t, tr, junk)
+	assertUnknown(t, tr)
+
+	mid := buildMP3Frames(2)
+	mid[417+2] = 0xF0 // 第二帧保留的 bitrate 索引
+	corrupt := audiodur.NewFormat("mp3")
+	writeAll(t, corrupt, mid)
+	assertUnknown(t, corrupt)
 }
 
 func TestFLAC(t *testing.T) {
