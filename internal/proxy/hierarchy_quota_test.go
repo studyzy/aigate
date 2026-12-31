@@ -337,8 +337,8 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 		}
 
 		// refundUnsettled 释放并发租约；重复释放无副作用。
-		st1.refundUnsettled()
-		st1.refundUnsettled()
+		st1.refundUnsettled(context.Background())
+		st1.refundUnsettled(context.Background())
 		st3, ok := h.admitKeyRateLimit(httptest.NewRecorder(), newRequest(), key, resolved, body, KindChat)
 		if !ok || st3 == nil {
 			t.Fatalf("third admit after refund = (%+v, %v), want allowed", st3, ok)
@@ -346,18 +346,18 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 
 		// transfer 后普通兜底不得提前释放，必须 refundUnsettledForce。
 		st3.transfer()
-		st3.refundUnsettled()
+		st3.refundUnsettled(context.Background())
 		w2 := httptest.NewRecorder()
 		st4, ok := h.admitKeyRateLimit(w2, newRequest(), key, resolved, body, KindChat)
 		if ok || st4 != nil {
 			t.Fatalf("admit after transferred refund = (%+v, %v), want (nil, false)", st4, ok)
 		}
-		st3.refundUnsettledForce()
+		st3.refundUnsettledForce(context.Background())
 		st5, ok := h.admitKeyRateLimit(httptest.NewRecorder(), newRequest(), key, resolved, body, KindChat)
 		if !ok || st5 == nil {
 			t.Fatalf("admit after forced refund = (%+v, %v), want allowed", st5, ok)
 		}
-		st5.refundUnsettled()
+		st5.refundUnsettled(context.Background())
 	})
 
 	t.Run("panic refund releases parallel lease", func(t *testing.T) {
@@ -374,7 +374,7 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 			if !admitted {
 				return
 			}
-			defer st.refundUnsettled()
+			defer st.refundUnsettled(context.Background())
 			panic("handler panic")
 		}()
 		if !admitted {
@@ -384,7 +384,7 @@ func TestAdmitKeyRateLimit_HierarchyLayers(t *testing.T) {
 		if !ok || st2 == nil {
 			t.Fatalf("admit after panic = (%+v, %v), want allowed", st2, ok)
 		}
-		st2.refundUnsettled()
+		st2.refundUnsettled(context.Background())
 	})
 }
 
@@ -418,7 +418,7 @@ func TestAdmitKeyRateLimit_GroupFallbackAndInheritance(t *testing.T) {
 		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "Key rate limit exceeded (rpm)") {
 			t.Fatalf("second admit status/body = %d/%s, want 429 with Key rpm message", w.Code, w.Body.String())
 		}
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 	})
 
 	t.Run("parallel group inherited by user bucket", func(t *testing.T) {
@@ -450,7 +450,7 @@ func TestAdmitKeyRateLimit_GroupFallbackAndInheritance(t *testing.T) {
 		if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), msgMaxParallelRequests) {
 			t.Fatalf("second admit status/body = %d/%s, want 429 with parallel message", w.Code, w.Body.String())
 		}
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 	})
 
 	t.Run("parallel group fallback narrows key bucket", func(t *testing.T) {
@@ -473,7 +473,7 @@ func TestAdmitKeyRateLimit_GroupFallbackAndInheritance(t *testing.T) {
 		if !reflect.DeepEqual(st.parallel.scopes, want) {
 			t.Fatalf("parallel scopes = %+v, want %+v", st.parallel.scopes, want)
 		}
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 	})
 }
 

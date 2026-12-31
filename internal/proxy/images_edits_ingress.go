@@ -174,7 +174,7 @@ func (h *Handler) handleImageEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 6. 限流准入。
 	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindImage)
@@ -182,7 +182,7 @@ func (h *Handler) handleImageEdits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
 	h.forwardImageEdits(w, r, key, resolved, reqBody, body, contentType, start, model.ModelTypeImages)
@@ -251,7 +251,7 @@ func (h *Handler) forwardImageEdits(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

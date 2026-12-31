@@ -118,19 +118,19 @@ func (s *quotaState) markSettled() {
 
 // refundUnsettled 是入口 / 处理函数 defer 的兜底：未结算的预占全额退回。
 // transfer 之后所有权已交给后台任务，入口兜底不得再动这些预占。
-func (s *quotaState) refundUnsettled() {
-	s.refundUnsettledLocked(false)
+func (s *quotaState) refundUnsettled(ctx context.Context) {
+	s.refundUnsettledLocked(ctx, false)
 }
 
 // refundUnsettledForce 是后台任务的 defer 兜底：transfer 已把入口兜底关掉，
 // 后台任务提前终止时必须无视 transferred 完成退回。
-func (s *quotaState) refundUnsettledForce() {
-	s.refundUnsettledLocked(true)
+func (s *quotaState) refundUnsettledForce(ctx context.Context) {
+	s.refundUnsettledLocked(ctx, true)
 }
 
 // refundUnsettledLocked 是两种兜底共用的退回逻辑：已结算或所有权已转移（且非强制）时直接返回。
-// 退回在独立事务里执行（不复用请求 ctx）：客户端断开后预占仍必须退回；失败只告警，由租约到期回收。
-func (s *quotaState) refundUnsettledLocked(force bool) {
+// 退回在独立事务里执行（基于请求 ctx 经 context.WithoutCancel 脱离取消）：客户端断开后预占仍必须退回；失败只告警，由租约到期回收。
+func (s *quotaState) refundUnsettledLocked(ctx context.Context, force bool) {
 	if s == nil {
 		return
 	}
@@ -148,10 +148,13 @@ func (s *quotaState) refundUnsettledLocked(force bool) {
 	if len(reservations) == 0 || s.store == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if err := quota.ReleaseReservations(ctx, s.store, reservations, time.Now().UTC()); err != nil {
-		logger.Warn("release quota reservations failed", "error", err, "reservations", len(reservations))
+	if err := quota.ReleaseReservations(rctx, s.store, reservations, time.Now().UTC()); err != nil {
+		logger.WarnContext(rctx, "release quota reservations failed", "error", err, "reservations", len(reservations))
 	}
 }
 
@@ -289,7 +292,7 @@ func (h *Handler) admitQuota(
 //     由写回方复用入口配额超限响应；
 //   - 成功：发出软预算告警，把 general/modelDaily 加入 state，有预占时启动续约心跳。
 //
-// 调用方成功后必须把 state 挂到请求 ctx 并用 defer refundUnsettled 兜底退回。
+// 调用方成功后必须把 state 挂到请求 ctx 并用 defer refundUnsettled(ctx) 兜底退回。
 func (h *Handler) admitQuotaCore(
 	ctx context.Context,
 	key *model.APIKey,
@@ -389,9 +392,12 @@ func (s *quotaState) reserveTargetModel(
 	if s.settled || s.refunded {
 		s.mu.Unlock()
 		// 状态已结算/退回（并发兜底）：新预占不再计入本次请求，立即释放。
-		rctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 		if rerr := quota.ReleaseReservations(rctx, store, []*quota.Reservation{res}, now); rerr != nil {
-			logger.Warn("release stale model quota reservation failed", "error", rerr)
+			logger.WarnContext(rctx, "release stale model quota reservation failed", "error", rerr)
 		}
 		cancel()
 		return quota.Status{}, nil

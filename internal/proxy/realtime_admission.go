@@ -124,7 +124,7 @@ func (h *Handler) admitRealtime(
 	}
 	st, failure := h.admitKeyRateLimitCore(ctx, key, resolved, reqBody, kind)
 	if failure != nil {
-		qst.refundUnsettled()
+		qst.refundUnsettled(ctx)
 		return nil, nil, failure
 	}
 	return qst, st, nil

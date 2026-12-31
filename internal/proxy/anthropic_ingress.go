@@ -367,7 +367,7 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 密钥限流准入（设计 §5.4a）：用 prepareForward 改写后的 OpenAI 形状 body 计算预留，
 	// 排在护栏 pre_call 之前；超限已写出 Anthropic 风格 429，直接返回。
@@ -376,7 +376,7 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 7. 护栏 pre_call（设计 §5.2）：引擎为 nil 时原样返回，后续路径与接入前一致。
 	pre, ok := h.runAnthropicPreCall(w, r, key, resolved, reqBody,
@@ -789,7 +789,7 @@ func (h *Handler) forwardAnthropicWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

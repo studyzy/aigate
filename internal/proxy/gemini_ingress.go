@@ -297,14 +297,14 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	st, ok := h.admitKeyRateLimit(w, r, key, resolved, resolvedOpenAIBody, KindChat)
 	if !ok {
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 12. 护栏 pre_call：mask 或控制键剥离后重建 rawBody 与桥接 openAIBody。
 	pre, ok := h.runGeminiPreCall(w, r, key, resolved, reqMap, rawBody, resolvedOpenAIBody, modelName, isStream)
@@ -689,7 +689,7 @@ func (h *Handler) forwardGeminiWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

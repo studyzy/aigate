@@ -498,7 +498,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 密钥限流准入（设计 §5.4a）：用 prepareForward 收敛后的 reqBody 计算 TPM 预留，
 	// 排在护栏 pre_call 之前；超限已写出 429，直接返回。
@@ -507,7 +507,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 4. 护栏 pre_call（设计 §数据面调用顺序 第 4 步）：引擎为 nil 时原样返回，
 	//    后续路径与未接入护栏时完全一致。
@@ -630,7 +630,7 @@ func (h *Handler) forwardChatWithFallback(
 					"model", target.ModelID, "status", outcome.failure.status,
 					"error", outcome.failure.err, "attempt", attempt)
 				if st != nil {
-					st.refundUpstream()
+					st.refundUpstream(r.Context())
 				}
 				continue
 			}
@@ -660,7 +660,7 @@ func (h *Handler) forwardChatWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}
@@ -1568,7 +1568,7 @@ func (h *Handler) logUsageWithGate(
 		if usage != nil {
 			actual = int64(usage.PromptTokens + usage.CompletionTokens)
 		}
-		st.settle(resolved.ProviderModelID, actual)
+		st.settle(ctx, resolved.ProviderModelID, actual)
 	}
 
 	// 下游对外名与 event.TypeRequestCompleted 的回显口径一致；空则回退上游 model_id。

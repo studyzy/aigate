@@ -379,12 +379,12 @@ func TestRecordRealtimeUsage_FailureCompensation(t *testing.T) {
 		t.Fatalf("settle/release = %v/%d, want [29]/1 (logUsage failure path)", settles, releases)
 	}
 	// 入口 defer 的兜底：未结算预占全额退回且停掉 40s 心跳。
-	qs.refundUnsettled()
+	qs.refundUnsettled(context.Background())
 	assertRTStopClosed(t, qs.stop)
 	if got := quotaReservationStatus(t, f.store, reservations[0][0].ID); got != model.QuotaReservationReleased {
 		t.Fatalf("reservation status = %q, want released", got)
 	}
-	qs.refundUnsettled()
+	qs.refundUnsettled(context.Background())
 	if got := quotaReservationStatus(t, f.store, reservations[0][0].ID); got != model.QuotaReservationReleased {
 		t.Fatalf("reservation status after repeated refund = %q, want released", got)
 	}
@@ -556,7 +556,7 @@ func TestSettleRealtimeSession_FailureAlertAndStateConsistency(t *testing.T) {
 	if len(settlesBefore) != 1 || settlesBefore[0] != 29 || releases != 1 {
 		t.Fatalf("settle/release = %v/%d, want [29]/1 (actual 30 - reserved 1)", settlesBefore, releases)
 	}
-	st.refundUnsettled() // 模拟入口 defer（在记账兜底之后执行）
+	st.refundUnsettled(context.Background()) // 模拟入口 defer（在记账兜底之后执行）
 	settlesAfter, _, _ := lim.counts()
 	if len(settlesAfter) != len(settlesBefore) || settlesAfter[0] != settlesBefore[0] {
 		t.Fatalf("settles after deferred refund = %v, want unchanged %v", settlesAfter, settlesBefore)
@@ -565,7 +565,7 @@ func TestSettleRealtimeSession_FailureAlertAndStateConsistency(t *testing.T) {
 		t.Fatal("quota state must stay unsettled (no ledger row was written)")
 	}
 	resID := qs.allReservations()[0].ID
-	qs.refundUnsettled()
+	qs.refundUnsettled(context.Background())
 	if got := quotaReservationStatus(t, f.store, resID); got != model.QuotaReservationReleased {
 		t.Fatalf("reservation status = %q, want released", got)
 	}

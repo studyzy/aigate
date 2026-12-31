@@ -134,7 +134,7 @@ func TestUnlimitedUpstream_NextAttemptTargetCountsWithoutBlocking(t *testing.T) 
 		if st.upstream == nil || len(st.upstream.scopes) != 2 {
 			t.Fatalf("attempt #%d lease = %+v, want both upstream scopes recorded", i, st.upstream)
 		}
-		st.refundUpstream()
+		st.refundUpstream(context.Background())
 	}
 	snap := snapshotForTest(t, lim, upstreamUsageScopes([]uint{5}))
 	if snap[upstreamRPMKey(5)] != attempts {

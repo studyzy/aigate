@@ -80,7 +80,7 @@ func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 5. 限流准入。
 	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindRerank)
@@ -88,7 +88,7 @@ func (h *Handler) handleRerank(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 6. 上游转发：保留原始请求字节，由每次尝试的 Provider 按目标 model 做区间替换。
 	h.forwardRerank(w, r, key, resolved, body, reqBody, start, model.ModelTypeRerank)
@@ -159,7 +159,7 @@ func (h *Handler) forwardRerank(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

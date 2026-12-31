@@ -104,7 +104,7 @@ func TestLogUsageCanceledContextPersistsAccountingAndSettlesReservation(t *testi
 		t.Fatalf("reservation usage_id = %v, want %q", resRow.UsageID, *row.UsageID)
 	}
 
-	st.refundUnsettled()
+	st.refundUnsettled(context.Background())
 	var after model.QuotaReservation
 	if err := store.UnscopedDB().First(&after, res.ID).Error; err != nil {
 		t.Fatalf("reload quota reservation: %v", err)

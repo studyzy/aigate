@@ -90,7 +90,7 @@ func (h *Handler) recordRealtimeUsage(sess *realtimeSession, statusCode int) err
 	// 与 logUsage 一致：记账点先按真实用量结算一次限流租约；未走到这里的提前返回
 	// 由入口 defer 全额退回。失败路径同样已结算一次，避免预留被重复持有。
 	if st != nil && sess.Resolved != nil {
-		st.settle(sess.Resolved.ProviderModelID, int64(usage.PromptTokens+usage.CompletionTokens))
+		st.settle(ctx, sess.Resolved.ProviderModelID, int64(usage.PromptTokens+usage.CompletionTokens))
 	}
 
 	// 下游对外名与 event.TypeRequestCompleted 的回显口径一致；空则回退上游 model_id。

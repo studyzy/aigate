@@ -171,13 +171,13 @@ func (h *Handler) handleTools(w http.ResponseWriter, r *http.Request, ep toolsEn
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qs))
-	defer qs.refundUnsettled()
+	defer qs.refundUnsettled(r.Context())
 	rst, ok := h.admitKeyRateLimit(w, r, key, resolved, map[string]any{}, KindCustom)
 	if !ok {
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), rst))
-	defer rst.refundUnsettled()
+	defer rst.refundUnsettled(r.Context())
 	credHeaders, ok := h.customCredentialHeaders(r.Context(), up.row.CredentialID)
 	if !ok {
 		logger.Warn("tools upstream credential unavailable",
@@ -264,7 +264,7 @@ func (h *Handler) recordToolsUsage(
 	start time.Time,
 ) {
 	if st := rateLimitStateFromContext(ctx); st != nil {
-		st.settle(resolved.ProviderModelID, 0)
+		st.settle(ctx, resolved.ProviderModelID, 0)
 	}
 	if h.usage == nil {
 		return

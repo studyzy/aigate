@@ -218,7 +218,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 密钥限流准入（设计 §5.4a）：排在 body 定型（兼容选项与密钥上限）之后、护栏 pre_call 与 background 分支
 	// 之前，background 请求同样必经；超限已写出 429，直接返回。
@@ -227,7 +227,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer st.refundUnsettled(r.Context())
 
 	// 护栏 pre_call（设计 §5.3）：必须在 background 分支**之前**，且排在
 	//    prepareResponsesState 之后（扫描的 input 已含拼好的历史）。mask 只原地改写 reqBody，
@@ -498,7 +498,7 @@ func (h *Handler) forwardResponsesWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

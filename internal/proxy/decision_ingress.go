@@ -125,7 +125,7 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 		return
 	}
 	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
 
 	// 5. 发送。实际发起上游请求时才记录上游模型（未启用请求日志时为空操作）。
 	requestlog.RecordProviderModel(r.Context(), resolved.ProviderModelID)

@@ -142,7 +142,7 @@ func (l *parallelLease) stopRefresh() {
 }
 
 // release 停止心跳并释放并发租约（幂等）；limiter 为 nil 时仅停止心跳。
-func (l *parallelLease) release(limiter ratelimit.Limiter) {
+func (l *parallelLease) release(ctx context.Context, limiter ratelimit.Limiter) {
 	if l == nil {
 		return
 	}
@@ -151,10 +151,13 @@ func (l *parallelLease) release(limiter ratelimit.Limiter) {
 		if limiter == nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 		defer cancel()
-		if err := limiter.ReleaseParallel(ctx, l.scopes, l.leaseID); err != nil {
-			logger.Warn("parallel rate limit release failed", "error", err, "scopes", len(l.scopes))
+		if err := limiter.ReleaseParallel(rctx, l.scopes, l.leaseID); err != nil {
+			logger.WarnContext(rctx, "parallel rate limit release failed", "error", err, "scopes", len(l.scopes))
 		}
 	})
 }
@@ -197,17 +200,17 @@ func (s *rateLimitState) setUpstream(l *rateLimitLease) {
 }
 
 // refundUpstream 全额退回当前上游租约（本次尝试失败、要换候选时调用）。
-func (s *rateLimitState) refundUpstream() {
+func (s *rateLimitState) refundUpstream(ctx context.Context) {
 	s.mu.Lock()
 	l := s.upstream
 	s.upstream = nil
 	s.mu.Unlock()
-	s.settleLease(l, 0)
+	s.settleLease(ctx, l, 0)
 }
 
 // settle 按 logUsage 的记账点结算：密钥租约恰好结算一次，上游租约只在
 // providerModelID 与本次记账目标相同才结算；两者用同一个实际总 token 数。
-func (s *rateLimitState) settle(providerModelID uint, actual int64) {
+func (s *rateLimitState) settle(ctx context.Context, providerModelID uint, actual int64) {
 	s.mu.Lock()
 	var key, upstream *rateLimitLease
 	if !s.keySettled {
@@ -220,26 +223,29 @@ func (s *rateLimitState) settle(providerModelID uint, actual int64) {
 	parallel := s.parallel
 	s.parallel = nil
 	s.mu.Unlock()
-	s.settleLease(key, actual)
-	s.settleLease(upstream, actual)
-	parallel.release(s.limiter)
+	s.settleLease(ctx, key, actual)
+	s.settleLease(ctx, upstream, actual)
+	parallel.release(ctx, s.limiter)
 }
 
 // refundUnsettled 是处理函数 / goroutine 的 defer 兜底：未结算租约按实际用量 0 全额退回。
 // transfer 之后所有权已交给后台任务，入口的兜底不得再动这些租约。
-func (s *rateLimitState) refundUnsettled() {
-	s.refundUnsettledLocked(false)
+func (s *rateLimitState) refundUnsettled(ctx context.Context) {
+	s.refundUnsettledLocked(ctx, false)
 }
 
 // refundUnsettledForce 是后台任务的 defer 兜底：transfer 已把入口兜底关掉，
 // 后台任务提前终止（行没了 / 已取消 / 读行失败）时必须无视 transferred 完成结算。
-func (s *rateLimitState) refundUnsettledForce() {
-	s.refundUnsettledLocked(true)
+func (s *rateLimitState) refundUnsettledForce(ctx context.Context) {
+	s.refundUnsettledLocked(ctx, true)
 }
 
 // refundUnsettledLocked 是两种兜底共用的退款逻辑，内部自行加解锁；
 // force=true 表示所有权已转交给本调用方，transferred 不再构成提前返回条件。
-func (s *rateLimitState) refundUnsettledLocked(force bool) {
+func (s *rateLimitState) refundUnsettledLocked(ctx context.Context, force bool) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	if s.transferred && !force {
 		s.mu.Unlock()
@@ -250,9 +256,9 @@ func (s *rateLimitState) refundUnsettledLocked(force bool) {
 	parallel := s.parallel
 	s.parallel = nil
 	s.mu.Unlock()
-	s.settleLease(key, 0)
-	s.settleLease(upstream, 0)
-	parallel.release(s.limiter)
+	s.settleLease(ctx, key, 0)
+	s.settleLease(ctx, upstream, 0)
+	parallel.release(ctx, s.limiter)
 }
 
 // transfer 把结算所有权交给后台任务（background 分支建行成功后调用）。
@@ -263,8 +269,8 @@ func (s *rateLimitState) transfer() {
 }
 
 // settleLease 结算一份租约：delta = 实际用量 - 预留量，只有 TPM scope 参与。
-// 自造超时 ctx 而非复用请求 ctx：客户端断开后预留仍必须退回；Settle 错误只告警（fail-open）。
-func (s *rateLimitState) settleLease(l *rateLimitLease, actual int64) {
+// 基于请求 ctx 经 context.WithoutCancel 脱离取消后自造超时 ctx：客户端断开后预留仍必须退回；Settle 错误只告警（fail-open）。
+func (s *rateLimitState) settleLease(ctx context.Context, l *rateLimitLease, actual int64) {
 	if l == nil || s.limiter == nil {
 		return
 	}
@@ -273,10 +279,13 @@ func (s *rateLimitState) settleLease(l *rateLimitLease, actual int64) {
 	if len(scopes) == 0 || delta == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), settleTimeout)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 	defer cancel()
-	if err := s.limiter.Settle(ctx, scopes, delta); err != nil {
-		logger.Warn("rate limit settle failed", "error", err, "scopes", len(scopes))
+	if err := s.limiter.Settle(rctx, scopes, delta); err != nil {
+		logger.WarnContext(rctx, "rate limit settle failed", "error", err, "scopes", len(scopes))
 	}
 }
 
@@ -784,11 +793,11 @@ func (h *Handler) admitKeyRateLimitCore(
 	d, err := h.rateLimiter.Reserve(ctx, scopes, int(st.reserve()), time.Now())
 	if err != nil {
 		logger.Warn("key rate limit reserve failed", "error", err, "key_id", key.ID)
-		parallel.release(h.rateLimiter)
+		parallel.release(ctx, h.rateLimiter)
 		return st, nil
 	}
 	if !d.Allowed {
-		parallel.release(h.rateLimiter)
+		parallel.release(ctx, h.rateLimiter)
 		return nil, &admissionFailure{
 			Status:     http.StatusTooManyRequests,
 			Message:    rateLimitMessage(d.Class, d.Kind),

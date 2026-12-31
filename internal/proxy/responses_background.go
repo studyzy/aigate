@@ -258,11 +258,11 @@ func (h *Handler) runResponseBackground(bg *responsesBackgroundRequest) {
 	// 中途提前返回（行没了 / 已取消 / 读行失败）时由兜底全额退回未结算租约。
 	if bg.rateLimit != nil {
 		ctx = withRateLimitState(ctx, bg.rateLimit)
-		defer bg.rateLimit.refundUnsettledForce()
+		defer bg.rateLimit.refundUnsettledForce(ctx)
 	}
 	if bg.quotaState != nil {
 		ctx = withQuotaState(ctx, bg.quotaState)
-		defer bg.quotaState.refundUnsettledForce()
+		defer bg.quotaState.refundUnsettledForce(ctx)
 	}
 	h.registerBackgroundRun(bg.respID, cancel)
 	defer h.releaseBackgroundRun(bg.respID, cancel)

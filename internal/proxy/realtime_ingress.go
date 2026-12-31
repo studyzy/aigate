@@ -200,8 +200,8 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	// 会话 ctx 脱离 r.Context() 的取消（Upgrade 后 handler 返回即取消），但保留全部请求级值。
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
 	ctx := withQuotaState(withRateLimitState(context.WithoutCancel(r.Context()), rst), qst)
-	defer qst.refundUnsettled()
-	defer rst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer rst.refundUnsettled(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindRealtime); f != nil {
 		writeRealtimeHTTPError(w, r, f)
 		return
@@ -410,8 +410,8 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
 	ctx := withQuotaState(withRateLimitState(baseCtx, rst), qst)
-	defer qst.refundUnsettled()
-	defer rst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer rst.refundUnsettled(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindGeminiLive); f != nil {
 		geminiLiveReject(conn, f)
 		return
