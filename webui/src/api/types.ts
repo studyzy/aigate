@@ -202,6 +202,12 @@ export interface PriceBase {
   output_nanos: string;
   cache_read_nanos: string;
   cache_write_nanos: string;
+  /** 音频基础价（纳元，十进制字符串）：每字符 / 每百万音频 token / 每秒；旧快照可能缺省。 */
+  input_character_nanos?: string;
+  input_audio_nanos?: string;
+  output_audio_nanos?: string;
+  input_second_nanos?: string;
+  output_second_nanos?: string;
 }
 
 export interface PriceRate {

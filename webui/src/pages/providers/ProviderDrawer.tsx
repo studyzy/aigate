@@ -63,6 +63,8 @@ const NON_CHAT_PROTOCOLS = [
   "cohere-rerank",
   "openai-realtime",
   "gemini-live",
+  "openai-speech",
+  "openai-transcriptions",
   "custom-passthrough",
 ] as const;
 
@@ -76,6 +78,8 @@ const PROTOCOL_LABEL_KEYS: Record<(typeof NON_CHAT_PROTOCOLS)[number], MessageKe
   "cohere-rerank": "provider.protocol.cohereRerank",
   "openai-realtime": "provider.protocol.openaiRealtime",
   "gemini-live": "provider.protocol.geminiLive",
+  "openai-speech": "provider.protocol.openaiSpeech",
+  "openai-transcriptions": "provider.protocol.openaiTranscriptions",
   "custom-passthrough": "provider.protocol.customPassthrough",
 };
 

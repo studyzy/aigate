@@ -505,7 +505,7 @@ func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/usage/export?format=csv", adminToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
 	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
-	want := "status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity"
+	want := "status_code,latency,cost_vendor_nanos,cost_platform_nanos,created_at,usage_quantity,input_characters,prompt_audio_tokens,completion_audio_tokens,input_audio_seconds"
 	if !strings.HasSuffix(lines[0], want) {
 		t.Fatalf("csv header = %s, want suffix %s", lines[0], want)
 	}
@@ -532,7 +532,7 @@ func TestUsageExport_HeaderHasCostColumns(t *testing.T) {
 }
 
 // 明细列表、CSV 与 JSON 导出都透出自定义计价数量 usage_quantity：
-// CSV 末尾追加该列，值等于账本记录。
+// CSV 中该列紧跟 created_at 之后（音频 4 列追加在其后），值等于账本记录。
 func TestUsageExport_IncludesUsageQuantity(t *testing.T) {
 	t.Parallel()
 
@@ -576,8 +576,8 @@ func TestUsageExport_IncludesUsageQuantity(t *testing.T) {
 	if col < 0 {
 		t.Fatalf("csv header lacks usage_quantity: %v", rows[0])
 	}
-	if col != len(rows[0])-1 {
-		t.Fatalf("usage_quantity column at %d, want the last column: %v", col, rows[0])
+	if wantTail := []string{"usage_quantity", "input_characters", "prompt_audio_tokens", "completion_audio_tokens", "input_audio_seconds"}; col != len(rows[0])-len(wantTail) || strings.Join(rows[0][col:], ",") != strings.Join(wantTail, ",") {
+		t.Fatalf("usage_quantity column at %d, want tail %v: %v", col, wantTail, rows[0])
 	}
 	if got := rows[1][col]; got != "7" {
 		t.Fatalf("csv usage_quantity = %q, want 7", got)

@@ -306,3 +306,46 @@ func TestEstimatePlatformNanos_ProtocolAwarePricing(t *testing.T) {
 		}
 	})
 }
+
+// TestEstimatePlatformNanos_Audio 验证准入估算把音频字段带入计价：字符价模型按字符数预估，
+// 按秒价模型按音频秒数预估，且都按平台币种返回非零金额。
+func TestEstimatePlatformNanos_Audio(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 4, 3, 6, 0, 0, 0, time.UTC)
+
+	t.Run("speech character price", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY", Family: FamilySpeech},
+			prices: []DatedPrice{{
+				ID: 1, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+				Base: BasePrice{InputCharacter: 10_000},
+			}},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{InputCharacters: 5})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		if got != 50_000 {
+			t.Fatalf("platform nanos = %d, want 50000", got)
+		}
+	})
+
+	t.Run("transcription second price", func(t *testing.T) {
+		src := fakeSource{
+			model: ModelInfo{Currency: "CNY", Family: FamilyTranscription},
+			prices: []DatedPrice{{
+				ID: 1, EffectiveAt: at.Add(-time.Hour), Currency: "CNY",
+				Base: BasePrice{InputSecond: 100_000},
+			}},
+			platform: "CNY",
+		}
+		got, err := NewEngine(src, time.UTC).EstimatePlatformNanos(ctx, 7, at, Tokens{InputAudioSeconds: 10})
+		if err != nil {
+			t.Fatalf("EstimatePlatformNanos: %v", err)
+		}
+		if got != 1_000_000 {
+			t.Fatalf("platform nanos = %d, want 1000000", got)
+		}
+	})
+}

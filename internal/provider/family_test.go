@@ -210,3 +210,88 @@ func TestModeForProtocols_Realtime(t *testing.T) {
 		})
 	}
 }
+
+// TestFamilySpeechTranscription 钉住语音合成/转写协议族的族名、mode 与模型类型判断。
+func TestFamilySpeechTranscription(t *testing.T) {
+	t.Parallel()
+
+	if provider.FamilySpeech != "speech" {
+		t.Fatalf("FamilySpeech = %q, want speech", provider.FamilySpeech)
+	}
+	if provider.FamilyTranscription != "transcription" {
+		t.Fatalf("FamilyTranscription = %q, want transcription", provider.FamilyTranscription)
+	}
+	if provider.ModeSpeech != "speech" {
+		t.Fatalf("ModeSpeech = %q, want speech", provider.ModeSpeech)
+	}
+	if provider.ModeTranscription != "transcription" {
+		t.Fatalf("ModeTranscription = %q, want transcription", provider.ModeTranscription)
+	}
+
+	cases := []struct {
+		name            string
+		protocol        string
+		family          string
+		mode            string
+		isSpeech        bool
+		isTranscription bool
+	}{
+		{"speech", protocol.TypeOpenAISpeech, provider.FamilySpeech, provider.ModeSpeech, true, false},
+		{"transcription", protocol.TypeOpenAITranscriptions, provider.FamilyTranscription, provider.ModeTranscription, false, true},
+		{"chat", protocol.TypeOpenAICompletions, provider.FamilyChat, provider.ModeChat, false, false},
+		{"image", protocol.TypeOpenAIImages, provider.FamilyImage, provider.ModeImage, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := provider.ProtocolFamily(tc.protocol); got != tc.family {
+				t.Errorf("ProtocolFamily(%q) = %q, want %q", tc.protocol, got, tc.family)
+			}
+			if got := provider.ModeForProtocol(tc.protocol); got != tc.mode {
+				t.Errorf("ModeForProtocol(%q) = %q, want %q", tc.protocol, got, tc.mode)
+			}
+			if got := provider.IsSpeechModelType(tc.protocol); got != tc.isSpeech {
+				t.Errorf("IsSpeechModelType(%q) = %v, want %v", tc.protocol, got, tc.isSpeech)
+			}
+			if got := provider.IsTranscriptionModelType(tc.protocol); got != tc.isTranscription {
+				t.Errorf("IsTranscriptionModelType(%q) = %v, want %v", tc.protocol, got, tc.isTranscription)
+			}
+		})
+	}
+}
+
+// TestModeForProtocols_Audio 钉住 speech/transcription 在写死优先级中的位置：
+// image > embedding > rerank > decisions > realtime > speech > transcription > passthrough > chat，
+// 且与协议列表顺序无关。
+func TestModeForProtocols_Audio(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		in   []string
+		want string
+	}{
+		{"speech only", []string{protocol.TypeOpenAISpeech}, provider.ModeSpeech},
+		{"transcription only", []string{protocol.TypeOpenAITranscriptions}, provider.ModeTranscription},
+		{"image wins over speech", []string{protocol.TypeOpenAIImages, protocol.TypeOpenAISpeech}, provider.ModeImage},
+		{"image wins over speech (reversed)", []string{protocol.TypeOpenAISpeech, protocol.TypeOpenAIImages}, provider.ModeImage},
+		{"embedding wins over speech", []string{protocol.TypeOpenAIEmbeddings, protocol.TypeOpenAISpeech}, provider.ModeEmbedding},
+		{"embedding wins over speech (reversed)", []string{protocol.TypeOpenAISpeech, protocol.TypeOpenAIEmbeddings}, provider.ModeEmbedding},
+		{"rerank wins over speech", []string{protocol.TypeCohereRerank, protocol.TypeOpenAISpeech}, provider.ModeRerank},
+		{"decisions wins over speech", []string{protocol.TypeOpenAISpeech, protocol.TypeSystemOne}, provider.ModeDecisions},
+		{"realtime wins over speech", []string{protocol.TypeOpenAISpeech, protocol.TypeOpenAIRealtime}, provider.ModeRealtime},
+		{"speech wins over transcription", []string{protocol.TypeOpenAITranscriptions, protocol.TypeOpenAISpeech}, provider.ModeSpeech},
+		{"speech wins over transcription (reversed)", []string{protocol.TypeOpenAISpeech, protocol.TypeOpenAITranscriptions}, provider.ModeSpeech},
+		{"speech wins over passthrough", []string{protocol.TypeCustomPassthrough, protocol.TypeOpenAISpeech}, provider.ModeSpeech},
+		{"speech wins over chat", []string{protocol.TypeOpenAICompletions, protocol.TypeOpenAISpeech}, provider.ModeSpeech},
+		{"transcription wins over passthrough", []string{protocol.TypeCustomPassthrough, protocol.TypeOpenAITranscriptions}, provider.ModeTranscription},
+		{"transcription wins over chat", []string{protocol.TypeOpenAITranscriptions, protocol.TypeOpenAICompletions}, provider.ModeTranscription},
+		{"speech with unknown protocol", []string{"unknown-protocol", protocol.TypeOpenAISpeech}, provider.ModeSpeech},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := provider.ModeForProtocols(c.in); got != c.want {
+				t.Fatalf("ModeForProtocols(%v) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+}

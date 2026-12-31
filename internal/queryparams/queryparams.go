@@ -74,8 +74,13 @@ type UsageLogRow struct {
 	TotalTokens            int    `json:"total_tokens"`
 	PromptCacheReadTokens  int    `json:"prompt_cache_read_tokens"`
 	PromptCacheWriteTokens int    `json:"prompt_cache_write_tokens"`
-	StatusCode             int    `json:"status_code"`
-	Latency                int    `json:"latency"`
+	// 音频计量：输入字符数、输入/输出音频 token 与输入音频秒；非音频行为 0。
+	InputCharacters       int     `json:"input_characters"`
+	PromptAudioTokens     int     `json:"prompt_audio_tokens"`
+	CompletionAudioTokens int     `json:"completion_audio_tokens"`
+	InputAudioSeconds     float64 `json:"input_audio_seconds"`
+	StatusCode            int     `json:"status_code"`
+	Latency               int     `json:"latency"`
 	// Currency 为本行金额的计价币种，取平台结算币种：明细表不冗余币种，
 	// 而两列金额中 cost_platform_nanos 已按记账时刻汇率统一到结算币种、恒可相加，
 	// 故这里报告结算币种而非模型币种（后者需 join ai_model，且与结算金额不同币种）。
@@ -344,6 +349,10 @@ func ToUsageLogRow(l *model.LLMUsageLog, platformCurrency string) UsageLogRow {
 		TotalTokens:            l.TotalTokens,
 		PromptCacheReadTokens:  l.PromptCacheReadTokens,
 		PromptCacheWriteTokens: l.PromptCacheWriteTokens,
+		InputCharacters:        l.InputCharacters,
+		PromptAudioTokens:      l.PromptAudioTokens,
+		CompletionAudioTokens:  l.CompletionAudioTokens,
+		InputAudioSeconds:      l.InputAudioSeconds,
 		StatusCode:             l.StatusCode,
 		Latency:                l.Latency,
 		Currency:               platformCurrency,

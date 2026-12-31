@@ -344,3 +344,40 @@ func (p *GeminiProvider) Rerank(
 ) (*CompletionResult, int, error) {
 	return nil, 0, ErrRerankNotSupported
 }
+
+// Speech 不支持该协议的语音合成请求（/v1/audio/speech 只接受 openai-speech 模型）。
+func (p *GeminiProvider) Speech(
+	ctx context.Context,
+	apiKey, apiBase, model string,
+	reqBody []byte,
+	w http.ResponseWriter,
+	flusher http.Flusher,
+	customHeaders map[string]string,
+	opts SpeechOptions,
+) (*SpeechResult, int, error) {
+	return nil, 0, ErrSpeechNotSupported
+}
+
+// Transcriptions 不支持该协议的音频转写请求（/v1/audio/transcriptions 只接受 openai-transcriptions 模型）。
+func (p *GeminiProvider) Transcriptions(
+	ctx context.Context,
+	apiKey, apiBase, model string,
+	reqBody []byte,
+	contentType string,
+	customHeaders map[string]string,
+) (*TranscriptionResult, int, error) {
+	return nil, 0, ErrTranscriptionsNotSupported
+}
+
+// TranscriptionsStream 不支持该协议的流式音频转写请求。
+func (p *GeminiProvider) TranscriptionsStream(
+	ctx context.Context,
+	apiKey, apiBase, model string,
+	reqBody []byte,
+	contentType string,
+	w http.ResponseWriter,
+	flusher http.Flusher,
+	customHeaders map[string]string,
+) (*TranscriptionResult, int, error) {
+	return nil, 0, ErrTranscriptionsNotSupported
+}

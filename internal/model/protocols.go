@@ -46,6 +46,8 @@ var knownProtocols = map[string]bool{
 	protocol.TypeCohereRerank:          true,
 	protocol.TypeOpenAIRealtime:        true,
 	protocol.TypeGeminiLive:            true,
+	protocol.TypeOpenAISpeech:          true,
+	protocol.TypeOpenAITranscriptions:  true,
 	protocol.TypeCustomPassthrough:     true,
 }
 

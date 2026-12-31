@@ -200,6 +200,11 @@ func TestCreateProviderModelPrice_RejectsNegativeBase(t *testing.T) {
 		{"base_output_nanos", func(p *model.AIModelPrice) { p.BaseOutputNanos = -1 }},
 		{"base_cache_read_nanos", func(p *model.AIModelPrice) { p.BaseCacheReadNanos = -1 }},
 		{"base_cache_write_nanos", func(p *model.AIModelPrice) { p.BaseCacheWriteNanos = -1 }},
+		{"base_input_character_nanos", func(p *model.AIModelPrice) { p.BaseInputCharacterNanos = -1 }},
+		{"base_input_audio_nanos", func(p *model.AIModelPrice) { p.BaseInputAudioNanos = -1 }},
+		{"base_output_audio_nanos", func(p *model.AIModelPrice) { p.BaseOutputAudioNanos = -1 }},
+		{"base_input_second_nanos", func(p *model.AIModelPrice) { p.BaseInputSecondNanos = -1 }},
+		{"base_output_second_nanos", func(p *model.AIModelPrice) { p.BaseOutputSecondNanos = -1 }},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1070,6 +1075,46 @@ func TestValidatePricePricing(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "per_call with base input character",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseInputCharacterNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base input audio",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseInputAudioNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base output audio",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseOutputAudioNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base input second",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseInputSecondNanos = 1
+			},
+			wantErr: true,
+		},
+		{
+			name: "per_call with base output second",
+			mutate: func(p *model.AIModelPrice) {
+				p.PricingMode = model.PricingModePerCall
+				p.BaseOutputSecondNanos = 1
+			},
+			wantErr: true,
+		},
+		{
 			name:    "per_call with rates",
 			mutate:  func(p *model.AIModelPrice) { p.PricingMode = model.PricingModePerCall },
 			rates:   []model.AIModelPriceRate{{Component: "input", AmountNanos: 1}},
@@ -1230,6 +1275,31 @@ func TestCreateProviderModelPrice_RejectsInvalidCustomPricing(t *testing.T) {
 			name: "unknown pricing mode",
 			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
 				PricingMode: "token"},
+		},
+		{
+			name: "per_call with base input character",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseInputCharacterNanos: 1},
+		},
+		{
+			name: "per_call with base input audio",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseInputAudioNanos: 1},
+		},
+		{
+			name: "per_call with base output audio",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseOutputAudioNanos: 1},
+		},
+		{
+			name: "per_call with base input second",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseInputSecondNanos: 1},
+		},
+		{
+			name: "per_call with base output second",
+			price: &model.AIModelPrice{ProviderModelID: 1, Currency: "CNY", EffectiveAt: at,
+				PricingMode: model.PricingModePerCall, BaseOutputSecondNanos: 1},
 		},
 		{
 			name: "per_call with rates",

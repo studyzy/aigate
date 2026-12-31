@@ -640,3 +640,78 @@ func TestRecordObserverClampsNegativeValues(t *testing.T) {
 		t.Fatalf("ObserveCost = %+v, want one call with 0", costs)
 	}
 }
+
+// audioSource 是音频计价测试用的 Source：家族与基础价固定，同币种 CNY。
+type audioSource struct {
+	family string
+	base   billing.BasePrice
+}
+
+func (s audioSource) Model(context.Context, uint) (billing.ModelInfo, error) {
+	return billing.ModelInfo{Currency: "CNY", Family: s.family}, nil
+}
+
+func (s audioSource) Prices(context.Context, uint) ([]billing.DatedPrice, error) {
+	return []billing.DatedPrice{{
+		ID: 31, EffectiveAt: time.Now().Add(-time.Hour), Currency: "CNY", Base: s.base,
+	}}, nil
+}
+
+func (audioSource) Rate(context.Context, string, string) ([]billing.DatedRate, error) {
+	return nil, nil
+}
+
+func (audioSource) Calendar(context.Context, time.Time, time.Time) (billing.Calendar, error) {
+	return billing.NewCalendar(nil), nil
+}
+
+func (audioSource) PlatformCurrency(context.Context) (string, error) { return "CNY", nil }
+
+// TestRecorderAudioBilling 钉住 Recorder 把账本 4 个音频用量字段传入计价引擎：
+// 字符口径、语音 token 口径、转写 token 口径与转写按秒口径分别得到预期金额。
+func TestRecorderAudioBilling(t *testing.T) {
+	cases := []struct {
+		name  string
+		src   audioSource
+		entry model.LLMUsageLog
+		want  int64
+	}{
+		{
+			name:  "speech character",
+			src:   audioSource{family: billing.FamilySpeech, base: billing.BasePrice{InputCharacter: 10_000}},
+			entry: model.LLMUsageLog{ProviderModelID: 1, InputCharacters: 5},
+			want:  50_000,
+		},
+		{
+			name: "speech token with completion audio",
+			src: audioSource{family: billing.FamilySpeech, base: billing.BasePrice{
+				Input: 1_000_000, Output: 2_000_000, OutputAudio: 12_000_000,
+			}},
+			entry: model.LLMUsageLog{ProviderModelID: 1, PromptTokens: 10, CompletionTokens: 20, CompletionAudioTokens: 20},
+			want:  250,
+		},
+		{
+			name: "transcription token with prompt audio",
+			src: audioSource{family: billing.FamilyTranscription, base: billing.BasePrice{
+				Input: 2_500_000, InputAudio: 6_000_000, Output: 10_000_000,
+			}},
+			entry: model.LLMUsageLog{ProviderModelID: 1, PromptTokens: 100, CompletionTokens: 20, PromptAudioTokens: 80},
+			want:  730,
+		},
+		{
+			name:  "transcription seconds",
+			src:   audioSource{family: billing.FamilyTranscription, base: billing.BasePrice{InputSecond: 100_000}},
+			entry: model.LLMUsageLog{ProviderModelID: 1, InputAudioSeconds: 12.5},
+			want:  1_250_000,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := tc.entry
+			row := recordEntry(t, billing.NewEngine(tc.src, time.UTC), &entry)
+			if row.CostVendorNanos != tc.want || row.CostPlatformNanos != tc.want {
+				t.Fatalf("row costs = %d/%d, want %d/%d", row.CostVendorNanos, row.CostPlatformNanos, tc.want, tc.want)
+			}
+		})
+	}
+}

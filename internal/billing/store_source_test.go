@@ -92,13 +92,18 @@ func TestStoreSource_PriceSnapshotMapsIDBaseAndRates(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	p := &model.AIModelPrice{
-		ProviderModelID:     1,
-		Currency:            "CNY",
-		EffectiveAt:         at,
-		BaseInputNanos:      1_000_000,
-		BaseOutputNanos:     2_000_000,
-		BaseCacheReadNanos:  100_000,
-		BaseCacheWriteNanos: 500_000,
+		ProviderModelID:         1,
+		Currency:                "CNY",
+		EffectiveAt:             at,
+		BaseInputNanos:          1_000_000,
+		BaseOutputNanos:         2_000_000,
+		BaseCacheReadNanos:      100_000,
+		BaseCacheWriteNanos:     500_000,
+		BaseInputCharacterNanos: 10_000,
+		BaseInputAudioNanos:     400_000,
+		BaseOutputAudioNanos:    8_000_000,
+		BaseInputSecondNanos:    100_000,
+		BaseOutputSecondNanos:   200_000,
 	}
 	rates := []model.AIModelPriceRate{
 		{Component: "input", Period: "peak", ContextMinTokens: 128_000, AmountNanos: 3_000_000},
@@ -116,7 +121,11 @@ func TestStoreSource_PriceSnapshotMapsIDBaseAndRates(t *testing.T) {
 	if dp.ID != p.ID {
 		t.Fatalf("ID = %d, want %d", dp.ID, p.ID)
 	}
-	wantBase := billing.BasePrice{Input: 1_000_000, Output: 2_000_000, CacheRead: 100_000, CacheWrite: 500_000}
+	wantBase := billing.BasePrice{
+		Input: 1_000_000, Output: 2_000_000, CacheRead: 100_000, CacheWrite: 500_000,
+		InputCharacter: 10_000, InputAudio: 400_000, OutputAudio: 8_000_000,
+		InputSecond: 100_000, OutputSecond: 200_000,
+	}
 	if dp.Base != wantBase {
 		t.Fatalf("Base = %+v, want %+v", dp.Base, wantBase)
 	}
@@ -592,5 +601,41 @@ func TestStoreSource_ModelMapsCustomPassthrough(t *testing.T) {
 	mi, err = src.Model(ctx, chat.ID)
 	if err != nil || mi.CustomPassthrough {
 		t.Fatalf("chat model info = %+v err=%v, want CustomPassthrough=false", mi, err)
+	}
+}
+
+// TestStoreSource_ModelFamily 钉住计价家族从模型协议集合映射：
+// 语音合成 → FamilySpeech，语音转写 → FamilyTranscription，chat → 空。
+func TestStoreSource_ModelFamily(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		protocols []string
+		want      string
+	}{
+		{name: "speech", protocols: []string{protocol.TypeOpenAISpeech}, want: billing.FamilySpeech},
+		{name: "transcription", protocols: []string{protocol.TypeOpenAITranscriptions}, want: billing.FamilyTranscription},
+		{name: "chat", protocols: []string{model.ModelTypeOpenAI}, want: ""},
+	}
+	src := billing.NewStoreSource(store)
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &model.AIModel{
+				Provider: "test-provider", ModelID: "m-family-" + tc.name + "-" + string(rune('a'+i)),
+				ModelName: tc.name, URL: "https://family.example/v1", Protocols: tc.protocols,
+				QuotaDay: -1, Enabled: true,
+			}
+			if err := store.CreateProviderModel(ctx, m); err != nil {
+				t.Fatalf("CreateProviderModel: %v", err)
+			}
+			mi, err := src.Model(ctx, m.ID)
+			if err != nil {
+				t.Fatalf("Model: %v", err)
+			}
+			if mi.Family != tc.want {
+				t.Fatalf("Family = %q, want %q", mi.Family, tc.want)
+			}
+		})
 	}
 }
