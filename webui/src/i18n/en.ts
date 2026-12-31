@@ -1112,6 +1112,7 @@ export const en = {
   "settings.agentUASampleKindNone": "No match",
   "settings.tab.general": "General & Quota",
   "settings.tab.agentIdentification": "Agent Identification",
+  "settings.tab.sessionIdentification": "Session Identification",
   "settings.tab.email": "Email & Notifications",
   "settings.tab.oidc": "Single Sign-On (OIDC)",
   "settings.tab.agentProxy": "Agent Proxy",
