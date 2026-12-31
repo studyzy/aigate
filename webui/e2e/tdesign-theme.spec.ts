@@ -89,9 +89,11 @@ test("light/dark/system themes and zh-CN/en never overflow horizontally", async 
           await expect(page.locator("html")).toHaveClass(/dark/);
         }
         await expect(page.getByRole("heading", { name: target.heading[lang], level: 1 })).toBeVisible();
+        // 等主内容区加载指示器（Spinner 渲染 p[role="status"]）消失后再量溢出，避免在加载态上测量。
+        await expect(page.locator("main").locator('[role="status"]')).toHaveCount(0);
         for (const width of [390, 1280]) {
           await page.setViewportSize({ width, height: 800 });
-          await page.waitForTimeout(100);
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
           const overflow = await page.evaluate(
             () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
           );
@@ -123,6 +125,11 @@ test("no nested label elements on migrated pages and overlays", async ({ page })
   for (const path of ["/ui/", "/ui/keys", "/ui/settings"]) {
     await page.goto(path);
     await expect(page.locator("h1")).toBeVisible();
+    await expect(page.locator("main").locator('[role="status"]')).toHaveCount(0);
+    if (path === "/ui/settings") {
+      // 通用 Tab 有 Field/CheckboxField 标签，避免在空面板上把 `label label` 计数 0 误判为通过。
+      expect(await page.locator("main label").count(), "settings general labels").toBeGreaterThan(0);
+    }
     expect(await page.locator("label label").count(), path).toBe(0);
   }
 
@@ -130,6 +137,7 @@ test("no nested label elements on migrated pages and overlays", async ({ page })
   await page.getByRole("button", { name: "New key", exact: true }).first().click();
   const drawer = page.getByRole("dialog", { name: "New key" });
   await expect(drawer).toBeVisible();
+  expect(await drawer.locator("label").count(), "keys drawer labels").toBeGreaterThan(0);
   expect(await page.locator("label label").count(), "keys drawer").toBe(0);
   await page.keyboard.press("Escape");
   await expect(drawer).toBeHidden();
@@ -139,10 +147,33 @@ test("no nested label elements on migrated pages and overlays", async ({ page })
   const tabs = page.getByRole("tab");
   const tabCount = await tabs.count();
   expect(tabCount).toBeGreaterThan(0);
+  // 每个 Tab 的加载态（Spinner 渲染 p[role="status"]）消失、且已渲染出该 Tab 的控件后再检查，
+  // 避免在加载中/空面板上把 `label label` 计数 0 误判为通过。
+  const tabMarkers: Record<string, { marker: string; labels: boolean }> = {
+    "settings-panel-general": { marker: "settings-quota-unit", labels: true },
+    "settings-panel-agent-identification": { marker: "agent-identify-add", labels: true },
+    "settings-panel-session-identification": { marker: "agent-session-add", labels: true },
+    "settings-panel-agent-proxy": { marker: "agent-proxy-add", labels: false },
+    "settings-panel-email": { marker: "settings-smtp-host", labels: true },
+    "settings-panel-oidc": { marker: "settings-oidc-enabled", labels: true },
+  };
   for (let i = 0; i < tabCount; i++) {
-    await tabs.nth(i).click();
-    await expect(tabs.nth(i)).toHaveAttribute("aria-selected", "true");
-    expect(await page.locator("label label").count(), `settings tab ${i}`).toBe(0);
+    const tab = tabs.nth(i);
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    const panelId = await tab.getAttribute("aria-controls");
+    expect(panelId, `tab ${i} aria-controls`).toBeTruthy();
+    const panel = page.locator(`#${panelId}`);
+    await expect(panel).toBeVisible();
+    await expect(panel.locator('[role="status"]')).toHaveCount(0);
+    const expected = tabMarkers[panelId!];
+    expect(expected, `settings panel ${panelId}`).toBeTruthy();
+    await expect(panel.getByTestId(expected.marker)).toBeVisible();
+    expect(await panel.locator("input, select, textarea, button").count(), `${panelId} controls`).toBeGreaterThan(0);
+    if (expected.labels) {
+      expect(await panel.locator("label").count(), `${panelId} labels`).toBeGreaterThan(0);
+    }
+    expect(await page.locator("label label").count(), `settings tab ${panelId}`).toBe(0);
   }
 });
 
