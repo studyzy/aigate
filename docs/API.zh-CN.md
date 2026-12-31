@@ -3965,11 +3965,13 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 
 服务启动时创建默认行；启动阶段识别规则引擎（`agentUAEng.Start`）若发现 `settings.agent_identify_rules` 列
 为空串（尚未初始化），会先执行一次性种子或迁移并写回该新列（旧 `agent_ua_rules` 列不再由引擎或 `PUT` 写入）：
-旧 `agent_ua_rules` 也为空时写入 **11 条默认规则**（8 条专用 `User-Agent` 规则 + 2 条预置 OpenClaw/Hermes
+旧 `agent_ua_rules` 也为空时写入 **12 条默认规则**（9 条专用 `User-Agent` 规则 + 2 条预置 OpenClaw/Hermes
 `system_prompt` 规则 + 1 条 `User-Agent` 首 token 兜底规则，见下文「Agent 识别规则」）；旧 `agent_ua_rules`
 非空（如旧版默认 9 条或自定义 UA 规则）时解析旧规则，把尚未存在的两条内置 `system_prompt` 规则（按 `name` 或
 `pattern` 判重）插入默认 `User-Agent` 兜底规则 `^([^/;(\s]+)` 之前（无兜底规则则追加到末尾），
-再写入新列。管理员显式保存 `[]` 后重启不会重新写入种子。
+再写入新列。管理员显式保存 `[]` 后重启不会重新写入种子。此外，启动阶段（`Start`，非 `Reload`）若库中
+`agent_identify_rules` 与旧版未改动的 11 条默认种子语义等价，会通过 CAS 自动替换为当前 12 条默认种子
+（自定义或修改过的规则不迁移）。
 `settings.agent_workdir_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认 **3** 条工作目录
 种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
 后重启不会重新写入，恒为数组。
@@ -3987,7 +3989,7 @@ kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规
 
 `GET` 的 `agent_identify_rules` 返回当前完整规则（仅在新列仍为空串的未初始化兼容环境下回退读取旧
 `agent_ua_rules` 列）；`agent_ua_rules` 是从同一组规则中筛出的 `User-Agent` 头规则子集（只含 `pattern`
-与非空 `name`）。因此全新默认配置下 `agent_identify_rules` 有 **11** 条，而 `agent_ua_rules` 有 **9** 条；
+与非空 `name`）。因此全新默认配置下 `agent_identify_rules` 有 **12** 条，而 `agent_ua_rules` 有 **10** 条；
 两者都返回已存储规则的当前视图，显式清空后均为 `[]`。
 
 ```json
@@ -4010,6 +4012,7 @@ kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规
     {"pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
     {"pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
     {"pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
     {"pattern": "^([^/;(\\s]+)"}
   ],
   "agent_identify_rules": [
@@ -4021,6 +4024,7 @@ kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
     {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
     {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
     {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
@@ -4201,7 +4205,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - `system_prompt` 规则：**惰性求值**——只有匹配推进到第一条需要它的 `system_prompt` 规则且前面的规则都未命中时才提取一次系统提示词，单次请求内复用；参与正则匹配的文本**最多截取前 8192 字节**（截断处按有效 UTF-8 处理）。
 - 数组总条数上限 **100**（`0`–`100` 均合法；显式 `[]` 表示清空全部规则，所有请求 `agent` 均为 `""`，重启不会重新种子）。
 
-默认 11 条规则（全新安装写入种子的精确顺序，0-based 下标）：
+默认 12 条规则（全新安装写入种子的精确顺序，0-based 下标）：
 
 | 下标 | `source` | `header` | `pattern`（正则原文） | `name` | 说明 |
 |------|-----------|-----------|------------------------|--------|------|
@@ -4213,15 +4217,16 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | 5 | `header` | `User-Agent` | `(?i)^(?:cli\b.*codebuddy(?:[/_\s-]|$)|codebuddy(?:[/_\s-]|$).*\bcli\b)` | codebuddy-code | CLI 与 codebuddy 组合 UA（固定名） |
 | 6 | `header` | `User-Agent` | `(?i)^(?:codebuddy[-_ ]?ide\b|codebuddy(?:[/_\s-]|$))` | codebuddy-ide | CodeBuddy IDE 变体 UA（固定名） |
 | 7 | `header` | `User-Agent` | `(?i)^workbuddy\b|^cli\b.*workbuddy(?:[/_\s-]|$)` | workbuddy | WorkBuddy（固定名） |
-| 8 | `system_prompt` | （省略） | `^You are a personal assistant running inside OpenClaw` | openclaw | 预置 OpenClaw 系统提示词规则（固定名） |
-| 9 | `system_prompt` | （省略） | `^You are Hermes Agent, built by Nous Research` | hermes | 预置 Hermes 系统提示词规则（固定名） |
-| 10 | `header` | `User-Agent` | `^([^/;(\s]+)` | —（捕获模式） | 默认兜底：取 User-Agent 首个产品 token（捕获组） |
+| 8 | `header` | `User-Agent` | `(?i)^(?:ai|ai-sdk)(?:[/;(\s]|$)` | ai-sdk | Vercel AI SDK（`ai/<ver>` 或 `ai-sdk` 产品 token，固定名 ai-sdk，避免兜底成 `ai`） |
+| 9 | `system_prompt` | （省略） | `^You are a personal assistant running inside OpenClaw` | openclaw | 预置 OpenClaw 系统提示词规则（固定名） |
+| 10 | `system_prompt` | （省略） | `^You are Hermes Agent, built by Nous Research` | hermes | 预置 Hermes 系统提示词规则（固定名） |
+| 11 | `header` | `User-Agent` | `^([^/;(\s]+)` | —（捕获模式） | 默认兜底：取 User-Agent 首个产品 token（捕获组） |
 
 预置系统提示词正则原文（均为无捕获组的固定名规则，锚定在系统提示词开头匹配）：
 
-- OpenClaw：`source=system_prompt`，`pattern` 为 `^You are a personal assistant running inside OpenClaw`，`name` 为 `openclaw`（默认下标 8）。
-- Hermes：`source=system_prompt`，`pattern` 为 `^You are Hermes Agent, built by Nous Research`，`name` 为 `hermes`（默认下标 9）。
-- 默认 `User-Agent` 首 token 兜底正则 `^([^/;(\s]+)`固定排在默认顺序的最后（0-based 下标 **10**）。
+- OpenClaw：`source=system_prompt`，`pattern` 为 `^You are a personal assistant running inside OpenClaw`，`name` 为 `openclaw`（默认下标 9）。
+- Hermes：`source=system_prompt`，`pattern` 为 `^You are Hermes Agent, built by Nous Research`，`name` 为 `hermes`（默认下标 10）。
+- 默认 `User-Agent` 首 token 兜底正则 `^([^/;(\s]+)`固定排在默认顺序的最后（0-based 下标 **11**）。
 
 全新安装默认的完整 `agent_identify_rules` JSON 数组（与 `GET /admin/settings` 响应一致）：
 
@@ -4235,6 +4240,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
   {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
   {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
   {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
@@ -4377,7 +4383,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
       "match_source": "header"
     }
   ],
-  "rule_count": 11,
+  "rule_count": 12,
   "limit": 2000
 }
 ```
@@ -4389,10 +4395,10 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | `samples[].request_count` | integer | 携带该原文的请求次数。 |
 | `samples[].first_seen_at` / `last_seen_at` | string | 首次与最近一次观察到的时间，RFC 3339。 |
 | `samples[].agent` | string | 当前规则快照预览给出的规范名；未命中规则时为空串 `""`。 |
-| `samples[].matched_rule_index` | integer | 命中的规则在**当前完整规则快照**（即 `agent_identify_rules` 顺序）中的下标，**从 0 开始**；未命中任何规则时为 `-1`。**不是** `agent_ua_rules` 子集数组的下标：默认 11 条完整规则下，`User-Agent` 首 token 兜底规则位于下标 **`10`**，OpenClaw/Hermes prompt 规则位于下标 `8`/`9`。 |
+| `samples[].matched_rule_index` | integer | 命中的规则在**当前完整规则快照**（即 `agent_identify_rules` 顺序）中的下标，**从 0 开始**；未命中任何规则时为 `-1`。**不是** `agent_ua_rules` 子集数组的下标：默认 12 条完整规则下，`User-Agent` 首 token 兜底规则位于下标 **`11`**，OpenClaw/Hermes prompt 规则位于下标 `9`/`10`。 |
 | `samples[].match_kind` | string | `rule` = 命中普通规则；`prefix` = 命中默认兜底规则 `^([^/;(\s]+)`，`agent` 取首个产品 token；`none` = 未命中任何规则（`agent` 为空串、`matched_rule_index` 为 `-1`）。 |
 | `samples[].match_source` | string | 命中规则的来源类型：命中请求头规则时为 `"header"`，未命中时为 `""`（空串）。本预览不执行 `system_prompt` 规则，因此此处不会出现 `"system_prompt"`。字段恒返回（代码中不带 `omitempty`）。 |
-| `rule_count` | integer | 本次预览所用的**当前完整规则快照**条数（与 `matched_rule_index` 基于同一快照；默认完整规则下为 **`11`**，规则未初始化时为 `0`）。 |
+| `rule_count` | integer | 本次预览所用的**当前完整规则快照**条数（与 `matched_rule_index` 基于同一快照；默认完整规则下为 **`12`**，规则未初始化时为 `0`）。 |
 | `limit` | integer | 观察列表容量上限（`2000`），达到上限后不再接纳新的 `User-Agent`。 |
 
 预览匹配口径（与线上完整识别不同）：样本记录只保存了 `User-Agent`，因此预览时**只向引擎提供 `User-Agent`
@@ -4483,7 +4489,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | `headers` | object | 可选请求头键值对（OpenAPI `type: object`，`additionalProperties` 值为 `string`）。**头名大小写不敏感**（服务端统一转小写后按键查找，与规则的 `header` 字段对应）。属性值必须是字符串，否则 JSON 反序列化失败返回 `400`。 |
 | `system_prompt` | string | 可选系统提示词文本，供 `source=system_prompt` 的规则匹配；同样最多扫描前 **8192 字节**（超出部分截断）。省略或为空串时 `system_prompt` 规则因目标文本为空而跳过。 |
 
-请求 JSON 示例一（使用线上生效规则：省略 `rules`；`User-Agent: curl/8.10.0` 不匹配下标 0–7 的专用 UA 规则，随后命中下标 8 的 OpenClaw prompt 规则）：
+请求 JSON 示例一（使用线上生效规则：省略 `rules`；`User-Agent: curl/8.10.0` 不匹配下标 0–8 的专用 UA 规则，随后命中下标 9 的 OpenClaw prompt 规则）：
 
 ```json
 {
@@ -4494,14 +4500,14 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 }
 ```
 
-对应的 `200 OK` 响应示例（全新默认规则下 `rule_count` 为 11、OpenClaw 规则下标为 8；尚未给 `openclaw` 配置自定义图标时 `icon` 为 `""`）：
+对应的 `200 OK` 响应示例（全新默认规则下 `rule_count` 为 12、OpenClaw 规则下标为 9；尚未给 `openclaw` 配置自定义图标时 `icon` 为 `""`）：
 
 ```json
 {
   "matched": true,
   "agent": "openclaw",
-  "matched_rule_index": 8,
-  "rule_count": 11,
+  "matched_rule_index": 9,
+  "rule_count": 12,
   "source": "system_prompt",
   "header": "",
   "pattern": "^You are a personal assistant running inside OpenClaw",
@@ -4530,7 +4536,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 | `matched` | boolean | 是否命中规则（等价于 `matched_rule_index >= 0`）。 |
 | `agent` | string | 识别出的规范 Agent 标识（固定名或规范化后的捕获文本）；未命中时为 `""`。 |
 | `matched_rule_index` | integer | 命中的规则下标（**0-based**）：传了草稿 `rules` 时为草稿数组中的下标，未传 `rules` 时为线上完整规则快照中的下标；未命中任何规则时为 `-1`。 |
-| `rule_count` | integer | 本次试算使用的规则条数：传了草稿 `rules` 时为草稿数组长度（如 `[]` 时为 `0`），未传 `rules` 时为当前线上规则快照条数（默认 **`11`**；快照未初始化时为 `0`）。 |
+| `rule_count` | integer | 本次试算使用的规则条数：传了草稿 `rules` 时为草稿数组长度（如 `[]` 时为 `0`），未传 `rules` 时为当前线上规则快照条数（默认 **`12`**；快照未初始化时为 `0`）。 |
 | `source` | string | 命中规则的来源：`"header"` 或 `"system_prompt"`；未命中时为 `""`。 |
 | `header` | string | `source` 为 `"header"` 时命中规则匹配的归一化请求头名（如 `"User-Agent"`、`"X-My-Agent"`）；未命中或 `source` 为 `"system_prompt"` 时为 `""`。 |
 | `pattern` | string | 命中规则的正则表达式原文；未命中时为 `""`。 |

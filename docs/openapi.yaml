@@ -6366,10 +6366,10 @@ paths:
 
         默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建。
         新列 `agent_identify_rules` 尚未初始化时，服务启动会写入默认种子或从旧 `agent_ua_rules` 列迁移
-        生成识别规则：全新实例及默认旧规则迁移后均为 11 条（9 条 User-Agent 头规则 + OpenClaw/Hermes
+        生成识别规则：全新实例及默认旧规则迁移后均为 12 条（10 条 User-Agent 头规则 + OpenClaw/Hermes
         2 条 `system_prompt` 规则，prompt 规则位于 UA 兜底规则之前）。此后响应返回已存储的规则，
         显式清空（`agent_identify_rules` 为 `[]`）后重启不会重新写入。`agent_ua_rules` 为当前识别规则中
-        User-Agent 头规则的只读兼容子集（默认对应 9 条），显式清空规则后为 `[]`。
+        User-Agent 头规则的只读兼容子集（默认对应 10 条），显式清空规则后为 `[]`。
         工作目录规则字段 `agent_workdir_rules`：`settings.agent_workdir_rules` 列尚未初始化（空串）时，
         服务启动会写入默认 3 条种子规则（`codex`、`kilo-code`、`dsh`；该字段没有旧列可迁移）；
         响应返回已存储的规则，显式清空（`[]`）后重启不会重新写入，未初始化时返回 `[]`（恒为数组）。
@@ -13970,7 +13970,7 @@ components:
             $ref: '#/components/schemas/AgentUARule'
           description: |
             当前识别规则中 User-Agent 头规则的只读兼容子集投影（元素仅含 `pattern` 与可选 `name`，
-            保持其在完整规则中的相对顺序）；默认 11 条识别规则下对应 9 条。显式清空全部规则后为 `[]`，
+            保持其在完整规则中的相对顺序）；默认 12 条识别规则下对应 10 条。显式清空全部规则后为 `[]`，
             重启不会重新写入。完整规则（含 `source`/`header` 与 `system_prompt` 规则）见 `agent_identify_rules`。
         agent_identify_rules:
           type: array

@@ -529,6 +529,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Vercel AI SDK requests misidentified as agent `ai`.** The Vercel AI SDK sends `User-Agent` values such as
+  `ai/6.0.356 ai-sdk/provider-utils/4.0.69 runtime/node.js/26`; with no specific rule the first-token catch-all
+  recorded the agent as `ai`. Both default rule sets now include `(?i)^(?:ai|ai-sdk)(?:[/;(\s]|$)` mapped to the
+  fixed name `ai-sdk` before the OpenClaw/Hermes prompt rules (12 default rules, 10 in the `agent_ua_rules` UA
+  subset). On startup the engine replaces an unmodified legacy 11-rule default `agent_identify_rules` with the
+  new 12-rule seed via compare-and-swap; custom, edited, or explicitly emptied (`[]`) configurations are untouched.
 - **Admin Assistant refresh duplication and pinned bottom cards.** Refreshing or switching back to a
   running assistant session no longer duplicates already-persisted text (the stream resumes from
   `active_run.last_event_seq` and events already included in the detail snapshot are ignored), and

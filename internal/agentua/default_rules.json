@@ -7,5 +7,6 @@
   {"pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
   {"pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
   {"pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
   {"pattern": "^([^/;(\\s]+)"}
 ]

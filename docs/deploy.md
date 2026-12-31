@@ -2003,11 +2003,12 @@ applied before starting the new binary.
 
 On startup, if `agent_identify_rules` is still the empty string, the identification engine performs a
 one-time compare-and-swap seed/migration write: when legacy `agent_ua_rules` is also empty it writes the
-11 default rules (including the preset OpenClaw/Hermes system-prompt rules); when legacy `agent_ua_rules`
+12 default rules (including the Vercel AI SDK `ai-sdk` rule and the preset OpenClaw/Hermes system-prompt rules); when legacy `agent_ua_rules`
 is non-empty it parses those rules and inserts the two built-in prompt rules that are not yet present before
 the default User-Agent catch-all (if legacy `agent_ua_rules` is `[]`, only the two prompt rules are
 inserted and no UA rules are restored). An explicit `[]` saved into `agent_identify_rules` by an
-administrator is never overwritten on restart.
+administrator is never overwritten on restart. On startup, if `agent_identify_rules` is semantically equal to the
+previous unmodified 11-rule default seed, it is also replaced via CAS with the 12-rule default seed.
 
 ### Additional 0.4.0 schema upgrade scripts (MySQL only)
 

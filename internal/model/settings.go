@@ -271,6 +271,19 @@ func (s *Store) SeedAgentIdentifyRules(ctx context.Context, raw string) (bool, e
 	return res.RowsAffected > 0, nil
 }
 
+// ReplaceAgentIdentifyRulesIfEqual 仅在 agent_identify_rules 等于 oldRaw 时替换为 newRaw（CAS）；
+// 返回是否真的替换（并发已改动或值不等时返回 false）。
+func (s *Store) ReplaceAgentIdentifyRulesIfEqual(ctx context.Context, oldRaw, newRaw string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_identify_rules = ?", 1, oldRaw).Updates(map[string]any{"agent_identify_rules": newRaw})
+	if res.Error != nil {
+		return false, fmt.Errorf("replace agent_identify_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
 // SeedAgentWorkdirRules 仅在 agent_workdir_rules 为空串（尚未初始化）时写入初始规则；
 // 返回是否真的写入（已有值或管理员显式写入 "[]" 时返回 false）。
 func (s *Store) SeedAgentWorkdirRules(ctx context.Context, raw string) (bool, error) {

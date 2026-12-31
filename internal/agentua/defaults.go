@@ -30,6 +30,9 @@ var defaultSessionRulesJSON []byte
 //go:embed legacy_default_session_rules.json
 var legacyDefaultSessionRulesJSON []byte
 
+//go:embed legacy_default_identify_rules.json
+var legacyDefaultIdentifyRulesJSON []byte
+
 // DefaultRulesJSON 返回初始规则 JSON 的副本；只用于引擎首次启动写入配置。
 func DefaultRulesJSON() []byte { return append([]byte(nil), defaultRulesJSON...) }
 
@@ -45,6 +48,12 @@ func DefaultSessionRulesJSON() []byte { return append([]byte(nil), defaultSessio
 // LegacyDefaultSessionRulesJSON 返回清理前旧默认会话识别规则（41 条）JSON 的副本；仅用于启动迁移的语义等价比较。
 func LegacyDefaultSessionRulesJSON() []byte {
 	return append([]byte(nil), legacyDefaultSessionRulesJSON...)
+}
+
+// LegacyDefaultIdentifyRulesJSON 返回新增 Vercel AI SDK 规则前旧默认识别规则（11 条）JSON 的副本；
+// 仅用于启动迁移的语义等价比较。
+func LegacyDefaultIdentifyRulesJSON() []byte {
+	return append([]byte(nil), legacyDefaultIdentifyRulesJSON...)
 }
 
 // defaultCompiledSessionRules 是默认会话识别规则的已编译只读实例（供未注入引擎时的回退使用）。

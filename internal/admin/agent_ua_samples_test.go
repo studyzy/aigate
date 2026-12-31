@@ -132,9 +132,9 @@ func TestListAgentUASamples_Empty(t *testing.T) {
 	if got.Samples == nil || len(got.Samples) != 0 {
 		t.Errorf("samples want empty array, got %+v", got.Samples)
 	}
-	// 初始种子含 8 条 UA 特判 + 2 条 system_prompt + 1 条 UA 兜底，共 11 条规则。
-	if got.RuleCount != 11 {
-		t.Errorf("rule_count want 11 (initial rules), got %d", got.RuleCount)
+	// 初始种子含 9 条 UA 特判 + 2 条 system_prompt + 1 条 UA 兜底，共 12 条规则。
+	if got.RuleCount != 12 {
+		t.Errorf("rule_count want 12 (initial rules), got %d", got.RuleCount)
 	}
 	if got.Limit != 2000 {
 		t.Errorf("limit want 2000, got %d", got.Limit)
@@ -158,8 +158,8 @@ func TestListAgentUASamples_Kinds(t *testing.T) {
 	if len(got.Samples) != 3 {
 		t.Fatalf("got %d samples, want 3, body: %s", len(got.Samples), body)
 	}
-	if got.RuleCount != 11 || got.Limit != 2000 {
-		t.Errorf("rule_count/limit want 11/2000, got %d/%d", got.RuleCount, got.Limit)
+	if got.RuleCount != 12 || got.Limit != 2000 {
+		t.Errorf("rule_count/limit want 12/2000, got %d/%d", got.RuleCount, got.Limit)
 	}
 	// 排序：request_count DESC, last_seen_at DESC, id ASC。
 	wantOrder := []string{"/1.0", "UnknownTool/1.0 (Linux)", "codex/1.0"}
@@ -183,7 +183,7 @@ func TestListAgentUASamples_Kinds(t *testing.T) {
 	}
 	assertSampleTime(t, unknown.FirstSeenAt, base.Add(time.Minute))
 	assertSampleTime(t, unknown.LastSeenAt, base.Add(time.Minute))
-	assertSampleKind(t, unknown, "unknowntool", 10, "prefix")
+	assertSampleKind(t, unknown, "unknowntool", 11, "prefix")
 
 	slash := byUA["/1.0"]
 	if slash.RequestCount != 3 {
@@ -250,7 +250,7 @@ func TestListAgentUASamples_ClassificationFollowsReload(t *testing.T) {
 	seedAgentUASample(t, store, "UnknownTool/1.0 (Linux)", 1, at)
 
 	got, _ := getAgentUASamples(t, srv, token)
-	assertSampleKind(t, sampleByUA(t, got)["UnknownTool/1.0 (Linux)"], "unknowntool", 10, "prefix")
+	assertSampleKind(t, sampleByUA(t, got)["UnknownTool/1.0 (Linux)"], "unknowntool", 11, "prefix")
 
 	saveAgentUARules(t, srv, token, []agentua.Rule{
 		{Pattern: "^UnknownTool/", Name: "unknown-tool"},

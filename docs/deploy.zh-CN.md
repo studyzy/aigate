@@ -1612,9 +1612,10 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
 
 新二进制启动时若 `agent_identify_rules` 仍为空串，识别引擎会在启动阶段执行一次性 CAS 种子/迁移写入：
-旧 `agent_ua_rules` 列也为空串时写入 11 条默认识别规则（含 OpenClaw/Hermes 预置系统提示词规则）；旧列
+旧 `agent_ua_rules` 列也为空串时写入 12 条默认识别规则（含 Vercel AI SDK `ai-sdk` 规则与 OpenClaw/Hermes 预置系统提示词规则）；旧列
 非空时解析旧规则并在默认 User-Agent 兜底规则前插入尚未存在的内置提示词规则（旧列为 `[]` 时仅插入这两条
-提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖。
+提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖；若库中规则与旧版未改动的
+11 条默认种子语义等价，启动时也会经 CAS 自动升级为 12 条新默认。
 
 ### 其它 0.4.0 schema 升级脚本（仅 MySQL）
 

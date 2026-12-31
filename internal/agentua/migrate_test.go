@@ -14,6 +14,7 @@
 package agentua_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -51,28 +52,37 @@ func TestMigrateDefaultMatchesFreshSeed(t *testing.T) {
 	if !reflect.DeepEqual(fresh, migrated) {
 		t.Fatalf("fresh seed != migrated default:\nfresh=%+v\nmigrated=%+v", fresh, migrated)
 	}
-	if len(migrated) != 11 {
-		t.Fatalf("len(migrated) = %d, want 11", len(migrated))
+	if len(migrated) != 12 {
+		t.Fatalf("len(migrated) = %d, want 12", len(migrated))
 	}
 
+	wantAISDK := agentua.Rule{
+		Source:  agentua.SourceHeader,
+		Header:  agentua.DefaultHeaderName,
+		Pattern: "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)",
+		Name:    "ai-sdk",
+	}
+	if migrated[8] != wantAISDK {
+		t.Errorf("migrated[8] = %+v, want %+v", migrated[8], wantAISDK)
+	}
 	wantOpenClaw := agentua.Rule{
 		Source:  agentua.SourceSystemPrompt,
 		Pattern: "^You are a personal assistant running inside OpenClaw",
 		Name:    "openclaw",
 	}
-	if migrated[8] != wantOpenClaw {
-		t.Errorf("migrated[8] = %+v, want %+v", migrated[8], wantOpenClaw)
+	if migrated[9] != wantOpenClaw {
+		t.Errorf("migrated[9] = %+v, want %+v", migrated[9], wantOpenClaw)
 	}
 	wantHermes := agentua.Rule{
 		Source:  agentua.SourceSystemPrompt,
 		Pattern: "^You are Hermes Agent, built by Nous Research",
 		Name:    "hermes",
 	}
-	if migrated[9] != wantHermes {
-		t.Errorf("migrated[9] = %+v, want %+v", migrated[9], wantHermes)
+	if migrated[10] != wantHermes {
+		t.Errorf("migrated[10] = %+v, want %+v", migrated[10], wantHermes)
 	}
-	if migrated[10].Pattern != agentua.DefaultCatchAllPattern {
-		t.Errorf("migrated[10].Pattern = %q, want %q", migrated[10].Pattern, agentua.DefaultCatchAllPattern)
+	if migrated[11].Pattern != agentua.DefaultCatchAllPattern {
+		t.Errorf("migrated[11].Pattern = %q, want %q", migrated[11].Pattern, agentua.DefaultCatchAllPattern)
 	}
 
 	compiled, err := agentua.CompileRules(migrated)
@@ -81,18 +91,23 @@ func TestMigrateDefaultMatchesFreshSeed(t *testing.T) {
 	}
 
 	got := matchWith("OpenAI/JS 7.68.0", "You are a personal assistant running inside OpenClaw. Match the user's technical level.", compiled)
-	if got.Name != "openclaw" || got.RuleIndex != 8 {
-		t.Errorf("openclaw match = %+v, want Name=openclaw RuleIndex=8", got)
+	if got.Name != "openclaw" || got.RuleIndex != 9 {
+		t.Errorf("openclaw match = %+v, want Name=openclaw RuleIndex=9", got)
 	}
 
 	got = matchWith("OpenAI/JS 7.68.0", "You are Hermes Agent, built by Nous Research. Be direct...", compiled)
-	if got.Name != "hermes" || got.RuleIndex != 9 {
-		t.Errorf("hermes match = %+v, want Name=hermes RuleIndex=9", got)
+	if got.Name != "hermes" || got.RuleIndex != 10 {
+		t.Errorf("hermes match = %+v, want Name=hermes RuleIndex=10", got)
+	}
+
+	got = matchWith("ai/6.0.356 ai-sdk/provider-utils/4.0.69 runtime/node.js/26", "", compiled)
+	if got.Name != "ai-sdk" || got.RuleIndex != 8 {
+		t.Errorf("ai sdk match = %+v, want Name=ai-sdk RuleIndex=8", got)
 	}
 
 	got = matchWith("OpenAI/Python 2.20.0", "Act as an expert software developer.", compiled)
-	if got.Name != "openai" || got.RuleIndex != 10 {
-		t.Errorf("fallback match = %+v, want Name=openai RuleIndex=10", got)
+	if got.Name != "openai" || got.RuleIndex != 11 {
+		t.Errorf("fallback match = %+v, want Name=openai RuleIndex=11", got)
 	}
 }
 
@@ -263,5 +278,70 @@ func TestMigrateFailsOnCorruptLegacy(t *testing.T) {
 	}
 	if got != string(agentua.DefaultIdentifyRulesJSON()) {
 		t.Errorf("MigrateIdentifyRules(\"\") = %q, want DefaultIdentifyRulesJSON()", got)
+	}
+}
+
+// TestEngineMigratesOnlyLegacyDefaultIdentifyRules 覆盖启动迁移：仅未改动的 11 条旧默认种子升级为 12 条新默认，
+// 自定义规则、改过的旧默认、显式 [] 与新默认均不被覆盖。
+func TestEngineMigratesOnlyLegacyDefaultIdentifyRules(t *testing.T) {
+	legacy := string(agentua.LegacyDefaultIdentifyRulesJSON())
+	legacyRules, err := agentua.DecodeIdentifyRules([]byte(legacy))
+	if err != nil {
+		t.Fatalf("DecodeIdentifyRules(legacy): %v", err)
+	}
+	canonicalLegacy := agentua.MarshalRules(legacyRules)
+	newDefault := string(agentua.DefaultIdentifyRulesJSON())
+	modifiedLegacy := strings.Replace(legacy, "deepseek-harness", "other-harness", 1)
+	reordered := append([]agentua.Rule(nil), legacyRules...)
+	reordered[0], reordered[1] = reordered[1], reordered[0]
+	reorderedLegacy := string(agentua.MarshalRules(reordered))
+	cases := []struct{ name, raw, want string }{
+		{"raw legacy replaced", legacy, newDefault},
+		{"canonicalized legacy replaced", canonicalLegacy, newDefault},
+		{"custom unchanged", `[{"pattern":"^mybot/","name":"mybot"}]`, `[{"source":"header","header":"User-Agent","pattern":"^mybot/","name":"mybot"}]`},
+		{"modified legacy unchanged", modifiedLegacy, modifiedLegacy},
+		{"reordered legacy unchanged", reorderedLegacy, reorderedLegacy},
+		{"explicit empty unchanged", "[]", "[]"},
+		{"new default unchanged", newDefault, newDefault},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newEngineStore(t)
+			if _, err := store.UpdateSettings(context.Background(), map[string]any{"agent_identify_rules": tc.raw}); err != nil {
+				t.Fatalf("UpdateSettings: %v", err)
+			}
+			engine := agentua.NewEngine(store)
+			if err := engine.Start(context.Background()); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			engine.Stop()
+			st, err := store.GetSettings(context.Background())
+			if err != nil {
+				t.Fatalf("GetSettings: %v", err)
+			}
+			if tc.name == "custom unchanged" {
+				rules, err := agentua.DecodeIdentifyRules([]byte(st.AgentIdentifyRules))
+				if err != nil || len(rules) != 1 || rules[0].Pattern != "^mybot/" || rules[0].Name != "mybot" {
+					t.Fatalf("custom rules = %+v, err = %v", rules, err)
+				}
+				return
+			}
+			if st.AgentIdentifyRules != tc.want {
+				t.Fatalf("stored rules = %q, want %q", st.AgentIdentifyRules, tc.want)
+			}
+		})
+	}
+}
+
+func TestDefaultRulesMatchAISDK(t *testing.T) {
+	rules := compileDefaultRules(t)
+	for _, ua := range []string{
+		"ai/6.0.356 ai-sdk/provider-utils/4.0.69 runtime/node.js/26",
+		"ai/5.0.0",
+		"AI-SDK/1.0",
+	} {
+		if got := rules.Parse(ua); got != "ai-sdk" {
+			t.Errorf("Parse(%q) = %q, want ai-sdk", ua, got)
+		}
 	}
 }

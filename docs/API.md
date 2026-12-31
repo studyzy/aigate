@@ -4271,7 +4271,7 @@ Global settings, stored as a single row.
 | `user_key_limit` | integer | Maximum self-service keys per user; default `5`; `0` = unlimited (see §4.4). |
 | `platform_currency` | string | Platform settlement currency (ISO 4217, upper case); default `CNY`. Every request's `cost_platform_nanos` is converted to this currency at accounting time and frozen there. |
 | `agent_ua_rules` | array | Legacy User-Agent rule view (compatibility field): the subset of the currently effective rules that match the `User-Agent` header. Each element contains strictly `pattern` and optional `name` (the `name` key is omitted when empty). **Always an array** (`[]`, never `null`). Use `agent_identify_rules` for the full rule set; read/write and merge semantics are described below. |
-| `agent_identify_rules` | array | Full ordered Agent identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{source?, header?, pattern, name?}` (only `pattern` is required), array order is match priority, at most 100 items. The resolved identity applies to both the usage `agent` dimension and Agent context policies (§3.17). See "Agent identification rules" below for structure, validation, the 11 default rules and migration. |
+| `agent_identify_rules` | array | Full ordered Agent identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{source?, header?, pattern, name?}` (only `pattern` is required), array order is match priority, at most 100 items. The resolved identity applies to both the usage `agent` dimension and Agent context policies (§3.17). See "Agent identification rules" below for structure, validation, the 12 default rules and migration. |
 | `agent_workdir_rules` | array | Workdir extraction rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{agent, pattern}` (both required, `additionalProperties: false`), array order is match priority, at most 100 items. On startup an uninitialized column is seeded with 3 default rules (`codex` / `kilo-code` / `dsh`); an explicit `[]` is never re-seeded on restart. It only feeds the `/my` personal dashboard `work_dir` aggregation; see "Workdir rules" below for structure, validation, default seed and save semantics. |
 | `session_identify_rules` | array | Session and parent-session identification rules (**always an array**, empty list `[]`; listed in OpenAPI `Settings.required`). Items have shape `{agent?, header?, parent_header?}` (`additionalProperties: false`; at least one of `header`/`parent_header`), array order is match priority, at most 100 items. On startup an uninitialized column is seeded with default rules; an explicit `[]` is never re-seeded on restart. Results populate the `sessions` table and drive `llm_usage_logs.session_key`/`session_id`; see "Session identification rules" below for structure, validation, default seed and save semantics. |
 | `smtp_host` | string | SMTP host; `""` = the email channel is off (in-site notifications keep working). |
@@ -4298,13 +4298,15 @@ This read is department-scoped: `admin` receives the full `Settings` object, whi
 When the service starts, the default settings row is created, and the Agent identification engine (`agentUAEng.Start`)
 initializes `settings.agent_identify_rules` if that column is still the empty string (not yet initialized), writing the
 seeded/migrated result back to the new column only (neither the engine nor `PUT` writes the legacy `agent_ua_rules`
-column afterwards). When legacy `agent_ua_rules` is also empty, the **11 default rules** are seeded (8 specific `User-Agent`
+column afterwards). When legacy `agent_ua_rules` is also empty, the **12 default rules** are seeded (9 specific `User-Agent`
 rules + 2 preset OpenClaw/Hermes `system_prompt` rules + 1 `User-Agent` first-token catch-all; see "Agent identification
 rules" below). When legacy `agent_ua_rules` is non-empty (for example the previous 9 built-in rules or custom UA rules),
 the legacy rules are parsed and the two built-in `system_prompt` rules not already present (deduplicated by `name` or
 `pattern`) are inserted immediately before the default `User-Agent` catch-all `^([^/;(\s]+)` (or appended at
 the end if no catch-all exists), then written to the new column with a compare-and-swap. An explicit `[]` saved by an
-administrator is never re-seeded on restart.
+administrator is never re-seeded on restart. On startup (`Start`, not `Reload`), if the stored
+`agent_identify_rules` is semantically equal to the previous unmodified 11-rule default seed, it is
+automatically replaced via CAS with the current 12-rule default seed (custom or edited rules are untouched).
 When the `settings.agent_workdir_rules` column is the empty string (not yet initialized), startup writes
 the **3 default workdir rules** (`codex`, `kilo-code`, `dsh`; see "Workdir rules" below) once; there is no
 legacy column to migrate from, an explicit `[]` saved by an administrator is never re-seeded on restart, and
@@ -4326,7 +4328,7 @@ Aside from the rule fields, defaults are `"[]"`, `"[]"`, `token`, `site`, `0`, `
 `GET` returns the current full rule list in `agent_identify_rules` (falling back to reading the legacy `agent_ua_rules`
 column only in an unseeded compatibility environment where the new column is still `""`). `agent_ua_rules` is derived from
 that same rule list as its `User-Agent` header rule subset (only `pattern` and non-empty `name`). Under fresh defaults
-`agent_identify_rules` therefore has **11** entries while `agent_ua_rules` has **9**; both reflect stored rules and are
+`agent_identify_rules` therefore has **12** entries while `agent_ua_rules` has **10**; both reflect stored rules and are
 `[]` once explicitly cleared.
 
 ```json
@@ -4349,6 +4351,7 @@ that same rule list as its `User-Agent` header rule subset (only `pattern` and n
     {"pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
     {"pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
     {"pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
     {"pattern": "^([^/;(\\s]+)"}
   ],
   "agent_identify_rules": [
@@ -4360,6 +4363,7 @@ that same rule list as its `User-Agent` header rule subset (only `pattern` and n
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
     {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+    {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
     {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
     {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
     {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
@@ -4553,7 +4557,7 @@ Order and evaluation semantics:
 - `system_prompt` rules: **lazy evaluation** — the system prompt is extracted only when matching reaches the first `system_prompt` rule that needs it (after all earlier rules failed to win), at most once per request, and at most the **first 8192 bytes** are scanned by regex (trimmed to valid UTF-8 at the cut).
 - Array size limit is **100** (`0`–`100` items are all valid; explicit `[]` clears all rules so every request resolves to `agent = ""`, and restart never re-seeds).
 
-The 11 default rules (exact seed order on a fresh install, 0-based indices):
+The 12 default rules (exact seed order on a fresh install, 0-based indices):
 
 | Index | `source` | `header` | `pattern` (regex literal) | `name` | Note |
 |------|-----------|-----------|------------------------|--------|------|
@@ -4565,15 +4569,16 @@ The 11 default rules (exact seed order on a fresh install, 0-based indices):
 | 5 | `header` | `User-Agent` | `(?i)^(?:cli\b.*codebuddy(?:[/_\s-]|$)|codebuddy(?:[/_\s-]|$).*\bcli\b)` | codebuddy-code | CLI + codebuddy combined UA (fixed name) |
 | 6 | `header` | `User-Agent` | `(?i)^(?:codebuddy[-_ ]?ide\b|codebuddy(?:[/_\s-]|$))` | codebuddy-ide | CodeBuddy IDE variant UA (fixed name) |
 | 7 | `header` | `User-Agent` | `(?i)^workbuddy\b|^cli\b.*workbuddy(?:[/_\s-]|$)` | workbuddy | WorkBuddy (fixed name) |
-| 8 | `system_prompt` | (omitted) | `^You are a personal assistant running inside OpenClaw` | openclaw | Preset OpenClaw system-prompt rule (fixed name) |
-| 9 | `system_prompt` | (omitted) | `^You are Hermes Agent, built by Nous Research` | hermes | Preset Hermes system-prompt rule (fixed name) |
-| 10 | `header` | `User-Agent` | `^([^/;(\s]+)` | — (capture) | Default catch-all: first User-Agent product token (capture) |
+| 8 | `header` | `User-Agent` | `(?i)^(?:ai|ai-sdk)(?:[/;(\s]|$)` | ai-sdk | Vercel AI SDK (`ai/<ver>` or `ai-sdk` product token, fixed name ai-sdk instead of catch-all `ai`) |
+| 9 | `system_prompt` | (omitted) | `^You are a personal assistant running inside OpenClaw` | openclaw | Preset OpenClaw system-prompt rule (fixed name) |
+| 10 | `system_prompt` | (omitted) | `^You are Hermes Agent, built by Nous Research` | hermes | Preset Hermes system-prompt rule (fixed name) |
+| 11 | `header` | `User-Agent` | `^([^/;(\s]+)` | — (capture) | Default catch-all: first User-Agent product token (capture) |
 
 Preset system-prompt regex literals (both are capture-free fixed-name rules anchored at the start of the system prompt):
 
-- OpenClaw: `source=system_prompt`, `pattern` is `^You are a personal assistant running inside OpenClaw`, `name` is `openclaw` (default index 8).
-- Hermes: `source=system_prompt`, `pattern` is `^You are Hermes Agent, built by Nous Research`, `name` is `hermes` (default index 9).
-- The default `User-Agent` first-token catch-all `^([^/;(\s]+)` is fixed last in the default order (0-based index **10**).
+- OpenClaw: `source=system_prompt`, `pattern` is `^You are a personal assistant running inside OpenClaw`, `name` is `openclaw` (default index 9).
+- Hermes: `source=system_prompt`, `pattern` is `^You are Hermes Agent, built by Nous Research`, `name` is `hermes` (default index 10).
+- The default `User-Agent` first-token catch-all `^([^/;(\s]+)` is fixed last in the default order (0-based index **11**).
 
 Full default `agent_identify_rules` JSON array on a fresh install (identical to the `GET /admin/settings` response field):
 
@@ -4587,6 +4592,7 @@ Full default `agent_identify_rules` JSON array on a fresh install (identical to 
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
   {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:ai|ai-sdk)(?:[/;(\\s]|$)", "name": "ai-sdk"},
   {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
   {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
   {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
@@ -4742,7 +4748,7 @@ and no query parameters.
       "match_source": "header"
     }
   ],
-  "rule_count": 11,
+  "rule_count": 12,
   "limit": 2000
 }
 ```
@@ -4754,10 +4760,10 @@ and no query parameters.
 | `samples[].request_count` | integer | Number of requests carrying that exact string. |
 | `samples[].first_seen_at` / `last_seen_at` | string | RFC 3339 timestamps of the first and most recent observation. |
 | `samples[].agent` | string | Canonical agent name produced by the current rules for this preview; `""` when no rule matches. |
-| `samples[].matched_rule_index` | integer | Index into the current **full rule snapshot** (i.e. `agent_identify_rules` order), **0-based**; `-1` when no rule matches. **Not** an index into the `agent_ua_rules` subset: under the default 11 rules, the `User-Agent` first-token catch-all is at index **`10`** and the OpenClaw/Hermes prompt rules are at indices `8`/`9`. |
+| `samples[].matched_rule_index` | integer | Index into the current **full rule snapshot** (i.e. `agent_identify_rules` order), **0-based**; `-1` when no rule matches. **Not** an index into the `agent_ua_rules` subset: under the default 12 rules, the `User-Agent` first-token catch-all is at index **`11`** and the OpenClaw/Hermes prompt rules are at indices `9`/`10`. |
 | `samples[].match_kind` | string | `rule` = a normal rule matched; `prefix` = the default catch-all rule `^([^/;(\s]+)` matched, so `agent` is the first product token; `none` = no rule matched (`agent` is `""` and `matched_rule_index` is `-1`). |
 | `samples[].match_source` | string | Source type of the matched rule: `"header"` when matched by a header rule, and `""` (empty string) when unmatched. This preview never runs `system_prompt` rules, so `"system_prompt"` never appears here. Always returned (no `omitempty`). |
-| `rule_count` | integer | Number of rules in the **full current rule snapshot** used for this response (the same snapshot as `matched_rule_index`; **`11`** under default rules, `0` when the snapshot is not initialized). |
+| `rule_count` | integer | Number of rules in the **full current rule snapshot** used for this response (the same snapshot as `matched_rule_index`; **`12`** under default rules, `0` when the snapshot is not initialized). |
 | `limit` | integer | Capacity of the observation list (`2000`); once full, new `User-Agent` strings are not admitted. |
 
 Preview matching scope (differs from full live request identification): samples only store `User-Agent`, so
@@ -4854,7 +4860,7 @@ The request body maps to OpenAPI schema `AgentIdentifyTestRequest` (`type: objec
 | `headers` | object | Optional request header map (OpenAPI `type: object` with string `additionalProperties`). **Header names are case-insensitive** (lowercased into a lookup map, matched against each rule's normalized `header`). Values must be strings; non-string values fail JSON unmarshalling and return `400`. |
 | `system_prompt` | string | Optional system prompt text matched by `source=system_prompt` rules; likewise at most the **first 8192 bytes** are scanned (truncated beyond that). When omitted or empty, `system_prompt` rules are skipped because their target text is empty. |
 
-Example request JSON 1 (live rules: `rules` omitted; `User-Agent: curl/8.10.0` misses the specific UA rules at indices 0–7 and then hits the OpenClaw prompt rule at index 8):
+Example request JSON 1 (live rules: `rules` omitted; `User-Agent: curl/8.10.0` misses the specific UA rules at indices 0–8 and then hits the OpenClaw prompt rule at index 9):
 
 ```json
 {
@@ -4865,14 +4871,14 @@ Example request JSON 1 (live rules: `rules` omitted; `User-Agent: curl/8.10.0` m
 }
 ```
 
-Matching `200 OK` response example (under fresh default rules `rule_count` is 11 and the OpenClaw rule index is 8; `icon` is `""` when no custom icon is configured for `openclaw`):
+Matching `200 OK` response example (under fresh default rules `rule_count` is 12 and the OpenClaw rule index is 9; `icon` is `""` when no custom icon is configured for `openclaw`):
 
 ```json
 {
   "matched": true,
   "agent": "openclaw",
-  "matched_rule_index": 8,
-  "rule_count": 11,
+  "matched_rule_index": 9,
+  "rule_count": 12,
   "source": "system_prompt",
   "header": "",
   "pattern": "^You are a personal assistant running inside OpenClaw",
@@ -4901,7 +4907,7 @@ Response fields map to OpenAPI schema `AgentIdentifyTestResponse` (`type: object
 | `matched` | boolean | Whether any rule matched (equivalent to `matched_rule_index >= 0`). |
 | `agent` | string | Canonical Agent identifier (fixed name or canonicalized capture text); `""` when unmatched. |
 | `matched_rule_index` | integer | Matched rule index (**0-based**): index in the draft `rules` array when `rules` was passed, otherwise index in the live full rule snapshot; `-1` when no rule matched. |
-| `rule_count` | integer | Number of rules used for this trial: length of the draft `rules` array when passed (e.g. `0` for `[]`), otherwise the live rule snapshot count (**`11`** under defaults; `0` if no snapshot is initialized). |
+| `rule_count` | integer | Number of rules used for this trial: length of the draft `rules` array when passed (e.g. `0` for `[]`), otherwise the live rule snapshot count (**`12`** under defaults; `0` if no snapshot is initialized). |
 | `source` | string | Source of the matched rule: `"header"` or `"system_prompt"`; `""` when unmatched. |
 | `header` | string | Normalized header name matched by a `source="header"` rule (e.g. `"User-Agent"`, `"X-My-Agent"`); `""` when unmatched or when `source` is `"system_prompt"`. |
 | `pattern` | string | Regex pattern text of the matched rule; `""` when unmatched. |

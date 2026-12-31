@@ -403,3 +403,28 @@ func TestSaveProxyCAIfEmpty(t *testing.T) {
 		t.Fatalf("CA fields after second save = (%q, %q), want (CERT1, KEY1)", got.ProxyCACert, got.ProxyCAKey)
 	}
 }
+
+func TestReplaceAgentIdentifyRulesIfEqual(t *testing.T) {
+	store := newTestStore(t)
+	ctx := testCtx()
+	const oldRaw = `[{"pattern":"^old/"}]`
+	const newRaw = `[{"pattern":"^new/"}]`
+	if _, err := store.UpdateSettings(ctx, map[string]any{"agent_identify_rules": oldRaw}); err != nil {
+		t.Fatalf("UpdateSettings: %v", err)
+	}
+	ok, err := store.ReplaceAgentIdentifyRulesIfEqual(ctx, `[{"pattern":"^other/"}]`, newRaw)
+	if err != nil || ok {
+		t.Fatalf("mismatch = (%v, %v), want (false, nil)", ok, err)
+	}
+	ok, err = store.ReplaceAgentIdentifyRulesIfEqual(ctx, oldRaw, newRaw)
+	if err != nil || !ok {
+		t.Fatalf("match = (%v, %v), want (true, nil)", ok, err)
+	}
+	st, err := store.GetSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if st.AgentIdentifyRules != newRaw {
+		t.Fatalf("stored = %q, want %q", st.AgentIdentifyRules, newRaw)
+	}
+}
