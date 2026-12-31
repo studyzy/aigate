@@ -441,7 +441,7 @@ func (s *Store) ResolveUpstreamByID(ctx context.Context, id uint, desiredProtoco
 }
 
 // HasServiceModelBindingOrAll 用一条查询判断密钥是否持有指定下游模型的精确绑定
-// 或 service_model_id = 0 的通配绑定（自动过滤软删绑定）。
+// 或 model_id = 0 的通配绑定（自动过滤软删绑定）。
 func (s *Store) HasServiceModelBindingOrAll(ctx context.Context, keyID, serviceModelID uint) (bool, error) {
 	var ids []uint
 	if err := s.db.WithContext(ctx).Model(&APIKeyServiceModel{}).

@@ -561,13 +561,18 @@ func newUpstreamTransport(opts UpstreamPoolOptions) *http.Transport {
 	if maxIdlePerHost <= 0 {
 		maxIdlePerHost = 32
 	}
+	// 全局空闲上限随单主机上限放大（单上游部署配大 per-host 时不被 256 截断；默认仍为 256）。
+	maxIdleConns := 256
+	if maxIdlePerHost*2 > maxIdleConns {
+		maxIdleConns = maxIdlePerHost * 2
+	}
 	return &http.Transport{
 		// 不使用环境变量代理（HTTP_PROXY/HTTPS_PROXY）：
 		// 若走代理，拨号目标是代理地址，拨号层的 SSRF 校验将退化为「只校验代理」，
 		// 与「SSRF 全链硬化」冲突；需要代理出口的部署请使用透明代理或在路线图中跟踪。
 		Proxy:               nil,
 		DialContext:         ssrfSafeDialContext(dialer, true),
-		MaxIdleConns:        256,
+		MaxIdleConns:        maxIdleConns,
 		MaxIdleConnsPerHost: maxIdlePerHost,
 		IdleConnTimeout:     30 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,

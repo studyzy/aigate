@@ -126,3 +126,9 @@ func TestUpstreamTransportPoolConcurrencyReuse(t *testing.T) {
 		t.Fatalf("round 2 opened %d new connections, want <= 5 (idle connections should be reused)", round2)
 	}
 }
+
+func TestUpstreamTransportMaxIdleConnsScalesWithPerHost(t *testing.T) {
+	if got := newUpstreamTransport(UpstreamPoolOptions{MaxIdleConnsPerHost: 512}).MaxIdleConns; got != 1024 {
+		t.Fatalf("MaxIdleConns for per-host 512 = %d, want 1024", got)
+	}
+}
