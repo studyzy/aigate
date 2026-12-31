@@ -285,22 +285,84 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 ### YAML 配置文件
 
 `-config <path>`（或 `AIGATE_CONFIG`）可指定一份 YAML 总配置文件；不指定时不读取任何文件，
-也不隐式查找 `aigate.yaml` 等。配置键规则：
+也不隐式查找 `aigate.yaml` 等。YAML 配置按 9 个主题嵌套分组：`server`、`database`、`logging`、
+`limits`、`retention`、`security`、`integrations`、`cluster`、`mcp`（最多三层，如
+`security.crypto.provider`）；键名不再等于 flag 名，命令行 flag 与环境变量名保持不变。规则：
 
-- **键名**：YAML 顶层扁平键 = 对应命令行 flag 名去掉前导 `-`，例如 `db-dsn` ↔ `-db-dsn`
-  ↔ `AIGATE_DB_DSN`；环境变量为 `AIGATE_` + 键名大写、`-` 换 `_`。不支持嵌套小节。
+- **键名**：YAML 键使用点号嵌套路径，例如 `database.dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`；
+  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 48 项的完整映射见下表。
 - **优先级**：命令行 flag > 环境变量 > YAML 配置文件 > 内置默认值，每个配置项独立按此解析。
-- **严格校验**：未知键（含值为 `null` 的未知键）、已知键值为 `null`、类型不符（整数必须为
-  YAML 整数、布尔必须为 YAML 布尔、duration 必须为合法 Go duration 字符串如 `30m`、字符串
-  必须为 YAML 字符串）、文件缺失或 YAML 语法错误都会拒绝启动；`request-log-config`、
-  `callback-config`、`memory-config`、`alert-config` 在 YAML 中仍是 JSON 对象字符串。
-  `config` 本身不是 YAML 键，不能写入文件。
+- **严格校验**：未知节、未知键（含值为 `null` 的未知节/未知键）、已知节或键的值为 `null`、
+  节写成非映射（如字符串、列表）、类型不符（整数必须为 YAML 整数、布尔必须为 YAML 布尔、
+  duration 必须为合法 Go duration 字符串如 `30m`、字符串必须为 YAML 字符串）、文件缺失或
+  YAML 语法错误都会拒绝启动；空节（如 `logging: {}`）与空文件合法（等价于未写任何配置）。
+  旧扁平键（如 `db-dsn`、`log-level`、`crypto-provider`）不再接受，启动报错会指出对应新
+  路径（如 `addr` → `server.addr`、`db-dsn` → `database.dsn`）。`request-log-config`、
+  `callback-config`、`memory-config`、`alert-config` 在 YAML 中对应
+  `integrations.request-log.config`、`integrations.callback.config`、
+  `integrations.memory.config` 与 `cluster.alerts.config`，值仍为 JSON 对象字符串（不改为
+  嵌套 YAML）。`config` 本身不是 YAML 键，不能写入文件。
 - **环境变量覆盖**：被显式命令行 flag 覆盖的非法环境变量不再参与取值与校验；未被覆盖的非空
   非法环境变量仍会拒绝启动（空环境变量按未设置处理）。
-- **敏感值**：`master-key` / `previous-master-key` / `init-admin-token` 等允许写在 YAML 中，
-  但更建议用环境变量或命令行传入；配置文件权限建议限制为 `0600`。
+- **敏感值**：`security.crypto.master-key` / `security.crypto.previous-master-key` /
+  `security.init-admin-token` 等允许写在 YAML 中，但更建议用环境变量或命令行传入；配置文件
+  权限建议限制为 `0600`。
 
-示例文件见 [`docs/aigate.example.yaml`](aigate.example.yaml)。启动：
+完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，48 项）：
+
+| YAML 路径 | Flag | 环境变量 | 类型 |
+| --- | --- | --- | --- |
+| `server.addr` | `-addr` | `AIGATE_ADDR` | string |
+| `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
+| `server.dev` | `-dev` | `AIGATE_DEV` | bool |
+| `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |
+| `database.dsn` | `-db-dsn` | `AIGATE_DB_DSN` | string |
+| `logging.level` | `-log-level` | `AIGATE_LOG_LEVEL` | string |
+| `logging.format` | `-log-format` | `AIGATE_LOG_FORMAT` | string |
+| `logging.file` | `-log-file` | `AIGATE_LOG_FILE` | string |
+| `logging.console` | `-log-console` | `AIGATE_LOG_CONSOLE` | bool |
+| `logging.add-source` | `-log-add-source` | `AIGATE_LOG_ADD_SOURCE` | bool |
+| `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
+| `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
+| `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
+| `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
+| `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |
+| `limits.quota-exceeded-status` | `-quota-exceeded-status` | `AIGATE_QUOTA_EXCEEDED_STATUS` | int |
+| `limits.quota-fail-open` | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | bool |
+| `limits.allow-response-storage` | `-allow-response-storage` | `AIGATE_ALLOW_RESPONSE_STORAGE` | bool |
+| `limits.response-background-timeout` | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | duration |
+| `retention.webhook-delivery-days` | `-webhook-delivery-retention-days` | `AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS` | int |
+| `retention.response-days` | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | int |
+| `retention.mcp-call-days` | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | int |
+| `retention.agent-call-days` | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | int |
+| `retention.guardrail-run-days` | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | int |
+| `retention.notification-days` | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | int |
+| `security.init-admin-token` | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | string |
+| `security.allow-private-upstreams` | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | bool |
+| `security.crypto.provider` | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | string |
+| `security.crypto.master-key` | `-master-key` | `AIGATE_MASTER_KEY` | string |
+| `security.crypto.previous-master-key` | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | string |
+| `security.crypto.migrate` | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | bool |
+| `integrations.request-log.type` | `-request-log` | `AIGATE_REQUEST_LOG` | string |
+| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | string |
+| `integrations.request-log.config-file` | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | string |
+| `integrations.callback.type` | `-callback` | `AIGATE_CALLBACK` | string |
+| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | string |
+| `integrations.callback.config-file` | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | string |
+| `integrations.memory.type` | `-memory` | `AIGATE_MEMORY` | string |
+| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | string |
+| `integrations.memory.config-file` | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | string |
+| `cluster.redis-url` | `-redis-url` | `AIGATE_REDIS_URL` | string |
+| `cluster.metrics-public` | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | bool |
+| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | string |
+| `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
+| `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
+| `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
+
+示例文件见 [`docs/aigate.example.yaml`](aigate.example.yaml)（简版）与 `etc/aigate.example.yaml`
+（带注释的全量模板）。启动：
 
 ```bash
 aigate -config /etc/aigate/config.yaml
@@ -841,7 +903,7 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 `crypto-provider` 是进程级启动参数，同时作用于落盘加密与 webhook 签名。
 
 > **先升级二进制再切换。** 早于本次改动的二进制会把 `enc:v3:` 当作明文。必须先在全部实例仍使用
-> `crypto-provider: international` 时，让每个副本运行能识别 `enc:v3:` 的构建，然后再全局切换
+> `security.crypto.provider: international` 时，让每个副本运行能识别 `enc:v3:` 的构建，然后再全局切换
 > `crypto-provider`。绝不可混用旧于 v3 的二进制与写入国密密文（`gm`）的实例；也绝不可对可能
 > 含 `enc:v3:` 行的数据库执行旧于 v3 的 `-migrate-encrypt`——旧二进制会把这些行当作明文再包成
 > `enc:v2:`，导致密文损坏。回退到旧于 v3 的二进制前，同样需先在能识别 v3 的构建上用
@@ -852,7 +914,7 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
 1. 先通知 webhook 订阅方（须早于切换）：`gm` 下 `X-Gateway-Signature` 变为
    `sm3=<hex(HMAC-SM3(secret, raw body))>`，接收方需在第一个 `gm` 实例开始发送 webhook 前按
    `sm3=` 前缀验签。
-2. 在全部实例的配置中设置 `crypto-provider: gm`（或 `-crypto-provider gm` /
+2. 在全部实例的配置中设置 `security.crypto.provider: gm`（或 `-crypto-provider gm` /
    `AIGATE_CRYPTO_PROVIDER=gm`）并重启。此时旧密文（`enc:v1:`/`enc:v2:` AES）仍可读，新写入已是
    `enc:v3:sm4gcm:`；启动自检会报告 `encryption.provider=gm`，并在发现残留 `enc:v1:`/`enc:v2:`
    AES 密文时告警、给出 `action: run -migrate-encrypt`。
@@ -866,7 +928,7 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
    且 `encryption.provider` 为 `gm`。
 
 回退到国际算法同理：先通知 webhook 接收方改按 `sha256=` 前缀验签（须早于第一个
-`international` 实例发送），再让全部实例切回 `crypto-provider: international` 并重启，执行
+`international` 实例发送），再让全部实例切回 `security.crypto.provider: international` 并重启，执行
 `aigate -config <file> -migrate-encrypt` 把 `enc:v3:sm4gcm:` 转回 `enc:v2:`，并清理 `aigate:pii:*`
 旧条目。仅切换 provider 时无需配置 `-previous-master-key`。
 
@@ -1035,7 +1097,7 @@ webhook 投递、SMTP 与模型上游等全部出站面；永久拒绝集保持�
 [openapi.yaml](openapi.yaml)。默认关闭：`-proxy-addr` 为空时不监听、不生成 CA、不读取代理配置，
 也不改变现有管理面/数据面/WebUI 的启动与行为。
 
-**配置与启动。** `-proxy-addr`（或 `AIGATE_PROXY_ADDR`、YAML `proxy-addr`）设为监听地址即启用，
+**配置与启动。** `-proxy-addr`（或 `AIGATE_PROXY_ADDR`、YAML `server.proxy-addr`）设为监听地址即启用，
 例如 `-proxy-addr 10.0.0.10:18080`；为空即关闭。代理监听是独立 `http.Server`，只接受代理语义
 （`CONNECT host:443`），不注册任何 `/v1/*`、`/admin/*`、`/ui/*` 路由，也不套主站的请求日志、
 回调或指标中间件；代理监听失败与主监听失败同样按启动失败处理。启动日志输出 `agent proxy listening`
@@ -1112,18 +1174,18 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 
 ### 日志输出与部署形态
 
-进程日志统一由 `internal/logger` 封装输出（当前实现基于标准库 `log/slog`）。默认 `log-level: info`、
-`log-format: text`、`log-console: true` 写 stderr、`log-file` 为空；不配置任何日志项时输出位置与级别
+进程日志统一由 `internal/logger` 封装输出（当前实现基于标准库 `log/slog`）。默认 `logging.level: info`、
+`logging.format: text`、`logging.console: true` 写 stderr、`log-file` 为空；不配置任何日志项时输出位置与级别
 与先前一致（写 stderr、Info 级别）。`log-add-source` 默认开启，每行会带调用点 `source`（text 为
 `source=file:line`，json 为 `source.function/file/line`），会略微增加单行体积，不需要可设为 `false`。
-`log-level: debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，只建议排障时短时开启。
+`logging.level: debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，只建议排障时短时开启。
 
-- **K8s Pod**：保持默认 stderr（`log-console: true`、`log-file` 为空），不写容器文件；推荐
-  `log-format: json` 交日志采集器或 `kubectl logs`。确需写容器文件时同时置 `log-console: false`
+- **K8s Pod**：保持默认 stderr（`logging.console: true`、`log-file` 为空），不写容器文件；推荐
+  `logging.format: json` 交日志采集器或 `kubectl logs`。确需写容器文件时同时置 `logging.console: false`
   （否则 stderr 与文件双写）。
 - **单机二进制 / systemd**：配置 `log-file`（建议绝对路径，如 `/var/log/aigate/aigate.log`）启用
   内置大小轮转，磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB），
-  可按需置 `log-console: false` 仅写文件；也可不配置 `log-file`、保持默认 stderr 交给 journald 收集。
+  可按需置 `logging.console: false` 仅写文件；也可不配置 `log-file`、保持默认 stderr 交给 journald 收集。
 - **内置轮转与外部 logrotate**：`log-max-size-mb` 默认 `100`；内置轮转把备份重命名为
   `<log-file>.1`..`<log-file>.N`（`log-max-backups=0` 时轮转直接丢弃旧文件），`log-max-age-days > 0`
   时在启动与每次轮转后按 mtime 清理超龄备份。`log-max-size-mb=0` 关闭内置轮转、单文件无限追加，

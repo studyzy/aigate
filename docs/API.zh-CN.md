@@ -7598,7 +7598,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 | `X-Gateway-Signature` | `crypto-provider=international`（默认）时为 `sha256=<hex(hmac-sha256(secret, 原始 body))>`；`crypto-provider=gm` 时为 `sm3=<hex(hmac-sm3(secret, 原始 body))>` |
 
 `X-Gateway-Signature` 的前缀取决于 `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER`（YAML
-`crypto-provider`）：`international` 下为 `sha256=<hex(HMAC-SHA256(secret, 原始 body))>`，`gm`
+`security.crypto.provider`）：`international` 下为 `sha256=<hex(HMAC-SHA256(secret, 原始 body))>`，`gm`
 下为 `sm3=<hex(HMAC-SM3(secret, 原始 body))>`。校验签名：用订阅 secret 对**原始请求 body**
 计算对应的 HMAC 并 hex 编码，与匹配前缀之后的值比较；接收方应按前缀分别验签并支持国密环境。
 
@@ -7634,7 +7634,7 @@ Agent 未登记或已停用返回 `404 agent not found`，密钥未被授予该 
 ### 密钥加密
 
 网关可用 AES-256-GCM（`international`，默认）或 SM4-GCM（`gm`）对密钥类列做静态加密，由
-`-crypto-provider` / `AIGATE_CRYPTO_PROVIDER`（YAML `crypto-provider`）选择：
+`-crypto-provider` / `AIGATE_CRYPTO_PROVIDER`（YAML `security.crypto.provider`）选择：
 
 | 事项 | 说明 |
 |------|------|

@@ -342,7 +342,7 @@ WebUI「设置 → Agent 透明代理」显示代理启用状态、可增删主�
 
 | Flag | 环境变量 | YAML | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `-proxy-addr` | `AIGATE_PROXY_ADDR` | `proxy-addr` | （空） | 代理监听地址；为空即关闭。非空时只在进程内额外启动独立代理监听（仅代理语义，不注册 `/v1/*`、`/admin/*`、`/ui/*` 路由），日志输出 `agent proxy listening`（带 `addr`）。 |
+| `-proxy-addr` | `AIGATE_PROXY_ADDR` | `server.proxy-addr` | （空） | 代理监听地址；为空即关闭。非空时只在进程内额外启动独立代理监听（仅代理语义，不注册 `/v1/*`、`/admin/*`、`/ui/*` 路由），日志输出 `agent proxy listening`（带 `addr`）。 |
 
 示例：
 

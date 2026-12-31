@@ -8115,7 +8115,7 @@ error structure. An `A2A-Version` that does not match the declared interface ret
 | `X-Gateway-Delivery` | Delivery ID |
 | `X-Gateway-Signature` | `sha256=<hex(hmac-sha256(secret, raw_body))>` when `crypto-provider=international` (default); `sm3=<hex(hmac-sm3(secret, raw_body))>` when `crypto-provider=gm` |
 
-The prefix of `X-Gateway-Signature` depends on `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (YAML `crypto-provider`). Under `international` it is `sha256=<hex(HMAC-SHA256(secret, raw body))>`; under `gm` it is `sm3=<hex(HMAC-SM3(secret, raw body))>`. Verify the signature by computing the HMAC over the **raw request body** with the subscription secret, hex-encoding it, and comparing it to the value after the matching prefix; receivers should branch on the prefix and support the GM environment.
+The prefix of `X-Gateway-Signature` depends on `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (YAML `security.crypto.provider`). Under `international` it is `sha256=<hex(HMAC-SHA256(secret, raw body))>`; under `gm` it is `sm3=<hex(HMAC-SM3(secret, raw body))>`. Verify the signature by computing the HMAC over the **raw request body** with the subscription secret, hex-encoding it, and comparing it to the value after the matching prefix; receivers should branch on the prefix and support the GM environment.
 
 **Delivery semantics.**
 
@@ -8145,7 +8145,7 @@ Only enabled subscriptions whose `event_types` is empty or contains the event ty
 
 ### Secret encryption
 
-The gateway can encrypt secret columns at rest with AES-256-GCM (`international`, default) or SM4-GCM (`gm`), selected by `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (YAML `crypto-provider`):
+The gateway can encrypt secret columns at rest with AES-256-GCM (`international`, default) or SM4-GCM (`gm`), selected by `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (YAML `security.crypto.provider`):
 
 | Topic | Detail |
 |-------|--------|

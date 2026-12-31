@@ -192,7 +192,7 @@ access are defaults, not add-ons. The full story is in
   `quota.soft_exceeded`, `key.disabled`, `key.expired`, `guardrail.blocked`,
   `guardrail.flagged`, `guardrail.error`, `alert.triggered` and `alert.resolved`
   are delivered asynchronously with provider-based signatures (HMAC-SHA256 by default,
-  HMAC-SM3 under `crypto-provider: gm`), retries, and queryable
+  HMAC-SM3 under `security.crypto.provider: gm`), retries, and queryable
   delivery records (older rows are pruned after `-webhook-delivery-retention-days`,
   default 7 days).
 - **Observability and audit** — optional request logs (`none` / `sqlite` / `postgres` /
@@ -380,10 +380,13 @@ in [docs/deploy.md](docs/deploy.md).
 Every option is available as a command-line flag, an `AIGATE_*` environment
 variable and, when selected with `-config <path>` / `AIGATE_CONFIG`, a YAML
 configuration file; precedence is command-line flag > environment variable >
-YAML file > built-in default. YAML keys are the flat flag names without the
-leading `-` (example: [`docs/aigate.example.yaml`](docs/aigate.example.yaml));
-unknown keys, `null` values and type mismatches refuse startup, and `-config`
-is the only way to point at a YAML file (no implicit discovery).
+YAML file > built-in default. YAML keys are nested under topic sections (e.g.
+`database.dsn` maps to `-db-dsn`, so keys no longer equal flag names; see the
+"YAML configuration file" section of [docs/deploy.md](docs/deploy.md) for the
+full mapping and [`docs/aigate.example.yaml`](docs/aigate.example.yaml) for a
+sample); unknown sections and keys, `null` values and type mismatches refuse
+startup (old flat keys are no longer accepted), and `-config` is the only way
+to point at a YAML file (no implicit discovery).
 
 | Flag | Environment variable | Default | Purpose |
 |------|----------------------|---------|---------|

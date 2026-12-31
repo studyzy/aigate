@@ -358,28 +358,93 @@ How the fields are filled:
 ### YAML configuration file
 
 `-config <path>` (or `AIGATE_CONFIG`) selects a YAML configuration file; when unset no
-file is read and no `aigate.yaml` is discovered implicitly. Key rules:
+file is read and no `aigate.yaml` is discovered implicitly. YAML keys are grouped under nine
+topic sections — `server`, `database`, `logging`, `limits`, `retention`, `security`,
+`integrations`, `cluster` and `mcp` (at most three levels deep, e.g.
+`security.crypto.provider`); keys no longer equal flag names, while command-line flag and
+environment variable names are unchanged. Rules:
 
-- **Names**: top-level flat YAML keys equal the command-line flag name without its
-  leading `-`, e.g. `db-dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`; environment variable =
-  `AIGATE_` + upper-case key with `-` replaced by `_`. Nested sections are not supported.
+- **Names**: YAML keys are dotted nested paths, e.g. `database.dsn` ↔ `-db-dsn` ↔
+  `AIGATE_DB_DSN`; the environment variable remains `AIGATE_` + upper-case original key (the
+  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 48 options is
+  in the table below.
 - **Precedence**: command-line flag > environment variable > YAML file > built-in
   default, resolved independently per option.
-- **Strict validation**: unknown keys (including an unknown key whose value is `null`),
-  known keys with a `null` value, type mismatches (integers must be YAML integers,
-  booleans YAML booleans, durations valid Go duration strings such as `30m`, strings
-  YAML strings), missing files and YAML syntax errors refuse startup;
-  `request-log-config`, `callback-config`, `memory-config` and `alert-config` remain
-  JSON object strings in YAML. `config` is not a YAML key and cannot appear in the file.
+- **Strict validation**: unknown sections and keys (including those whose value is `null`),
+  known sections or keys with a `null` value, a section written as a non-mapping (such as a
+  string or list), type mismatches (integers must be YAML integers, booleans YAML booleans,
+  durations valid Go duration strings such as `30m`, strings YAML strings), missing files and
+  YAML syntax errors refuse startup; empty sections (such as `logging: {}`) and empty files
+  are valid (equivalent to setting no option). Old flat keys (e.g. `db-dsn`, `log-level`,
+  `crypto-provider`) are no longer accepted: startup errors point at the new path (e.g.
+  `addr` → `server.addr`, `db-dsn` → `database.dsn`). `request-log-config`, `callback-config`,
+  `memory-config` and `alert-config` correspond to `integrations.request-log.config`,
+  `integrations.callback.config`, `integrations.memory.config` and `cluster.alerts.config`,
+  and remain JSON object strings in YAML (not nested YAML). `config` is not a YAML key and
+  cannot appear in the file.
 - **Environment override**: an invalid environment variable overridden by an explicit
   command-line flag is ignored for value selection and validation; an unoverridden
   non-empty invalid environment variable still refuses startup (an empty environment
   variable is treated as unset).
-- **Sensitive values**: `master-key`, `previous-master-key` and `init-admin-token` may
-  be written in YAML, but prefer environment variables or command-line flags; restrict
-  the file to mode `0600`.
+- **Sensitive values**: `security.crypto.master-key`, `security.crypto.previous-master-key`
+  and `security.init-admin-token` may be written in YAML, but prefer environment variables
+  or command-line flags; restrict the file to mode `0600`.
 
-See [`docs/aigate.example.yaml`](aigate.example.yaml) for an example. Start with:
+Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 options):
+
+| YAML path | Flag | Environment variable | Type |
+| --- | --- | --- | --- |
+| `server.addr` | `-addr` | `AIGATE_ADDR` | string |
+| `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
+| `server.dev` | `-dev` | `AIGATE_DEV` | bool |
+| `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |
+| `database.dsn` | `-db-dsn` | `AIGATE_DB_DSN` | string |
+| `logging.level` | `-log-level` | `AIGATE_LOG_LEVEL` | string |
+| `logging.format` | `-log-format` | `AIGATE_LOG_FORMAT` | string |
+| `logging.file` | `-log-file` | `AIGATE_LOG_FILE` | string |
+| `logging.console` | `-log-console` | `AIGATE_LOG_CONSOLE` | bool |
+| `logging.add-source` | `-log-add-source` | `AIGATE_LOG_ADD_SOURCE` | bool |
+| `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
+| `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
+| `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
+| `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
+| `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |
+| `limits.quota-exceeded-status` | `-quota-exceeded-status` | `AIGATE_QUOTA_EXCEEDED_STATUS` | int |
+| `limits.quota-fail-open` | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | bool |
+| `limits.allow-response-storage` | `-allow-response-storage` | `AIGATE_ALLOW_RESPONSE_STORAGE` | bool |
+| `limits.response-background-timeout` | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | duration |
+| `retention.webhook-delivery-days` | `-webhook-delivery-retention-days` | `AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS` | int |
+| `retention.response-days` | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | int |
+| `retention.mcp-call-days` | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | int |
+| `retention.agent-call-days` | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | int |
+| `retention.guardrail-run-days` | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | int |
+| `retention.notification-days` | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | int |
+| `security.init-admin-token` | `-init-admin-token` | `AIGATE_INIT_ADMIN_TOKEN` | string |
+| `security.allow-private-upstreams` | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | bool |
+| `security.crypto.provider` | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | string |
+| `security.crypto.master-key` | `-master-key` | `AIGATE_MASTER_KEY` | string |
+| `security.crypto.previous-master-key` | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | string |
+| `security.crypto.migrate` | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | bool |
+| `integrations.request-log.type` | `-request-log` | `AIGATE_REQUEST_LOG` | string |
+| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | string |
+| `integrations.request-log.config-file` | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | string |
+| `integrations.callback.type` | `-callback` | `AIGATE_CALLBACK` | string |
+| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | string |
+| `integrations.callback.config-file` | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | string |
+| `integrations.memory.type` | `-memory` | `AIGATE_MEMORY` | string |
+| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | string |
+| `integrations.memory.config-file` | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | string |
+| `cluster.redis-url` | `-redis-url` | `AIGATE_REDIS_URL` | string |
+| `cluster.metrics-public` | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | bool |
+| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | string |
+| `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
+| `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
+| `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
+
+See [`docs/aigate.example.yaml`](aigate.example.yaml) (short example) and
+`etc/aigate.example.yaml` (fully commented template). Start with:
 
 ```bash
 aigate -config /etc/aigate/config.yaml
@@ -1066,7 +1131,7 @@ startup setting that applies to both encryption at rest and webhook signatures.
 
 > **Upgrade binaries before switching.** Binaries predating the GM provider treat `enc:v3:` as
 > plaintext. Every replica must first run a build that understands `enc:v3:` while all replicas
-> are still on `crypto-provider: international`, then flip `crypto-provider` globally. Never mix
+> are still on `security.crypto.provider: international`, then flip `crypto-provider` globally. Never mix
 > pre-v3 binaries with replicas writing GM ciphertext (`gm`), and never run a pre-v3
 > `-migrate-encrypt` against a database that may contain `enc:v3:` rows: a pre-v3 binary treats
 > them as plaintext and wraps them as `enc:v2:`, which breaks them. Likewise convert all
@@ -1078,7 +1143,7 @@ Recommended switch (move every replica to `gm` first, then migrate the stored da
 1. Notify webhook subscribers ahead of the switch: under `gm`, `X-Gateway-Signature` changes to
    `sm3=<hex(HMAC-SM3(secret, raw body))>`, so receivers must verify the `sm3=` prefix before the
    first `gm` replica starts sending webhooks.
-2. Set `crypto-provider: gm` (or `-crypto-provider gm` / `AIGATE_CRYPTO_PROVIDER=gm`) on every
+2. Set `security.crypto.provider: gm` (or `-crypto-provider gm` / `AIGATE_CRYPTO_PROVIDER=gm`) on every
    replica and restart. Existing ciphertexts (`enc:v1:`/`enc:v2:` AES) stay readable while new
    writes already use `enc:v3:sm4gcm:`; the startup self-check reports `encryption.provider=gm`
    and warns with `action: run -migrate-encrypt` when residual `enc:v1:`/`enc:v2:` AES
@@ -1095,7 +1160,7 @@ Recommended switch (move every replica to `gm` first, then migrate the stored da
 
 Rolling back to the international algorithms works the same way: first notify webhook receivers
 to expect `sha256=` before the first `international` replica sends, then switch every replica back
-to `crypto-provider: international`, restart, run `aigate -config <file> -migrate-encrypt` to
+to `security.crypto.provider: international`, restart, run `aigate -config <file> -migrate-encrypt` to
 convert `enc:v3:sm4gcm:` back to `enc:v2:`, and clear old `aigate:pii:*` entries. Switching only
 the provider does not require `-previous-master-key`.
 
@@ -1315,7 +1380,7 @@ management API contract is in the API reference and [openapi.yaml](openapi.yaml)
 default: an empty `-proxy-addr` starts no listener, generates no CA, reads no proxy configuration and
 does not change the startup or behaviour of the admin plane, data plane or WebUI.
 
-**Configuration and startup.** Set `-proxy-addr` (or `AIGATE_PROXY_ADDR`, YAML `proxy-addr`) to a
+**Configuration and startup.** Set `-proxy-addr` (or `AIGATE_PROXY_ADDR`, YAML `server.proxy-addr`) to a
 listen address to enable it, for example `-proxy-addr 10.0.0.10:18080`; empty disables it. The proxy
 listener is an independent `http.Server` that accepts only proxy semantics (`CONNECT host:443`),
 registers no `/v1/*`, `/admin/*` or `/ui/*` routes and is not wrapped by the main request-log, callback
@@ -1417,22 +1482,22 @@ relevant identifiers.
 ### Log output and deployment shapes
 
 Process logs are emitted through the `internal/logger` wrapper (currently backed by the
-standard library `log/slog`). Defaults are `log-level: info`, `log-format: text`,
-`log-console: true` (stderr) and an empty `log-file`; with no logging option set, the output
+standard library `log/slog`). Defaults are `logging.level: info`, `logging.format: text`,
+`logging.console: true` (stderr) and an empty `log-file`; with no logging option set, the output
 destination and level stay as before (stderr, `info` level). `log-add-source` defaults to
 `true` and adds the caller `source` to every line (`source=file:line` in text,
 `source.function/file/line` in JSON); it slightly enlarges each line, so set it to `false`
-if you do not need it. `log-level: debug` enables the 31 `Debug` call sites in production
+if you do not need it. `logging.level: debug` enables the 31 `Debug` call sites in production
 code and can noticeably increase log volume — use it briefly for troubleshooting only.
 
-- **Kubernetes pods**: keep the default stderr (`log-console: true`, empty `log-file`) and
-  write no files into the container; `log-format: json` is recommended for log collectors and
-  `kubectl logs`. If you do need a file inside the container, also set `log-console: false`,
+- **Kubernetes pods**: keep the default stderr (`logging.console: true`, empty `log-file`) and
+  write no files into the container; `logging.format: json` is recommended for log collectors and
+  `kubectl logs`. If you do need a file inside the container, also set `logging.console: false`,
   otherwise logs go to both stderr and the file.
 - **Single binary / systemd**: set `log-file` (an absolute path such as
   `/var/log/aigate/aigate.log` is recommended) to enable built-in size-based rotation. Disk
   usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by
-  default); set `log-console: false` for file-only output. Alternatively leave `log-file` empty
+  default); set `logging.console: false` for file-only output. Alternatively leave `log-file` empty
   and keep the default stderr for journald to collect.
 - **Built-in rotation vs. external logrotate**: `log-max-size-mb` defaults to `100`; built-in
   rotation renames backups to `<log-file>.1`..`<log-file>.N` (`log-max-backups=0` discards them

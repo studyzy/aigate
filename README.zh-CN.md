@@ -162,7 +162,7 @@ AIGate 由 [ClawPro](https://cloud.tencent.com/document/product/213/129156)
 - **webhook 事件出口** —— `request.completed`、`quota.exceeded`、`quota.soft_exceeded`、
   `key.disabled`、`key.expired`、`guardrail.blocked`、`guardrail.flagged`、
   `guardrail.error`、`alert.triggered` 与 `alert.resolved` 异步投递，带按 provider 选择的
-  签名（默认 HMAC-SHA256，`crypto-provider: gm` 下为 HMAC-SM3）与失败重投，投递记录可查
+  签名（默认 HMAC-SHA256，`security.crypto.provider: gm` 下为 HMAC-SM3）与失败重投，投递记录可查
   （超过 `-webhook-delivery-retention-days` 的记录会被
   自动清理，默认 7 天）。
 - **可观测与审计** —— 可选请求日志（`none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`）、日志回调
@@ -320,8 +320,10 @@ Docker 说明与上游 SSRF 策略见 [docs/deploy.zh-CN.md](docs/deploy.zh-CN.m
 
 每项配置都同时提供命令行 flag、`AIGATE_*` 环境变量，以及经 `-config <path>` / `AIGATE_CONFIG`
 指定的 YAML 配置文件；优先级为 flag > 环境变量 > YAML 配置文件 > 内置默认值。
-YAML 顶层键为去掉前导 `-` 的 flag 名（示例见 [`docs/aigate.example.yaml`](docs/aigate.example.yaml)）；
-未知键、`null` 值与类型不符都会拒绝启动，且不指定 `-config` 时不读取任何文件（不隐式发现）。
+YAML 键按主题嵌套（如 `database.dsn` 对应 `-db-dsn`，键名不再等于 flag 名；完整映射见
+[`docs/deploy.zh-CN.md`](docs/deploy.zh-CN.md) 的「YAML 配置文件」章节，示例见
+[`docs/aigate.example.yaml`](docs/aigate.example.yaml)）；未知节与未知键、`null` 值与类型不符
+会拒绝启动（旧扁平键不再接受），且不指定 `-config` 时不读取任何文件（不隐式发现）。
 
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|

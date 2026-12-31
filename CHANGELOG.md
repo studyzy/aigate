@@ -12,7 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Configurable process logging via `internal/logger`.** Process log calls go through a new
   `internal/logger` wrapper (currently backed by the standard library `log/slog`), so the backend
   can be replaced later without touching call sites; production code outside `internal/logger` no
-  longer imports `log/slog`. Adds eight options (flag / `AIGATE_*` env / YAML key, defaults shown):
+  longer imports `log/slog`. Adds eight options (flag / `AIGATE_*` env / YAML key, defaults shown;
+  YAML keys are now under `logging.*`: `logging.level` for `log-level`, `logging.format` for
+  `log-format`, `logging.file` for `log-file`, `logging.console` for `log-console`,
+  `logging.add-source` for `log-add-source`, `logging.max-size-mb` for `log-max-size-mb`,
+  `logging.max-backups` for `log-max-backups` and `logging.max-age-days` for `log-max-age-days`,
+  while the flags and `AIGATE_*` env names are unchanged):
   `log-level` (`debug` | `info` | `warn` | `error`, default `info`), `log-format` (`text` | `json`,
   default `text`), `log-file` (default empty = stderr only), `log-console` (default `true`; `false`
   requires `log-file`), `log-add-source` (default `true`, includes the caller source), `log-max-size-mb`
@@ -20,9 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `3`; `0`..`100`, `0` discards old files) and `log-max-age-days` (default `0`; `0` keeps backups,
   `1`..`3650` prunes by mtime). With `log-file` set, output goes to both stderr and a rotating file
   (backups named `<file>.1`..`<file>.N` next to `log-file`, disk cap roughly `(log-max-backups + 1) × log-max-size-mb`);
-  set `log-console: false` for file-only output. Invalid values reject startup (invalid level/format,
+  set `logging.console: false` for file-only output. Invalid values reject startup (invalid level/format,
   out-of-range rotation settings, blank or non-regular `log-file`, `log-console=false` without
-  `log-file`, or failing to open `log-file`). `log-level: debug` enables the 31 existing `Debug`
+  `log-file`, or failing to open `log-file`). `logging.level: debug` enables the 31 existing `Debug`
   call sites; request-log middleware attaches `request_id` as a context field, and the GORM logger and
   `net/http` `ErrorLog` are bridged through the wrapper. Both example configs and `deploy.md` /
   `deploy.zh-CN.md` document the new options; no new dependency and no version bump.
@@ -56,7 +61,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and this changelog are updated. No version bump.
 
 - **Agent HTTPS transparent forward proxy.** Adds an optional standalone forward-proxy listener selected
-  by `-proxy-addr` / `AIGATE_PROXY_ADDR` / YAML `proxy-addr` (empty, the default, keeps the proxy off
+  by `-proxy-addr` / `AIGATE_PROXY_ADDR` / YAML `server.proxy-addr` (empty, the default, keeps the proxy off
   with no listener, no CA generation and no extra startup dependency). It accepts only
   `CONNECT host:443`; `Proxy-Authorization: Basic` authenticates with an existing enabled, unexpired
   `sk-ag-` key as the password (any username; missing, invalid, disabled or expired credentials return
@@ -103,11 +108,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the embedded OpenAPI snapshot are updated; no database schema change, no `aigatectl` command
   and no new flag or environment variable.
 - **YAML configuration file and GM crypto provider.** Adds `-config <path>` / `AIGATE_CONFIG`
-  selecting a YAML master configuration file (top-level flat keys equal flag names without `-`;
-  env = `AIGATE_` + upper-case key with `-`→`_`; precedence flag > env > YAML > built-in default;
-  unknown keys including `null` ones, known keys with `null` values, type mismatches, syntax
-  errors and missing files refuse startup, and `config` is never a YAML key; no implicit file
-  discovery). Adds `-crypto-provider` / `AIGATE_CRYPTO_PROVIDER` (`international` default or
+  selecting a YAML master configuration file (keys grouped under nine topic sections — `server`,
+  `database`, `logging`, `limits`, `retention`, `security`, `integrations`, `cluster`, `mcp` —
+  with nested paths such as `database.dsn` and `security.crypto.provider`, no longer equal to
+  flag names; env = `AIGATE_` + upper-case flag key with `-`→`_`; precedence flag > env > YAML >
+  built-in default; unknown sections and keys including `null` ones, known sections or keys with
+  `null` values, type mismatches, syntax errors and missing files refuse startup, and `config`
+  is never a YAML key; no implicit file discovery). Adds `-crypto-provider` /
+  `AIGATE_CRYPTO_PROVIDER` (`international` default or
   `gm`) selecting encryption-at-rest and webhook-signature algorithms: AES-256-GCM / SHA-256 /
   HMAC-SHA256 under `international`, SM4-GCM / SM3 / HMAC-SM3 under `gm`. Under `gm` new
   ciphertexts use `enc:v3:sm4gcm:<sm3 key-id>:...` (SM4 key derived from the same 32-byte master
@@ -334,13 +342,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking: YAML master configuration is grouped into topic sections.** All 48 YAML keys
+  moved from flat keys named after flags to nested paths under nine topics — `server`,
+  `database`, `logging`, `limits`, `retention`, `security`, `integrations`, `cluster` and `mcp`
+  (e.g. `db-dsn` → `database.dsn`, `log-level` → `logging.level`, `crypto-provider` →
+  `security.crypto.provider`, `webhook-delivery-retention-days` →
+  `retention.webhook-delivery-days`); the full 48-key mapping table is in `docs/deploy.md` /
+  `docs/deploy.zh-CN.md`. Old flat keys are no longer accepted and refuse startup with an error
+  naming the path (e.g. `addr` → `server.addr`). Command-line flags, `AIGATE_*` environment
+  variables, precedence (flag > env > YAML > built-in default) and strict validation semantics
+  are unchanged, and the four `*-config` options (`integrations.request-log.config`,
+  `integrations.callback.config`, `integrations.memory.config`, `cluster.alerts.config`) remain
+  JSON object strings. Both example configs (`etc/aigate.example.yaml`,
+  `docs/aigate.example.yaml`) and the docs are updated. No new dependency and no version bump.
+
 - **Model capability declarations no longer constrain forwarding.** Provider-model `context_window` and `max_output_tokens` remain declarations surfaced via `GET /v1/models` but no longer affect request handling: chat / Messages / Responses / Gemini passthrough requests are no longer capped or default-filled from the model declaration, and fallback no longer skips candidates whose `context_window` is below the estimated history. Key `max_tokens` limits, `compat_options` (`default_max_output_tokens` / `max_output_tokens_limit`) and the Anthropic required `max_tokens` defaults are unchanged; DB columns, admin API fields and `/v1/models` output are unchanged. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`), WebUI copy and this changelog updated; no schema change, no new flag and no version bump.
 - **Process logs are now configurable (default destination, format and level unchanged).** With no
   logging option set the gateway still writes `text` logs at `info` level to stderr, but
   `log-level`, `log-format`, `log-file` (built-in size rotation), `log-console`, `log-add-source`,
   `log-max-size-mb`, `log-max-backups` and `log-max-age-days` can now be set via flag, environment
-  variable or YAML. `log-add-source` defaults to `true`, so each line now carries the caller
-  `source` field.
+  variable or YAML (`logging.level`, `logging.format`, `logging.file`, `logging.console`,
+  `logging.add-source`, `logging.max-size-mb`, `logging.max-backups` and `logging.max-age-days`).
+  `log-add-source` defaults to `true`, so each line now carries the caller `source` field.
 - **Session identification settings tab and cleaned default rules.** The WebUI settings page gains a
   dedicated "Session Identification" / 「会话识别」 tab right after "Agent Identification": it edits the
   ordered `session_identify_rules` entries (`agent` optional and empty matching every Agent, `header` for
