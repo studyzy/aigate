@@ -63,27 +63,19 @@ func allowPrivateSMTP(t *testing.T) {
 	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
 }
 
-// configureNotifSMTPHost 把测试 SMTP 配置写入设置表。
-func configureNotifSMTPHost(t *testing.T, store *model.Store, host string, port int, security string) {
-	t.Helper()
-	// 首次读取会创建默认设置行；先建行再更新，避免更新落在不存在的行上被丢弃。
-	if _, err := store.GetSettings(context.Background()); err != nil {
-		t.Fatalf("ensure settings row: %v", err)
-	}
-	if _, err := store.UpdateSettings(context.Background(), map[string]any{
-		"smtp_host":     host,
-		"smtp_port":     port,
-		"smtp_from":     "AIGate <no-reply@example.com>",
-		"smtp_security": security,
-	}); err != nil {
-		t.Fatalf("configure smtp: %v", err)
+// configureNotifSMTPHost 构造指向 host:port 的 SMTP 配置。
+func configureNotifSMTPHost(host string, port int, security string) SMTPConfig {
+	return SMTPConfig{
+		Host:     host,
+		Port:     port,
+		From:     "AIGate <no-reply@example.com>",
+		Security: security,
 	}
 }
 
-// configureNotifSMTP 以假 SMTP 服务器的当地地址写入可发送配置。
-func configureNotifSMTP(t *testing.T, store *model.Store, fake *FakeSMTP, security string) {
-	t.Helper()
-	configureNotifSMTPHost(t, store, fake.Host, fake.Port, security)
+// configureNotifSMTP 以假 SMTP 服务器的当地地址构造可发送配置。
+func configureNotifSMTP(fake *FakeSMTP, security string) SMTPConfig {
+	return configureNotifSMTPHost(fake.Host, fake.Port, security)
 }
 
 // listNotifRows 列出某用户的全部通知（按创建时间倒序）。

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -237,100 +236,5 @@ func TestNotificationRecipientHelpers(t *testing.T) {
 	}
 	if len(empty) != 0 {
 		t.Fatalf("ListEnabledUsersByIDs(nil) = %+v, want empty", empty)
-	}
-}
-
-// TestSMTPSettingsAndReencrypt 覆盖设置行的 SMTP 默认值、读写解密、
-// ReencryptSecrets 对 settings.smtp_password 的明文→密文迁移与幂等，以及解密失败包装。
-func TestSMTPSettingsAndReencrypt(t *testing.T) {
-	store, dsn := newTestStoreAt(t)
-	ctx := testCtx()
-
-	// 首次读取默认行：smtp_security 默认 starttls，其余 SMTP 字段为空/0。
-	st, err := store.GetSettings(ctx)
-	if err != nil {
-		t.Fatalf("GetSettings: %v", err)
-	}
-	if st.SMTPSecurity != "starttls" || st.SMTPHost != "" || st.SMTPPort != 0 ||
-		st.SMTPUsername != "" || st.SMTPPassword != "" || st.SMTPFrom != "" || st.PublicBaseURL != "" {
-		t.Fatalf("default settings SMTP fields = %+v, want security=starttls and other fields zero", st)
-	}
-	smtp, err := store.GetSMTPSettings(ctx)
-	if err != nil {
-		t.Fatalf("GetSMTPSettings(default): %v", err)
-	}
-	if smtp.Security != "starttls" || smtp.Host != "" || smtp.Port != 0 ||
-		smtp.Username != "" || smtp.Password != "" || smtp.From != "" || smtp.PublicBaseURL != "" {
-		t.Fatalf("default SMTPSettings = %+v, want security=starttls and other fields zero", smtp)
-	}
-
-	// 未配置主密钥时写入：密码以明文落库，读取返回明文。
-	if _, err := store.UpdateSettings(ctx, map[string]any{
-		"smtp_host":       "smtp.example.com",
-		"smtp_port":       587,
-		"smtp_username":   "notify@example.com",
-		"smtp_password":   "secret",
-		"smtp_from":       "AIGate <notify@example.com>",
-		"smtp_security":   "tls",
-		"public_base_url": "https://aigate.example.com",
-	}); err != nil {
-		t.Fatalf("UpdateSettings: %v", err)
-	}
-	smtp, err = store.GetSMTPSettings(ctx)
-	if err != nil {
-		t.Fatalf("GetSMTPSettings: %v", err)
-	}
-	if smtp.Host != "smtp.example.com" || smtp.Port != 587 || smtp.Username != "notify@example.com" ||
-		smtp.Password != "secret" || smtp.From != "AIGate <notify@example.com>" ||
-		smtp.Security != "tls" || smtp.PublicBaseURL != "https://aigate.example.com" {
-		t.Fatalf("SMTPSettings = %+v, want configured values with plaintext password", smtp)
-	}
-	db := openReadDB(t, dsn)
-	var raw model.Setting
-	if err := db.First(&raw, 1).Error; err != nil {
-		t.Fatalf("read raw settings row: %v", err)
-	}
-	if raw.SMTPPassword != "secret" {
-		t.Fatalf("raw smtp_password = %q, want plaintext before master key configured", raw.SMTPPassword)
-	}
-
-	// 配置主密钥后重加密：settings.smtp_password 由明文迁移为密文，读侧仍得明文。
-	withMasterKey(t, testMasterKey)
-	migrated, skipped, failed, err := model.ReencryptSecrets(ctx, store)
-	if err != nil {
-		t.Fatalf("ReencryptSecrets: %v", err)
-	}
-	if migrated != 1 || skipped != 2 || failed != 0 {
-		t.Fatalf("first run stats = (migrated=%d skipped=%d failed=%d), want (1,2,0)", migrated, skipped, failed)
-	}
-	if err := db.First(&raw, 1).Error; err != nil {
-		t.Fatalf("re-read raw settings row: %v", err)
-	}
-	if !strings.HasPrefix(raw.SMTPPassword, crypto.CiphertextPrefixV2) {
-		t.Fatalf("smtp_password not encrypted after migration: %q", raw.SMTPPassword)
-	}
-	smtp, err = store.GetSMTPSettings(ctx)
-	if err != nil {
-		t.Fatalf("GetSMTPSettings(after migrate): %v", err)
-	}
-	if smtp.Password != "secret" {
-		t.Fatalf("SMTPSettings.Password after migrate = %q, want secret", smtp.Password)
-	}
-
-	// 重跑幂等：该行计入 skipped。
-	migrated, skipped, failed, err = model.ReencryptSecrets(ctx, store)
-	if err != nil {
-		t.Fatalf("ReencryptSecrets(second): %v", err)
-	}
-	if migrated != 0 || skipped != 3 || failed != 0 {
-		t.Fatalf("second run stats = (migrated=%d skipped=%d failed=%d), want (0,3,0)", migrated, skipped, failed)
-	}
-
-	// 解密失败时包装错误（主密钥不可用时无法读取密文密码）。
-	if err := crypto.Configure("", ""); err != nil {
-		t.Fatalf("disable master key: %v", err)
-	}
-	if _, err := store.GetSMTPSettings(ctx); err == nil || !strings.Contains(err.Error(), "open smtp password") {
-		t.Fatalf("GetSMTPSettings without master key err = %v, want wrapped open smtp password error", err)
 	}
 }

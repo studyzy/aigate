@@ -26,11 +26,11 @@ import (
 func TestOIDCCallbackTriggersUserCreatedHook(t *testing.T) {
 	store := newTestStore(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	cfg := enableOIDC(t, idp.issuer)
 
 	got := make(chan uint, 8)
 	mux := http.NewServeMux()
-	userapi.Register(mux, store, ratelimit.NewMemory(), userapi.WithUserCreatedHook(func(id uint) {
+	userapi.Register(mux, store, ratelimit.NewMemory(), userapi.WithOIDC(cfg), userapi.WithUserCreatedHook(func(id uint) {
 		got <- id
 	}))
 	srv := httptest.NewServer(mux)

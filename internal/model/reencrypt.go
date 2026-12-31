@@ -26,8 +26,7 @@ import (
 // ErrMasterKeyNotConfigured 表示未配置主密钥，重加密迁移无法执行。
 var ErrMasterKeyNotConfigured = errors.New("master key is not configured")
 
-// ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// settings.oidc_client_secret、assistant_config.internal_key_enc、
+// ReencryptSecrets 把 credentials.secrets_json、webhooks.secret、assistant_config.internal_key_enc、
 // assistant_approvals.arguments_enc、oidc_login_states.code_verifier 与
 // settings.proxy_ca_key 中的明文行就地加密，
 // 并把已封存但算法或主密钥不是当前目标的密文重加密为当前 provider 与主密钥的密文。
@@ -51,26 +50,6 @@ func ReencryptSecrets(ctx context.Context, store *Store) (migrated, skipped, fai
 	m, s, f, err = reencryptColumn(ctx, store, "webhooks", "secret",
 		func(t *Webhook) uint { return t.ID },
 		func(t *Webhook) string { return t.Secret })
-	migrated += m
-	skipped += s
-	failed += f
-	if err != nil {
-		return migrated, skipped, failed, err
-	}
-
-	m, s, f, err = reencryptColumn(ctx, store, "settings", "smtp_password",
-		func(t *Setting) uint { return t.ID },
-		func(t *Setting) string { return t.SMTPPassword })
-	migrated += m
-	skipped += s
-	failed += f
-	if err != nil {
-		return migrated, skipped, failed, err
-	}
-
-	m, s, f, err = reencryptColumn(ctx, store, "settings", "oidc_client_secret",
-		func(t *Setting) uint { return t.ID },
-		func(t *Setting) string { return t.OIDCClientSecret })
 	migrated += m
 	skipped += s
 	failed += f

@@ -33,7 +33,9 @@ type yamlLeaf struct {
 }
 
 // yamlLeaves 是 YAML 路径到配置键的唯一事实源：顺序即文档主题顺序
-// （server、database、logging、limits、retention、security、integrations、cluster、mcp）。
+// （server、database、logging、limits、retention、security、integrations、cluster、mcp、oidc、email）。
+// 说明：cluster 节在文档中对应 Redis、指标与告警，位于 integrations 与 mcp 之间；
+// server 子键含 public-base-url。
 // 严格校验与扁平化都只遍历这张表；新增配置项必须在此登记，由 yaml_schema_internal_test.go 守护覆盖率。
 var yamlLeaves = []yamlLeaf{
 	// server
@@ -42,6 +44,7 @@ var yamlLeaves = []yamlLeaf{
 	{"server.debug-addr", "debug-addr", "string"},
 	{"server.timezone", "timezone", "string"},
 	{"server.dev", "dev", "bool"},
+	{"server.public-base-url", "public-base-url", "string"},
 	// database
 	{"database.type", "db-type", "string"},
 	{"database.dsn", "db-dsn", "string"},
@@ -97,6 +100,19 @@ var yamlLeaves = []yamlLeaf{
 	// mcp
 	{"mcp.openapi-manifest", "mcp-openapi-manifest", "string"},
 	{"mcp.openapi-spec-root", "mcp-openapi-spec-root", "string"},
+	// oidc
+	{"oidc.enabled", "oidc-enabled", "bool"},
+	{"oidc.issuer-url", "oidc-issuer-url", "string"},
+	{"oidc.client-id", "oidc-client-id", "string"},
+	{"oidc.client-secret", "oidc-client-secret", "string"},
+	{"oidc.display-name", "oidc-display-name", "string"},
+	// email
+	{"email.host", "smtp-host", "string"},
+	{"email.port", "smtp-port", "int"},
+	{"email.username", "smtp-username", "string"},
+	{"email.password", "smtp-password", "string"},
+	{"email.from", "smtp-from", "string"},
+	{"email.security", "smtp-security", "string"},
 }
 
 // yamlSchema 由叶子表派生出的查找结构：

@@ -71,6 +71,29 @@ func newTestServerWithLimiter(t *testing.T, limiter ratelimit.Limiter) (*httptes
 	return srv, store
 }
 
+// newOIDCServer 建库并装配仅含用户面的真实 HTTP 服务，注入启动配置形式的 OIDC 配置。
+func newOIDCServer(t *testing.T, cfg userapi.OIDCConfig) (*httptest.Server, *model.Store) {
+	t.Helper()
+	return newOIDCServerWithLimiter(t, nil, cfg)
+}
+
+// newOIDCServerWithLimiter 与 newOIDCServer 相同，但注入指定的登录限流器（nil 表示不限流）。
+func newOIDCServerWithLimiter(t *testing.T, limiter ratelimit.Limiter, cfg userapi.OIDCConfig) (*httptest.Server, *model.Store) {
+	t.Helper()
+	store := newTestStore(t)
+	return newOIDCServerOn(t, store, limiter, cfg), store
+}
+
+// newOIDCServerOn 在既有 store 上装配仅含用户面的真实 HTTP 服务，注入 OIDC 配置与可选登录限流器。
+func newOIDCServerOn(t *testing.T, store *model.Store, limiter ratelimit.Limiter, cfg userapi.OIDCConfig) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	userapi.Register(mux, store, limiter, userapi.WithOIDC(cfg))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
 // seedUser 直接经 model 层写入用户并返回其 ID 与明文 token。
 func seedUser(t *testing.T, store *model.Store, name, role string, groupID uint, enabled bool) (uint, string) {
 	t.Helper()

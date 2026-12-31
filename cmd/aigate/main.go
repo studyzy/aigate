@@ -386,20 +386,24 @@ func run() error {
 
 	// 通知服务：站内通知落库与邮件异步投递（保留期 <= 0 表示不清理历史通知）。
 	// 须在告警评估器启动前装配为默认实例，否则启动首轮告警不会产生通知。
-	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour)
+	smtpCfg := notify.SMTPConfig{
+		Host:          cfg.SMTPHost,
+		Port:          cfg.SMTPPort,
+		Username:      cfg.SMTPUsername,
+		Password:      cfg.SMTPPassword,
+		From:          cfg.SMTPFrom,
+		Security:      cfg.SMTPSecurity,
+		PublicBaseURL: cfg.PublicBaseURL,
+	}
+	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour, smtpCfg)
 	notifySvc.Start()
 	notify.SetDefault(notifySvc)
 	addCleanup(func(ctx context.Context) {
 		notify.SetDefault(nil)
 		notifySvc.Stop(ctx)
 	})
-	// 启动日志只报告邮件是否可用；读取失败按未配置处理，绝不打印 SMTP 密码。
-	smtpCfg, err := store.GetSMTPSettings(context.Background())
-	if err != nil {
-		logger.Warn("notification smtp settings unavailable; treating email as unconfigured", "error", err)
-		smtpCfg = nil
-	}
-	logger.Info("notification email state", "smtp_configured", notify.SMTPConfigured(smtpCfg))
+	// 启动日志只报告邮件是否可用，绝不打印 SMTP 密码。
+	logger.Info("notification email state", "smtp_configured", notify.SMTPConfigured(&smtpCfg))
 
 	// 请求日志插件：装载原始配置（可能含 ES 凭据，绝不打印）、按名选择实现、启动异步写入器。
 	// none 与其它实现走同一条 Open 路径；未知实现名由 Open 附上可用实现清单后拒绝启动。
@@ -612,6 +616,7 @@ func run() error {
 		admin.WithAgentProxyEnabled(cfg.ProxyAddr != ""),
 		admin.WithRouterStrategies(proxyHandler),
 		admin.WithRouterPreviewer(proxyHandler),
+		admin.WithSMTP(smtpCfg),
 	}
 	if memoryBindingEng != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
@@ -619,7 +624,17 @@ func run() error {
 	if memoryProvisioner != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryUserCreated(memoryProvisioner.Enqueue))
 	}
-	userapiOpts := []userapi.Option{userapi.WithAgentIconsProvider(agentUAEng.Profiles)}
+	userapiOpts := []userapi.Option{
+		userapi.WithAgentIconsProvider(agentUAEng.Profiles),
+		userapi.WithOIDC(userapi.OIDCConfig{
+			Enabled:       cfg.OIDCEnabled,
+			IssuerURL:     cfg.OIDCIssuerURL,
+			ClientID:      cfg.OIDCClientID,
+			ClientSecret:  cfg.OIDCClientSecret,
+			DisplayName:   cfg.OIDCDisplayName,
+			PublicBaseURL: cfg.PublicBaseURL,
+		}),
+	}
 	if memoryProvisioner != nil {
 		userapiOpts = append(userapiOpts, userapi.WithUserCreatedHook(memoryProvisioner.Enqueue))
 	}

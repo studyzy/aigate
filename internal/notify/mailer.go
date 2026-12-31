@@ -32,34 +32,29 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
 
 // ErrSMTPNotConfigured 表示 SMTP 未配置（或配置不完整），邮件通道关闭。
 var ErrSMTPNotConfigured = errors.New("smtp is not configured")
 
-// ValidateSMTPSettings 校验 SMTP 配置（按固定顺序返回第一条错误原文）。
+// SMTPConfig 是 SMTP 邮件发送配置（启动时从配置层注入，明文密码仅在此结构内存在，不进日志与响应）。
+type SMTPConfig struct {
+	Host          string
+	Port          int
+	Username      string
+	Password      string
+	From          string
+	Security      string
+	PublicBaseURL string
+}
+
+// ValidateSMTPConfig 校验 SMTP 配置（按固定顺序返回第一条错误原文）。
 // Host 为空表示未配置邮件通道，此时仅校验 security / password 长度 / public_base_url。
-func ValidateSMTPSettings(cfg *model.SMTPSettings) error {
+func ValidateSMTPConfig(cfg *SMTPConfig) error {
 	if cfg == nil {
-		cfg = &model.SMTPSettings{}
+		cfg = &SMTPConfig{}
 	}
-	return validateSMTPSettings(cfg, cfg.Password != "")
-}
-
-// ValidateSMTPSettingsCandidate 校验管理端「已保存配置 + 本次提交字段」合并后的候选配置：
-// cfg.Password 只放本次提交的新明文密码（空表示未提交），storedPasswordSet 表示已保存行是否已有密码。
-// 已保存密码只按「是否存在」参与校验、不解密，避免主密钥不匹配或密文损坏阻断设置更新。
-func ValidateSMTPSettingsCandidate(cfg *model.SMTPSettings, storedPasswordSet bool) error {
-	if cfg == nil {
-		cfg = &model.SMTPSettings{}
-	}
-	return validateSMTPSettings(cfg, storedPasswordSet || cfg.Password != "")
-}
-
-// validateSMTPSettings 是 SMTP 配置校验的共用实现；passwordSet 表示生效配置是否已有密码。
-func validateSMTPSettings(cfg *model.SMTPSettings, passwordSet bool) error {
 	switch cfg.Security {
 	case "none", "starttls", "tls":
 	default:
@@ -101,7 +96,7 @@ func validateSMTPSettings(cfg *model.SMTPSettings, passwordSet bool) error {
 	if cfg.Username != "" && cfg.Security == "none" && !isLoopbackSMTPHost(cfg.Host) {
 		return errors.New("smtp_security must be starttls or tls when smtp_username is set")
 	}
-	if cfg.Username != "" && !passwordSet {
+	if cfg.Username != "" && cfg.Password == "" {
 		return errors.New("smtp password is required when smtp_username is set")
 	}
 	return nil
@@ -113,14 +108,14 @@ func isLoopbackSMTPHost(host string) bool {
 }
 
 // SMTPConfigured 报告配置是否完整到可发送邮件（Host 非空且校验通过）。
-func SMTPConfigured(cfg *model.SMTPSettings) bool {
-	return cfg != nil && cfg.Host != "" && ValidateSMTPSettings(cfg) == nil
+func SMTPConfigured(cfg *SMTPConfig) bool {
+	return cfg != nil && cfg.Host != "" && ValidateSMTPConfig(cfg) == nil
 }
 
 // SendTestEmail 按真实发送路径同步发送一封测试邮件（不重试、不写通知表）。
 // 校验失败返回校验错误；配置不完整返回 ErrSMTPNotConfigured；收件人非法返回 invalid email address。
-func SendTestEmail(ctx context.Context, cfg *model.SMTPSettings, to string) error {
-	if err := ValidateSMTPSettings(cfg); err != nil {
+func SendTestEmail(ctx context.Context, cfg *SMTPConfig, to string) error {
+	if err := ValidateSMTPConfig(cfg); err != nil {
 		return err
 	}
 	if !SMTPConfigured(cfg) {
@@ -160,7 +155,7 @@ func parseAddressNoCRLF(raw string) (*mail.Address, error) {
 // buildEmail 组装通知邮件（主题 [AIGate] <Title>，正文 <Title>\n\n<Body> 与可选链接行），
 // 返回邮件字节与信封收发件人纯地址。
 func buildEmail(
-	cfg *model.SMTPSettings,
+	cfg *SMTPConfig,
 	to, title, body, link string,
 	now time.Time,
 ) (data []byte, fromAddr, toAddr string, err error) {
@@ -173,7 +168,7 @@ func buildEmail(
 
 // buildEmailWithText 按给定主题标题与完整正文文本组装纯文本邮件（头部 + base64 折行正文）。
 func buildEmailWithText(
-	cfg *model.SMTPSettings,
+	cfg *SMTPConfig,
 	to, subjectTitle, text string,
 	now time.Time,
 ) (data []byte, fromAddr, toAddr string, err error) {
@@ -227,7 +222,7 @@ func writeBase64Body(b *strings.Builder, text string) {
 // sendMail 组装并发送通知邮件（主题与正文文本规则见 buildEmail）。
 func sendMail(
 	ctx context.Context,
-	cfg *model.SMTPSettings,
+	cfg *SMTPConfig,
 	to, title, body, link string,
 	rootCAs *x509.CertPool,
 	now func() time.Time,
@@ -245,7 +240,7 @@ func sendMail(
 // sendMailWithText 按给定主题标题与完整正文文本组装并发送单封邮件（测试邮件使用）。
 func sendMailWithText(
 	ctx context.Context,
-	cfg *model.SMTPSettings,
+	cfg *SMTPConfig,
 	to, subjectTitle, text string,
 	rootCAs *x509.CertPool,
 	now func() time.Time,
@@ -265,7 +260,7 @@ func sendMailWithText(
 // 需要时 AUTH PLAIN，最后 MAIL/RCPT/DATA/QUIT。rootCAs 仅用于测试注入（nil = 系统根）。
 func deliverMail(
 	ctx context.Context,
-	cfg *model.SMTPSettings,
+	cfg *SMTPConfig,
 	data []byte,
 	fromAddr, toAddr string,
 	rootCAs *x509.CertPool,

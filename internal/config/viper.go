@@ -327,6 +327,18 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&parsed.AlertConfigFile, "alert-config-file", "", "path to alert rules config file (JSON object)")
 	fs.StringVar(&parsed.MCPOpenAPIManifest, "mcp-openapi-manifest", "", "path to the startup OpenAPI manifest file (empty = no startup sync)")
 	fs.StringVar(&parsed.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", "", "trusted absolute root for local OpenAPI specs (empty = URL-only)")
+	fs.BoolVar(&parsed.OIDCEnabled, "oidc-enabled", false, "enable OIDC single sign-on (default false)")
+	fs.StringVar(&parsed.OIDCIssuerURL, "oidc-issuer-url", "", "OIDC issuer URL (https; http allowed only for localhost/127.0.0.1)")
+	fs.StringVar(&parsed.OIDCClientID, "oidc-client-id", "", "OIDC client ID")
+	fs.StringVar(&parsed.OIDCClientSecret, "oidc-client-secret", "", "OIDC client secret (sensitive)")
+	fs.StringVar(&parsed.OIDCDisplayName, "oidc-display-name", "", "OIDC display name shown on the login page")
+	fs.StringVar(&parsed.SMTPHost, "smtp-host", "", "SMTP host for notification email (empty = disabled)")
+	fs.IntVar(&parsed.SMTPPort, "smtp-port", 0, "SMTP port (1..65535 when smtp-host is set)")
+	fs.StringVar(&parsed.SMTPUsername, "smtp-username", "", "SMTP auth username")
+	fs.StringVar(&parsed.SMTPPassword, "smtp-password", "", "SMTP auth password (sensitive)")
+	fs.StringVar(&parsed.SMTPFrom, "smtp-from", "", "SMTP sender address")
+	fs.StringVar(&parsed.SMTPSecurity, "smtp-security", "starttls", "SMTP transport security: none | starttls | tls")
+	fs.StringVar(&parsed.PublicBaseURL, "public-base-url", "", "public base URL of the site (used in email links and OIDC callbacks)")
 	if err := fs.Parse(args); err != nil {
 		// -h/--help：把用法与 flag 列表打印到 stdout，交给调用方以成功退出。
 		if errors.Is(err, flag.ErrHelp) {
@@ -389,6 +401,8 @@ func Load(args []string) (*Config, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	cfg.ConfigFile = configPath
+	// 站点公开地址与旧管理端保存语义一致：去首尾空白与尾部斜杠，避免邮件链接/回调地址出现双斜杠。
+	cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/")
 	// allow-private-upstreams 的生效值与来源：flag > 非空 env > YAML 键存在 > 模式默认（Dev）。
 	// 来源必须按「是否显式设置」判定，不能从解析后的布尔值回推（显式 false 与缺省 false 语义不同）。
 	switch {

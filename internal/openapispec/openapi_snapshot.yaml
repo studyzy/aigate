@@ -6863,9 +6863,11 @@ paths:
       summary: 读取全局设置
       description: |
         部门作用域接口：`admin` 返回完整 `Settings`；`group_admin` 只返回 3 个展示字段
-        `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 SMTP 字段、
-        `agent_ua_rules`、`agent_workdir_rules`、`session_identify_rules`、`public_base_url` 等其它设置。
-        `PUT /admin/settings` 仍仅 `admin` 可用。
+        `default_token_quota_rules`、`quota_unit`、`platform_currency`，不含 `agent_ua_rules`、
+        `agent_workdir_rules`、`session_identify_rules` 等其它设置。`PUT /admin/settings` 仍仅 `admin` 可用。
+        OIDC 5 项、SMTP 6 项与 `public_base_url` 已迁出 `settings`（由 YAML `oidc` / `email` 节与
+        `server.public-base-url` 或对应 flag / `AIGATE_*` 环境变量提供，见 `docs/deploy.zh-CN.md`），
+        本接口不再返回这 12 个字段；`PUT` 收到这 12 个字段时按 JSON 忽略处理（不报错）。
 
         默认行（`"[]"`、`"[]"`、`quota_unit=token`、`site`，限流字段默认 `0`）在服务启动时创建。
         新列 `agent_identify_rules` 尚未初始化时，服务启动会写入默认种子或从旧 `agent_ua_rules` 列迁移
@@ -6884,12 +6886,7 @@ paths:
         默认；管理员自定义规则或显式 `[]` 不动。
         升级实例在启动时会先扫描全部预算规则字段并解析 `quota_unit`（无规则 → `token`；规则单位唯一 →
         该单位；混合单位或与已设单位冲突 → 启动失败并列出冲突字段）；存量空值对外按 `token` 返回。
-        SMTP 字段默认 `smtp_security = "starttls"`、其余为空/0；`smtp_password` 只写不读，
-        响应只返回 `smtp_password_set`。OIDC 字段默认关闭且为空；`oidc_client_secret` 同样只写不读，
-        响应只返回 `oidc_client_secret_set`。OIDC 回调地址不单独存储，由 `public_base_url` 计算：
-        `<public_base_url>/api/auth/oidc/callback`（去掉末尾 `/` 后拼接）。使用站点源地址时，
-        通知邮件追加 `/ui/...` 等 UI 路径；启用 OIDC 时 `public_base_url` 不得带路径，存量带路径值
-        （如旧 `/ui` 示例）须先改为站点源地址。
+
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -6941,23 +6938,10 @@ paths:
           （升级脚本 `sql/20261225-quota-unit.sql`，全新安装见 `sql/init.sql`）；解析失败则拒绝启动。
         - 实际变化的字段写入审计日志（`resource_type=settings`），含 `quota_unit` 的 before/after。
 
-        SMTP 相关字段按「当前配置 + 本次字段」合并后的生效配置整体校验，
-        非法则 400 且不改库。`smtp_password` 只在出现且非空时更新，省略或空串保持原密码；
-        `smtp_password_set` 是只读输出，请求中出现会被忽略。
-
-        OIDC 字段同样按「当前配置 + 本次字段」合并后的候选态整体校验；仅当本次请求涉及任一 OIDC
-        字段或 `public_base_url` 时才校验 OIDC 规则，无关字段更新不受已存配置影响。校验失败返回 400
-        且不改库：`oidc_issuer_url` 非空须为 `https`（仅 `localhost` / `127.0.0.1` 允许 `http`）且不含
-        userinfo/查询/片段、最长 512 字节，且须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`）；
-        `oidc_client_id` 最长 255 字节；`oidc_display_name` 最长 64 字节；启用时 `oidc_issuer_url`、
-        `oidc_client_id` 与已保存或本次提供的 `oidc_client_secret` 必须齐全，且 `public_base_url` 非空；
-        启用时 `public_base_url` 不得带路径（须为站点源地址，如 `https://aigate.example.com`），否则返回
-        400 `public_base_url must not contain a path when oidc is enabled`。通知邮件链接由该值追加
-        `/ui/...` 等 UI 路径，OIDC 回调地址追加 `/api/auth/oidc/callback`；存量 `public_base_url`
-        带路径（如旧 `/ui` 示例）须在启用 OIDC 前改为站点源地址。
-        `oidc_client_secret` 只写：出现且非空时加密更新，省略或空串保持原值（不能用空值清除）；
-        `oidc_client_secret_set` 只读，请求中出现会被忽略。审计中 `oidc_client_secret` 只记
-        `***`/`***`。回调地址由 `public_base_url` 计算（见 GET 说明）。
+        SMTP 6 项、`public_base_url` 与 OIDC 5 项已迁出 `settings`，改由 YAML `email` 节、
+        `server.public-base-url` 与 `oidc` 节（或对应 flag / `AIGATE_*` 环境变量）配置；本接口不再接受
+        这 12 个字段，请求中出现时按 JSON 解码默认语义忽略，不报错。对应启动校验见
+        `docs/deploy.zh-CN.md`「YAML 配置文件」。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -7086,10 +7070,10 @@ paths:
       tags: [admin]
       summary: 发送测试邮件
       description: |
-        用当前已保存的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒），
+        用启动时由 YAML `email` 节（或 `-smtp-*` / `AIGATE_SMTP_*`）提供的 SMTP 配置同步发送一封测试邮件（标题 `[AIGate] 测试邮件`，超时 10 秒），
         不写 `notifications` 表、不发 webhook、不改库。请求体 JSON 非法 → 400 `invalid json body: ...`；
         `to` 必须可被 `net/mail.ParseAddress`
-        解析，否则 400 `invalid email address`；SMTP 未配置或不完整 → 400 `smtp is not configured`；
+        解析，否则 400 `invalid email address`；启动配置未提供完整 SMTP 配置 → 400 `smtp is not configured`；
         发送失败 → 502 `failed to send test email`（详细错误只记服务端日志）。系统 admin 可用。
       security:
         - bearerAuth: []
@@ -8720,7 +8704,7 @@ paths:
       description: |
         返回登录页需要展示的 OIDC 单点登录入口信息：当前是否启用与登录按钮显示名。
         不返回 issuer、client_id、任何密钥或回调地址；未启用时仍返回 200（`oidc.enabled: false`）。
-        读取全局设置失败返回 500。
+        数据来自启动配置的 YAML `oidc` 节（`oidc.enabled` / `oidc.display-name` 或 `AIGATE_OIDC_*`）。
       security: []
       responses:
         '200':
@@ -8737,7 +8721,7 @@ paths:
       tags: [user]
       summary: 发起 OIDC 单点登录
       description: |
-        按当前已保存的 OIDC 设置发起授权码 + PKCE（S256）登录流程：拉取 issuer 的 discovery 文档，
+        按启动配置（YAML `oidc` 节 / `AIGATE_OIDC_*` 环境变量）发起授权码 + PKCE（S256）登录流程：拉取 issuer 的 discovery 文档，
         生成一次性 `state`、`nonce` 与 PKCE verifier，把 state 的 SHA-256 哈希、nonce 与密封后的
         verifier 存入 `oidc_login_states`（10 分钟过期，发起时尽力清理过期行），随后 302 跳转到
         IdP 授权端点。
@@ -8749,12 +8733,13 @@ paths:
         未启用返回 404 `oidc login is not enabled`；同一 IP 每分钟最多 60 次，超限返回 429
         `too many requests` 并带 `Retry-After`（至少 1）；限流后端异常时放行。
         discovery 失败、state / nonce / verifier 生成失败或写登录状态失败等情况不返回错误细节，
-        统一 302 跳转 `/ui/login?sso_error=1`；读取全局设置失败返回 500。
+        统一 302 跳转 `/ui/login?sso_error=1`。
 
-        issuer、client_id、client_secret 与回调地址均来自管理后台 OIDC 设置；回调地址由
-        `public_base_url` 计算：`<public_base_url>/api/auth/oidc/callback`（去掉
-        `public_base_url` 末尾 `/` 后拼接；启用 OIDC 时 `public_base_url` 不得带路径）。issuer 须与
-        IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
+        issuer、client_id、client_secret 与回调地址均来自启动配置的 YAML `oidc` 节 / `AIGATE_OIDC_*`
+        环境变量；回调地址仍由 `server.public-base-url`（`public_base_url`）计算：
+        `<public_base_url>/api/auth/oidc/callback`（去掉 `public_base_url` 末尾 `/` 后拼接；启用 OIDC 时
+        `public_base_url` 不得带路径）。issuer 须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery
+        按精确匹配校验。
       security: []
       responses:
         '302':
@@ -8794,10 +8779,11 @@ paths:
       tags: [user]
       summary: OIDC 登录回调
       description: |
-        浏览器 OIDC 授权回调。先校验 query `state` 与 Cookie `aigate_oidc_state` 常量时间相等，
+        浏览器 OIDC 授权回调（按启动配置的 YAML `oidc` 节 / `AIGATE_OIDC_*` 与 `server.public-base-url`）。
+        先校验 query `state` 与 Cookie `aigate_oidc_state` 常量时间相等，
         通过后立即清除绑定 Cookie 并一次性消费 `oidc_login_states` 行（不存在、已过期或已消费均按
         失败处理，防重放）；query 中出现 `error` 或 `error_description` 或缺少 `code` 也按失败处理。
-        随后用状态行中密封的 PKCE verifier 与当前 OIDC 设置向 IdP 换 token，校验 ID Token
+        随后用状态行中密封的 PKCE verifier 与启动配置向 IdP 换 token，校验 ID Token
         （签名、issuer、audience、有效期、nonce 与邮箱声明），再按规范化邮箱复用既有账号或自动创建
         普通用户，并下发与密码登录一致的 `aigate_session` 会话。
 
@@ -14503,39 +14489,6 @@ components:
             `X-Kilocode-Taskid`；底部通用兜底）；启动时若已存规则与旧 41 条默认语义等价会自动替换为新默认，
             管理员自定义规则或显式 `[]` 不动；显式保存 `[]` 后重启不会重新写入，未初始化时返回 `[]`。恒为非
             null 数组。会话标识与父会话标识写入 `sessions` 表，会话页归属与元数据以该表为准。
-        smtp_host:
-          type: string
-          default: ''
-          description: SMTP 主机；空串 = 邮件通道关闭（站内通知照常工作）
-        smtp_port:
-          type: integer
-          default: 0
-          description: SMTP 端口；配置 `smtp_host` 时必填且须在 1..65535
-        smtp_username:
-          type: string
-          default: ''
-          description: SMTP 用户名；空串 = 不认证；`smtp_host` 非空且用户名非空时必须有已保存密码
-        smtp_password_set:
-          type: boolean
-          readOnly: true
-          description: 是否已设置 SMTP 密码（只读输出；密码/密文/掩码永不返回）
-        smtp_from:
-          type: string
-          default: ''
-          description: 发件人地址（`a@b` 或 `显示名 <a@b>`）；配置 `smtp_host` 时必填
-        smtp_security:
-          type: string
-          enum: [none, starttls, tls]
-          default: starttls
-          description: 连接加密方式；`starttls` 为默认并校验证书，不提供跳过证书校验的开关
-        public_base_url:
-          type: string
-          default: ''
-          description: |
-            站点源地址（不带路径），如 `https://aigate.example.com`。通知邮件据此追加 `/ui/...` 等
-            UI 路径拼成绝对链接，OIDC 回调地址由它派生为 `<public_base_url>/api/auth/oidc/callback`。
-            空串允许；非空须为绝对 http(s) URL 且不带查询/片段，尾部 `/` 保存时去掉；启用 OIDC 时
-            不得带路径（未启用时可保存带路径值，但启用时会被拒绝）
         cost_alert_enabled:
           type: boolean
           default: true
@@ -14564,30 +14517,7 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位，`0` = 无门槛）：目标日成本低于该金额时不触发
             突增告警。默认 1
-        oidc_enabled:
-          type: boolean
-          default: false
-          description: OIDC 单点登录总开关；默认 `false`
-        oidc_issuer_url:
-          type: string
-          default: ''
-          description: |
-            OIDC issuer URL；保存时去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` /
-            `127.0.0.1` 允许 `http`），不含 userinfo、查询或片段；最长 512 字节；须与 IdP 的
-            `issuer` 值逐字节一致（含末尾 `/`）
-        oidc_client_id:
-          type: string
-          default: ''
-          description: OIDC 客户端 ID；保存时去首尾空白，最长 255 字节
-        oidc_client_secret_set:
-          type: boolean
-          readOnly: true
-          description: 是否已保存 OIDC 客户端密钥（只读输出；密钥、密文与掩码永不返回）
-        oidc_display_name:
-          type: string
-          default: ''
-          description: 登录按钮显示名（空串表示使用默认文案）；保存时去首尾空白，最长 64 字节
-      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, agent_workdir_rules, session_identify_rules, smtp_host, smtp_port, smtp_username, smtp_password_set, smtp_from, smtp_security, public_base_url, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount, oidc_enabled, oidc_issuer_url, oidc_client_id, oidc_client_secret_set, oidc_display_name]
+      required: [default_token_quota_rules, global_token_quota_rules, quota_unit, global_quota_scope, global_rpm_limit, global_tpm_limit, global_max_parallel_requests, user_key_limit, platform_currency, agent_ua_rules, agent_identify_rules, agent_workdir_rules, session_identify_rules, cost_alert_enabled, cost_burn_threshold_percent, cost_spike_multiplier, cost_spike_min_amount]
 
     SettingsUpdateRequest:
       type: object
@@ -14681,33 +14611,6 @@ components:
             不得为凭据头。错误以 `session_identify_rules` 开头，校验失败不落库。只写
             `settings.session_identify_rules` 列，不影响其他设置；保存成功后当前实例立即重载规则快照，
             其他实例在 30 秒内收敛；审计日志在 `settings` 资源记录该字段前后规则文本。
-        smtp_host:
-          type: string
-          description: 空串表示停用邮件通道；保存时先去首尾空白，内部含空白/控制字符则拒绝
-        smtp_port:
-          type: integer
-          description: '`smtp_host` 非空时必须在 1..65535'
-        smtp_username:
-          type: string
-          description: '`smtp_host` 非空时，非空用户名必须已保存或本次设置 `smtp_password`，否则 400 `smtp password is required when smtp_username is set`；`smtp_host` 为空时不校验该项'
-        smtp_password:
-          type: string
-          description: |
-            只写：出现且非空时更新（写时用 `crypto.Seal` 加密），省略或空串保持原密码（不能用空值清除）。
-            明文长度最长 256 字节
-        smtp_from:
-          type: string
-          description: '`smtp_host` 非空时必须能被 `net/mail.ParseAddress` 解析且地址非空'
-        smtp_security:
-          type: string
-          enum: [none, starttls, tls]
-          description: 必须为 `none` / `starttls` / `tls`
-        public_base_url:
-          type: string
-          description: |
-            空串允许；非空须为绝对 http(s) URL 且带主机名、不含查询/片段。启用 OIDC 时不得带路径
-            （须为站点源地址，如 `https://aigate.example.com`），否则返回 400
-            `public_base_url must not contain a path when oidc is enabled`
         cost_alert_enabled:
           type: boolean
           description: 成本告警总开关；省略保持原值
@@ -14732,33 +14635,6 @@ components:
           description: |
             突增告警最小金额门槛（结算币种整单位）；不得为负，非法返回 400
             `cost_spike_min_amount must not be negative`
-        oidc_enabled:
-          type: boolean
-          description: |
-            OIDC 单点登录总开关。启用时要求 `oidc_issuer_url`、`oidc_client_id` 已配置或本次提供，
-            已保存或本次提供 `oidc_client_secret`，且 `public_base_url` 非空，否则返回 400
-            `oidc_issuer_url, oidc_client_id and oidc_client_secret are required when oidc_enabled is true`
-            或 `public_base_url is required when oidc_enabled is true`；启用时 `public_base_url` 带路径
-            返回 400 `public_base_url must not contain a path when oidc is enabled`
-        oidc_issuer_url:
-          type: string
-          description: |
-            OIDC issuer URL；去首尾空白。非空须为 `https` 绝对 URL（仅 `localhost` / `127.0.0.1`
-            允许 `http`），不含 userinfo、查询或片段，最长 512 字节；须与 IdP 的 `issuer` 值逐字节
-            一致（含末尾 `/`）；非法返回 400
-            `oidc_issuer_url must be an https URL`，超长返回 `oidc_issuer_url is too long`
-        oidc_client_id:
-          type: string
-          description: OIDC 客户端 ID；去首尾空白，最长 255 字节（超长返回 `oidc_client_id is too long`）
-        oidc_client_secret:
-          type: string
-          writeOnly: true
-          description: |
-            只写：出现且非空时更新（写时加密存储，审计只记 `***`），省略或空串保持原值
-            （不能用空值清除）
-        oidc_display_name:
-          type: string
-          description: 登录按钮显示名；去首尾空白，最长 64 字节（超长返回 `oidc_display_name is too long`）
 
     TestEmailRequest:
       type: object

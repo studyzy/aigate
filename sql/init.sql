@@ -542,26 +542,11 @@ CREATE TABLE IF NOT EXISTS `settings` (
     -- session_identify_rules: ordered session identification rules JSON ('' = not yet initialized; engine seeds defaults on first start)
     `session_identify_rules`         TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
-    -- SMTP email channel for notifications; smtp_password is write-only and encrypted (default enc:v2:<key-id>:...; legacy enc:v1: readable)
-    `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_port`                      INT             NOT NULL DEFAULT 0,
-    `smtp_username`                  VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_password`                  VARCHAR(512)    NOT NULL DEFAULT '',
-    `smtp_from`                      VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_security`                  VARCHAR(16)     NOT NULL DEFAULT 'starttls',
-    -- public_base_url: site base URL used to build links in notification emails
-    `public_base_url`                VARCHAR(255)    NOT NULL DEFAULT '',
     -- FinOps cost alerts: global switch, burn-rate threshold percent, spike multiplier and min trigger amount (whole currency units)
     `cost_alert_enabled`             TINYINT(1)      NOT NULL DEFAULT 1,
     `cost_burn_threshold_percent`    INT             NOT NULL DEFAULT 90,
     `cost_spike_multiplier`          DOUBLE          NOT NULL DEFAULT 2,
     `cost_spike_min_amount`          BIGINT          NOT NULL DEFAULT 1,
-    -- OIDC SSO: login provider config maintained from the admin settings page; oidc_client_secret is write-only and encrypted
-    `oidc_enabled`                   TINYINT(1)      NOT NULL DEFAULT 0,
-    `oidc_issuer_url`                VARCHAR(512)    NOT NULL DEFAULT '',
-    `oidc_client_id`                 VARCHAR(255)    NOT NULL DEFAULT '',
-    `oidc_client_secret`             VARCHAR(512)    NOT NULL DEFAULT '',
-    `oidc_display_name`              VARCHAR(64)     NOT NULL DEFAULT '',
     -- agent HTTPS forward proxy: host rules JSON, root CA cert PEM, and encrypted CA private key (write-only)
     `proxy_hosts`                    TEXT            NOT NULL DEFAULT (''),
     `proxy_ca_cert`                  TEXT            NOT NULL DEFAULT (''),

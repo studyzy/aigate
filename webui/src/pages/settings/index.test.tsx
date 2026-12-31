@@ -40,18 +40,6 @@ const baseSettings: Settings = {
   ],
   agent_workdir_rules: [],
   session_identify_rules: [],
-  smtp_host: "",
-  smtp_port: 587,
-  smtp_username: "",
-  smtp_password_set: false,
-  smtp_from: "",
-  smtp_security: "starttls",
-  public_base_url: "",
-  oidc_enabled: false,
-  oidc_issuer_url: "",
-  oidc_client_id: "",
-  oidc_client_secret_set: false,
-  oidc_display_name: "",
   cost_alert_enabled: true,
   cost_burn_threshold_percent: 90,
   cost_spike_multiplier: 2,
@@ -69,22 +57,6 @@ const GENERAL_PAYLOAD_KEYS = [
   "cost_burn_threshold_percent",
   "cost_spike_multiplier",
   "cost_spike_min_amount",
-].sort();
-
-const EMAIL_PAYLOAD_KEYS = [
-  "smtp_host",
-  "smtp_port",
-  "smtp_username",
-  "smtp_security",
-  "smtp_from",
-  "public_base_url",
-].sort();
-
-const OIDC_PAYLOAD_KEYS = [
-  "oidc_enabled",
-  "oidc_display_name",
-  "oidc_issuer_url",
-  "oidc_client_id",
 ].sort();
 
 let storedSettings: Settings;
@@ -159,21 +131,12 @@ describe("SettingsPage", () => {
     vi.mocked(api).mockReset();
     vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
       if (path === "/admin/settings" && init?.method === "PUT") {
-        const body = JSON.parse(String(init.body)) as Partial<Settings> & {
-          smtp_password?: string;
-          oidc_client_secret?: string;
-        };
+        const body = JSON.parse(String(init.body)) as Partial<Settings>;
         putBodies.push(body as Record<string, unknown>);
-        const next: Settings & { smtp_password?: string; oidc_client_secret?: string } = {
+        const next: Settings = {
           ...storedSettings,
           ...body,
-          smtp_password_set: body.smtp_password ? true : storedSettings.smtp_password_set,
-          oidc_client_secret_set: body.oidc_client_secret
-            ? true
-            : storedSettings.oidc_client_secret_set,
         };
-        delete next.smtp_password;
-        delete next.oidc_client_secret;
         storedSettings = next;
         return Promise.resolve({ ...storedSettings });
       }
@@ -215,19 +178,18 @@ describe("SettingsPage", () => {
     renderPage();
     const generalTab = await screen.findByRole("tab", { name: "General & Quota" });
     const agentTab = screen.getByRole("tab", { name: "Agent Identification" });
-    const emailTab = screen.getByRole("tab", { name: "Email & Notifications" });
 
     expect(generalTab).toHaveAttribute("aria-selected", "true");
     expect(agentTab).toHaveAttribute("aria-selected", "false");
-    expect(emailTab).toHaveAttribute("aria-selected", "false");
+    expect(screen.queryByRole("tab", { name: "Email & Notifications" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Single Sign-On (OIDC)" })).toBeNull();
     expect(await screen.findByTestId("settings-platform-currency")).toBeTruthy();
-    expect(screen.queryByTestId("settings-smtp-host")).toBeNull();
     expect(screen.queryByTestId("agent-identify-save")).toBeNull();
 
-    await openTab("Email & Notifications");
-    expect(emailTab).toHaveAttribute("aria-selected", "true");
+    await openTab("Agent Identification");
+    expect(agentTab).toHaveAttribute("aria-selected", "true");
     expect(generalTab).toHaveAttribute("aria-selected", "false");
-    expect(await screen.findByTestId("settings-smtp-host")).toBeTruthy();
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
     expect(screen.queryByTestId("settings-platform-currency")).toBeNull();
   });
 
@@ -271,8 +233,6 @@ describe("SettingsPage", () => {
     expect(sent).not.toHaveProperty("smtp_host");
     expect(sent).not.toHaveProperty("agent_ua_rules");
     expect(sent).not.toHaveProperty("agent_identify_rules");
-    expect(sent).not.toHaveProperty("smtp_password_set");
-    expect(sent).not.toHaveProperty("smtp_password");
     expect(await screen.findByRole("status")).toHaveTextContent("Saved");
   });
 
@@ -320,117 +280,11 @@ describe("SettingsPage", () => {
     expect(Object.keys(putBodies[0]).sort()).toEqual(GENERAL_PAYLOAD_KEYS);
   });
 
-  it("renders the email settings section and the stored-password hint on the email tab", async () => {
-    storedSettings = { ...baseSettings, smtp_password_set: true };
-    renderPage("/settings?tab=email");
-
-    expect(await screen.findByTestId("settings-smtp-host")).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Email & Notifications" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByTestId("settings-smtp-username")).toBeTruthy();
-    expect(screen.getByTestId("settings-smtp-from")).toBeTruthy();
-    expect(screen.getByTestId("settings-public-base-url")).toBeTruthy();
-    expect(screen.getByTestId("settings-smtp-password")).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep the current password",
-    );
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("");
-    expect((screen.getByTestId("settings-smtp-port") as HTMLInputElement).value).toBe("587");
-    const security = screen.getByTestId("settings-smtp-security") as HTMLSelectElement;
-    expect(security.value).toBe("starttls");
-    expect([...security.options].map((option) => option.value)).toEqual(["starttls", "tls", "none"]);
-    expect(screen.getByText("Leave blank to keep the current password")).toBeTruthy();
-  });
-
-  it("does not show the stored-password hint when no password is configured", async () => {
-    renderPage("/settings?tab=email");
-    await screen.findByTestId("settings-smtp-password");
-
-    expect(screen.queryByText("Leave blank to keep the current password")).toBeNull();
-  });
-
-  it("renders the OIDC section and submits the secret only when filled", async () => {
-    storedSettings = {
-      ...baseSettings,
-      public_base_url: "https://aigate.example.com",
-      oidc_client_id: "cid",
-      oidc_client_secret_set: true,
-    };
-    renderPage();
-    await openTab("Single Sign-On (OIDC)");
-
-    expect(await screen.findByTestId("settings-oidc-enabled")).toBeTruthy();
-    expect(screen.getByTestId("settings-oidc-issuer-url")).toBeTruthy();
-    expect(screen.getByTestId("settings-oidc-client-id")).toBeTruthy();
-    expect(screen.getByTestId("settings-oidc-display-name")).toBeTruthy();
-    const callback = screen.getByTestId("settings-oidc-callback-url") as HTMLInputElement;
-    expect(callback.value).toBe("https://aigate.example.com/api/auth/oidc/callback");
-    expect(
-      screen.getByText("A secret is already saved; leave blank to keep it unchanged"),
-    ).toBeTruthy();
-
-    const secret = screen.getByTestId("settings-oidc-client-secret") as HTMLInputElement;
-    expect(secret).toHaveAttribute("type", "password");
-    expect(secret).toHaveAttribute("autocomplete", "off");
-    fireEvent.change(secret, { target: { value: "new-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    expect(Object.keys(putBodies[0]).sort()).toEqual([...OIDC_PAYLOAD_KEYS, "oidc_client_secret"].sort());
-    expect(putBodies[0]).toMatchObject({ oidc_client_secret: "new-secret" });
-    await waitFor(() => expect(secret.value).toBe(""));
-
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(putBodies).toHaveLength(2));
-    expect(Object.keys(putBodies[1]).sort()).toEqual(OIDC_PAYLOAD_KEYS);
-    expect(putBodies[1]).not.toHaveProperty("oidc_client_secret");
-    for (const body of putBodies) {
-      expect(body).not.toHaveProperty("oidc_client_secret_set");
-    }
-  });
-
-  it("leaves the OIDC callback URL empty when public_base_url is unset", async () => {
-    renderPage("/settings?tab=oidc");
-    const callback = (await screen.findByTestId("settings-oidc-callback-url")) as HTMLInputElement;
-    expect(callback.value).toBe("");
-  });
-
-  it("saves only email fields and a typed smtp password on the email tab", async () => {
-    renderPage();
-    await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    const host = screen.getByTestId("settings-smtp-host") as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "smtp.example.com" } });
-    fireEvent.change(password, { target: { value: "s3cret" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    const sent = putBodies[0];
-    expect(Object.keys(sent).sort()).toEqual([...EMAIL_PAYLOAD_KEYS, "smtp_password"].sort());
-    expect(sent.smtp_host).toBe("smtp.example.com");
-    expect(sent.smtp_password).toBe("s3cret");
-    expect(sent).not.toHaveProperty("smtp_password_set");
-    expect(sent).not.toHaveProperty("platform_currency");
-    expect(sent).not.toHaveProperty("agent_ua_rules");
-    expect(sent).not.toHaveProperty("agent_identify_rules");
-    await waitFor(() => expect(password.value).toBe(""));
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-  });
-
-  it("omits smtp_password when the password input is left blank", async () => {
-    renderPage("/settings?tab=email");
-    await screen.findByTestId("settings-smtp-password");
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    expect(Object.keys(putBodies[0]).sort()).toEqual(EMAIL_PAYLOAD_KEYS);
-    expect(putBodies[0]).not.toHaveProperty("smtp_password");
-    expect(putBodies[0]).not.toHaveProperty("smtp_password_set");
-  });
-
   it("sends a test email to the given address and reports success", async () => {
     renderPage();
-    await openTab("Email & Notifications");
+    expect(await screen.findByRole("tab", { name: "General & Quota" })).toHaveAttribute("aria-selected", "true");
     const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
+    expect(screen.getByTestId("settings-send-test-email")).toBeTruthy();
     fireEvent.change(to, { target: { value: "admin@example.com" } });
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
 
@@ -445,7 +299,7 @@ describe("SettingsPage", () => {
 
   it("reports a failed test email", async () => {
     testEmailFailure = "smtp is not configured";
-    renderPage("/settings?tab=email");
+    renderPage();
     const to = (await screen.findByTestId("settings-test-email-to")) as HTMLInputElement;
     fireEvent.change(to, { target: { value: "admin@example.com" } });
     fireEvent.click(screen.getByTestId("settings-send-test-email"));
@@ -453,61 +307,6 @@ describe("SettingsPage", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Test email failed");
     expect(alert).toHaveTextContent("smtp is not configured");
-  });
-
-  it("keeps unsaved drafts per tab when switching and only resets the active tab on cancel", async () => {
-    renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
-
-    await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "smtp-draft.example.com" } });
-
-    await openTab("General & Quota");
-    await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
-    );
-
-    // 切到 email 再取消只还原 email 草稿，general 的 USD 草稿仍保留。
-    await openTab("Email & Notifications");
-    await waitFor(() =>
-      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe("smtp-draft.example.com"),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect((screen.getByTestId("settings-smtp-host") as HTMLInputElement).value).toBe(""),
-    );
-
-    await openTab("General & Quota");
-    await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("USD"),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() =>
-      expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
-    );
-    expect(putBodies).toHaveLength(0);
-  });
-
-  it("keeps email password draft when cancelling on general tab but clears it on email cancel", async () => {
-    renderPage();
-    await screen.findByTestId("settings-platform-currency");
-
-    await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    fireEvent.change(password, { target: { value: "keep-across-tabs" } });
-
-    await openTab("General & Quota");
-    await screen.findByTestId("settings-platform-currency");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-
-    await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("keep-across-tabs");
-
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.getByTestId("settings-smtp-password")).toHaveValue(""));
-    expect(putBodies).toHaveLength(0);
   });
 
   it("keeps unsaved edits when the settings query refetches a fresh object", async () => {
@@ -525,86 +324,6 @@ describe("SettingsPage", () => {
     await waitFor(() =>
       expect((screen.getByTestId("settings-platform-currency") as HTMLSelectElement).value).toBe("CNY"),
     );
-  });
-
-  it("preserves unsaved email drafts and password when saving general tab", async () => {
-    renderPage();
-    await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    const password = screen.getByTestId("settings-smtp-password") as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "draft.example.com" } });
-    fireEvent.change(password, { target: { value: "draft-secret" } });
-
-    await openTab("General & Quota");
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    expect(putBodies[0].platform_currency).toBe("USD");
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-
-    await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-host")).toHaveValue("draft.example.com");
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("draft-secret");
-  });
-
-  it("preserves unsaved general draft when saving email tab", async () => {
-    renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "HKD" } });
-
-    await openTab("Email & Notifications");
-    const host = (await screen.findByTestId("settings-smtp-host")) as HTMLInputElement;
-    fireEvent.change(host, { target: { value: "saved-mail.example.com" } });
-    fireEvent.change(screen.getByTestId("settings-smtp-password"), { target: { value: "new-secret" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(putBodies).toHaveLength(1));
-    expect(putBodies[0].smtp_host).toBe("saved-mail.example.com");
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-
-    await openTab("General & Quota");
-    expect(await screen.findByTestId("settings-platform-currency")).toHaveValue("HKD");
-
-    await openTab("Email & Notifications");
-    expect(await screen.findByTestId("settings-smtp-password")).toHaveValue("");
-    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("saved-mail.example.com");
-  });
-
-  it("uses mutation variables tab when switching tabs before save completes", async () => {
-    let resolvePut: ((value: Settings) => void) | undefined;
-    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
-      if (path === "/admin/settings" && init?.method === "PUT") {
-        return new Promise<Settings>((resolve) => {
-          resolvePut = resolve;
-        });
-      }
-      return Promise.resolve({ ...storedSettings });
-    });
-
-    renderPage();
-    const currency = (await screen.findByTestId("settings-platform-currency")) as HTMLSelectElement;
-    fireEvent.change(currency, { target: { value: "USD" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(resolvePut).toBeDefined());
-
-    await openTab("Email & Notifications");
-    const password = (await screen.findByTestId("settings-smtp-password")) as HTMLInputElement;
-    fireEvent.change(password, { target: { value: "in-flight-secret" } });
-
-    const response: Settings = {
-      ...storedSettings,
-      platform_currency: "USD",
-      smtp_host: "server-only.example.com",
-    };
-    await act(async () => {
-      resolvePut?.(response);
-    });
-
-    expect(await screen.findByRole("status")).toHaveTextContent("Saved");
-    expect(screen.getByTestId("settings-smtp-host")).toHaveValue("");
-    expect(screen.getByTestId("settings-smtp-password")).toHaveValue("in-flight-secret");
   });
 
   it("renders rules, inline icon controls, tester and samples on agent-identification without the global save bar", async () => {
@@ -683,7 +402,6 @@ describe("SettingsPage", () => {
     expect(screen.queryByTestId("agent-workdir-save")).toBeNull();
     expect(screen.queryByTestId("agent-session-save")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
-    expect(screen.queryByTestId("settings-smtp-password")).toBeNull();
     expect(putBodies).toHaveLength(0);
 
     await act(async () => {

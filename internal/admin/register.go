@@ -32,6 +32,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/mcp"
 	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/notify"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
@@ -52,6 +53,7 @@ import (
 // WithMemoryUserCreated 注入新建启用用户/项目后的回调（用于 Memory 自动开通，nil 时不触发）。
 // WithRouterStrategies 注入路由策略目录与校验能力（未注入时策略目录返回 503）；
 // WithRouterPreviewer 注入路由预览能力（未注入时预览端点返回 503）。
+// WithSMTP 注入 SMTP 配置（测试邮件接口使用；未注入视为未配置）。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -157,7 +159,7 @@ func Register(
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
 	m.HandleFunc("PUT /admin/settings/agent-profiles", handleUpdateAgentProfiles(store, agentUA))
 	m.HandleFunc("POST /admin/settings/agent-identify-test", withoutAudit(handleTestAgentIdentify(agentUA)))
-	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
+	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(cfg.smtp)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
 
 	// Agent HTTPS 透明代理管理面：读写代理主机规则与下载 CA 证书；
@@ -281,6 +283,7 @@ type registerOptions struct {
 	agentProxyEnabled bool
 	routerStrategies  RouterStrategies
 	routerPreviewer   RouterPreviewer
+	smtp              notify.SMTPConfig
 }
 
 // WithRouterStrategies 注入路由策略目录、语义校验与候选派生能力。
@@ -324,6 +327,14 @@ func WithMemoryUserCreated(fn func(uint)) RegisterOption {
 func WithAgentProxyEnabled(enabled bool) RegisterOption {
 	return func(o *registerOptions) {
 		o.agentProxyEnabled = enabled
+	}
+}
+
+// WithSMTP 注入 SMTP 配置，供 POST /admin/settings/test-email 同步发送测试邮件。
+// 未注入（零值）视为未配置。
+func WithSMTP(cfg notify.SMTPConfig) RegisterOption {
+	return func(o *registerOptions) {
+		o.smtp = cfg
 	}
 }
 

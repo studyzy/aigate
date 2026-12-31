@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/debugsrv"
 	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/mcp"
+	"github.com/tencentcloud/aigate/internal/notify"
 )
 
 // maxRetentionDays 是「按天计的保留期」配置项的统一上界（100 年）：
@@ -138,6 +140,18 @@ type Config struct {
 	AlertConfigFile              string        `mapstructure:"alert-config-file"`                // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
 	MCPOpenAPIManifest           string        `mapstructure:"mcp-openapi-manifest"`             // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
 	MCPOpenAPISpecRoot           string        `mapstructure:"mcp-openapi-spec-root"`            // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
+	OIDCEnabled                  bool          `mapstructure:"oidc-enabled"`                     // OIDC 单点登录开关（-oidc-enabled / AIGATE_OIDC_ENABLED，默认 false）
+	OIDCIssuerURL                string        `mapstructure:"oidc-issuer-url"`                  // OIDC issuer URL（https，仅 localhost/127.0.0.1 允许 http）
+	OIDCClientID                 string        `mapstructure:"oidc-client-id"`                   // OIDC 客户端 ID
+	OIDCClientSecret             string        `mapstructure:"oidc-client-secret"`               // OIDC 客户端密钥（敏感值，建议环境变量或 0600 文件）
+	OIDCDisplayName              string        `mapstructure:"oidc-display-name"`                // 登录页 SSO 按钮展示名
+	SMTPHost                     string        `mapstructure:"smtp-host"`                        // SMTP 主机（空 = 不发送邮件）
+	SMTPPort                     int           `mapstructure:"smtp-port"`                        // SMTP 端口（host 非空时 1..65535）
+	SMTPUsername                 string        `mapstructure:"smtp-username"`                    // SMTP 认证用户名
+	SMTPPassword                 string        `mapstructure:"smtp-password"`                    // SMTP 认证密码（敏感值）
+	SMTPFrom                     string        `mapstructure:"smtp-from"`                        // 发件人地址（合法邮箱）
+	SMTPSecurity                 string        `mapstructure:"smtp-security"`                    // SMTP 安全模式（none | starttls | tls，默认 starttls）
+	PublicBaseURL                string        `mapstructure:"public-base-url"`                  // 站点公开访问地址（用于邮件链接与 OIDC 回调）
 }
 
 // Location 返回业务时区。
@@ -321,6 +335,46 @@ func (c *Config) validate() error {
 		if _, err := redis.ParseURL(c.RedisURL); err != nil {
 			return fmt.Errorf("invalid redis-url: %w", err)
 		}
+	}
+	if c.OIDCIssuerURL != "" {
+		u, err := url.Parse(c.OIDCIssuerURL)
+		valid := err == nil
+		if valid {
+			scheme := strings.ToLower(u.Scheme)
+			host := strings.ToLower(u.Hostname())
+			valid = host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
+				(scheme == "https" || (scheme == "http" && (host == "localhost" || host == "127.0.0.1")))
+		}
+		if !valid {
+			return errors.New("oidc-issuer-url must be an https URL")
+		}
+	}
+	if len(c.OIDCIssuerURL) > 512 {
+		return errors.New("oidc-issuer-url is too long")
+	}
+	if len(c.OIDCClientID) > 255 {
+		return errors.New("oidc-client-id is too long")
+	}
+	if len(c.OIDCDisplayName) > 64 {
+		return errors.New("oidc-display-name is too long")
+	}
+	if len(c.OIDCClientSecret) > 512 {
+		return errors.New("oidc-client-secret is too long")
+	}
+	if c.OIDCEnabled && (c.OIDCIssuerURL == "" || c.OIDCClientID == "" || c.OIDCClientSecret == "") {
+		return errors.New("oidc-issuer-url, oidc-client-id and oidc-client-secret are required when oidc-enabled is true")
+	}
+	// 邮件通知（SMTP）与站点公开地址：复用 notify 校验规则，错误原文透传。
+	if err := notify.ValidateSMTPConfig(&notify.SMTPConfig{
+		Host:          c.SMTPHost,
+		Port:          c.SMTPPort,
+		Username:      c.SMTPUsername,
+		Password:      c.SMTPPassword,
+		From:          c.SMTPFrom,
+		Security:      c.SMTPSecurity,
+		PublicBaseURL: c.PublicBaseURL,
+	}); err != nil {
+		return fmt.Errorf("smtp-config: %w", err)
 	}
 	// 生产模式（未传 -dev）必须配置主密钥：缺主密钥时密钥类字段明文落库，不能默认接受。
 	// 只有显式 -dev 才允许缺省（保持明文 + 启动告警）；旧主密钥只有在存在当前主密钥时才有意义。

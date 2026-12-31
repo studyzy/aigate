@@ -28,10 +28,10 @@ import (
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
-// TestValidateSMTPSettings 表驱动断言语义化错误原文、校验顺序与 Host 为空时的宽松规则。
-func TestValidateSMTPSettings(t *testing.T) {
-	valid := func() *model.SMTPSettings {
-		return &model.SMTPSettings{
+// TestValidateSMTPConfig 表驱动断言语义化错误原文、校验顺序与 Host 为空时的宽松规则。
+func TestValidateSMTPConfig(t *testing.T) {
+	valid := func() *SMTPConfig {
+		return &SMTPConfig{
 			Host:          "smtp.example.com",
 			Port:          587,
 			Username:      "notify",
@@ -48,122 +48,122 @@ func TestValidateSMTPSettings(t *testing.T) {
 
 	cases := []struct {
 		name    string
-		mutate  func(*model.SMTPSettings)
+		mutate  func(*SMTPConfig)
 		wantErr string
 	}{
 		{
 			name:    "valid config",
-			mutate:  func(*model.SMTPSettings) {},
+			mutate:  func(*SMTPConfig) {},
 			wantErr: "",
 		},
 		{
 			name:    "bad security",
-			mutate:  func(c *model.SMTPSettings) { c.Security = "ssl" },
+			mutate:  func(c *SMTPConfig) { c.Security = "ssl" },
 			wantErr: "smtp_security must be one of none, starttls, tls",
 		},
 		{
 			name:    "password too long",
-			mutate:  func(c *model.SMTPSettings) { c.Password = strings.Repeat("p", 257) },
+			mutate:  func(c *SMTPConfig) { c.Password = strings.Repeat("p", 257) },
 			wantErr: "smtp_password must be at most 256 bytes",
 		},
 		{
 			name:    "password at 256 bytes",
-			mutate:  func(c *model.SMTPSettings) { c.Password = strings.Repeat("p", 256) },
+			mutate:  func(c *SMTPConfig) { c.Password = strings.Repeat("p", 256) },
 			wantErr: "",
 		},
 		{
 			name:    "public base relative",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "aigate.example.com/ui" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "aigate.example.com/ui" },
 			wantErr: badPublicBase,
 		},
 		{
 			name:    "public base no host",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "https:///ui" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "https:///ui" },
 			wantErr: badPublicBase,
 		},
 		{
 			name:    "public base with query",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "https://aigate.example.com/ui?x=1" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "https://aigate.example.com/ui?x=1" },
 			wantErr: badPublicBase,
 		},
 		{
 			name:    "public base with fragment",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "https://aigate.example.com/ui#frag" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "https://aigate.example.com/ui#frag" },
 			wantErr: badPublicBase,
 		},
 		{
 			name:    "public base ftp scheme",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "ftp://aigate.example.com/ui" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "ftp://aigate.example.com/ui" },
 			wantErr: badPublicBase,
 		},
 		{
 			name:    "public base empty allowed",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "" },
 			wantErr: "",
 		},
 		{
 			name:    "public base http allowed",
-			mutate:  func(c *model.SMTPSettings) { c.PublicBaseURL = "http://aigate.example.com" },
+			mutate:  func(c *SMTPConfig) { c.PublicBaseURL = "http://aigate.example.com" },
 			wantErr: "",
 		},
 		{
 			name:    "host whitespace",
-			mutate:  func(c *model.SMTPSettings) { c.Host = "smtp example.com" },
+			mutate:  func(c *SMTPConfig) { c.Host = "smtp example.com" },
 			wantErr: badHost,
 		},
 		{
 			name:    "host tab",
-			mutate:  func(c *model.SMTPSettings) { c.Host = "smtp\t.example.com" },
+			mutate:  func(c *SMTPConfig) { c.Host = "smtp\t.example.com" },
 			wantErr: badHost,
 		},
 		{
 			name:    "host control char",
-			mutate:  func(c *model.SMTPSettings) { c.Host = "smtp.example.com\r" },
+			mutate:  func(c *SMTPConfig) { c.Host = "smtp.example.com\r" },
 			wantErr: badHost,
 		},
 		{
 			name:    "port zero",
-			mutate:  func(c *model.SMTPSettings) { c.Port = 0 },
+			mutate:  func(c *SMTPConfig) { c.Port = 0 },
 			wantErr: badPort,
 		},
 		{
 			name:    "port too large",
-			mutate:  func(c *model.SMTPSettings) { c.Port = 65536 },
+			mutate:  func(c *SMTPConfig) { c.Port = 65536 },
 			wantErr: badPort,
 		},
 		{
 			name:    "port negative",
-			mutate:  func(c *model.SMTPSettings) { c.Port = -1 },
+			mutate:  func(c *SMTPConfig) { c.Port = -1 },
 			wantErr: badPort,
 		},
 		{
 			name:    "port max allowed",
-			mutate:  func(c *model.SMTPSettings) { c.Port = 65535 },
+			mutate:  func(c *SMTPConfig) { c.Port = 65535 },
 			wantErr: "",
 		},
 		{
 			name:    "from invalid",
-			mutate:  func(c *model.SMTPSettings) { c.From = "not-an-email" },
+			mutate:  func(c *SMTPConfig) { c.From = "not-an-email" },
 			wantErr: badFrom,
 		},
 		{
 			name:    "from empty",
-			mutate:  func(c *model.SMTPSettings) { c.From = "" },
+			mutate:  func(c *SMTPConfig) { c.From = "" },
 			wantErr: badFrom,
 		},
 		{
 			name:    "from empty address",
-			mutate:  func(c *model.SMTPSettings) { c.From = "AIGate <>" },
+			mutate:  func(c *SMTPConfig) { c.From = "AIGate <>" },
 			wantErr: badFrom,
 		},
 		{
 			name:    "from display name only",
-			mutate:  func(c *model.SMTPSettings) { c.From = "AIGate" },
+			mutate:  func(c *SMTPConfig) { c.From = "AIGate" },
 			wantErr: badFrom,
 		},
 		{
 			name: "username without password",
-			mutate: func(c *model.SMTPSettings) {
+			mutate: func(c *SMTPConfig) {
 				c.Username = "notify"
 				c.Password = ""
 			},
@@ -171,7 +171,7 @@ func TestValidateSMTPSettings(t *testing.T) {
 		},
 		{
 			name: "empty username without password",
-			mutate: func(c *model.SMTPSettings) {
+			mutate: func(c *SMTPConfig) {
 				c.Username = ""
 				c.Password = ""
 			},
@@ -182,24 +182,24 @@ func TestValidateSMTPSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := valid()
 			tc.mutate(cfg)
-			err := ValidateSMTPSettings(cfg)
+			err := ValidateSMTPConfig(cfg)
 			if tc.wantErr == "" {
 				if err != nil {
-					t.Fatalf("ValidateSMTPSettings error = %v, want nil", err)
+					t.Fatalf("ValidateSMTPConfig error = %v, want nil", err)
 				}
 				return
 			}
 			if err == nil {
-				t.Fatalf("ValidateSMTPSettings error = nil, want %q", tc.wantErr)
+				t.Fatalf("ValidateSMTPConfig error = nil, want %q", tc.wantErr)
 			}
 			if err.Error() != tc.wantErr {
-				t.Fatalf("ValidateSMTPSettings error = %q, want %q", err.Error(), tc.wantErr)
+				t.Fatalf("ValidateSMTPConfig error = %q, want %q", err.Error(), tc.wantErr)
 			}
 		})
 	}
 
 	t.Run("host empty skips host-specific checks", func(t *testing.T) {
-		cfg := &model.SMTPSettings{
+		cfg := &SMTPConfig{
 			Host:     "",
 			Port:     0,
 			From:     "",
@@ -207,31 +207,31 @@ func TestValidateSMTPSettings(t *testing.T) {
 			Password: "",
 			Security: "none",
 		}
-		if err := ValidateSMTPSettings(cfg); err != nil {
-			t.Fatalf("ValidateSMTPSettings(host empty) error = %v, want nil", err)
+		if err := ValidateSMTPConfig(cfg); err != nil {
+			t.Fatalf("ValidateSMTPConfig(host empty) error = %v, want nil", err)
 		}
 	})
 
 	t.Run("host empty still validates security", func(t *testing.T) {
-		cfg := &model.SMTPSettings{Host: "", Security: "bogus"}
-		err := ValidateSMTPSettings(cfg)
+		cfg := &SMTPConfig{Host: "", Security: "bogus"}
+		err := ValidateSMTPConfig(cfg)
 		if err == nil || err.Error() != "smtp_security must be one of none, starttls, tls" {
-			t.Fatalf("ValidateSMTPSettings(host empty, bad security) error = %v", err)
+			t.Fatalf("ValidateSMTPConfig(host empty, bad security) error = %v", err)
 		}
 	})
 
 	t.Run("host empty still validates public base url", func(t *testing.T) {
-		cfg := &model.SMTPSettings{Host: "", Security: "none", PublicBaseURL: "not-a-url"}
-		err := ValidateSMTPSettings(cfg)
+		cfg := &SMTPConfig{Host: "", Security: "none", PublicBaseURL: "not-a-url"}
+		err := ValidateSMTPConfig(cfg)
 		if err == nil || err.Error() != badPublicBase {
-			t.Fatalf("ValidateSMTPSettings(host empty, bad public base) error = %v", err)
+			t.Fatalf("ValidateSMTPConfig(host empty, bad public base) error = %v", err)
 		}
 	})
 
 	t.Run("nil config fails security check", func(t *testing.T) {
-		err := ValidateSMTPSettings(nil)
+		err := ValidateSMTPConfig(nil)
 		if err == nil || err.Error() != "smtp_security must be one of none, starttls, tls" {
-			t.Fatalf("ValidateSMTPSettings(nil) error = %v", err)
+			t.Fatalf("ValidateSMTPConfig(nil) error = %v", err)
 		}
 	})
 }
@@ -257,7 +257,7 @@ func decodeMailBody(t *testing.T, data []byte) string {
 // TestMailHeadersAndBody 校验邮件头（RFC2047 主题、Date、Message-ID、MIME 头）、
 // base64 正文折行、链接行拼接条件与 CRLF 注入拒绝。
 func TestMailHeadersAndBody(t *testing.T) {
-	cfg := &model.SMTPSettings{
+	cfg := &SMTPConfig{
 		Host:          "smtp.example.com",
 		Port:          587,
 		From:          "AIGate <no-reply@example.com>",
@@ -373,7 +373,7 @@ func TestMailHeadersAndBody(t *testing.T) {
 // TestMailFromHeaderRFC2047EncodesDisplayName 校验非 ASCII 显示名的 From 头按 RFC 2047 编码，
 // 解码后还原为配置的发件人地址。
 func TestMailFromHeaderRFC2047EncodesDisplayName(t *testing.T) {
-	cfg := &model.SMTPSettings{
+	cfg := &SMTPConfig{
 		Host:     "smtp.example.com",
 		Port:     587,
 		From:     "告警机器人 <no-reply@example.com>",
@@ -411,7 +411,7 @@ func TestTLSConfigVerification(t *testing.T) {
 	t.Run("starttls", func(t *testing.T) {
 		serverTLS, pool := NewFakeTLS(t)
 		fake := StartFakeSMTP(t, FakeSMTPOptions{TLSConfig: serverTLS})
-		cfg := &model.SMTPSettings{
+		cfg := &SMTPConfig{
 			Host:     "localhost",
 			Port:     fake.Port,
 			From:     "AIGate <no-reply@example.com>",
@@ -441,7 +441,7 @@ func TestTLSConfigVerification(t *testing.T) {
 	t.Run("implicit tls", func(t *testing.T) {
 		serverTLS, pool := NewFakeTLS(t)
 		fake := StartFakeSMTP(t, FakeSMTPOptions{TLSConfig: serverTLS, ImplicitTLS: true})
-		cfg := &model.SMTPSettings{
+		cfg := &SMTPConfig{
 			Host:     "localhost",
 			Port:     fake.Port,
 			From:     "AIGate <no-reply@example.com>",
@@ -471,10 +471,10 @@ func TestServiceSendsWithInjectedRootCAs(t *testing.T) {
 	store := newNotifStore(t)
 	serverTLS, pool := NewFakeTLS(t)
 	fake := StartFakeSMTP(t, FakeSMTPOptions{TLSConfig: serverTLS})
-	configureNotifSMTP(t, store, fake, "starttls")
+	smtp := configureNotifSMTP(fake, "starttls")
 	userID := seedNotifUser(t, store, "admin@example.com", model.RoleAdmin, true)
 
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, smtp)
 	svc.rootCAs = pool
 	svc.Start()
 	t.Cleanup(func() { svc.Stop(context.Background()) })

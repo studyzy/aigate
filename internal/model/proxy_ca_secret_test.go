@@ -49,7 +49,7 @@ func readProxyCAKeyValue(t *testing.T, db *gorm.DB, id uint) string {
 // TestProxyCASecretReencryptAndRotate 覆盖：
 // 明文 proxy_ca_key 经 ReencryptSecrets 就地加密（已封存的旧钥行跳过）；
 // 切换主密钥后 RotateSecrets 把旧钥密文轮换为当前钥密文，去掉旧钥仍可解；
-// CountSecretRows 返回该列（索引 7）且计数正确。
+// CountSecretRows 返回该列（索引 5）且计数正确。
 func TestProxyCASecretReencryptAndRotate(t *testing.T) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 	store, dsn := newTestStoreAt(t)
@@ -67,13 +67,13 @@ func TestProxyCASecretReencryptAndRotate(t *testing.T) {
 	oldID := insertProxyCAKeyRow(t, db, oldCipher)
 	plainID := insertProxyCAKeyRow(t, db, "proxy-ca-plain-key")
 
-	// 明文 → 密文迁移：明文行被加密，已封存行计入 skipped；空 smtp/oidc 列同样计入 skipped。
+	// 明文 → 密文迁移：明文行被加密，已封存行计入 skipped。
 	migrated, skipped, failed, err := model.ReencryptSecrets(ctx, store)
 	if err != nil {
 		t.Fatalf("ReencryptSecrets: %v", err)
 	}
-	if migrated != 1 || skipped != 5 || failed != 0 {
-		t.Fatalf("ReencryptSecrets = (migrated=%d skipped=%d failed=%d), want (1,5,0)", migrated, skipped, failed)
+	if migrated != 1 || skipped != 1 || failed != 0 {
+		t.Fatalf("ReencryptSecrets = (migrated=%d skipped=%d failed=%d), want (1,1,0)", migrated, skipped, failed)
 	}
 	rawPlain := readProxyCAKeyValue(t, db, plainID)
 	if !crypto.IsSealed(rawPlain) {
@@ -127,12 +127,12 @@ func TestProxyCASecretReencryptAndRotate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountSecretRows: %v", err)
 	}
-	if len(counts) != 8 {
-		t.Fatalf("CountSecretRows len = %d, want 8", len(counts))
+	if len(counts) != 6 {
+		t.Fatalf("CountSecretRows len = %d, want 6", len(counts))
 	}
-	got := counts[7]
+	got := counts[5]
 	want := model.SecretColumnCounts{Table: "settings", Column: "proxy_ca_key", CurrentKey: 2}
 	if got != want {
-		t.Fatalf("CountSecretRows[7] = %+v, want %+v", got, want)
+		t.Fatalf("CountSecretRows[5] = %+v, want %+v", got, want)
 	}
 }

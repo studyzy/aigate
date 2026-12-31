@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,17 @@ const (
 	oidcFailureRedirect = "/ui/login?sso_error=1"
 )
 
+// OIDCConfig 是启动配置注入的 OIDC 单点登录配置。
+// 与站点公开地址一起在启动时由 config 校验；handler 侧仍按需校验 public_base_url 形态。
+type OIDCConfig struct {
+	Enabled       bool
+	IssuerURL     string
+	ClientID      string
+	ClientSecret  string
+	DisplayName   string
+	PublicBaseURL string
+}
+
 // oidcProviderInfo 是登录页可见的 OIDC 公开信息（不含 issuer 与任何密钥）。
 type oidcProviderInfo struct {
 	Enabled     bool   `json:"enabled"`
@@ -58,31 +70,21 @@ type oidcProvidersResponse struct {
 }
 
 // handleOIDCProviders 实现 GET /api/auth/providers：返回登录页是否需要展示 SSO 入口与展示名。
-func handleOIDCProviders(store *model.Store) http.HandlerFunc {
+func handleOIDCProviders(cfg OIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		st, err := store.GetSettings(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
 		httpx.WriteJSON(w, http.StatusOK, oidcProvidersResponse{OIDC: oidcProviderInfo{
-			Enabled:     st.OIDCEnabled,
-			DisplayName: st.OIDCDisplayName,
+			Enabled:     cfg.Enabled,
+			DisplayName: cfg.DisplayName,
 		}})
 	}
 }
 
-// handleOIDCStart 实现 GET /api/auth/oidc/start：按当前设置发起一次授权码 + PKCE 登录流程。
+// handleOIDCStart 实现 GET /api/auth/oidc/start：按启动配置发起一次授权码 + PKCE 登录流程。
 // 未启用返回 404；内部错误或发现失败只跳转登录页错误提示，不泄露任何敏感值。
-func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.HandlerFunc {
+func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter, oidcCfg OIDCConfig) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		st, err := store.GetOIDCSettings(ctx)
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		if !st.Enabled {
+		if !oidcCfg.Enabled {
 			httpx.WriteError(w, http.StatusNotFound, "oidc login is not enabled")
 			return
 		}
@@ -103,12 +105,17 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 				return
 			}
 		}
+		if !oidcPublicBaseURLOK(oidcCfg.PublicBaseURL) {
+			logger.Warn("oidc start failed", "stage", "validate config", "error", "public base url is missing or not a bare origin")
+			oidcFailureRedirectHandler(w, r)
+			return
+		}
 
 		cfg := oidc.Config{
-			Issuer:       st.IssuerURL,
-			ClientID:     st.ClientID,
-			ClientSecret: st.ClientSecret,
-			RedirectURI:  oidcRedirectURI(st.PublicBaseURL),
+			Issuer:       oidcCfg.IssuerURL,
+			ClientID:     oidcCfg.ClientID,
+			ClientSecret: oidcCfg.ClientSecret,
+			RedirectURI:  oidcRedirectURI(oidcCfg.PublicBaseURL),
 		}
 		meta, err := oidc.Discover(ctx, cfg)
 		if err != nil {
@@ -166,7 +173,7 @@ func handleOIDCStart(store *model.Store, limiter ratelimit.Limiter) http.Handler
 // 授权码换 token、ID Token 校验、自动建号与会话下发。
 // 任何失败都只把浏览器重建到登录页错误提示；失败阶段与错误原因以 logger 记录，
 // 绝不记录或返回 state、nonce、code、code_verifier、token、client_secret 等敏感值。
-func handleOIDCCallback(store *model.Store, onUserCreated func(uint)) http.HandlerFunc {
+func handleOIDCCallback(store *model.Store, oidcCfg OIDCConfig, onUserCreated func(uint)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		query := r.URL.Query()
@@ -206,7 +213,7 @@ func handleOIDCCallback(store *model.Store, onUserCreated func(uint)) http.Handl
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
-		cfg, meta, ok := oidcCallbackConfig(ctx, store)
+		cfg, meta, ok := oidcCallbackConfig(ctx, store, oidcCfg)
 		if !ok {
 			oidcFailureRedirectHandler(w, r)
 			return
@@ -261,23 +268,22 @@ func handleOIDCCallback(store *model.Store, onUserCreated func(uint)) http.Handl
 	}
 }
 
-// oidcCallbackConfig 按当前设置构造回调使用的 OIDC 配置并拉取 discovery 文档。
+// oidcCallbackConfig 按启动配置构造回调使用的 OIDC 配置并拉取 discovery 文档。
 // 未启用、配置项缺失或 discovery 失败时记录阶段日志并返回 ok=false。
-func oidcCallbackConfig(ctx context.Context, store *model.Store) (oidc.Config, *oidc.ProviderMetadata, bool) {
-	st, err := store.GetOIDCSettings(ctx)
-	if err != nil {
-		logger.Warn("oidc callback failed", "stage", "load settings", "error", err)
-		return oidc.Config{}, nil, false
-	}
-	if st == nil || !st.Enabled || strings.TrimSpace(st.IssuerURL) == "" || strings.TrimSpace(st.ClientID) == "" {
+func oidcCallbackConfig(ctx context.Context, store *model.Store, oidcCfg OIDCConfig) (oidc.Config, *oidc.ProviderMetadata, bool) {
+	if !oidcCfg.Enabled || strings.TrimSpace(oidcCfg.IssuerURL) == "" || strings.TrimSpace(oidcCfg.ClientID) == "" {
 		logger.Warn("oidc callback failed", "stage", "load settings", "error", "oidc login is not configured")
 		return oidc.Config{}, nil, false
 	}
+	if !oidcPublicBaseURLOK(oidcCfg.PublicBaseURL) {
+		logger.Warn("oidc callback failed", "stage", "validate config", "error", "public base url is missing or not a bare origin")
+		return oidc.Config{}, nil, false
+	}
 	cfg := oidc.Config{
-		Issuer:       st.IssuerURL,
-		ClientID:     st.ClientID,
-		ClientSecret: st.ClientSecret,
-		RedirectURI:  oidcRedirectURI(st.PublicBaseURL),
+		Issuer:       oidcCfg.IssuerURL,
+		ClientID:     oidcCfg.ClientID,
+		ClientSecret: oidcCfg.ClientSecret,
+		RedirectURI:  oidcRedirectURI(oidcCfg.PublicBaseURL),
 	}
 	meta, err := oidc.Discover(ctx, cfg)
 	if err != nil {
@@ -411,6 +417,19 @@ func pkceChallenge(verifier string) string {
 // oidcRedirectURI 把站点公开地址与回调路径拼成 redirect_uri。
 func oidcRedirectURI(publicBaseURL string) string {
 	return strings.TrimRight(publicBaseURL, "/") + oidcCallbackPath
+}
+
+// oidcPublicBaseURLOK 报告 public_base_url 是否可用于拼装 redirect_uri：
+// 必须非空、可解析，且路径为空或仅为根路径 "/"（不允许带子路径）。
+func oidcPublicBaseURLOK(publicBaseURL string) bool {
+	if publicBaseURL == "" {
+		return false
+	}
+	u, err := url.Parse(publicBaseURL)
+	if err != nil {
+		return false
+	}
+	return u.Path == "" || u.Path == "/"
 }
 
 // oidcFailureRedirectHandler 统一处理 OIDC 登录失败：只把浏览器重建到登录页并标记 sso_error；

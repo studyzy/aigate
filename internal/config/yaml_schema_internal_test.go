@@ -33,20 +33,20 @@ func writeSchemaYAML(t *testing.T, content string) string {
 	return path
 }
 
-// TestYAMLSchemaBuild：叶子表 52 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
+// TestYAMLSchemaBuild：叶子表 64 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
 func TestYAMLSchemaBuild(t *testing.T) {
-	if got := len(yamlLeaves); got != 52 {
-		t.Fatalf("len(yamlLeaves) = %d, want 52", got)
+	if got := len(yamlLeaves); got != 64 {
+		t.Fatalf("len(yamlLeaves) = %d, want 64", got)
 	}
 	schema := defaultYAMLSchema
-	if got := len(schema.leaves); got != 52 {
-		t.Fatalf("len(schema.leaves) = %d, want 52", got)
+	if got := len(schema.leaves); got != 64 {
+		t.Fatalf("len(schema.leaves) = %d, want 64", got)
 	}
-	if got := len(schema.leafByPath); got != 52 {
-		t.Fatalf("len(schema.leafByPath) = %d, want 52", got)
+	if got := len(schema.leafByPath); got != 64 {
+		t.Fatalf("len(schema.leafByPath) = %d, want 64", got)
 	}
-	if got := len(schema.pathByKey); got != 52 {
-		t.Fatalf("len(schema.pathByKey) = %d, want 52", got)
+	if got := len(schema.pathByKey); got != 64 {
+		t.Fatalf("len(schema.pathByKey) = %d, want 64", got)
 	}
 	for _, leaf := range yamlLeaves {
 		if schema.sections[leaf.path] {
@@ -59,7 +59,7 @@ func TestYAMLSchemaBuild(t *testing.T) {
 			t.Errorf("pathByKey[%q] = %q, want %q", leaf.key, got, leaf.path)
 		}
 	}
-	for _, section := range []string{"server", "security.crypto", "integrations.request-log", "cluster.alerts"} {
+	for _, section := range []string{"server", "security.crypto", "integrations.request-log", "cluster.alerts", "oidc", "email"} {
 		if !schema.sections[section] {
 			t.Errorf("sections[%q] = false, want true", section)
 		}
@@ -72,6 +72,15 @@ func TestYAMLSchemaBuild(t *testing.T) {
 	}
 	if got := schema.pathByKey["db-dsn"]; got != "database.dsn" {
 		t.Errorf("pathByKey[\"db-dsn\"] = %q, want %q", got, "database.dsn")
+	}
+	if got := schema.pathByKey["oidc-enabled"]; got != "oidc.enabled" {
+		t.Errorf("pathByKey[\"oidc-enabled\"] = %q, want %q", got, "oidc.enabled")
+	}
+	if got := schema.pathByKey["smtp-host"]; got != "email.host" {
+		t.Errorf("pathByKey[\"smtp-host\"] = %q, want %q", got, "email.host")
+	}
+	if got := schema.pathByKey["public-base-url"]; got != "server.public-base-url" {
+		t.Errorf("pathByKey[\"public-base-url\"] = %q, want %q", got, "server.public-base-url")
 	}
 	if _, ok := schema.pathByKey["config"]; ok {
 		t.Error("pathByKey[\"config\"] should not exist")
@@ -97,8 +106,8 @@ func TestYAMLSchemaMatchesConfig(t *testing.T) {
 		}
 		fieldKinds[tag] = configFieldKind(t, field)
 	}
-	if got := len(fieldKinds); got != 52 {
-		t.Errorf("Config mapstructure tag count = %d, want 52", got)
+	if got := len(fieldKinds); got != 64 {
+		t.Errorf("Config mapstructure tag count = %d, want 64", got)
 	}
 	leafKinds := map[string]string{}
 	for _, leaf := range yamlLeaves {

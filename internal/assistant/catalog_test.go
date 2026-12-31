@@ -810,8 +810,8 @@ func TestCatalogSecretFieldsMatchSanitizerRules(t *testing.T) {
 	if !ok {
 		t.Fatalf("目录缺少 PUT /admin/settings")
 	}
-	if !catalogSliceContains(settings.SecretFields, "smtp_password") {
-		t.Fatalf("PUT /admin/settings SecretFields=%v 应含 smtp_password", settings.SecretFields)
+	if catalogSliceContains(settings.SecretFields, "smtp_password") {
+		t.Fatalf("PUT /admin/settings SecretFields=%v 不应含 smtp_password（SMTP 配置已迁至 YAML）", settings.SecretFields)
 	}
 	for _, key := range []string{"post /admin/credentials", "put /admin/credentials/{id}"} {
 		op, ok := catalogByKey(t, cat)[key]

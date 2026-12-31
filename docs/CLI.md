@@ -433,8 +433,8 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
 > **Security warning**: a `--data` JSON literal appears in argv and can be seen by `ps`,
 > shell history, or process listings. **Bodies containing sensitive fields — the transient
 > `api_key` of `provider-models discover` / `probe-protocols`, credential `secrets[].value`,
-> passwords (`password`, `current_password`, `new_password`, `smtp_password`), OIDC client secret
-> (`oidc_client_secret`), assistant approval `secrets`, custom header maps
+> passwords (`password`, `current_password`, `new_password`), assistant approval `secrets`,
+> custom header maps
 > (`custom_headers`, `custom_http_headers`, `upstream_headers`), import plaintext `token`
 > values, or webhook `secret` — must use `--data @file` or `--data -`;
 > never put them in argv.** Provider models no longer carry a stored `api_key`: they
@@ -536,19 +536,12 @@ aigatectl mcp import-openapi --data @manifest.json             # manifest file i
   validates `api_key_id` (must exist and be un-deleted), the identity fields (no `|`, no
   whitespace in the required fields, at most 128 bytes) and the one-active-binding-per-key
   constraint, answering `400` or `409`.
-- `settings update` forwards `--data` verbatim to `PUT /admin/settings`. Alongside the general
-  settings fields it accepts the OIDC fields `oidc_enabled`, `oidc_issuer_url`,
-  `oidc_client_id`, `oidc_client_secret` (write-only: pass it through `--data @file` or
-  `--data -`, never as an inline literal) and `oidc_display_name`; `oidc_client_secret_set` is
-  read-only and ignored in requests. The OIDC redirect URI is not a field: it is derived from
-  `public_base_url` as `<public_base_url>/api/auth/oidc/callback`. Enabling OIDC requires
-  `public_base_url` to be a bare origin with no path (otherwise 400
-  `public_base_url must not contain a path when oidc is enabled`); an existing value with a path
-  such as the legacy `/ui` example must be changed to the bare origin first, because notification
-  links append UI paths such as `/ui/...`. `oidc_issuer_url` must exactly match the IdP's `issuer`
-  value byte-for-byte, including any trailing slash. The `/api/auth/*` endpoints
-  (providers, session login and OIDC start/callback) are browser-only and have no `aigatectl`
-  commands.
+- `settings update` forwards `--data` verbatim to `PUT /admin/settings`. The SMTP 6, `public_base_url`
+  and OIDC 5 fields have moved out of that API and are configured via the YAML `email` / `oidc`
+  sections and `server.public-base-url` (or the matching flags / environment variables);
+  `settings update` no longer accepts these 12 fields (the gateway ignores them with JSON
+  default semantics if passed). The `/api/auth/*` endpoints
+  (providers, session login and OIDC start/callback) have no `aigatectl` commands.
 - The three `proxy` commands wrap `/admin/proxy/*`: `proxy config-get` returns the process
   `proxy_enabled` flag and the stored host rules; `proxy config-update --data` replaces the
   host rules on `PUT /admin/proxy/config` (strict validation: DNS hosts only, no scheme, port,
