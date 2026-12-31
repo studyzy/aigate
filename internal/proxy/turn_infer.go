@@ -469,9 +469,13 @@ func stripTagBlock(s string, pair tagPair) string {
 // autoSessionPrefix 是派生会话标识的固定前缀：显式会话缺失时由首条真人提问派生。
 const autoSessionPrefix = "aigate-auto:"
 
-// deriveAutoSessionID 由首条真人提问派生会话标识：固定前缀加该消息 SHA-256 十六进制的前 32 位。
-func deriveAutoSessionID(firstUserMessage string) string {
-	sum := sha256.Sum256([]byte(firstUserMessage))
+// deriveAutoSessionID 由 Agent 与首条真人提问派生会话标识：固定前缀加 [agent, firstUserMessage]
+// JSON 数组的 SHA-256 十六进制前 32 位。Agent 纳入哈希使不同 Agent 的首问相同也不合并到同一
+// 会话与轮次；Agent 为空串时仅用空串占位，不回退旧公式（升级后新请求按新公式派生，历史行不回填）。
+func deriveAutoSessionID(agent, firstUserMessage string) string {
+	// 元素均为 JSON 基础类型，Marshal 不会失败。
+	payload, _ := json.Marshal([]any{agent, firstUserMessage})
+	sum := sha256.Sum256(payload)
 	return autoSessionPrefix + hex.EncodeToString(sum[:])[:32]
 }
 

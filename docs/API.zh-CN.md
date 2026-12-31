@@ -3463,8 +3463,9 @@ curl -X POST http://127.0.0.1:8080/admin/user-groups \
 辅助请求、非有状态 Responses（仅带 `previous_response_id` / `conversation` 续接且无 `turn_id`）且
 请求体存在计入的真人用户消息时，按「显式会话标识（或派生会话标识）+ 计入用户消息序列」推断；显式
 会话标识来自 `settings.session_identify_rules` 头部规则与请求体兜底（见下文「会话识别规则」），全部
-缺失时由首条计入用户消息派生 `aigate-auto:<sha256(首条计入消息)前32位>`（44 字节）会话标识并按
-API Key 作用域填入会话键（同一首条消息的不同会话会合并）。Codex 提供 `turn_id` 时仍精确分组；已知
+缺失时由 Agent 与首条计入用户消息派生 `aigate-auto:<sha256([Agent, 首条计入消息] JSON 数组)前32位>`
+（44 字节）会话标识并按 API Key 作用域填入会话键（同 Agent 下同一首条消息的不同会话仍会合并；不同
+Agent 不合并）。Codex 提供 `turn_id` 时仍精确分组；已知
 客户端（DSH、omp、Claude Code CLI、pi、Kilo Code、Codex）的注入消息过滤与辅助请求判定规则保持不变
 （见下）。辅助请求、有状态 Responses、非 chat 入口或没有计入用户消息的请求按 `single` 处理且不派生
 会话。
@@ -3644,11 +3645,11 @@ API Key 作用域（`api_key_id` + 标识哈希）：同一 `session_id` 在不�
 历史 `llm_usage_logs` 会话在升级/启动时一次性回填 `sessions`（无会话标识的旧行不出现）。
 
 无显式会话标识的 chat 请求在轮次推断成功时由派生标识进入会话列表：派生标识为
-`aigate-auto:<sha256(首条计入用户消息)前32位>`，`session_id` 以 `aigate-auto:` 开头（非 chat 入口、
+`aigate-auto:<sha256([Agent, 首条计入用户消息] JSON 数组)前32位>`，`session_id` 以 `aigate-auto:` 开头（非 chat 入口、
 辅助请求、有状态 Responses 与无计入用户消息的请求不派生，仍不进入会话列表）。派生会话只按
-API Key 作用域与首条计入用户消息分组；已知限制是同一 API Key 下首条计入用户消息相同的不同会话会
-合并为一个会话，计入用户消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）；不同 API Key
-之间不合并。
+API Key 作用域、Agent 与首条计入用户消息分组；已知限制是同一 API Key 同 Agent 下首条计入用户消息
+相同的不同会话会合并为一个会话，计入用户消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）；
+不同 API Key 或不同 Agent 之间不合并。
 
 归属与元数据：`api_key_id` / `user_id` / `group_id` / `session_id` / `parent_session_id` 取自
 `sessions` 实体。实体在首次写入用量账本时记录当时的归属快照；后续只补空字段，不覆盖已有归属。

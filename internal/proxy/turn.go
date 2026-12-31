@@ -15,7 +15,7 @@ package proxy
 
 // 本文件是轮次判定的纯函数与每请求上下文持有者：请求头优先分组；其余 chat 请求按声明表驱动
 // 的规则（turn_profiles.go）抽取计入的真人用户消息，由通用引擎（turn_infer.go）按用户消息
-// 序列推断分组；显式会话缺失时由首条真人提问派生 aigate-auto: 会话。辅助请求、有状态 Responses
+// 序列推断分组；显式会话缺失时由 Agent 与首条真人提问派生 aigate-auto: 会话。辅助请求、有状态 Responses
 // 续接、非 chat 入口或没有计入消息时生成随机的单条请求轮次键。轮次判定结果由用量记账消费，
 // 并供路由决策频率（per_message）复用。
 
@@ -98,8 +98,8 @@ func computeTurnInfo(r *http.Request, apiKeyID uint, kind IngressKind, reqBody m
 //  5. Responses 仅凭 previous_response_id / conversation 续接 → 单条：既不从原始请求体推断，
 //     也不使用服务端合并后的历史；
 //  6. 其余 chat 请求按声明表规则抽取计入的真人用户消息：命中整请求单条标记或没有计入消息 →
-//     单条；否则按会话标识 + 计入消息序列哈希推断分组，显式会话缺失时由首条计入消息派生
-//     aigate-auto: 会话并同样填入 SessionID/SessionKey；
+//     单条；否则按会话标识 + 计入消息序列哈希推断分组，显式会话缺失时由 Agent 与首条计入消息
+//     派生 aigate-auto: 会话并同样填入 SessionID/SessionKey；
 //  7. 其余 → 单条：Source/TurnID 为空、Key 为随机每请求键。
 func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[string]any, sessionID string) turnInfo {
 	if id := turnHeaderID(r); id != "" {
@@ -137,7 +137,7 @@ func classifyTurn(r *http.Request, apiKeyID uint, kind IngressKind, reqBody map[
 	session := sessionID
 	derived := false
 	if session == "" {
-		session = deriveAutoSessionID(texts[0])
+		session = deriveAutoSessionID(sessionRuleAgent(r, reqBody), texts[0])
 		derived = true
 	}
 	info := turnInfo{

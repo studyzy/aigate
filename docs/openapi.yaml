@@ -5811,8 +5811,9 @@ paths:
         opencode 等）在非辅助请求、非有状态 Responses（仅 `previous_response_id` / `conversation`
         续接且无 `turn_id`；Codex 的 `turn_id` 优先）且存在计入的真人用户消息时，按「显式或派生
         会话标识 + 计入用户消息序列」推断；
-        显式会话标识缺失时由首条计入用户消息派生 `aigate-auto:<sha256(首条计入消息)前32位>`
-        （44 字节）会话；Codex 提供 `turn_id` 时仍按会话 + `turn_id` 精确分组；已知客户端
+        显式会话标识缺失时由 Agent 与首条计入用户消息派生
+        `aigate-auto:<sha256([Agent, 首条计入消息] JSON 数组)前32位>`（44 字节）会话（同 Agent 同首条消息
+        仍合并、不同 Agent 不合并）；Codex 提供 `turn_id` 时仍按会话 + `turn_id` 精确分组；已知客户端
         （DSH / omp / Claude Code CLI / pi / Kilo Code / Codex）的注入消息与辅助请求规则不变；
         辅助请求、有状态 Responses、非 chat 入口与无计入用户消息的请求为 `single`。
       security:
@@ -5867,9 +5868,9 @@ paths:
         取会话内匹配调用最早的 `created_at`，`ended_at` 取最晚的 `created_at + latency`。
         `sessions` 恒为数组（空结果 `[]`），`currency` 取设置中的结算币种。
         无显式会话标识的 chat 请求在轮次推断成功时由派生标识
-        `aigate-auto:<sha256(首条计入用户消息)前32位>` 进入会话列表（`session_id` 以 `aigate-auto:` 开头）。
-        已知限制：派生标识按内容碰撞——同一 API Key 下首条计入用户消息相同的不同会话会合并为一个
-        会话，计入消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）。
+        `aigate-auto:<sha256([Agent, 首条计入用户消息] JSON 数组)前32位>` 进入会话列表（`session_id` 以 `aigate-auto:` 开头）。
+        已知限制：派生标识按内容与 Agent 碰撞——同一 API Key 同 Agent 下首条计入用户消息相同的不同会话
+        会合并为一个会话，计入消息序列完全相同的轮次也会合并（例如同内容重复脚本/请求）；不同 Agent 不合并。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -14857,7 +14858,7 @@ components:
             `inferred` 对 Codex 按客户端 `turn_id`（或回退会话与计入用户消息序列）分组，其余 chat
             客户端（含无会话标识的 opencode 等）在非辅助、非有状态 Responses（无 `turn_id`，Codex
             的 `turn_id` 优先）且存在计入用户消息时按
-            显式或派生会话标识 + 计入用户消息序列推断（显式会话缺失时派生 `aigate-auto:` 会话，
+            显式或派生会话标识 + 计入用户消息序列推断（显式会话缺失时由 Agent 与首条计入用户消息派生 `aigate-auto:` 会话，
             已知客户端保留注入消息/辅助请求规则）；历史行、无轮次信息的调用与辅助请求映射为 `single`
         turn_id:
           type: string

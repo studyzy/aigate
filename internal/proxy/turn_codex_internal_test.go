@@ -199,7 +199,7 @@ func TestComputeTurnInfo_CodexDetectionAndMetadataSources(t *testing.T) {
 	// 规则推断并派生会话。
 	rPlain := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	if got := computeTurnInfo(rPlain, 7, KindChat, flatBody); got.Source != "inferred" ||
-		got.SessionID != deriveAutoSessionID("hello") || got.Key == flatGot.Key {
+		got.SessionID != deriveAutoSessionID("", "hello") || got.Key == flatGot.Key {
 		t.Fatalf("non-Codex client_metadata must not trigger Codex grouping (generic derived inference): %+v", got)
 	}
 }
@@ -314,7 +314,7 @@ func TestComputeTurnInfo_CodexFallbackWithoutTurnID(t *testing.T) {
 
 	// 无会话标识（无头也无 prompt_cache_key 与 client_metadata）时按首条真人提问派生会话并推断。
 	bare := computeTurnInfo(r, 7, KindChat, map[string]any{"input": []any{codexTestUser("hi")}})
-	if bare.Source != "inferred" || bare.SessionID != deriveAutoSessionID("hi") || len(bare.SessionKey) != 64 || len(bare.Key) != 64 {
+	if bare.Source != "inferred" || bare.SessionID != deriveAutoSessionID("codex", "hi") || len(bare.SessionKey) != 64 || len(bare.Key) != 64 {
 		t.Fatalf("Codex without session and turn_id must derive generic inference: %+v", bare)
 	}
 }

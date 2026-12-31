@@ -151,7 +151,7 @@ func TestComputeTurnInfo_KiloSessionSources(t *testing.T) {
 	over.Header.Set("User-Agent", kiloTestUA)
 	over.Header.Set("x-session-id", strings.Repeat("a", maxSessionIDLen+1))
 	if got := computeTurnInfo(over, 7, KindChat, kiloTestBody(msgs...)); got.Source != "inferred" ||
-		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionID != deriveAutoSessionID("hello") || got.SessionKey == "" {
+		!strings.HasPrefix(got.SessionID, "aigate-auto:") || got.SessionID != deriveAutoSessionID("kilo-code", "hello") || got.SessionKey == "" {
 		t.Fatalf("oversized Kilo session header must derive a generic session: %+v", got)
 	}
 }
