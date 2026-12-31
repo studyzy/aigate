@@ -239,7 +239,11 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     KEY `idx_llm_usage_logs_turn_key` (`turn_key`),
     KEY `idx_llm_usage_logs_request_id` (`request_id`),
     KEY `idx_llm_usage_logs_session_key` (`session_key`),
-    KEY `idx_llm_usage_logs_created_at` (`created_at`)
+    KEY `idx_llm_usage_logs_created_at` (`created_at`),
+    KEY `idx_llm_usage_quota_api_key` (`api_key_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_user` (`user_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_group` (`group_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_provider_model` (`provider_model_id`, `count_toward_quota`, `created_at`, `total_tokens`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Quota ledger row-lock buckets: one row per (scope, scope_id, unit, window_start, window_end).

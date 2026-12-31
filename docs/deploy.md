@@ -150,6 +150,11 @@ columns (its `ALTER TABLE ... ADD COLUMN` statements are non-idempotent; fresh i
 `input_audio_seconds`; no `AFTER` clause on the high-traffic table). Its `ALTER TABLE ... ADD COLUMN`
 statements are non-idempotent; fresh installs from `sql/init.sql` already include them and must not run
 it (SQLite uses AutoMigrate).
+`sql/20261231-quota-sum-indexes.sql` adds four covering composite indexes on `llm_usage_logs` for quota
+window token sums (`idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model` on
+`(<scope_id>, count_toward_quota, created_at, total_tokens)`; no `AFTER` clause, existing single-column
+indexes kept). Its `ALTER TABLE ... ADD KEY` statements are non-idempotent; fresh installs from
+`sql/init.sql` already include them and must not run it (SQLite uses AutoMigrate).
 
 ## Production: Kingbase / openGauss
 

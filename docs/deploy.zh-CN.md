@@ -119,6 +119,11 @@ AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_
 （`input_characters`、`prompt_audio_tokens`、`completion_audio_tokens`、`input_audio_seconds`；
 高流量表不加 `AFTER` 子句）。`ALTER TABLE ... ADD COLUMN` 不可重复执行；全新安装的 `sql/init.sql`
 已包含这些列，不得再执行该脚本（SQLite 由 AutoMigrate 自动加列）。
+`sql/20261231-quota-sum-indexes.sql` 为 `llm_usage_logs` 增加 4 个配额窗口 token 求和覆盖复合索引
+（`idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model`，列序均为
+`(<作用域列>, count_toward_quota, created_at, total_tokens)`；高流量表不加 `AFTER` 子句，保留原有单列索引）。
+`ALTER TABLE ... ADD KEY` 不可重复执行；全新安装的 `sql/init.sql` 已包含这些索引，不得再执行该脚本
+（SQLite 由 AutoMigrate 自动建索引）。
 
 ## 生产：人大金仓 / openGauss
 

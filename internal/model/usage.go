@@ -39,11 +39,11 @@ type LLMUsageLog struct {
 	ID uint `gorm:"primaryKey"`
 	// UsageID 是记账幂等键（32 字节随机数的 64 位十六进制）；历史行为 NULL。
 	UsageID  *string `gorm:"size:64;uniqueIndex:uk_llm_usage_logs_usage_id"`
-	APIKeyID uint    `gorm:"not null;default:0;index"`
-	UserID   uint    `gorm:"not null;default:0;index"`
-	GroupID  uint    `gorm:"not null;default:0;index"`
+	APIKeyID uint    `gorm:"not null;default:0;index;index:idx_llm_usage_quota_api_key,priority:1"`
+	UserID   uint    `gorm:"not null;default:0;index;index:idx_llm_usage_quota_user,priority:1"`
+	GroupID  uint    `gorm:"not null;default:0;index;index:idx_llm_usage_quota_group,priority:1"`
 	// ProviderModelID 是本次请求实际转发到的上游模型（价目与成本按它归属）。
-	ProviderModelID uint `gorm:"not null;default:0"`
+	ProviderModelID uint `gorm:"not null;default:0;index:idx_llm_usage_quota_provider_model,priority:1"`
 	// ServiceModelID 是本次请求命中的下游对外模型（0 表示未经过下游名，如护栏内部直连）。
 	ServiceModelID uint   `gorm:"not null;default:0"`
 	Model          string `gorm:"size:191;not null;default:''"`
@@ -74,7 +74,7 @@ type LLMUsageLog struct {
 	RequestID              string `gorm:"size:64;not null;default:'';index"`
 	PromptTokens           int    `gorm:"not null;default:0"`
 	CompletionTokens       int    `gorm:"not null;default:0"`
-	TotalTokens            int    `gorm:"not null;default:0"`
+	TotalTokens            int    `gorm:"not null;default:0;index:idx_llm_usage_quota_api_key,priority:4;index:idx_llm_usage_quota_user,priority:4;index:idx_llm_usage_quota_group,priority:4;index:idx_llm_usage_quota_provider_model,priority:4"`
 	PromptCacheReadTokens  int    `gorm:"not null;default:0"`
 	PromptCacheWriteTokens int    `gorm:"not null;default:0"`
 	StatusCode             int    `gorm:"not null;default:0"`
@@ -99,7 +99,7 @@ type LLMUsageLog struct {
 	// 用指针承载，是为了能在插入时表达「显式 false」：GORM 对带 default 标记的布尔字段
 	// 在取零值（false）时会改用列默认值（true），使「不计配额」的行被静默写成「计配额」。
 	// 指针非 nil 即视为显式值，写入语义成立。读取时用 CountsTowardQuota() 取默认值 true。
-	CountTowardQuota *bool `gorm:"not null;default:true;column:count_toward_quota"`
+	CountTowardQuota *bool `gorm:"not null;default:true;column:count_toward_quota;index:idx_llm_usage_quota_api_key,priority:2;index:idx_llm_usage_quota_user,priority:2;index:idx_llm_usage_quota_group,priority:2;index:idx_llm_usage_quota_provider_model,priority:2"`
 	// UsageQuantity 是自定义计价的计费数量：per_call 恒为 1，field 为响应提取到的数量；
 	// token 计价与非 2xx / 未计费行为 0。
 	UsageQuantity int64 `gorm:"not null;default:0"`
@@ -108,7 +108,7 @@ type LLMUsageLog struct {
 	PromptAudioTokens     int       `gorm:"not null;default:0"`
 	CompletionAudioTokens int       `gorm:"not null;default:0"`
 	InputAudioSeconds     float64   `gorm:"not null;default:0"`
-	CreatedAt             time.Time `gorm:"not null;index"`
+	CreatedAt             time.Time `gorm:"not null;index;index:idx_llm_usage_quota_api_key,priority:3;index:idx_llm_usage_quota_user,priority:3;index:idx_llm_usage_quota_group,priority:3;index:idx_llm_usage_quota_provider_model,priority:3"`
 	// ReportedCost 是上游自报的本次请求成本（usage.cost），非持久化：
 	// logUsage 用它把自报值带给记账入口计价，不落库。
 	ReportedCost *float64 `gorm:"-"`

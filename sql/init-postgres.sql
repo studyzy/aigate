@@ -250,6 +250,10 @@ CREATE INDEX IF NOT EXISTS "idx_llm_usage_logs_turn_key" ON "llm_usage_logs" ("t
 CREATE INDEX IF NOT EXISTS "idx_llm_usage_logs_request_id" ON "llm_usage_logs" ("request_id");
 CREATE INDEX IF NOT EXISTS "idx_llm_usage_logs_session_key" ON "llm_usage_logs" ("session_key");
 CREATE INDEX IF NOT EXISTS "idx_llm_usage_logs_created_at" ON "llm_usage_logs" ("created_at");
+CREATE INDEX IF NOT EXISTS "idx_llm_usage_quota_api_key" ON "llm_usage_logs" ("api_key_id", "count_toward_quota", "created_at", "total_tokens");
+CREATE INDEX IF NOT EXISTS "idx_llm_usage_quota_user" ON "llm_usage_logs" ("user_id", "count_toward_quota", "created_at", "total_tokens");
+CREATE INDEX IF NOT EXISTS "idx_llm_usage_quota_group" ON "llm_usage_logs" ("group_id", "count_toward_quota", "created_at", "total_tokens");
+CREATE INDEX IF NOT EXISTS "idx_llm_usage_quota_provider_model" ON "llm_usage_logs" ("provider_model_id", "count_toward_quota", "created_at", "total_tokens");
 
 -- Quota ledger row-lock buckets: one row per (scope, scope_id, unit, window_start, window_end).
 -- window_end = 0 means the window has no upper bound. Model: internal/model/quota_ledger.go.
