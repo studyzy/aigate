@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 export const ADMIN_TOKEN = "e2e-admin";
 
@@ -301,4 +301,82 @@ export async function enableAssistantViaAPI(request: APIRequestContext, serviceM
   expect(config.enabled).toBe(true);
   expect(config.ready).toBe(true);
   return config;
+}
+
+/**
+ * chooseSelect 驱动 TDesign Select：点击触发 input，在 document.body 可见下拉面板中按精确文本选选项。
+ * 不用 locator.selectOption（TDesign 非原生 select），不限制在 dialog 内（下拉 portal 在 body 下）。
+ */
+export async function chooseSelect(
+  page: Page,
+  target: { label?: string | RegExp; testId?: string },
+  option: string | RegExp,
+  opts?: { multiple?: boolean },
+): Promise<void> {
+  let trigger: Locator;
+  if (target.testId) {
+    trigger = page.getByTestId(target.testId).locator("input").first();
+  } else if (target.label) {
+    const resolved = page.getByLabel(target.label).first();
+    await expect(resolved).toBeVisible();
+    const tag = await resolved.evaluate((el) => el.tagName.toLowerCase());
+    trigger = tag === "input" || tag === "textarea" ? resolved : resolved.locator("input").first();
+  } else {
+    throw new Error("chooseSelect requires label or testId");
+  }
+  await expect(trigger).toBeEnabled();
+  await trigger.click();
+
+  const panels = page.locator(".t-popup.t-select__dropdown:visible");
+  await expect(panels.last()).toBeVisible();
+  const panel = panels.last();
+  const items = panel.locator("li.t-select-option");
+  const count = await items.count();
+  const indexes: number[] = [];
+  for (let i = 0; i < count; i++) {
+    const txt = ((await items.nth(i).textContent()) ?? "").trim();
+    const ok = typeof option === "string" ? txt === option : option.test(txt);
+    if (ok) indexes.push(i);
+  }
+  if (indexes.length !== 1) {
+    throw new Error(
+      "Expected exactly 1 matching TDesign option for " + String(option) + ", got " + indexes.length,
+    );
+  }
+  await items.nth(indexes[0]).click();
+
+  if (!opts?.multiple) {
+    await expect(panel).toBeHidden();
+  }
+}
+
+/**
+ * fillDateTime 驱动 TDesign DatePicker（allowInput + needConfirm=false；手动输入必须 Enter 提交）。
+ * 输入后 Enter；由调用方原有 URL/状态断言确认生效。TimePicker 请用 fillTime。
+ */
+export async function fillDateTime(
+  scope: Page | Locator,
+  label: string | RegExp,
+  value: string,
+): Promise<void> {
+  const input = scope.getByLabel(label).first();
+  await expect(input).toBeVisible();
+  await input.fill(value);
+  await input.press("Enter");
+}
+
+/**
+ * fillTime 驱动 TDesign TimePicker：已核实 allowInput 仅 blur 后约 150ms 提交、Enter 不提交。
+ * 需要面板确认的路径由调用方另行测试，不在此 helper 内。
+ */
+export async function fillTime(
+  scope: Page | Locator,
+  label: string | RegExp,
+  value: string,
+): Promise<void> {
+  const input = scope.getByLabel(label).first();
+  await expect(input).toBeVisible();
+  await input.fill(value);
+  await input.blur();
+  await expect(input).toHaveValue(value, { timeout: 2000 });
 }
