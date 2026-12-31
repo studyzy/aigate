@@ -16,6 +16,8 @@ package debugsrv_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"testing"
 	"time"
@@ -57,6 +59,7 @@ func TestServerServesPprofOnlyOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /debug/pprof/cmdline err = %v", err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /debug/pprof/cmdline status = %d, want 200", resp.StatusCode)
@@ -66,6 +69,7 @@ func TestServerServesPprofOnlyOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /healthz err = %v", err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET /healthz status = %d, want 404", resp.StatusCode)
@@ -85,5 +89,40 @@ func TestServerServesPprofOnlyOnLoopback(t *testing.T) {
 	}
 	if varSrv, err := debugsrv.Start(""); varSrv != nil || err != nil {
 		t.Fatalf("Start(%q) = (%v, %v), want (nil, nil)", "", varSrv, err)
+	}
+}
+
+// TestServerShutdownFallsBackToClose 验证存在未完成请求的连接时，Shutdown 超时后回退强制关闭并返回 nil。
+func TestServerShutdownFallsBackToClose(t *testing.T) {
+	srv, err := debugsrv.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Start(127.0.0.1:0) err = %v", err)
+	}
+	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
+
+	// 发送不完整请求头，使连接一直处于活跃状态，优雅关闭在超时内无法完成。
+	conn, err := net.Dial("tcp", srv.Addr())
+	if err != nil {
+		t.Fatalf("net.Dial err = %v", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("GET /debug/pprof/profile?seconds=5 HTTP/1.1\r\nHost: partial")); err != nil {
+		t.Fatalf("conn.Write err = %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown err = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("Shutdown took %v, want < 2s", elapsed)
+	}
+
+	client := &http.Client{Timeout: time.Second}
+	if resp, err := client.Get("http://" + srv.Addr() + "/debug/pprof/cmdline"); err == nil {
+		resp.Body.Close()
+		t.Fatal("GET after Shutdown succeeded, want connection error")
 	}
 }

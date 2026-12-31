@@ -94,9 +94,14 @@ func (s *Server) Addr() string {
 }
 
 // Shutdown 优雅关闭调试服务；nil 接收者直接返回 nil。
+// 若优雅关闭因超时等原因失败（例如仍在采样或长连接未释放），回退强制关闭连接并视为正常退出，避免阻塞进程退出。
 func (s *Server) Shutdown(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	return s.srv.Shutdown(ctx)
+	if err := s.srv.Shutdown(ctx); err != nil {
+		_ = s.srv.Close()
+		return nil
+	}
+	return nil
 }
