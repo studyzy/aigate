@@ -397,8 +397,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   upload (rasterized client-side) and restore-default. Icons stay keyed by Agent name, so rules
   sharing a name share one icon; the standalone icon profile panel is removed. Saving rules now
   submits the rules and the rule-derived, deduplicated icon profiles in one click (unreferenced
-  profiles are dropped). The built-in icon library also gains the official `openclaw` and `hermes`
-  marks. Frontend-only change; no backend, API, database or CLI change.
+  profiles are dropped). The built-in icon library also gains the official `openclaw`, `hermes`
+  and `antigravity` marks plus the `aigate` mark (the default icon for `aigate-assistant`).
+  Frontend-only change; no backend, API, database or CLI change.
 
 - The OpenAPI spec (`docs/openapi.yaml` and the byte-identical
   `internal/assistant/openapi_snapshot.yaml`) gains the three WebSocket `get:` paths, the two

@@ -1,9 +1,10 @@
 # 品牌图标来源清单
 
-除单独标注官方来源的条目外，所有 SVG 均原样取自 asvg.app 图标页，未修改文件内容。品牌名称与图形归各权利人所有。
+除单独标注来源的条目外，所有 SVG 均原样取自 asvg.app 图标页，未修改文件内容。品牌名称与图形归各权利人所有。
 
 | 图标键 | 文件 | 品牌/产品 | 来源 |
 | --- | --- | --- | --- |
+| aigate | aigate.svg | AIGate | 本项目自有品牌标志（同 `webui/src/assets/logo-mark.svg`） |
 | codebuddy | codebuddy.svg | codebuddy | https://asvg.app/assets/svg/codebuddy/codebuddy-symbol-color.svg |
 | workbuddy | workbuddy.svg | workbuddy | https://asvg.app/assets/svg/workbuddy/workbuddy-logomark-color.svg |
 | claude-code | claude-code.svg | claude-code | https://asvg.app/assets/svg/claude-code/claude-code-logomark-color.svg |
@@ -19,6 +20,7 @@
 | omp | omp.svg | Oh My Pi (omp) | https://omp.sh/favicon.svg |
 | openclaw | openclaw.svg | OpenClaw | https://github.com/openclaw/openclaw/blob/main/apps/linux/src-tauri/icons/icon.svg |
 | hermes | hermes.svg | Hermes Agent (Nous Research) | https://github.com/NousResearch/hermes-agent/blob/main/assets/nous-girl-black.svg |
+| antigravity | antigravity.svg | Google Antigravity | https://asvg.app/assets/svg/google-antigravity/google-antigravity-logomark-color.svg |
 | openai | openai.svg | openai | https://asvg.app/assets/svg/openai/openai-logomark-mono.svg |
 | chatgpt | chatgpt.svg | chatgpt | https://asvg.app/assets/svg/chatgpt/chatgpt-logomark-mono.svg |
 | anthropic | anthropic.svg | anthropic | https://asvg.app/assets/svg/anthropic/anthropic-logomark-mono.svg |

@@ -16,6 +16,8 @@ describe("resolveAgentIcon", () => {
   });
 
   it("maps known agents to their product icons", () => {
+    expect(resolveAgentIcon("aigate-assistant").key).toBe("aigate");
+    expect(resolveAgentIcon("aigate-assistant-reviewer").key).toBe("aigate");
     expect(resolveAgentIcon("dsh").key).toBe("deepseek-harness");
     expect(resolveAgentIcon("codex").key).toBe("codex");
     expect(resolveAgentIcon("claude-cli").key).toBe("claude-code");
@@ -30,6 +32,7 @@ describe("resolveAgentIcon", () => {
     expect(resolveAgentIcon("github-copilot").key).toBe("github-copilot");
     expect(resolveAgentIcon("openclaw").key).toBe("openclaw");
     expect(resolveAgentIcon("Hermes").key).toBe("hermes");
+    expect(resolveAgentIcon("antigravity").key).toBe("antigravity");
   });
 
   it("maps Pi agent variants to the Pi icon", () => {
@@ -120,6 +123,8 @@ describe("listBuiltinIcons", () => {
     expect(keys).toContain("pi");
     expect(keys).toContain("openclaw");
     expect(keys).toContain("hermes");
+    expect(keys).toContain("antigravity");
+    expect(keys).toContain("aigate");
     expect(keys).toEqual([...keys].sort());
     expect(list.find((item) => item.key === "codex")?.src).toBe(resolveAgentIcon("codex").src);
     expect(listBuiltinIcons()).not.toBe(list);

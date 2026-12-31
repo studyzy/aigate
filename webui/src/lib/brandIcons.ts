@@ -1,3 +1,4 @@
+import iconAigate from "@/assets/brands/aigate.svg";
 import iconCodebuddy from "@/assets/brands/codebuddy.svg";
 import iconWorkbuddy from "@/assets/brands/workbuddy.svg";
 import iconClaudeCode from "@/assets/brands/claude-code.svg";
@@ -13,6 +14,7 @@ import iconPi from "@/assets/brands/pi.svg";
 import iconOmp from "@/assets/brands/omp.svg";
 import iconOpenclaw from "@/assets/brands/openclaw.svg";
 import iconHermes from "@/assets/brands/hermes.svg";
+import iconAntigravity from "@/assets/brands/antigravity.svg";
 import iconOpenai from "@/assets/brands/openai.svg";
 import iconChatgpt from "@/assets/brands/chatgpt.svg";
 import iconAnthropic from "@/assets/brands/anthropic.svg";
@@ -71,6 +73,7 @@ export interface ModelIconIdentity {
 }
 
 const icons: Record<string, BrandIcon> = {
+  "aigate": { key: "aigate", src: iconAigate },
   "codebuddy": { key: "codebuddy", src: iconCodebuddy },
   "workbuddy": { key: "workbuddy", src: iconWorkbuddy },
   "claude-code": { key: "claude-code", src: iconClaudeCode },
@@ -86,6 +89,7 @@ const icons: Record<string, BrandIcon> = {
   "omp": { key: "omp", src: iconOmp },
   "openclaw": { key: "openclaw", src: iconOpenclaw },
   "hermes": { key: "hermes", src: iconHermes },
+  "antigravity": { key: "antigravity", src: iconAntigravity },
   "openai": { key: "openai", src: iconOpenai },
   "chatgpt": { key: "chatgpt", src: iconChatgpt },
   "anthropic": { key: "anthropic", src: iconAnthropic },
@@ -138,6 +142,7 @@ function lower(value: string | null | undefined): string {
 }
 
 const agentRules: Array<[RegExp, string]> = [
+  [/^aigate-assistant\b/, "aigate"],
   [/^deepseek-harness\b/, "deepseek-harness"],
   [/^dsh\b/, "deepseek-harness"],
   [/^codebuddy\b/, "codebuddy"],
