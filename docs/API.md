@@ -105,6 +105,7 @@ On startup the gateway ensures that at least one `role=admin` user exists:
 - The MCP plane (`/mcp*`) is capped separately by the MCP SDK at **8 MiB** (`MaxRequestBodyBytes`), outside the 1 MiB `httpx` limit; `tools/call` arguments can be large text.
 - The A2A plane (`POST /a2a/{name}`) caps JSON-RPC request bodies separately at **8 MiB**.
 - The custom API passthrough ingress (`/custom/{name}`, `/custom/{name}/{rest...}`) does not read or buffer request bodies; it streams them straight to the upstream and is **not** subject to `-max-request-body-mb`.
+- The DeepSeek Tools API proxy (`/v1/tools/search`, `/v1/tools/fetch` and their `/{provider}` mirrors) likewise does not read or buffer request bodies; it streams them straight to the upstream and is **not** subject to `-max-request-body-mb`.
 
 ## 2. Data plane
 
@@ -2046,6 +2047,179 @@ curl http://127.0.0.1:8080/v1/files/file-abc/content \
 curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
   -H "Authorization: Bearer sk-ag-your-data-plane-key"
 ```
+
+### DeepSeek Tools API proxy (`/v1/tools/search`, `/v1/tools/fetch`)
+
+The gateway proxies the DeepSeek Tools API (web/image search and web fetch) to an upstream chosen by
+provider name. Both ingresses are **non-model endpoints**: `sk-ag-` authentication, representative-row
+lookup, quota/rate-limit admission, per-call billing and usage accounting only. They **do not check key
+model bindings or allowed-model allowlists** (a key bound to no model, or whose allowlist names no model,
+can still call them) and perform no model resolution, model routing, candidate retry/fallback/circuit
+breaking, guardrails, Agent context rewriting, session/turn or Agent UA identification, request-log
+plugin capture, or Langfuse/OTLP callbacks.
+
+**Two path forms.** The canonical `/v1/tools/…` form always targets the default provider `deepseek`; the
+mirror `/{provider}/v1/tools/…` selects a provider explicitly (lowercased, `[a-z0-9_-]{1,64}`; a
+non-matching prefix falls through to the root handler's 404). There is no header or query override — the
+prefix is the explicit selection entry point. All 4 registered routes:
+
+| Method | Canonical path | Provider-prefixed mirror | Operation |
+|--------|----------------|--------------------------|-----------|
+| POST | `/v1/tools/search` | `/{provider}/v1/tools/search` | Web/image search (structured `results`) |
+| POST | `/v1/tools/fetch` | `/{provider}/v1/tools/fetch` | Single web page fetch (`title` + Markdown `content`) |
+
+**Authentication:** `Authorization: Bearer sk-ag-…` (data-plane key, exact `Bearer ` prefix). Missing ->
+`401 missing API key`; unknown, disabled or expired key, or missing/disabled owner user -> `401 invalid API key`.
+`x-api-key` headers and cookies are not accepted.
+
+**Admin prerequisites**
+
+1. Register a provider upstream model row with `protocol_types: ["custom-passthrough"]` (`POST /admin/provider-models`):
+   `provider: "deepseek"`, any non-empty `model_id` (e.g. `"tools"`), `url` set to `https://api.deepseek.com`
+   or `https://api.deepseek.com/v1`, `credential_id` pointing at the tools credential, `currency: "CNY"`
+   (`unit_price_nanos` is in that row's currency), and `enabled: true`. By existing behavior, creating a
+   `custom-passthrough` row also auto-creates a downstream service model and its `/custom/<provider>-<model_id>`
+   entry (e.g. `/custom/deepseek-tools`); the tools routes neither hide nor modify that behavior and share the
+   same row configuration.
+2. Bind a credential whose secret item is the **complete header value**:
+   `[{"key":"Authorization","value":"Bearer <DeepSeek API Key>","location":"header"}]` (`value` must be the full
+   `Authorization: Bearer <DeepSeek API Key>`, not a bare key; an omitted `location` defaults to `header`). The
+   gateway injects it literally, overriding a same-name client header. If an existing credential stores only a
+   bare key (the common chat-model format), create a separate credential for the tools row or append the item
+   to that credential; otherwise the upstream receives an `Authorization` header without `Bearer ` and rejects
+   it. `credential_id: 0` injects no upstream auth header.
+3. Append a **currently effective** `per_call` price through `POST /admin/provider-models/{id}/prices`, e.g.
+   `{"pricing_mode":"per_call","unit_price_nanos":"5000000","currency":"CNY","effective_at":"<RFC 3339 not later than now>"}`.
+   `5000000` nano = 0.005 CNY per call (officially 5 CNY per 1,000 calls); search and fetch share the same
+   price of the same representative row. Before forwarding there must be a latest snapshot with
+   `effective_at <= now` whose `pricing_mode` is `per_call`; otherwise the gateway returns
+   `503 tools pricing is not configured` without forwarding or accounting (even a free route must explicitly
+   configure a `per_call` price with `unit_price_nanos: "0"`; `field` mode prices do not apply). A currency
+   different from the platform settlement currency is converted via the existing FX snapshots; when no rate
+   exists the model-currency amount is recorded, the platform amount is 0 and a warning is logged.
+
+**Provider selection and target URL.** Among enabled `model_type=up` rows of that provider, the first row by
+`id` ascending whose `protocol_types` contains `custom-passthrough` is the representative (disabled rows are
+skipped; the first row wins when several qualify). No representative (including a provider with only
+other-protocol rows) or an unparsable representative base URL returns
+`400 provider not configured or does not support tools` — reasons are not distinguished, to prevent
+config enumeration. The target URL is `NormalizeChatBaseURL(ai_model.url)` +
+`/tools/search` or `/tools/fetch`; the raw client query string is appended verbatim. `NormalizeChatBaseURL`
+strips a trailing `/`, keeps a trailing `/v<digits>` version segment, otherwise appends `/v1`; so both
+`https://api.deepseek.com` and `https://api.deepseek.com/v1` normalize to `https://api.deepseek.com/v1` and
+the targets are `https://api.deepseek.com/v1/tools/search` and `.../tools/fetch`. Only the base URL's
+scheme/host/path are kept (userinfo, query and fragment never enter the outbound target).
+
+**Forwarding and responses**
+
+- The method is fixed to `POST`. Request bodies are not read, parsed or validated (`type`/`query`/`image`/
+  `region`/`count` ranges are validated by DeepSeek), not buffered, streamed to the upstream verbatim with
+  `Content-Length` preserved (chunked stays chunked), and are **not subject to** `-max-request-body-mb`;
+  upstream limits (e.g. 413 for an oversized body) pass through.
+- When copying client headers upstream, the gateway strips hop-by-hop headers (`Connection` and header names
+  it lists, `Proxy-Connection`, `Keep-Alive`, `Proxy-Authenticate`, `Proxy-Authorization`, `TE`, `Trailer`,
+  `Transfer-Encoding`, `Upgrade`), `Authorization`, `x-api-key`, `Cookie`, `Accept-Encoding` and `Host`.
+  Everything else (`Content-Type`, custom business headers) is forwarded; credential headers are injected
+  literally and override same-name headers.
+- Outbound requests reuse the existing SSRF protection (URL validation plus dial-time re-resolution), send a
+  single request with no retry or fallback, and **never follow redirects**; client disconnect cancels the
+  upstream request. The target host can only come from `ai_model.url` in the database; clients cannot control
+  it through path, headers or query.
+- Responses: the upstream status code is written back as-is; response headers are copied item by item after
+  stripping hop-by-hop headers and `Content-Length` (multiple `Set-Cookie` values preserved); the body is read
+  in chunks, written and flushed **byte-for-byte without rewriting** and is not buffered whole (only the
+  billing detector holds small streaming state). Any upstream status (including 3xx, 4xx, 5xx and error
+  bodies) passes through; upstream-account QPS 429s pass through too. A response-write or upstream-read
+  failure is only logged structurally; no error body is appended.
+- Gateway-generated errors use the unified `ErrorResponse` (`{"error":{"message","type","code"}}`); upstream
+  status codes, headers and bodies are never re-wrapped.
+
+**Billing and usage rows**
+
+- Every call forwarded to the upstream records one `llm_usage_logs` row (even non-200 or no detected result):
+  attributed to the `sk-ag-` key owner (`APIKeyID`, `UserID`, `GroupID`) and the representative row
+  (`ProviderModelID` = row ID, `ServiceModelID` fixed to `0`, `Model` = row `model_id`, `Provider` = row
+  `provider`); `Endpoint` records the canonical `/v1/tools/search` or `/v1/tools/fetch` (also for the prefix
+  mirror); `StatusCode`, `Latency`, `CreatedAt` are recorded; `UsageQuantity` is 1 or 0; all token and audio
+  columns are `0`; `CountTowardQuota` is `true`.
+- `UsageQuantity=1` and per-call billing apply only when all of the following hold:
+  - the upstream HTTP status is `200` and the response `Content-Type` is JSON (`application/json` or
+    `application/*+json`, ignoring media-type parameters and case);
+  - Search: top-level JSON field `results` is a **non-empty array**;
+  - Fetch: top-level JSON field `content` is a string that is **non-empty after trimming whitespace**.
+- All other cases (non-200, non-JSON response, 200 with an empty array / empty or missing string / non-JSON,
+  or a truncated response before confirmation) record `UsageQuantity=0` and cost `0` (still one row). Detection
+  is an incremental byte-stream scan: once confirmed it stops scanning and passes the remaining bytes through;
+  if the upstream response fails midway after confirmation, the call is still billed once.
+- Cost: with `UsageQuantity=1`, the existing billing engine computes `CostVendorNanos = unit_price_nanos × 1`
+  (model currency) and `CostPlatformNanos` (FX-converted to the platform settlement currency) from the
+  representative row's `per_call` price, and records `PriceID`, `Currency`, `FXRateMicros` and
+  `PricingSource=computed`; with `UsageQuantity=0` the cost is 0.
+- Charges are attributed to the key's owner user/group and the key itself; admin and user usage views count
+  cost as usual. There is no prepaid balance wallet: cost is represented in `llm_usage_logs` and the
+  quota/pricing semantics. Accounting uses a context detached from request cancellation with its own timeout,
+  so a client disconnect still accounts once and never double-counts.
+
+**Quota and rate limits**
+
+- Order: authentication -> representative row and per-call price preflight -> quota reservation -> key
+  rate-limit reservation -> credential resolution -> single forward -> streaming response -> accounting and
+  settlement. Any preflight failure neither forwards nor accounts, and refunds any reservation/lease. No
+  usage row is recorded when forwarding was never attempted (preflight or transport failure).
+- Quota: reuses the standard `admitQuota` admission. Tool traffic estimates and accounts 0 tokens; with
+  `quota_unit=cost`, cost rules estimate the platform-currency cost exactly before admission
+  (`unit_price_nanos × 1` converted) and reject with `-quota-exceeded-status` (default 429, configurable to
+  403), `Retry-After`, and `unit` (`token` / `cost`, with `currency` for cost rules). With
+  `quota_unit=token` the token buckets are not incremented, but an already-full bucket
+  (`used+reserved >= limit`) still rejects; the representative
+  row's `ai_model.quota_day` (token bucket) follows the same rule. To block tool spend by cost you must set
+  `quota_unit=cost`.
+- Rate limits: reuse the key-level RPM / TPM / concurrency limits and the Org / user buckets (TPM reservation
+  still has a floor of 1 token); because `ServiceModelID=0`, the key x downstream-model bucket does not apply,
+  and there is no upstream-model bucket, circuit breaker or fallback chain. No limits configured means no
+  interception; rate/concurrency rejections are always 429 with `Retry-After`. Upstream account-level QPS 429s
+  are passed through to the client.
+
+**Error codes** (gateway-generated; upstream statuses, headers after hop-by-hop stripping, and bodies pass
+through as described above):
+
+| Status | Trigger | Message |
+|--------|---------|---------|
+| 400 | No enabled `custom-passthrough` representative row, or an unparsable representative base URL | `provider not configured or does not support tools` |
+| 401 | Missing / invalid / disabled / expired data-plane key | `missing API key` / `invalid API key` |
+| 404 | Provider prefix does not match `[a-z0-9_-]{1,64}` (root fallback miss) | standard 404 `404 page not found` (not `ErrorResponse`) |
+| 429/403 | Quota exceeded (status from `-quota-exceeded-status`, `Retry-After` set) | `Global token quota exceeded` / `Group token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded` (body also carries `unit`/`currency`) |
+| 429 | Key rate or concurrency limit exceeded (always 429, `Retry-After` set) | `Org rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Max parallel requests exceeded` |
+| 500 | Internal error (DB lookup for row/price, etc.) | `internal server error` |
+| 502 | Credential missing / disabled / decryption failure / no usable entry | `upstream credential unavailable` |
+| 502 | Outbound request build or transport failure (DNS, connect, TLS, timeout, ...) | `upstream request failed` |
+| 503 | No effective price, or the latest effective price is not `per_call` | `tools pricing is not configured` |
+| 503 | Quota infrastructure failure without fail-open (existing) | `Quota check temporarily unavailable` |
+| Any upstream status | Upstream returned any status (200 / 3xx / 4xx / 5xx) | Upstream status + headers after hop-by-hop stripping + body verbatim |
+
+413 does not apply to the gateway: the gateway does not limit tool request bodies; an upstream 413 passes
+through. An upstream 429 also passes through and is not gateway rate limiting.
+
+**Built-in OpenAPI MCP server:** the embedded OpenAPI snapshot is also the spec of the built-in MCP server.
+Its 4 Tools operations (`post_v1_tools_search`, `post_v1_tools_fetch`, `post_provider_v1_tools_search`,
+`post_provider_v1_tools_fetch`) become `data-plane` group tools; calls dispatch in process with the calling
+key's identity, and key-level `allowed_tools` grants are checked both when listing and when calling. MCP
+calls to Tools follow the same authentication, quota, per-call billing and credential rules.
+
+```bash
+# Text search (canonical form, default provider deepseek)
+curl http://127.0.0.1:8080/v1/tools/search \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"text","query":"What is AIGate?","count":5}'
+
+# Fetch a page, explicit provider
+curl http://127.0.0.1:8080/deepseek/v1/tools/fetch \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://api-docs.deepseek.com/"}'
+```
+
 ### A2A Agent data plane
 
 Registered Agents (see §3.16) are exposed under `/a2a/{name}`. The routes are always registered;
@@ -8361,17 +8535,17 @@ The metrics above apply to the built-in threshold rules only.
 |--------|-------|---------|
 | 200 | all planes | Success; `DELETE` returns `{"ok": true}`. |
 | 201 | admin writes (models, credentials, keys, users, groups, webhooks, MCP servers, Agents, assistant sessions); user-plane key creation | Resource created. |
-| 400 | all planes | Malformed body, invalid path id, or a field/business validation failure; custom passthrough adds `unknown model`, `model not allowed for this key`, `no available upstream model for this model`, `model is required`, and custom-priced snapshot correction `custom pricing does not support correction`. |
+| 400 | all planes | Malformed body, invalid path id, or a field/business validation failure; custom passthrough adds `unknown model`, `model not allowed for this key`, `no available upstream model for this model`, `model is required`, and custom-priced snapshot correction `custom pricing does not support correction`; the Tools proxy adds `provider not configured or does not support tools`. |
 | 401 | all planes | Credential missing, malformed, unknown, or disabled. |
 | 403 | admin / user / MCP / A2A planes | Admin: valid credential but role or department scope insufficient; user plane: `mcp_servers` / `agents` outside the user-level grant union; MCP plane: server not granted or session belongs to another key; A2A plane: Agent not granted to the key. |
 | 404 | admin / user planes | Target resource does not exist (or is not owned). |
 | 409 | admin plane | Credential is still referenced by a model, MCP server or Agent and cannot be deleted; duplicate MCP server name/prefix; duplicate Agent name; a price or currency rate already exists at that `effective_at`; management assistant state conflicts (active run, disabled/not ready, no active run, approval not pending/expired, concurrent config update) — see §3.21. |
 | 429 / 403 | data plane | Quota exceeded; the exact status is `-quota-exceeded-status` (default `429`) and a `Retry-After` header is set. The body carries `unit` (`token` / `cost`) and, for cost rules, `currency` (§3.10). |
 | 429 | admin plane | Management assistant limits: `assistant run limit reached`, `assistant session limit reached`, `too many assistant streams` (§3.21). |
-| 429 | data plane | Rate or concurrency limit exceeded (the nine ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). |
+| 429 | data plane | Rate or concurrency limit exceeded (the nine ingresses only: `/v1/chat/completions`, `/v1/messages`, `/v1/responses`, `/v1/embeddings`, `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/rerank`); **always** `429` regardless of `-quota-exceeded-status`, with `Retry-After` in seconds (≥ 1; `1` for concurrency). Responses error body on `/v1/responses`, OpenAI-style body on chat, Anthropic `rate_limit_error` on `/v1/messages` (§2 "429 rate limiting"). The Tools proxy (`/v1/tools/search`, `/v1/tools/fetch` and their `/{provider}` mirrors) uses the same Org/user/key buckets and concurrency limits (no key x model bucket and no upstream bucket; §2 "DeepSeek Tools API proxy"). |
 | 500 | all planes | Internal error. |
-| 503 | data plane / guardrail admin test / management assistant | Data plane: a `fail_closed` guardrail failed (`guardrail_unavailable`), the guardrail engine is unavailable, or a custom passthrough route has no effective `custom-passthrough` price before forwarding (`custom route pricing is not configured`, §3.10); management assistant: service is shutting down (`assistant service is shutting down`, §3.21). |
-| 502 | data plane / admin plane | Data plane: upstream connection failure, an untranslatable upstream response, or custom passthrough missing a usable upstream credential (`upstream credential unavailable`) / upstream request failure (`upstream request failed`). Admin plane: Agent card discovery or refresh failure. |
+| 503 | data plane / guardrail admin test / management assistant | Data plane: a `fail_closed` guardrail failed (`guardrail_unavailable`), the guardrail engine is unavailable, a custom passthrough route has no effective `custom-passthrough` price before forwarding (`custom route pricing is not configured`, §3.10), or the Tools proxy has no effective `per_call` price before forwarding (`tools pricing is not configured`); management assistant: service is shutting down (`assistant service is shutting down`, §3.21). |
+| 502 | data plane / admin plane | Data plane: upstream connection failure, an untranslatable upstream response, or custom passthrough / the Tools proxy missing a usable upstream credential (`upstream credential unavailable`) / upstream request failure (`upstream request failed`). Admin plane: Agent card discovery or refresh failure. |
 
 ### Authentication failures: 401 vs 403
 

@@ -9,6 +9,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Configurable slow SQL log threshold.** New `logging.slow-sql-threshold-ms` (`-log-slow-sql-threshold-ms` / `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS`, default `200` ms, `0` disables slow SQL logging) controls GORM's slow-query threshold; SQL errors are unaffected.
+- **DeepSeek Tools API proxy.** Adds four data-plane routes: `POST /v1/tools/search`,
+  `POST /v1/tools/fetch` and their `/{provider}` mirrors (canonical paths default to provider
+  `deepseek`; an invalid prefix segment falls through to 404). These are non-model endpoints:
+  `sk-ag-` Bearer auth only, with no key model-binding or allowed-model allowlist checks and no
+  model routing, request logs, callbacks, guardrails or agent context. The upstream is the first
+  enabled `custom-passthrough` row of the provider by id; the target is
+  `NormalizeChatBaseURL(ai_model.url)` + `/tools/search` or `/tools/fetch`, with the client
+  query appended verbatim. Request bodies stream through raw (not subject to
+  `-max-request-body-mb`), credential headers are injected literally (client `Authorization`,
+  `x-api-key`, `Cookie`, `Host`, hop-by-hop headers and `Accept-Encoding` are stripped),
+  outbound requests are SSRF-protected without following redirects, and upstream status codes,
+  headers and bodies pass through verbatim. Billing is per call: only HTTP 200 with a JSON
+  `Content-Type` and a non-empty search `results` array / non-whitespace fetch `content`
+  records `usage_quantity=1` and costs `unit_price_nanos` (0.005 CNY per call at `5000000`);
+  non-200 and non-billable responses still record one 0-cost usage row attributed to the key
+  owner. Requires an admin-configured `custom-passthrough` upstream row (`url`,
+  `currency: "CNY"`, and a credential whose header value is the complete
+  `Authorization: Bearer <DeepSeek API Key>`, such as
+  `{"key":"Authorization","value":"Bearer <DeepSeek API Key>","location":"header"}`) plus a
+  currently effective `per_call` price (append `{"pricing_mode":"per_call","unit_price_nanos":"5000000"}`
+  via `POST /admin/provider-models/{id}/prices`); a missing or non-`per_call` price returns 503
+  `tools pricing is not configured` and forwards nothing. The row also keeps its existing
+  auto-created `/custom` service model. Quota and key rate-limit admission reuse the existing
+  pipeline (`ServiceModelID=0`), and the built-in OpenAPI MCP server exposes 4 new data-plane
+  tools under key-level tool grants. No schema, flag or CLI changes.
 - WebUI: default agent icons for `qwencode` (Qwen Code, reusing the Qwen mark) and `charm-crush` (Charm Crush official pixel heart mark, also selectable as built-in icon `builtin:charm-crush`).
 - **Speech synthesis and transcription endpoints (OpenAI-compatible passthrough only).** Adds two upstream
   protocol families `openai-speech` and `openai-transcriptions` (model `mode` values `speech` /

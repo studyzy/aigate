@@ -2415,6 +2415,508 @@ paths:
         '502':
           $ref: '#/components/responses/BadGateway'
 
+  /v1/tools/search:
+    post:
+      tags: [data-plane]
+      summary: DeepSeek Tools 网页/图片搜索（纯透传）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为 deepseek。
+        非模型端点：不校验密钥模型绑定 / 允许模型白名单，不做模型解析、路由策略、重试、fallback、
+        熔断、护栏、Agent 上下文、请求日志与回调。取该供应商启用的 up 行中 protocol_types 含
+        custom-passthrough 的第一行（id 升序）作为代表行；目标地址 =
+        NormalizeChatBaseURL(ai_model.url) + /tools/search，客户端原始 query 原样附上
+        （https://api.deepseek.com 与 https://api.deepseek.com/v1 均归一为 https://api.deepseek.com/v1）。
+        代表行必须有当前生效（effective_at <= now 的最新一条）的 per_call 价目，否则 503
+        tools pricing is not configured 且不转发、不记账；无 custom-passthrough 代表行或代表行
+        URL 无法解析返回 400 provider not configured or does not support tools。
+        请求体不解析、不校验、不缓冲，逐字节流式原样转发，不套用 -max-request-body-mb；客户端
+        Authorization / x-api-key / Cookie / Host / 逐跳头与 Accept-Encoding 不透传，凭据
+        （location=header）按头字面量覆盖同名头；出站复用 SSRF 防护且不跟随重定向；上游状态码、
+        去逐跳头后的响应头与响应体（含 3xx 与错误体）原样透传，客户端收到的响应字节不被改写。
+        准入：配额预占（token 估算 0；cost 规则按 per_call 单价精确估算）与密钥限流预占（密钥级
+        rpm/tpm/并发，TPM 预留下限 1 token；ServiceModelID=0 故无密钥 × 模型桶与上游桶）。
+        计费：每次已转发到上游的调用记一条用量行，归属 APIKeyID / UserID / 密钥属主分组，
+        ProviderModelID 为代表行 ID、ServiceModelID 固定 0、Endpoint 固定 /v1/tools/search，
+        非 200 也记一行且费用 0。仅当上游 HTTP 200、响应 Content-Type 为 JSON（application/json
+        或 application/*+json）且顶层 results 为非空数组时 UsageQuantity=1，费用 = per_call
+        unit_price_nanos × 1（按代表行 currency 计价，经汇率折算平台结算币种）；其余情况
+        UsageQuantity=0、费用 0。判定按响应字节流增量扫描、绝不整段缓冲；响应中途截断时按中断前
+        已确认的判定记账。网关自身错误用统一 ErrorResponse，上游状态码 / 头 / 体不包裹。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 请求体由上游 DeepSeek 校验，网关不解析、不校验字段。
+              properties:
+                type:
+                  type: string
+                  enum: [text, text_to_image, image_to_image]
+                  default: text
+                  description: 搜索类型：text 文本搜索、text_to_image 以文搜图、image_to_image 以图搜图。
+                query:
+                  type: string
+                  description: 搜索词（text 与 text_to_image 必填，image_to_image 可选）；1～10000 个 Unicode 字符且不能全为空白。
+                image:
+                  type: object
+                  description: image_to_image 的查询图片（仅 type=image_to_image 时接受）；url 与 base64 必须且只能传一个。
+                  properties:
+                    url:
+                      type: string
+                      description: 查询图片地址（含 host 的 HTTP/HTTPS URL，不超过 8192 字符，不含用户名密码）。
+                    base64:
+                      type: string
+                      description: '查询图片的纯 Base64（标准字母表，不接受 data: 前缀；解码后不超过 32 MiB）。'
+                    region:
+                      type: object
+                      description: 参与搜索的图片区域（相对坐标 0～1，默认整张图片；要求 x_max > x_min、y_max > y_min）。
+                      properties:
+                        x_min:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 0
+                          description: 区域左边界
+                        y_min:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 0
+                          description: 区域上边界
+                        x_max:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 1
+                          description: 区域右边界
+                        y_max:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 1
+                          description: 区域下边界
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+                  default: 10
+                  description: 返回条数（1～50，默认 10）。
+                ori_question:
+                  type: string
+                  nullable: true
+                  description: 触发搜索的用户原始问题（1～10000 字符；传 null 视为未提供）。
+                localization:
+                  type: string
+                  default: ""
+                  description: 用于优先返回本地化搜索结果的 IP 地址，默认空字符串。
+                need_content:
+                  type: boolean
+                  default: false
+                  description: 是否返回网页正文；为 false 时文本搜索 content 为空字符串，图片搜索 content 为空数组。
+      responses:
+        '200':
+          description: |
+            上游的搜索结果；状态码、去逐跳头后的响应头与响应体原样透传。
+            type / results 是计费判定字段：仅当 200、JSON Content-Type 且 results 为非空数组时记 1 次。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type:
+                    type: string
+                    enum: [text, text_to_image, image_to_image]
+                    description: 本次请求的搜索类型。
+                  results:
+                    type: array
+                    description: 搜索结果；没有匹配结果时为空数组。
+                    items:
+                      type: object
+                      properties:
+                        rerank_score:
+                          type: number
+                          description: 排序分数（0～3，≥1.5 为优质结果）。
+                        title:
+                          type: string
+                          description: 搜索结果标题。
+                        url:
+                          type: string
+                          description: 搜索结果链接；图片搜索时为图片所在来源页的链接。
+                        snippet:
+                          type: string
+                          description: 短摘要。
+                        summary:
+                          type: string
+                          description: 长摘要。
+                        content:
+                          description: 网页正文；文本搜索为字符串（未开启 need_content 或缺失时为空字符串），图片搜索为分段对象数组。
+                          oneOf:
+                            - type: string
+                            - type: array
+                              items:
+                                type: object
+                required: [type, results]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          description: |
+            无当前生效价目，或最新生效价目不是 per_call（`tools pricing is not configured`）；
+            配额基础设施失败且未 fail-open 放行（`Quota check temporarily unavailable`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /v1/tools/fetch:
+    post:
+      tags: [data-plane]
+      summary: DeepSeek Tools 网页抓取（纯透传）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；不带前缀时供应商恒为 deepseek。
+        非模型端点：不校验密钥模型绑定 / 允许模型白名单，不做模型解析、路由策略、重试、fallback、
+        熔断、护栏、Agent 上下文、请求日志与回调。取该供应商启用的 up 行中 protocol_types 含
+        custom-passthrough 的第一行（id 升序）作为代表行；目标地址 =
+        NormalizeChatBaseURL(ai_model.url) + /tools/fetch，客户端原始 query 原样附上
+        （https://api.deepseek.com 与 https://api.deepseek.com/v1 均归一为 https://api.deepseek.com/v1）。
+        代表行必须有当前生效（effective_at <= now 的最新一条）的 per_call 价目，否则 503
+        tools pricing is not configured 且不转发、不记账；无 custom-passthrough 代表行或代表行
+        URL 无法解析返回 400 provider not configured or does not support tools。
+        请求体不解析、不校验、不缓冲，逐字节流式原样转发，不套用 -max-request-body-mb；客户端
+        Authorization / x-api-key / Cookie / Host / 逐跳头与 Accept-Encoding 不透传，凭据
+        （location=header）按头字面量覆盖同名头；出站复用 SSRF 防护且不跟随重定向；上游状态码、
+        去逐跳头后的响应头与响应体（含 3xx 与错误体）原样透传，客户端收到的响应字节不被改写。
+        准入：配额预占（token 估算 0；cost 规则按 per_call 单价精确估算）与密钥限流预占（密钥级
+        rpm/tpm/并发，TPM 预留下限 1 token；ServiceModelID=0 故无密钥 × 模型桶与上游桶）。
+        计费：每次已转发到上游的调用记一条用量行，归属 APIKeyID / UserID / 密钥属主分组，
+        ProviderModelID 为代表行 ID、ServiceModelID 固定 0、Endpoint 固定 /v1/tools/fetch，
+        非 200 也记一行且费用 0。仅当上游 HTTP 200、响应 Content-Type 为 JSON（application/json
+        或 application/*+json）且顶层 content 字符串去空白后非空时 UsageQuantity=1，费用 =
+        per_call unit_price_nanos × 1（按代表行 currency 计价，经汇率折算平台结算币种）；其余
+        情况 UsageQuantity=0、费用 0。判定按响应字节流增量扫描、绝不整段缓冲；响应中途截断时按
+        中断前已确认的判定记账。网关自身错误用统一 ErrorResponse，上游状态码 / 头 / 体不包裹。
+        上游自身 QPS 超限的 429 原样透传给客户端。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 请求体由上游 DeepSeek 校验，网关不解析、不校验字段。
+              properties:
+                url:
+                  type: string
+                  description: 要抓取的网页地址（1～8192 字符；含 host 的 HTTP/HTTPS URL，不含用户名或密码）。
+              required: [url]
+      responses:
+        '200':
+          description: |
+            上游的抓取结果；状态码、去逐跳头后的响应头与响应体原样透传。
+            title / content 是计费判定字段：仅当 200、JSON Content-Type 且 content 去空白后非空时记 1 次。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  title:
+                    type: string
+                    description: 页面标题；缺失时为空字符串。
+                  content:
+                    type: string
+                    description: 抓取后的 Markdown 正文。
+                required: [title, content]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          description: |
+            无当前生效价目，或最新生效价目不是 per_call（`tools pricing is not configured`）；
+            配额基础设施失败且未 fail-open 放行（`Quota check temporarily unavailable`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /{provider}/v1/tools/search:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        description: |
+          供应商名，按 [a-z0-9_-]{1,64} 校验（转小写）；取该供应商启用的 up 行中
+          protocol_types 含 custom-passthrough 的第一行（id 升序）。
+        schema:
+          type: string
+          pattern: '^[a-z0-9_-]{1,64}$'
+    post:
+      tags: [data-plane]
+      summary: DeepSeek Tools 网页/图片搜索（显式供应商前缀镜像）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；/{provider}/v1/tools/search 前缀形式
+        显式选择供应商（路径段转小写，须匹配 [a-z0-9_-]{1,64}；不匹配时由根兜底返回 404）。
+        非模型端点：不校验密钥模型绑定 / 允许模型白名单，不做模型解析、路由策略、重试、fallback、
+        熔断、护栏、Agent 上下文、请求日志与回调。取该供应商启用的 up 行中 protocol_types 含
+        custom-passthrough 的第一行（id 升序）作为代表行；目标地址 =
+        NormalizeChatBaseURL(ai_model.url) + /tools/search，客户端原始 query 原样附上。
+        代表行必须有当前生效（effective_at <= now 的最新一条）的 per_call 价目，否则 503
+        tools pricing is not configured 且不转发、不记账；无 custom-passthrough 代表行或代表行
+        URL 无法解析返回 400 provider not configured or does not support tools。
+        请求体不解析、不校验、不缓冲，逐字节流式原样转发，不套用 -max-request-body-mb；客户端
+        Authorization / x-api-key / Cookie / Host / 逐跳头与 Accept-Encoding 不透传，凭据
+        （location=header）按头字面量覆盖同名头；出站复用 SSRF 防护且不跟随重定向；上游状态码、
+        去逐跳头后的响应头与响应体（含 3xx 与错误体）原样透传，客户端收到的响应字节不被改写。
+        准入：配额预占（token 估算 0；cost 规则按 per_call 单价精确估算）与密钥限流预占（密钥级
+        rpm/tpm/并发，TPM 预留下限 1 token；ServiceModelID=0 故无密钥 × 模型桶与上游桶）。
+        计费：每次已转发到上游的调用记一条用量行，归属 APIKeyID / UserID / 密钥属主分组，
+        ProviderModelID 为代表行 ID、ServiceModelID 固定 0、Endpoint 固定规范端点 /v1/tools/search
+        （前缀镜像不改端点列），非 200 也记一行且费用 0。仅当上游 HTTP 200、响应 Content-Type 为
+        JSON（application/json 或 application/*+json）且顶层 results 为非空数组时 UsageQuantity=1，
+        费用 = per_call unit_price_nanos × 1（按代表行 currency 计价，经汇率折算平台结算币种）；
+        其余情况 UsageQuantity=0、费用 0。判定按响应字节流增量扫描、绝不整段缓冲；响应中途截断时按
+        中断前已确认的判定记账。网关自身错误用统一 ErrorResponse，上游状态码 / 头 / 体不包裹。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 请求体由上游 DeepSeek 校验，网关不解析、不校验字段。
+              properties:
+                type:
+                  type: string
+                  enum: [text, text_to_image, image_to_image]
+                  default: text
+                  description: 搜索类型：text 文本搜索、text_to_image 以文搜图、image_to_image 以图搜图。
+                query:
+                  type: string
+                  description: 搜索词（text 与 text_to_image 必填，image_to_image 可选）；1～10000 个 Unicode 字符且不能全为空白。
+                image:
+                  type: object
+                  description: image_to_image 的查询图片（仅 type=image_to_image 时接受）；url 与 base64 必须且只能传一个。
+                  properties:
+                    url:
+                      type: string
+                      description: 查询图片地址（含 host 的 HTTP/HTTPS URL，不超过 8192 字符，不含用户名密码）。
+                    base64:
+                      type: string
+                      description: '查询图片的纯 Base64（标准字母表，不接受 data: 前缀；解码后不超过 32 MiB）。'
+                    region:
+                      type: object
+                      description: 参与搜索的图片区域（相对坐标 0～1，默认整张图片；要求 x_max > x_min、y_max > y_min）。
+                      properties:
+                        x_min:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 0
+                          description: 区域左边界
+                        y_min:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 0
+                          description: 区域上边界
+                        x_max:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 1
+                          description: 区域右边界
+                        y_max:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          default: 1
+                          description: 区域下边界
+                count:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+                  default: 10
+                  description: 返回条数（1～50，默认 10）。
+                ori_question:
+                  type: string
+                  nullable: true
+                  description: 触发搜索的用户原始问题（1～10000 字符；传 null 视为未提供）。
+                localization:
+                  type: string
+                  default: ""
+                  description: 用于优先返回本地化搜索结果的 IP 地址，默认空字符串。
+                need_content:
+                  type: boolean
+                  default: false
+                  description: 是否返回网页正文；为 false 时文本搜索 content 为空字符串，图片搜索 content 为空数组。
+      responses:
+        '200':
+          description: |
+            上游的搜索结果；状态码、去逐跳头后的响应头与响应体原样透传。
+            type / results 是计费判定字段：仅当 200、JSON Content-Type 且 results 为非空数组时记 1 次。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  type:
+                    type: string
+                    enum: [text, text_to_image, image_to_image]
+                    description: 本次请求的搜索类型。
+                  results:
+                    type: array
+                    description: 搜索结果；没有匹配结果时为空数组。
+                    items:
+                      type: object
+                      properties:
+                        rerank_score:
+                          type: number
+                          description: 排序分数（0～3，≥1.5 为优质结果）。
+                        title:
+                          type: string
+                          description: 搜索结果标题。
+                        url:
+                          type: string
+                          description: 搜索结果链接；图片搜索时为图片所在来源页的链接。
+                        snippet:
+                          type: string
+                          description: 短摘要。
+                        summary:
+                          type: string
+                          description: 长摘要。
+                        content:
+                          description: 网页正文；文本搜索为字符串（未开启 need_content 或缺失时为空字符串），图片搜索为分段对象数组。
+                          oneOf:
+                            - type: string
+                            - type: array
+                              items:
+                                type: object
+                required: [type, results]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          description: |
+            无当前生效价目，或最新生效价目不是 per_call（`tools pricing is not configured`）；
+            配额基础设施失败且未 fail-open 放行（`Quota check temporarily unavailable`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /{provider}/v1/tools/fetch:
+    parameters:
+      - name: provider
+        in: path
+        required: true
+        description: |
+          供应商名，按 [a-z0-9_-]{1,64} 校验（小写）；取该供应商启用的 up 行中
+          protocol_types 含 custom-passthrough 的第一行（id 升序）。
+        schema:
+          type: string
+          pattern: '^[a-z0-9_-]{1,64}$'
+    post:
+      tags: [data-plane]
+      summary: DeepSeek Tools 网页抓取（显式供应商前缀镜像）
+      description: |
+        以数据面密钥（sk-ag-…）经 Authorization: Bearer 鉴权；/{provider}/v1/tools/fetch 前缀形式
+        显式选择供应商（路径段转小写，须匹配 [a-z0-9_-]{1,64}；不匹配时由根兜底返回 404）。
+        非模型端点：不校验密钥模型绑定 / 允许模型白名单，不做模型解析、路由策略、重试、fallback、
+        熔断、护栏、Agent 上下文、请求日志与回调。取该供应商启用的 up 行中 protocol_types 含
+        custom-passthrough 的第一行（id 升序）作为代表行；目标地址 =
+        NormalizeChatBaseURL(ai_model.url) + /tools/fetch，客户端原始 query 原样附上。
+        代表行必须有当前生效（effective_at <= now 的最新一条）的 per_call 价目，否则 503
+        tools pricing is not configured 且不转发、不记账；无 custom-passthrough 代表行或代表行
+        URL 无法解析返回 400 provider not configured or does not support tools。
+        请求体不解析、不校验、不缓冲，逐字节流式原样转发，不套用 -max-request-body-mb；客户端
+        Authorization / x-api-key / Cookie / Host / 逐跳头与 Accept-Encoding 不透传，凭据
+        （location=header）按头字面量覆盖同名头；出站复用 SSRF 防护且不跟随重定向；上游状态码、
+        去逐跳头后的响应头与响应体（含 3xx 与错误体）原样透传，客户端收到的响应字节不被改写。
+        准入：配额预占（token 估算 0；cost 规则按 per_call 单价精确估算）与密钥限流预占（密钥级
+        rpm/tpm/并发，TPM 预留下限 1 token；ServiceModelID=0 故无密钥 × 模型桶与上游桶）。
+        计费：每次已转发到上游的调用记一条用量行，归属 APIKeyID / UserID / 密钥属主分组，
+        ProviderModelID 为代表行 ID、ServiceModelID 固定 0、Endpoint 固定规范端点 /v1/tools/fetch
+        （前缀镜像不改端点列），非 200 也记一行且费用 0。仅当上游 200、响应 Content-Type 为 JSON
+        （application/json 或 application/*+json）且顶层 content 字符串去空白后非空时
+        UsageQuantity=1，费用 = per_call unit_price_nanos × 1（按代表行 currency 计价，经汇率
+        折算平台结算币种）；其余情况 UsageQuantity=0、费用 0。判定按响应字节流增量扫描、绝不整块
+        缓冲；响应中途截断时按中断前已确认的判定记账。网关自身错误用统一 ErrorResponse，上游状态码 /
+        头 / 体不包裹。上游自身 QPS 超限的 429 原样透传给客户端。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: 请求体由上游 DeepSeek 校验，网关不解析、不校验字段。
+              properties:
+                url:
+                  type: string
+                  description: 要抓取的网页地址（1～8192 字符；含 host 的 HTTP/HTTPS URL，不含用户名或密码）。
+              required: [url]
+      responses:
+        '200':
+          description: |
+            上游的抓取结果；状态码、去逐跳头后的响应头与响应体原样透传。
+            title / content 是计费判定字段：仅当 200、JSON Content-Type 且 content 去空白后非空时记 1 次。
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  title:
+                    type: string
+                    description: 页面标题；缺失时为空字符串。
+                  content:
+                    type: string
+                    description: 抓取后的 Markdown 正文。
+                required: [title, content]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/QuotaExceeded'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          description: |
+            无当前生效价目，或最新生效价目不是 per_call（`tools pricing is not configured`）；
+            配额基础设施失败且未 fail-open 放行（`Quota check temporarily unavailable`）。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /v1/batches:
     post:
       tags: [data-plane]

@@ -103,6 +103,7 @@ Tencent Cloud AIGate 是自托管的 LLM API 网关。对外提供七个层面�
 - MCP 面（`/mcp*`）单独由 MCP SDK 限 **8 MiB**（`MaxRequestBodyBytes`），不受 `httpx` 的 1 MiB 约束；`tools/call` 的 arguments 可能是大段文本。
 - A2A 面（`POST /a2a/{name}`）单独将 JSON-RPC 请求体限为 **8 MiB**。
 - 自定义 API 透传入口（`/custom/{name}`、`/custom/{name}/{rest...}`）不读取、不缓冲请求体，按流式直接转发上游，因此**不套用** `-max-request-body-mb` 上限。
+- DeepSeek Tools API 代理（`/v1/tools/search`、`/v1/tools/fetch` 及 `/{provider}` 前缀镜像）同样不读取、不缓冲请求体，按流式直接转发上游，因此**不套用** `-max-request-body-mb` 上限。
 
 ## 2. 数据面
 
@@ -1820,6 +1821,156 @@ curl http://127.0.0.1:8080/v1/files/file-abc/content \
 curl -X DELETE http://127.0.0.1:8080/v1/files/file-abc \
   -H "Authorization: Bearer sk-ag-your-data-plane-key"
 ```
+
+### DeepSeek Tools API 代理（`/v1/tools/search`、`/v1/tools/fetch`）
+
+网关按供应商名把 DeepSeek Tools API（网页/图片搜索与网页抓取）代理到上游。这两个入口是**非模型端点**：
+只做 `sk-ag-` 鉴权、供应商代表行查询、配额/限流准入、按次计费与用量记账；**不校验密钥的模型绑定与
+允许模型白名单**（未绑定任何模型、或白名单不含任何模型的密钥同样可调用），不做模型解析、模型路由、
+候选重试/fallback/熔断、护栏、Agent 上下文改写、会话/轮次识别、Agent UA 识别、请求日志插件采集与
+Langfuse/OTLP 回调。
+
+**两种路径形式**：规范形式 `/v1/tools/…` 恒默认供应商 `deepseek`；镜像形式 `/{provider}/v1/tools/…`
+显式选择供应商（路径段转小写，须匹配 `[a-z0-9_-]{1,64}`；不匹配时由根兜底返回 404）。不存在请求头或
+query 覆盖，前缀形式就是显式选择入口。共 4 条注册路由：
+
+| 方法 | 规范路径 | 供应商前缀镜像 | 操作 |
+|------|----------|----------------|------|
+| POST | `/v1/tools/search` | `/{provider}/v1/tools/search` | 网页/图片搜索（返回结构化 `results`） |
+| POST | `/v1/tools/fetch` | `/{provider}/v1/tools/fetch` | 单个网页抓取（返回 `title` 与 Markdown `content`） |
+
+**鉴权**：`Authorization: Bearer sk-ag-…`（数据面密钥，精确的 `Bearer ` 前缀）。缺失返回
+`401 missing API key`；密钥不存在、已禁用、已过期或其属主用户不存在/已禁用返回 `401 invalid API key`。
+不接受 `x-api-key` 头或 Cookie。
+
+**管理端配置前置条件**
+
+1. 登记一条 `protocol_types: ["custom-passthrough"]` 的供应商上游模型行（`POST /admin/provider-models`）：
+   `provider: "deepseek"`、`model_id` 取任意非空标识（例如 `"tools"`）、`url` 写
+   `https://api.deepseek.com` 或 `https://api.deepseek.com/v1`、`credential_id` 指向工具凭据、
+   `currency: "CNY"`（`unit_price_nanos` 按该行币种计价），并保持 `enabled: true`。按既有行为，创建
+   `custom-passthrough` 上游行还会自动创建下游服务模型与 `/custom/<provider>-<model_id>` 入口（例如
+   `/custom/deepseek-tools`）；工具路由不隐藏、不修改该行为，两者共用同一行配置。
+2. 为该行绑定凭据，密钥项写成**完整头值**：
+   `[{"key":"Authorization","value":"Bearer <DeepSeek API Key>","location":"header"}]`（`value` 必须是完整的
+   `Authorization: Bearer <DeepSeek API Key>`，不能只写裸密钥；`location` 省略即 `header`）。网关按头
+   字面量注入，同名客户端头被覆盖。若已有凭据只保存裸密钥（普通对话模型的常见格式），请为工具行另建凭据
+   或在该凭据追加对应条目，否则上游会收到缺少 `Bearer ` 的鉴权头而被拒绝。`credential_id: 0` 时不注入
+   任何上游鉴权头。
+3. 通过 `POST /admin/provider-models/{id}/prices` 为该行追加一份**当前生效**的 `per_call` 价目，例如：
+   `{"pricing_mode":"per_call","unit_price_nanos":"5000000","currency":"CNY","effective_at":"<不晚于当前时刻的 RFC 3339>"}`。
+   `5000000` 纳元 = 0.005 元/次（官方 1,000 次 5 元）；search 与 fetch 共用同一代表行的同一份价目。
+   转发前必须存在 `effective_at <= now` 的最新快照且其 `pricing_mode` 为 `per_call`；否则返回
+   `503 tools pricing is not configured` 且不转发、不记账（免费也必须显式配置 `unit_price_nanos: "0"` 的
+   `per_call` 价目；`field` 模式价目不适用于工具路由）。币种与平台结算币种不同时按既有汇率快照换算，
+   缺汇率时模型币种金额照记、平台金额记 0 并告警。
+
+**供应商选择与目标 URL**：在该供应商启用的 `model_type=up` 行中，按 `id` 升序取第一条 `protocol_types`
+含 `custom-passthrough` 的行作为代表行（停用行跳过；同供应商多条时取第一条）。无代表行（含只有其它协议
+行）或代表行 base URL 无法解析时返回 `400 provider not configured or does not support tools`，不区分
+原因以免枚举配置。目标地址 =
+`NormalizeChatBaseURL(ai_model.url)` + `/tools/search` 或 `/tools/fetch`，客户端原始 query 串原样附上。
+`NormalizeChatBaseURL` 去掉尾 `/`，若路径已以 `/v<数字>` 版本段结尾则保留，否则补 `/v1`；因此
+`https://api.deepseek.com` 与 `https://api.deepseek.com/v1` 都归一为 `https://api.deepseek.com/v1`，
+目标分别为 `https://api.deepseek.com/v1/tools/search` 与 `.../tools/fetch`。只保留 base URL 的
+scheme/host/path（query、fragment 与 userinfo 不进入出站目标）。
+
+**转发与响应**
+
+- 请求方法固定 `POST`。请求体不读取、不解析、不校验字段（`type`/`query`/`image`/`region`/`count` 等
+  范围由 DeepSeek 校验），不缓冲、直接流式原样转发并保留 `Content-Length`（chunked 保持 chunked），
+  **不套用** `-max-request-body-mb` 上限；上游自己的限制（如请求体过大返回 413）原样透传回客户端。
+- 客户端请求头复制到上游时剔除：逐跳头（`Connection` 及其中列出的头名、`Proxy-Connection`、
+  `Keep-Alive`、`Proxy-Authenticate`、`Proxy-Authorization`、`TE`、`Trailer`、`Transfer-Encoding`、
+  `Upgrade`）、`Authorization`、`x-api-key`、`Cookie`、`Accept-Encoding` 与 `Host`。其余头
+  （`Content-Type`、自定义业务头等）原样转发；凭据头按字面量注入并覆盖同名头。
+- 出站复用既有 SSRF 防护（URL 级校验 + 拨号重解析），只发一次请求、不重试、不 fallback、**不跟随重定向**；
+  客户端断开时取消上游请求。目标 host 只能来自库内 `ai_model.url`，客户端无法通过路径、请求头或 query
+  控制上游地址。
+- 响应：上游状态码原样写回；响应头剔除逐跳头与 `Content-Length` 后逐项复制（保留多条 `Set-Cookie`）；
+  响应体分块读取、逐块写回并 `Flush`，**不改写响应字节**，不整段缓存（仅计费判定器保留少量流式状态）。
+  上游任意状态（含 3xx、4xx、5xx 与错误体）原样透传；上游自身 QPS 超限的 429 也原样透传。响应写出或上游
+  读取失败只记结构化日志，不追加错误体。
+- 网关自身错误用统一 `ErrorResponse`（`{"error":{"message","type","code"}}`），上游状态码、响应头与
+  响应体不重包装、不包裹。
+
+**计费与用量行**
+
+- 每次已转发到上游的调用记一条 `llm_usage_logs` 用量行（即使非 200 或未判定到结果也记）：归属
+  `sk-ag-` 密钥属主（`APIKeyID`、`UserID`、`GroupID`）与代表行（`ProviderModelID` 为代表行 ID、
+  `ServiceModelID` 固定为 `0`、`Model` 为代表行 `model_id`、`Provider` 为代表行 `provider`）；
+  `Endpoint` 固定记规范端点 `/v1/tools/search` 或 `/v1/tools/fetch`（前缀镜像同），`StatusCode`、
+  `Latency`、`CreatedAt` 照记；`UsageQuantity` 记 1 或 0；token 各列与音频各列恒为 `0`；
+  `CountTowardQuota` 为 `true`。
+- 仅在以下条件同时成立时记 `UsageQuantity=1` 并按次计费：
+  - 上游 HTTP 状态为 `200`，且响应 `Content-Type` 为 JSON（`application/json` 或
+    `application/*+json`，忽略媒体类型参数与大小写）；
+  - Search：响应 JSON 顶层字段 `results` 是**非空数组**；
+  - Fetch：响应 JSON 顶层字段 `content` 是**去空白后非空**的字符串。
+- 其余情况（非 200、非 JSON 响应、200 但空数组/空字符串/缺字段/非 JSON、响应中途截断且尚未确认）记
+  `UsageQuantity=0`、费用 `0`（仍记一行用量）。判定为流式增量扫描：确认条件成立后立即停止扫描，其余
+  字节直接透传；响应中途读取失败时，若中断前已确认则仍记 1 次。
+- 费用：`UsageQuantity=1` 时由代表行 `per_call` 价目算出 `CostVendorNanos = unit_price_nanos × 1`
+  （模型币种）与 `CostPlatformNanos`（按汇率折算平台结算币种），并写入 `PriceID`、`Currency`、
+  `FXRateMicros`、`PricingSource=computed`；`UsageQuantity=0` 时费用为 0。
+- 扣费归属为密钥的属主用户/分组与密钥本身；管理端与用户端用量看板按既有口径统计费用。网关没有预付余额
+  钱包，费用通过 `llm_usage_logs` 与配额/价目口径体现。记账使用脱离请求取消的上下文与独立超时，客户端
+  断开也完成记账且不重复记账。
+
+**配额与限流**
+
+- 处理顺序：鉴权 → 代表行与按次价目预检 → 配额预占 → 密钥限流预占 → 凭据解析 → 单次转发 → 流式写回 →
+  记账与结算。任一前置失败都不转发、不记账；已预占的配额与限流租约退回。未转发成功（前置失败或传输失败）
+  不记用量行。
+- 配额：复用标准 `admitQuota` 准入。工具流量的 token 估算与入账恒为 `0`；站点配额单位为 `cost` 时，
+  cost 规则在准入前按 `per_call` 单价精确估算平台币种费用（`unit_price_nanos × 1` 折算），超限返回
+  `-quota-exceeded-status`（默认 429，可配 403）并带 `Retry-After` 与 `unit`（`token` / `cost`，金额
+  规则另带 `currency`）字段。站点 `quota_unit=token` 时 token 桶不被推高，但既有桶已满
+  （`used+reserved >= limit`）仍会被拒绝；代表行的 `ai_model.quota_day`（token 桶）同口径。要按费用
+  拦截工具消费，必须把站点配额单位设为
+  `quota_unit=cost`。
+- 限流：复用密钥级 RPM / TPM / 并发上限与 Org / 用户层桶（TPM 预留沿用下限 1 token）；因
+  `ServiceModelID=0`，密钥 × 下游模型桶不适用；不做上游模型级桶、熔断与降级链。未配置限流规则时不
+  拦截；限流或并发拒绝恒为 429 并带 `Retry-After`。上游账号级 QPS 超限的 429 原样透传给客户端。
+
+**错误码表**（网关自身错误；上游状态码、去逐跳头后的响应头与响应体按上文原样透传）：
+
+| 状态 | 触发 | 文案 |
+|------|------|------|
+| 400 | 无启用的 `custom-passthrough` 代表行，或代表行 base URL 无法解析 | `provider not configured or does not support tools` |
+| 401 | 缺失 / 无效 / 禁用 / 过期的数据面密钥 | `missing API key` / `invalid API key` |
+| 404 | 供应商前缀段不匹配 `[a-z0-9_-]{1,64}`（根兜底未命中） | 标准 404 `404 page not found`（非 `ErrorResponse`） |
+| 429/403 | 配额超限（状态码取 `-quota-exceeded-status`，带 `Retry-After`） | `Global token quota exceeded` / `Group token quota exceeded` / `Model daily token quota exceeded` / `User token quota exceeded` / `Key token quota exceeded`（响应体另带 `unit`/`currency`） |
+| 429 | 密钥限流或并发超限（恒为 429，带 `Retry-After`） | `Org rate limit exceeded (rpm\|tpm)` / `User rate limit exceeded (rpm\|tpm)` / `Key rate limit exceeded (rpm\|tpm)` / `Max parallel requests exceeded` |
+| 500 | 查库（代表行/价目查询等）内部错误 | `internal server error` |
+| 502 | 凭据不存在 / 禁用 / 解密失败 / 无有效条目 | `upstream credential unavailable` |
+| 502 | 上游请求构造或传输失败（DNS、连接、TLS、超时等） | `upstream request failed` |
+| 503 | 无生效价目，或最新生效价目不是 `per_call` | `tools pricing is not configured` |
+| 503 | 配额基础设施失败且未 fail-open（既有） | `Quota check temporarily unavailable` |
+| 上游状态 | 上游返回任意状态（含 200 / 3xx / 4xx / 5xx） | 上游状态码 + 去逐跳头后的响应头 + 响应体原样透传 |
+
+不适用 413：网关不限制工具请求体大小；上游自己的 413 原样透传。上游返回的 429 也原样透传，不是网关限流。
+
+**内置 OpenAPI MCP 服务器**：内嵌 OpenAPI 快照同时也是内置 MCP 服务器的规格。4 个 Tools 操作
+（`post_v1_tools_search`、`post_v1_tools_fetch`、`post_provider_v1_tools_search`、
+`post_provider_v1_tools_fetch`）成为 `data-plane` 组工具；调用以调用方密钥身份在进程内派发，
+密钥级 `allowed_tools` 在列举期与调用期都复核。经 MCP 调用 Tools 同样遵循上述鉴权、配额、按次计费与
+凭据口径。
+
+```bash
+# 文本搜索（规范形式，默认供应商 deepseek）
+curl http://127.0.0.1:8080/v1/tools/search \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"type":"text","query":"AIGate 是什么","count":5}'
+
+# 抓取网页，显式指定供应商
+curl http://127.0.0.1:8080/deepseek/v1/tools/fetch \
+  -H "Authorization: Bearer sk-ag-your-data-plane-key" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://api-docs.deepseek.com/"}'
+```
+
 ### A2A Agent 数据面
 
 管理面登记的 Agent（见 §3.16）通过 `/a2a/{name}` 对外提供。路由始终注册；数据面只会
@@ -7683,17 +7834,17 @@ aigate_alert_state{rule="error_rate"} 0
 |--------|----------|------|
 | 200 | 全部层面 | 成功；`DELETE` 返回 `{"ok": true}`。 |
 | 201 | 管理面写接口（models、credentials、keys、users、groups、webhooks、mcp servers、Agents、管理助手会话）与用户面密钥创建 | 资源已创建。 |
-| 400 | 全部层面 | 请求体格式错误、路径 id 非法，或字段/业务校验失败；自定义透传另含 `unknown model`、`model not allowed for this key`、`no available upstream model for this model`、`model is required`，以及自定义计价快照纠错 `custom pricing does not support correction`。 |
+| 400 | 全部层面 | 请求体格式错误、路径 id 非法，或字段/业务校验失败；自定义透传另含 `unknown model`、`model not allowed for this key`、`no available upstream model for this model`、`model is required`，以及自定义计价快照纠错 `custom pricing does not support correction`；Tools 代理另含 `provider not configured or does not support tools`。 |
 | 401 | 全部层面 | 凭据缺失、格式错误、不存在或已禁用。 |
 | 403 | 管理面 / 用户面 / MCP 面 / A2A 面 | 管理面：凭据有效但角色不是 `admin`；用户面：`mcp_servers` / `agents` 超出用户级授权并集；MCP 面：服务器未授权或会话不属于该密钥；A2A 面：密钥未被授予该 Agent。 |
 | 404 | 管理面 / 用户面 | 目标资源不存在（或不属于本人）。 |
 | 409 | 管理面 | 凭据仍被模型、MCP 服务器或 Agent 引用，无法删除；MCP 服务器名称/前缀重复；Agent 名称重复；同一 `effective_at` 的价目或汇率已存在；管理助手状态冲突（同会话活跃运行、禁用/未就绪、无活跃运行、审批非 pending/已过期、并发配置更新）——见 §3.21。 |
 | 429 / 403 | 数据面 | 配额超限；确切状态码由 `-quota-exceeded-status` 决定（默认 `429`），并带 `Retry-After` 头。响应体带 `unit`（`token` / `cost`），金额规则另带 `currency`（§3.10）。 |
 | 429 | 管理面 | 管理助手并发/会话/流上限：`assistant run limit reached`、`assistant session limit reached`、`too many assistant streams`（§3.21）。 |
-| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 九个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。 |
+| 429 | 数据面 | 限流或并发超限（`/v1/chat/completions`、`/v1/messages`、`/v1/responses`、`/v1/embeddings`、`/v1/images/generations`、`/v1/images/edits`、`/v1/audio/speech`、`/v1/audio/transcriptions`、`/v1/rerank` 九个入口）；**恒为** `429`，与 `-quota-exceeded-status` 无关，带 `Retry-After`（秒，≥ 1；并发拒绝为 1）。`/v1/responses` 用官方 Responses 错误体，chat 用 OpenAI 风格错误体，`/v1/messages` 用 Anthropic `rate_limit_error` 信封（§2「429 限流」）。Tools 代理（`/v1/tools/search`、`/v1/tools/fetch` 及 `/{provider}` 镜像）使用同一套 Org/用户/密钥级桶与并发上限（无密钥 × 模型桶与上游桶，§2「DeepSeek Tools API 代理」）。 |
 | 500 | 全部层面 | 内部错误。 |
-| 503 | 数据面 / 护栏测试接口 / 管理助手 | 数据面：`fail_closed` 护栏失败（`guardrail_unavailable`）、护栏引擎不可用，或自定义透传转发前没有生效的 `custom-passthrough` 价目（`custom route pricing is not configured`，§3.10）；管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
-| 502 | 数据面 / 管理面 | 数据面：上游连接失败、上游响应无法转换，或自定义透传缺少可用上游凭据（`upstream credential unavailable`）/ 上游请求失败（`upstream request failed`）。管理面：Agent 卡片的发现或刷新失败。 |
+| 503 | 数据面 / 护栏测试接口 / 管理助手 | 数据面：`fail_closed` 护栏失败（`guardrail_unavailable`）、护栏引擎不可用、自定义透传转发前没有生效的 `custom-passthrough` 价目（`custom route pricing is not configured`，§3.10），或 Tools 代理转发前无生效 `per_call` 价目（`tools pricing is not configured`）；管理助手服务停机中（`assistant service is shutting down`，§3.21）。 |
+| 502 | 数据面 / 管理面 | 数据面：上游连接失败、上游响应无法转换，或自定义透传 / Tools 代理缺少可用上游凭据（`upstream credential unavailable`）/ 上游请求失败（`upstream request failed`）。管理面：Agent 卡片的发现或刷新失败。 |
 
 ### 鉴权失败语义：401 vs 403
 
