@@ -1326,7 +1326,7 @@ paths:
 
         候选与上游路径：候选选择完全按服务模型路由策略（与 `/v1/messages` 一致），选中候选的协议决定转发方式：
         - `gemini-generate-content` 上游：原生直通，原样保留 `contents`、`systemInstruction`、`tools`（含 `parametersJsonSchema` 与内置工具）、`toolConfig`、`sessionId` 与未知字段，
-          仅按需收敛 `generationConfig.maxOutputTokens`（密钥 `max_tokens` 上限恒生效；模型输出上限只在客户端已提供 `maxOutputTokens` 时叠加），`generationConfig.candidateCount` 与原生文件/媒体 part 原样透传。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
+          只按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`（模型 `max_output_tokens` 仅为声明，不参与），`generationConfig.candidateCount` 与原生文件/媒体 part 原样透传。响应原样回传（流式上游固定走 SSE，再按 `alt` 输出 SSE 或 JSON 数组流）。
         - 其它 chat 上游（`openai-completions` / `anthropic-messages` / `openai-responses`）：经 OpenAI chat 桥接。网关桥接路径要求 `candidateCount <= 1` 且 `contents` 转换后存在非 system 消息，否则返回 400 `INVALID_ARGUMENT`。
           降级项：忽略 Google 内置工具（如 `googleSearch`、`codeExecution`）；不生成也不上传 `thoughtSignature`；忽略非图片 `inlineData`/`fileData` part（图片转 `image_url`）；
           流式 `tool_calls` 增量参数拼成完整 JSON 对象后一次性作为 `functionCall` 发出（`args` 恒为完整 JSON object）。
@@ -9530,7 +9530,7 @@ components:
       type: object
       description: |
         Gemini `GenerateContentRequest` 对象。模型名与流式开关由 URL 决定，body 不需要 `model` 或 `stream` 字段。
-        同协议直通路径仅按需收敛 `generationConfig.maxOutputTokens`，其余字段原样保留；
+        同协议直通路径仅按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`，其余字段原样保留；
         跨协议桥接路径按桥接映射表转换已知字段，未知顶层字段忽略（不拒绝）。
       properties:
         contents:

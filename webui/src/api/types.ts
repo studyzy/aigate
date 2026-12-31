@@ -46,9 +46,9 @@ export interface ProviderModel {
   enable_peak_pricing: boolean;
   /** 是否优先采信上游自报的 usage.cost。 */
   use_upstream_cost: boolean;
-  /** 上下文窗口 token 数；0 表示未配置（仅展示）。 */
+  /** 上下文窗口 token 数；0 表示未配置，仅作能力声明下发，不参与转发。 */
   context_window: number;
-  /** 模型级输出上限；0 表示未配置，>0 时与密钥级上限取较小者。 */
+  /** 模型单次输出能力声明；0 表示未配置，仅经 /v1/models 下发，不限制请求输出。 */
   max_output_tokens: number;
   /** 每分钟请求数上限；0 表示不限（60 秒窗口）。 */
   rpm_limit: number;

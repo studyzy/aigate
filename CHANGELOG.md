@@ -334,6 +334,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Model capability declarations no longer constrain forwarding.** Provider-model `context_window` and `max_output_tokens` remain declarations surfaced via `GET /v1/models` but no longer affect request handling: chat / Messages / Responses / Gemini passthrough requests are no longer capped or default-filled from the model declaration, and fallback no longer skips candidates whose `context_window` is below the estimated history. Key `max_tokens` limits, `compat_options` (`default_max_output_tokens` / `max_output_tokens_limit`) and the Anthropic required `max_tokens` defaults are unchanged; DB columns, admin API fields and `/v1/models` output are unchanged. Docs (`API*.md`, `openapi.yaml` + embedded snapshot, `WEBUI.zh-CN.md`), WebUI copy and this changelog updated; no schema change, no new flag and no version bump.
 - **Process logs are now configurable (default destination, format and level unchanged).** With no
   logging option set the gateway still writes `text` logs at `info` level to stderr, but
   `log-level`, `log-format`, `log-file` (built-in size rotation), `log-console`, `log-add-source`,

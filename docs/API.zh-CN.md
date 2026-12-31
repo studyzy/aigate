@@ -494,7 +494,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 | Gemini 字段 | 直通（`gemini-generate-content` 上游） | 桥接（非 Gemini chat 上游） |
 |------|------|------|
-| `maxOutputTokens`（兼容 `max_output_tokens`） | **只压不增**：密钥 `max_tokens` 上限大于 0 时恒写入该上限（即使客户端未给）；客户端已提供有效 `maxOutputTokens > 0` 时，再与目标输出预算上限取较小值。**从不默认塞 4096**；客户端未给且密钥无上限时不写入、也不因模型自身输出上限主动补齐。 | 数值大于 0 时写 `max_tokens`（兼容 `max_output_tokens`）；未给时不写，随后由统一参数收敛（密钥上限与模型上限）处理。 |
+| `maxOutputTokens`（兼容 `max_output_tokens`） | **只压不增**：只按密钥 `max_tokens` 上限收敛——密钥 `max_tokens` 上限大于 0 时恒写入该上限（即使客户端未给）；客户端已提供有效 `maxOutputTokens > 0` 时，高于该上限则压到该上限。**从不默认塞 4096**；客户端未给且密钥无上限时不写入任何值。 | 数值大于 0 时写 `max_tokens`（兼容 `max_output_tokens`）；未给时不写，随后只按密钥 `max_tokens` 上限收敛（模型声明不参与）。 |
 | `temperature` | 原样透传 | 转为 `temperature` |
 | `topP`（兼容 `top_p`） | 原样透传 | 转为 `top_p`（`topK` 忽略） |
 | `stopSequences` | 原样透传 | 非空数组时转为 `stop`（空数组 `[]` 忽略） |
@@ -509,7 +509,7 @@ body 是一个 Gemini `GenerateContentRequest` JSON 对象：
 
 | 选中上游候选协议 | 路径 | 行为 |
 |------|------|------|
-| `gemini-generate-content` | **同协议原生直通** | 入站 Gemini body 原样转发到上游 `<url>/models/<上游 model_id>:generateContent`（流式为 `:streamGenerateContent?alt=sse`；上游 base 去尾部斜杠，上游 `model_id` 剥除 `models/` 前缀），**只按需收敛 `generationConfig.maxOutputTokens`**，其余字段（`thoughtSignature`、`sessionId`、`parametersJsonSchema`、`functionDeclarations`、内置工具 `googleSearch` 等、未知字段）原样保留。上游 2xx 响应（JSON / SSE）原样回传（非流式不改 `modelVersion`；流式 SSE 持续读到上游 EOF，不因提前看到 `finishReason` 截断尾随元数据帧）。 |
+| `gemini-generate-content` | **同协议原生直通** | 入站 Gemini body 原样转发到上游 `<url>/models/<上游 model_id>:generateContent`（流式为 `:streamGenerateContent?alt=sse`；上游 base 去尾部斜杠，上游 `model_id` 剥除 `models/` 前缀），**只按密钥 `max_tokens` 上限收敛 `generationConfig.maxOutputTokens`**，其余字段（`thoughtSignature`、`sessionId`、`parametersJsonSchema`、`functionDeclarations`、内置工具 `googleSearch` 等、未知字段）原样保留。上游 2xx 响应（JSON / SSE）原样回传（非流式不改 `modelVersion`；流式 SSE 持续读到上游 EOF，不因提前看到 `finishReason` 截断尾随元数据帧）。 |
 | `openai-completions` / `anthropic-messages` / `openai-responses` | **跨协议桥接** | Gemini 请求转为 OpenAI chat 请求，经现有 Provider 发往上游，再把 OpenAI 响应/SSE 回译为 Gemini 格式（Responses 与 Anthropic 上游由现有 Provider 内部完成 chat 与各自协议之间的桥接）。 |
 
 直通请求头与出站规则：
@@ -1191,7 +1191,7 @@ response.output_item.added
 | `repair_history` | bool | `openai-responses` 模型：直通前修复历史——去掉其他上游格式或前缀与类型不符的 item id（会话中途切换模型后严格上游会拒绝）、修复或丢弃非法工具参数、重命名重复 `call_id`、丢弃 `__unknown_tool__` 占位调用、展开被序列化为 `[{type=text, text=…}]` 的助手文本。`messages` 路线恒做这些修复，并额外丢弃未配对的调用/结果。 |
 | `max_retries` | integer | 全部数据面路线：**向客户端写出任何字节之前**，对连接失败、`429`、`5xx`、`529` 的重试次数（0–5，退避 1 秒、3 秒）。请求体可重放；被放弃的响应体会读空并关闭。`4xx` 永不重试。 |
 | `stream_idle_timeout_seconds` | integer | `messages` 路线：两次上游 SSE 事件之间允许的最长静默（0–3600，`0` 不限）；超时以 `response.failed` 结束。 |
-| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型；`context_window` 放不下同一份历史的目标会被跳过。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
+| `fallback` | string | `off`（默认）或 `on`。为 `on` 时，重试用尽仍失败的请求会在**同一下游服务模型的候选集内**按 `(priority, upstream_id)` 切到下一个候选（排除已试过的），候选集即该下游服务模型的启用关联边。只在**首字节写出之前**生效；`4xx` 永不换模型。实际使用的上游经 `X-AIGate-Fallback-Model` 响应头告知，`X-AIGate-Routed-Model` 同步更新为它。 |
 | `breaker_threshold` | integer | **60 秒窗口内**连续多少次可用性失败后打开该模型的熔断（0–100，`0` 表示不熔断）。熔断打开期间该模型完全不参与转发（含 fallback 候选）。一次成功、距上次失败超过 60 秒的失败、以及冷却期结束都会清零计数（因此每天失败两次的模型不会被熔断，持续挂掉的上游在冷却后仍能得到探测）。 |
 | `breaker_cooldown_seconds` | integer | 熔断打开后的冷却时长（0–3600；配置了 `breaker_threshold` 时默认 30）。必须与 `breaker_threshold` 同时配置。 |
 | `drop_tool_fields` | object | `openai-responses` 模型：直通前按工具 `type` 删除工具定义上的字段（`namespace` 内的子工具同样处理），键为工具类型，值为字段名数组（各 1–32 项，最多 32 种类型，不得删除 `type`）。客户端常给托管工具带上新版协议字段，按旧 schema 严格校验的上游会以 `unknown field` 拒绝整次请求，例如 HaiHub DeepSeek 对 Codex 的 `web_search.search_content_types`：`{"web_search":["search_content_types"]}`。 |
@@ -2116,7 +2116,7 @@ key 已被占用时由既有目的地实例接管该行并保留旧实例、记�
 | `enabled` | bool | |
 | `currency` | string | ISO 4217 三位字母；`""` 清除计价币种。改动后立即失效该模型的计价缓存，且不改写已记账的历史行。 |
 | `context_window` | integer | `>= 0`。 |
-| `max_output_tokens` | integer | `>= 0`；`0` 清除模型级上限（密钥级上限仍生效）。 |
+| `max_output_tokens` | integer | `>= 0`；纯能力声明，经 `/v1/models` 下发，不参与转发（输出长度只由密钥级 `max_tokens` 限制），`0` 表示未配置。 |
 | `supports_image` | bool | |
 | `effort_levels` | string[] | 整体替换；`[]` 清除。校验同创建。 |
 | `enable_peak_pricing` | bool | |
