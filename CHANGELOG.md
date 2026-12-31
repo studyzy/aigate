@@ -536,6 +536,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fixed name `ai-sdk` before the OpenClaw/Hermes prompt rules (12 default rules, 10 in the `agent_ua_rules` UA
   subset). On startup the engine replaces an unmodified legacy 11-rule default `agent_identify_rules` with the
   new 12-rule seed via compare-and-swap; custom, edited, or explicitly emptied (`[]`) configurations are untouched.
+- **SQLite upgrades rebuild a legacy 5-column `uk_daily_usage` unique index.** GORM `AutoMigrate` does not alter an existing same-name index, so SQLite databases created before `group_id` joined `uk_daily_usage` rejected every quota-counted `UpsertDailyUsage` (`ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`) and retried usage outbox rows until dead-lettering. `AutoMigrate` now rebuilds a subset-shaped `uk_daily_usage` transactionally into the 6-column key (idempotent; MySQL upgrades continue to use `sql/20261228-daily-usage-group-key.sql`).
 - **Derived sessions and turns stay separated per Agent.** Without an explicit session identifier,
   the derived `aigate-auto:` session and inferred turn keys hashed only the API key and the first
   counted user message, so different Agents (for example QwenCode and pi) starting with the same

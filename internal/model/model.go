@@ -203,6 +203,9 @@ func (s *Store) AutoMigrate() error {
 	if err := ensureActiveNameKeyConstraint(s.db); err != nil {
 		return err
 	}
+	if err := ensureDailyUsageGroupKeyIndex(s.db); err != nil {
+		return err
+	}
 	return ensureActiveUsernameKeyConstraint(s.db)
 }
 
