@@ -349,6 +349,11 @@ test("edits billing calendar and currency rates", async ({ page, request }) => {
   await expect(holiday).toHaveAttribute("data-registered", "1");
 
   await page.reload();
+  // 刷新后页面回到系统当前年份；跨年后按显示年份重新拨回 2026 再断言持久化结果。
+  while ((await page.getByTestId("calendar-year").innerText()) !== "2026") {
+    const shown = Number(await page.getByTestId("calendar-year").innerText());
+    await page.getByRole("button", { name: shown < 2026 ? "Next year" : "Previous year" }).click();
+  }
   await expect(page.getByTestId("calendar-year")).toHaveText("2026");
   await expect(page.getByTestId("calendar-day-2026-01-01")).toHaveAttribute("data-workday", "0");
   await expect(page.getByTestId("calendar-day-2026-01-01")).toHaveAttribute("data-registered", "1");
