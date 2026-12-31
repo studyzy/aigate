@@ -341,7 +341,7 @@ func (c *Config) validate() error {
 		valid := err == nil
 		if valid {
 			scheme := strings.ToLower(u.Scheme)
-			host := u.Hostname()
+			host := strings.ToLower(u.Hostname())
 			valid = host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
 				(scheme == "https" || (scheme == "http" && (host == "localhost" || host == "127.0.0.1")))
 		}

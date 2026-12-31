@@ -401,6 +401,8 @@ func Load(args []string) (*Config, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	cfg.ConfigFile = configPath
+	// 站点公开地址与旧管理端保存语义一致：去首尾空白与尾部斜杠，避免邮件链接/回调地址出现双斜杠。
+	cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/")
 	// allow-private-upstreams 的生效值与来源：flag > 非空 env > YAML 键存在 > 模式默认（Dev）。
 	// 来源必须按「是否显式设置」判定，不能从解析后的布尔值回推（显式 false 与缺省 false 语义不同）。
 	switch {

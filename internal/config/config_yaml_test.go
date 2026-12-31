@@ -871,6 +871,24 @@ func TestLoad_OIDCAndSMTPValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("public base url trims trailing slash", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		cfg, err := config.Load([]string{"-dev", "-public-base-url", "https://aigate.example.com/"})
+		if err != nil {
+			t.Fatalf("Load(public-base-url trailing slash) err = %v", err)
+		}
+		if cfg.PublicBaseURL != "https://aigate.example.com" {
+			t.Fatalf("PublicBaseURL = %q, want trailing slash trimmed", cfg.PublicBaseURL)
+		}
+	})
+
+	t.Run("oidc loopback host is case-insensitive", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		if _, err := config.Load([]string{"-dev", "-oidc-issuer-url", "http://LOCALHOST:8080"}); err != nil {
+			t.Fatalf("Load(LOCALHOST) err = %v, want nil", err)
+		}
+	})
+
 	t.Run("examples load with new keys", func(t *testing.T) {
 		clearYAMLConfigEnv(t)
 		for _, p := range []string{"../../etc/aigate.example.yaml", "../../docs/aigate.example.yaml"} {
