@@ -465,10 +465,10 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			writeLookupError(w, err, "model")
 			return
 		}
-		var beforeSnap model.PriceSnapshot
-		snapLoaded := false
-		if snap, err := store.GetProviderModelPriceSnapshot(r.Context(), priceID); err == nil {
-			beforeSnap, snapLoaded = snap, true
+		beforeSnap, err := store.GetProviderModelPriceSnapshot(r.Context(), priceID)
+		if err != nil {
+			writeLookupError(w, err, "price")
+			return
 		}
 		base, msg := priceBaseFromCorrection(req.Base, priceBaseFromModelPrice(beforeSnap.Price))
 		if msg != "" {
@@ -533,9 +533,7 @@ func handleCorrectModelGroupPrice(store *model.Store, src *billing.StoreSource) 
 			invalidateModel(src, row.ID)
 		}
 		changes := []auditChange{{Field: "price_id", Before: nil, After: priceID}}
-		if snapLoaded {
-			changes = append(changes, priceCorrectionAuditChanges(beforeSnap, peakHours, base, rates)...)
-		}
+		changes = append(changes, priceCorrectionAuditChanges(beforeSnap, peakHours, base, rates)...)
 		if len(groupRows) > 0 {
 			setAudit(r, auditActionCorrect, auditResourceProviderModelGroupPrice, id,
 				providerModelGroupAuditName(&groupRows[0]), changes...)

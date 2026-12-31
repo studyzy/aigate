@@ -456,6 +456,34 @@ func TestPriceAudio_GroupCorrectionInheritsOmitted(t *testing.T) {
 			t.Fatalf("snapshot %d header = %+v, want audio fields preserved", pid, snap.Price)
 		}
 	}
+
+	// 未知 priceID 的快照读取失败直接返回 404，不写审计且不改动已保存音频配置。
+	auditFilter := model.AdminAuditLogFilter{
+		Action: "correct", ResourceType: "provider_model_group_price", ResourceID: group[0].ID,
+	}
+	auditBefore := loadAuditRows(t, store, auditFilter)
+	status, raw = doRequest(t, srv, http.MethodPost, groupPath+"/prices/999999/correct", token, map[string]any{
+		"peak_hours": "{}",
+		"base":       audioBaseMap(nil),
+		"rates":      []map[string]any{},
+	})
+	assertStatus(t, status, http.StatusNotFound, raw)
+	if msg := decodeError(t, raw).Error.Message; !strings.Contains(msg, "price not found") {
+		t.Fatalf("unknown price error message = %q, want price not found", msg)
+	}
+	if auditAfter := loadAuditRows(t, store, auditFilter); len(auditAfter) != len(auditBefore) {
+		t.Fatalf("audit rows after unknown price = %d, want %d", len(auditAfter), len(auditBefore))
+	}
+	for _, pid := range priceIDs {
+		snap, err := store.GetProviderModelPriceSnapshot(context.Background(), pid)
+		if err != nil {
+			t.Fatalf("get snapshot %d after unknown price: %v", pid, err)
+		}
+		if snap.Price.BaseInputCharacterNanos != 10000 || snap.Price.BaseOutputAudioNanos != 12_000_000 ||
+			snap.Price.BaseOutputNanos != 2_000_000 {
+			t.Fatalf("snapshot %d header after unknown price = %+v, want unchanged", pid, snap.Price)
+		}
+	}
 }
 
 // TestPriceAudio_CustomPricingZeroBase 自定义计价带非零新基础价返回模型层一致错误。
