@@ -533,17 +533,56 @@ func readUpstreamErrorBody(r io.Reader) []byte {
 // 避免每个请求都新建 Transport（重复 TCP/TLS 握手、空闲连接无法回收）。
 var sharedClients sync.Map // time.Duration -> *http.Client
 
-// sharedSSRFSafeTransport 是进程内唯一的 SSRF 安全 Transport；按超时缓存的 client
-// 与 MCP 侧导出的 client 共享同一份连接池与拨号校验逻辑。
-var sharedSSRFSafeTransport = sync.OnceValue(func() *http.Transport {
+// UpstreamPoolOptions 配置上游 HTTP Transport 的连接池参数。
+type UpstreamPoolOptions struct {
+	MaxIdleConnsPerHost int  // 单主机最大空闲连接数（<= 0 时使用默认值 32）
+	HTTP2               bool // 是否对 HTTPS 上游启用 HTTP/2（默认 false）
+}
+
+// configuredUpstreamPool 由启动装配在首次上游请求前写入一次。
+var (
+	configuredUpstreamPoolMu sync.Mutex
+	configuredUpstreamPool   UpstreamPoolOptions
+)
+
+// ConfigureUpstreamPool 设置共享上游 Transport 的连接池参数。
+// 仅在 sharedSSRFSafeTransport 首次求值前生效；约定只在启动装配阶段调用一次，
+// 不用于运行期动态调整（OnceValue 求值后再次调用不会重建 Transport）。
+func ConfigureUpstreamPool(opts UpstreamPoolOptions) {
+	configuredUpstreamPoolMu.Lock()
+	defer configuredUpstreamPoolMu.Unlock()
+	configuredUpstreamPool = opts
+}
+
+// newUpstreamTransport 按给定池参数构造 SSRF 安全的上游 Transport。
+func newUpstreamTransport(opts UpstreamPoolOptions) *http.Transport {
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	maxIdlePerHost := opts.MaxIdleConnsPerHost
+	if maxIdlePerHost <= 0 {
+		maxIdlePerHost = 32
+	}
 	return &http.Transport{
 		// 不使用环境变量代理（HTTP_PROXY/HTTPS_PROXY）：
 		// 若走代理，拨号目标是代理地址，拨号层的 SSRF 校验将退化为「只校验代理」，
 		// 与「SSRF 全链硬化」冲突；需要代理出口的部署请使用透明代理或在路线图中跟踪。
-		Proxy:       nil,
-		DialContext: ssrfSafeDialContext(dialer, true),
+		Proxy:               nil,
+		DialContext:         ssrfSafeDialContext(dialer, true),
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: maxIdlePerHost,
+		IdleConnTimeout:     30 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+		ForceAttemptHTTP2:   opts.HTTP2,
 	}
+}
+
+// sharedSSRFSafeTransport 是进程内唯一的 SSRF 安全 Transport；按超时缓存的 client
+// 与 MCP 侧导出的 client 共享同一份连接池与拨号校验逻辑。
+// 默认单主机空闲连接上限 32（替代标准库默认 2，减少高并发下重复握手），HTTP/2 默认关闭。
+var sharedSSRFSafeTransport = sync.OnceValue(func() *http.Transport {
+	configuredUpstreamPoolMu.Lock()
+	opts := configuredUpstreamPool
+	configuredUpstreamPoolMu.Unlock()
+	return newUpstreamTransport(opts)
 })
 
 // httpClientForTimeout 返回指定超时的 SSRF 安全客户端（进程内按超时共享）。

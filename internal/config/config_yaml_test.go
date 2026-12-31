@@ -35,8 +35,9 @@ func writeYAML(t *testing.T, content string) string {
 	return path
 }
 
-// yamlConfigEnvVars 是映射表 49 个配置键对应的 AIGATE_* 环境变量名。
+// yamlConfigEnvVars 是映射表中各配置键对应的 AIGATE_* 环境变量名（含新增键，debug-addr 单独清理）。
 var yamlConfigEnvVars = []string{
+	"AIGATE_DEBUG_ADDR",
 	"AIGATE_ADDR", "AIGATE_PROXY_ADDR", "AIGATE_TIMEZONE", "AIGATE_DEV",
 	"AIGATE_DB_TYPE", "AIGATE_DB_DSN",
 	"AIGATE_LOG_LEVEL", "AIGATE_LOG_FORMAT", "AIGATE_LOG_FILE", "AIGATE_LOG_CONSOLE",
@@ -44,7 +45,8 @@ var yamlConfigEnvVars = []string{
 	"AIGATE_LOG_SLOW_SQL_THRESHOLD_MS",
 	"AIGATE_MAX_REQUEST_BODY_MB", "AIGATE_USAGE_BUFFER", "AIGATE_WEBHOOK_BUFFER",
 	"AIGATE_QUOTA_EXCEEDED_STATUS", "AIGATE_QUOTA_FAIL_OPEN", "AIGATE_ALLOW_RESPONSE_STORAGE",
-	"AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS",
+	"AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST", "AIGATE_UPSTREAM_HTTP2",
+	"AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS",
 	"AIGATE_RESPONSE_RETENTION_DAYS", "AIGATE_MCP_CALL_RETENTION_DAYS",
 	"AIGATE_AGENT_CALL_RETENTION_DAYS", "AIGATE_GUARDRAIL_RUN_RETENTION_DAYS",
 	"AIGATE_NOTIFICATION_RETENTION_DAYS", "AIGATE_INIT_ADMIN_TOKEN", "AIGATE_ALLOW_PRIVATE_UPSTREAMS",
@@ -56,7 +58,7 @@ var yamlConfigEnvVars = []string{
 	"AIGATE_MCP_OPENAPI_MANIFEST", "AIGATE_MCP_OPENAPI_SPEC_ROOT",
 }
 
-// clearYAMLConfigEnv 清空全部 49 个 AIGATE_* 环境变量，避免宿主环境干扰 YAML 加载结果。
+// clearYAMLConfigEnv 清空映射表全部 AIGATE_* 环境变量，避免宿主环境干扰 YAML 加载结果。
 func clearYAMLConfigEnv(t *testing.T) {
 	t.Helper()
 	for _, env := range yamlConfigEnvVars {
@@ -114,7 +116,7 @@ func TestLoad_YAMLValues(t *testing.T) {
 	}
 }
 
-// TestLoad_YAMLAllKeysMapped：覆盖映射表全部 49 键的嵌套 YAML，加载后每个 Config 字段都等于 YAML 值。
+// TestLoad_YAMLAllKeysMapped：覆盖映射表全部配置键的嵌套 YAML，加载后每个 Config 字段都等于 YAML 值。
 func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 	clearYAMLConfigEnv(t)
 	specRoot := filepath.Join(t.TempDir(), "openapi")
@@ -155,6 +157,8 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		"  quota-fail-open: true",
 		"  allow-response-storage: false",
 		"  response-background-timeout: 45m",
+		"  upstream-max-idle-conns-per-host: 64",
+		"  upstream-http2: true",
 		"retention:",
 		"  webhook-delivery-days: 3",
 		"  response-days: 5",
@@ -227,6 +231,8 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		{"QuotaFailOpen", cfg.QuotaFailOpen, true},
 		{"AllowResponseStorage", cfg.AllowResponseStorage, false},
 		{"ResponseBackgroundTimeout", cfg.ResponseBackgroundTimeout, 45 * time.Minute},
+		{"UpstreamMaxIdleConnsPerHost", cfg.UpstreamMaxIdleConnsPerHost, 64},
+		{"UpstreamHTTP2", cfg.UpstreamHTTP2, true},
 		{"WebhookDeliveryRetentionDays", cfg.WebhookDeliveryRetentionDays, 3},
 		{"ResponseRetentionDays", cfg.ResponseRetentionDays, 5},
 		{"MCPCallRetentionDays", cfg.MCPCallRetentionDays, 10},

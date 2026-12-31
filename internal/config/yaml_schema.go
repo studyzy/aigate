@@ -63,6 +63,8 @@ var yamlLeaves = []yamlLeaf{
 	{"limits.quota-fail-open", "quota-fail-open", "bool"},
 	{"limits.allow-response-storage", "allow-response-storage", "bool"},
 	{"limits.response-background-timeout", "response-background-timeout", "duration"},
+	{"limits.upstream-max-idle-conns-per-host", "upstream-max-idle-conns-per-host", "int"},
+	{"limits.upstream-http2", "upstream-http2", "bool"},
 	// retention
 	{"retention.webhook-delivery-days", "webhook-delivery-retention-days", "int"},
 	{"retention.response-days", "response-retention-days", "int"},

@@ -168,6 +168,11 @@ func run() error {
 	// SSRF 策略：生产默认拒绝私网/回环上游（配置默认 false）；-dev 下默认 true，
 	// 显式 -allow-private-upstreams=true 才放行本地与内网自建模型服务。
 	provider.SetAllowPrivateUpstreams(cfg.AllowPrivateUpstreams)
+	// 上游连接池参数必须在 proxyHandler 创建及任何上游调用（首次求值共享 Transport）之前配置。
+	provider.ConfigureUpstreamPool(provider.UpstreamPoolOptions{
+		MaxIdleConnsPerHost: cfg.UpstreamMaxIdleConnsPerHost,
+		HTTP2:               cfg.UpstreamHTTP2,
+	})
 
 	store, err := model.Open(cfg.DBType, cfg.DBDSN, time.Duration(cfg.LogSlowSQLThresholdMS)*time.Millisecond)
 	if err != nil {

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Upstream HTTP transport pool tuning.** New `limits.upstream-max-idle-conns-per-host` (`-upstream-max-idle-conns-per-host` / `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST`, default `32`, range `1`..`1024`) and `limits.upstream-http2` (`-upstream-http2` / `AIGATE_UPSTREAM_HTTP2`, default `false`) configure idle connection reuse and optional HTTP/2 on the shared SSRF-safe upstream transport.
 - **Loopback-only pprof debug server.** New `server.debug-addr` (`-debug-addr` / `AIGATE_DEBUG_ADDR`, default empty = disabled) starts a dedicated `http.ServeMux` serving only `/debug/pprof/*` on a loopback IP literal (`127.0.0.0/8` or `::1`, port `0`..`65535`); wildcards (`:6060`, `0.0.0.0`, `[::]`) and hostnames (`localhost`) are rejected at startup.
 - **Configurable slow SQL log threshold.** New `logging.slow-sql-threshold-ms` (`-log-slow-sql-threshold-ms` / `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS`, default `200` ms, `0` disables slow SQL logging) controls GORM's slow-query threshold; SQL errors are unaffected.
 - **DeepSeek Tools API proxy.** Adds four data-plane routes: `POST /v1/tools/search`,

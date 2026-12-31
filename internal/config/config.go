@@ -84,58 +84,60 @@ const (
 // 进入 viper 的字段都带 kebab-case mapstructure tag（与 flag 名一致）；ConfigFile 与
 // AllowPrivateUpstreamsSource 不来自 YAML/viper，tag 为 "-"。
 type Config struct {
-	ConfigFile                   string        `mapstructure:"-"`                               // YAML 配置文件路径（-config / AIGATE_CONFIG；不来自 YAML/viper）
-	Addr                         string        `mapstructure:"addr"`                            // 监听地址，如 127.0.0.1:8080
-	ProxyAddr                    string        `mapstructure:"proxy-addr"`                      // Agent HTTPS 透明代理监听地址（空 = 关闭）
-	DebugAddr                    string        `mapstructure:"debug-addr"`                      // pprof 调试服务监听地址（仅回环 IP 字面量，空 = 关闭）
-	DBType                       string        `mapstructure:"db-type"`                         // sqlite | mysql | postgres | kingbase | opengauss
-	DBDSN                        string        `mapstructure:"db-dsn"`                          // SQLite 文件路径；MySQL DSN；PostgreSQL 协议 DSN（postgres/kingbase/opengauss）
-	Timezone                     string        `mapstructure:"timezone"`                        // IANA 时区名（配额窗口与日聚合的业务口径）
-	Dev                          bool          `mapstructure:"dev"`                             // 开发模式（-dev / AIGATE_DEV，默认 false）：仅放宽缺主密钥与私网上游默认拒绝两项
-	UsageBuffer                  int           `mapstructure:"usage-buffer"`                    // 已废弃的异步用量队列容量；为兼容保留解析与 >= 1 校验（当前 no-op）
-	WebhookBuffer                int           `mapstructure:"webhook-buffer"`                  // webhook 事件投递队列容量
-	WebhookDeliveryRetentionDays int           `mapstructure:"webhook-delivery-retention-days"` // webhook 投递记录保留天数（0 = 不清理）
-	AllowResponseStorage         bool          `mapstructure:"allow-response-storage"`          // Responses 站点级存储开关（默认 true；false 时有状态能力整体不可用）
-	ResponseRetentionDays        int           `mapstructure:"response-retention-days"`         // Responses 会话状态保留天数（0 = 不清理）
-	MCPCallRetentionDays         int           `mapstructure:"mcp-call-retention-days"`         // MCP 工具调用记录保留天数（默认 30；0 = 不清理）
-	AgentCallRetentionDays       int           `mapstructure:"agent-call-retention-days"`       // Agent 调用记录保留天数（默认 30；0 = 不清理）
-	ResponseBackgroundTimeout    time.Duration `mapstructure:"response-background-timeout"`     // Responses background:true 的后台执行超时（默认 30 分钟）
-	GuardrailRunRetentionDays    int           `mapstructure:"guardrail-run-retention-days"`    // 护栏运行记录保留天数（0 = 不清理）
-	NotificationRetentionDays    int           `mapstructure:"notification-retention-days"`     // 通知保留天数（默认 90；0 = 不清理）
-	MaxRequestBodyMB             int           `mapstructure:"max-request-body-mb"`             // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
-	QuotaExceededStatus          int           `mapstructure:"quota-exceeded-status"`           // 配额超限状态码（M2 使用；默认 429）
-	QuotaFailOpen                bool          `mapstructure:"quota-fail-open"`                 // 配额预占基础设施失败时是否放行（默认 false = fail-closed）
-	InitAdminToken               string        `mapstructure:"init-admin-token"`                // 初始管理员 token（为空时首次启动自动生成并打印一次）
-	AllowPrivateUpstreams        bool          `mapstructure:"allow-private-upstreams"`         // 是否放行私网/回环上游地址（SSRF 严格模式开关；默认 false，-dev 下默认 true；显式 true 才放行）
-	AllowPrivateUpstreamsSource  string        `mapstructure:"-"`                               // AllowPrivateUpstreams 生效值的来源：flag / env / config / default（不能从布尔值回推）
-	CryptoProvider               string        `mapstructure:"crypto-provider"`                 // 加密算法提供者：international | gm（默认 international）
-	MasterKey                    string        `mapstructure:"master-key"`                      // 主密钥（64 位 hex 或 base64，解码后 32 字节）；空 = 禁用加密（仅 -dev 允许）
-	PreviousMasterKey            string        `mapstructure:"previous-master-key"`             // 轮换期间的旧主密钥（-previous-master-key / AIGATE_PREVIOUS_MASTER_KEY）；需同时有主密钥
-	MigrateEncrypt               bool          `mapstructure:"migrate-encrypt"`                 // 启动开关：把存量明文密钥类字段加密后退出（需主密钥）
-	LogLevel                     string        `mapstructure:"log-level"`                       // 进程日志级别（-log-level / AIGATE_LOG_LEVEL，默认 "info"；可选 debug | info | warn | error）
-	LogFormat                    string        `mapstructure:"log-format"`                      // 进程日志格式（-log-format / AIGATE_LOG_FORMAT，默认 "text"；可选 text | json）
-	LogFile                      string        `mapstructure:"log-file"`                        // 日志文件路径（-log-file / AIGATE_LOG_FILE，默认空 = 不写文件；非空时同时写 stderr 与文件）
-	LogConsole                   bool          `mapstructure:"log-console"`                     // 是否写 stderr（-log-console / AIGATE_LOG_CONSOLE，默认 true；false 时必须配置 log-file）
-	LogAddSource                 bool          `mapstructure:"log-add-source"`                  // 是否输出调用点 source（-log-add-source / AIGATE_LOG_ADD_SOURCE，默认 true）
-	LogMaxSizeMB                 int           `mapstructure:"log-max-size-mb"`                 // 单文件轮转大小上限 MiB（-log-max-size-mb / AIGATE_LOG_MAX_SIZE_MB，默认 100；0 = 关闭内置轮转，否则 1..10240）
-	LogMaxBackups                int           `mapstructure:"log-max-backups"`                 // 轮转保留旧文件数（-log-max-backups / AIGATE_LOG_MAX_BACKUPS，默认 3；0..100，0 = 丢弃旧文件）
-	LogMaxAgeDays                int           `mapstructure:"log-max-age-days"`                // 备份按天清理阈值（-log-max-age-days / AIGATE_LOG_MAX_AGE_DAYS，默认 0 = 不清理；1..3650）
-	LogSlowSQLThresholdMS        int           `mapstructure:"log-slow-sql-threshold-ms"`       // 慢 SQL 日志阈值毫秒（-log-slow-sql-threshold-ms / AIGATE_LOG_SLOW_SQL_THRESHOLD_MS，默认 200；0 = 关闭慢 SQL 日志）
-	RequestLog                   string        `mapstructure:"request-log"`                     // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
-	RequestLogConfig             string        `mapstructure:"request-log-config"`              // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
-	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`         // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
-	Callback                     string        `mapstructure:"callback"`                        // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
-	CallbackConfig               string        `mapstructure:"callback-config"`                 // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
-	CallbackConfigFile           string        `mapstructure:"callback-config-file"`            // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
-	Memory                       string        `mapstructure:"memory"`                          // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
-	MemoryConfig                 string        `mapstructure:"memory-config"`                   // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
-	MemoryConfigFile             string        `mapstructure:"memory-config-file"`              // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
-	RedisURL                     string        `mapstructure:"redis-url"`                       // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
-	MetricsPublic                bool          `mapstructure:"metrics-public"`                  // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
-	AlertConfig                  string        `mapstructure:"alert-config"`                    // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
-	AlertConfigFile              string        `mapstructure:"alert-config-file"`               // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
-	MCPOpenAPIManifest           string        `mapstructure:"mcp-openapi-manifest"`            // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
-	MCPOpenAPISpecRoot           string        `mapstructure:"mcp-openapi-spec-root"`           // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
+	ConfigFile                   string        `mapstructure:"-"`                                // YAML 配置文件路径（-config / AIGATE_CONFIG；不来自 YAML/viper）
+	Addr                         string        `mapstructure:"addr"`                             // 监听地址，如 127.0.0.1:8080
+	ProxyAddr                    string        `mapstructure:"proxy-addr"`                       // Agent HTTPS 透明代理监听地址（空 = 关闭）
+	DebugAddr                    string        `mapstructure:"debug-addr"`                       // pprof 调试服务监听地址（仅回环 IP 字面量，空 = 关闭）
+	DBType                       string        `mapstructure:"db-type"`                          // sqlite | mysql | postgres | kingbase | opengauss
+	DBDSN                        string        `mapstructure:"db-dsn"`                           // SQLite 文件路径；MySQL DSN；PostgreSQL 协议 DSN（postgres/kingbase/opengauss）
+	Timezone                     string        `mapstructure:"timezone"`                         // IANA 时区名（配额窗口与日聚合的业务口径）
+	Dev                          bool          `mapstructure:"dev"`                              // 开发模式（-dev / AIGATE_DEV，默认 false）：仅放宽缺主密钥与私网上游默认拒绝两项
+	UsageBuffer                  int           `mapstructure:"usage-buffer"`                     // 已废弃的异步用量队列容量；为兼容保留解析与 >= 1 校验（当前 no-op）
+	WebhookBuffer                int           `mapstructure:"webhook-buffer"`                   // webhook 事件投递队列容量
+	WebhookDeliveryRetentionDays int           `mapstructure:"webhook-delivery-retention-days"`  // webhook 投递记录保留天数（0 = 不清理）
+	AllowResponseStorage         bool          `mapstructure:"allow-response-storage"`           // Responses 站点级存储开关（默认 true；false 时有状态能力整体不可用）
+	ResponseRetentionDays        int           `mapstructure:"response-retention-days"`          // Responses 会话状态保留天数（0 = 不清理）
+	MCPCallRetentionDays         int           `mapstructure:"mcp-call-retention-days"`          // MCP 工具调用记录保留天数（默认 30；0 = 不清理）
+	AgentCallRetentionDays       int           `mapstructure:"agent-call-retention-days"`        // Agent 调用记录保留天数（默认 30；0 = 不清理）
+	ResponseBackgroundTimeout    time.Duration `mapstructure:"response-background-timeout"`      // Responses background:true 的后台执行超时（默认 30 分钟）
+	GuardrailRunRetentionDays    int           `mapstructure:"guardrail-run-retention-days"`     // 护栏运行记录保留天数（0 = 不清理）
+	NotificationRetentionDays    int           `mapstructure:"notification-retention-days"`      // 通知保留天数（默认 90；0 = 不清理）
+	MaxRequestBodyMB             int           `mapstructure:"max-request-body-mb"`              // 数据面请求体上限（MiB，默认 200；Codex 等带完整历史与截图的客户端需调大）
+	QuotaExceededStatus          int           `mapstructure:"quota-exceeded-status"`            // 配额超限状态码（M2 使用；默认 429）
+	QuotaFailOpen                bool          `mapstructure:"quota-fail-open"`                  // 配额预占基础设施失败时是否放行（默认 false = fail-closed）
+	UpstreamMaxIdleConnsPerHost  int           `mapstructure:"upstream-max-idle-conns-per-host"` // 上游单主机最大空闲连接数（默认 32，1..1024）
+	UpstreamHTTP2                bool          `mapstructure:"upstream-http2"`                   // 上游 HTTPS 是否启用 HTTP/2（默认 false）
+	InitAdminToken               string        `mapstructure:"init-admin-token"`                 // 初始管理员 token（为空时首次启动自动生成并打印一次）
+	AllowPrivateUpstreams        bool          `mapstructure:"allow-private-upstreams"`          // 是否放行私网/回环上游地址（SSRF 严格模式开关；默认 false，-dev 下默认 true；显式 true 才放行）
+	AllowPrivateUpstreamsSource  string        `mapstructure:"-"`                                // AllowPrivateUpstreams 生效值的来源：flag / env / config / default（不能从布尔值回推）
+	CryptoProvider               string        `mapstructure:"crypto-provider"`                  // 加密算法提供者：international | gm（默认 international）
+	MasterKey                    string        `mapstructure:"master-key"`                       // 主密钥（64 位 hex 或 base64，解码后 32 字节）；空 = 禁用加密（仅 -dev 允许）
+	PreviousMasterKey            string        `mapstructure:"previous-master-key"`              // 轮换期间的旧主密钥（-previous-master-key / AIGATE_PREVIOUS_MASTER_KEY）；需同时有主密钥
+	MigrateEncrypt               bool          `mapstructure:"migrate-encrypt"`                  // 启动开关：把存量明文密钥类字段加密后退出（需主密钥）
+	LogLevel                     string        `mapstructure:"log-level"`                        // 进程日志级别（-log-level / AIGATE_LOG_LEVEL，默认 "info"；可选 debug | info | warn | error）
+	LogFormat                    string        `mapstructure:"log-format"`                       // 进程日志格式（-log-format / AIGATE_LOG_FORMAT，默认 "text"；可选 text | json）
+	LogFile                      string        `mapstructure:"log-file"`                         // 日志文件路径（-log-file / AIGATE_LOG_FILE，默认空 = 不写文件；非空时同时写 stderr 与文件）
+	LogConsole                   bool          `mapstructure:"log-console"`                      // 是否写 stderr（-log-console / AIGATE_LOG_CONSOLE，默认 true；false 时必须配置 log-file）
+	LogAddSource                 bool          `mapstructure:"log-add-source"`                   // 是否输出调用点 source（-log-add-source / AIGATE_LOG_ADD_SOURCE，默认 true）
+	LogMaxSizeMB                 int           `mapstructure:"log-max-size-mb"`                  // 单文件轮转大小上限 MiB（-log-max-size-mb / AIGATE_LOG_MAX_SIZE_MB，默认 100；0 = 关闭内置轮转，否则 1..10240）
+	LogMaxBackups                int           `mapstructure:"log-max-backups"`                  // 轮转保留旧文件数（-log-max-backups / AIGATE_LOG_MAX_BACKUPS，默认 3；0..100，0 = 丢弃旧文件）
+	LogMaxAgeDays                int           `mapstructure:"log-max-age-days"`                 // 备份按天清理阈值（-log-max-age-days / AIGATE_LOG_MAX_AGE_DAYS，默认 0 = 不清理；1..3650）
+	LogSlowSQLThresholdMS        int           `mapstructure:"log-slow-sql-threshold-ms"`        // 慢 SQL 日志阈值毫秒（-log-slow-sql-threshold-ms / AIGATE_LOG_SLOW_SQL_THRESHOLD_MS，默认 200；0 = 关闭慢 SQL 日志）
+	RequestLog                   string        `mapstructure:"request-log"`                      // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
+	RequestLogConfig             string        `mapstructure:"request-log-config"`               // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
+	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`          // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
+	Callback                     string        `mapstructure:"callback"`                         // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
+	CallbackConfig               string        `mapstructure:"callback-config"`                  // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
+	CallbackConfigFile           string        `mapstructure:"callback-config-file"`             // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
+	Memory                       string        `mapstructure:"memory"`                           // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
+	MemoryConfig                 string        `mapstructure:"memory-config"`                    // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
+	MemoryConfigFile             string        `mapstructure:"memory-config-file"`               // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
+	RedisURL                     string        `mapstructure:"redis-url"`                        // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
+	MetricsPublic                bool          `mapstructure:"metrics-public"`                   // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
+	AlertConfig                  string        `mapstructure:"alert-config"`                     // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
+	AlertConfigFile              string        `mapstructure:"alert-config-file"`                // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
+	MCPOpenAPIManifest           string        `mapstructure:"mcp-openapi-manifest"`             // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
+	MCPOpenAPISpecRoot           string        `mapstructure:"mcp-openapi-spec-root"`            // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
 }
 
 // Location 返回业务时区。
@@ -222,6 +224,9 @@ func (c *Config) validate() error {
 	}
 	if c.QuotaExceededStatus != 429 && c.QuotaExceededStatus != 403 {
 		return fmt.Errorf("quota-exceeded-status must be 429 or 403")
+	}
+	if c.UpstreamMaxIdleConnsPerHost < 1 || c.UpstreamMaxIdleConnsPerHost > 1024 {
+		return fmt.Errorf("upstream-max-idle-conns-per-host must be between 1 and 1024")
 	}
 	// 进程日志配置：级别/格式复用 logger 的枚举解析（与 Configure 期同一判定），非法值启动期拒绝，
 	// 禁止静默归一；log-file 的非普通文件检查留给 logger.Configure（启动期同样拒绝，但依赖文件系统状态）。

@@ -31,6 +31,8 @@ retention:
 
 limits:
   response-background-timeout: 30m
+  upstream-max-idle-conns-per-host: 32
+  upstream-http2: false
 
 cluster:
   metrics-public: false

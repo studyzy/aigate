@@ -243,7 +243,7 @@ bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a retention-days value
 outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-days`,
 `mcp-call-retention-days`, `agent-call-retention-days`,
 `guardrail-run-retention-days` or `notification-retention-days`),
-`max-request-body-mb` outside `1`..`1024`, a non-positive
+`max-request-body-mb` outside `1`..`1024`, `upstream-max-idle-conns-per-host` outside `1`..`1024`, a non-positive
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
 non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, a proxy
 CA load/decrypt failure while `proxy-addr` is set, an invalid `debug-addr` (non-loopback, hostname, wildcard or malformed port), an empty `request-log`/`callback`
@@ -280,6 +280,8 @@ overridden still refuses to start.
 | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | `7` | Days to retain `response_states` rows (`0` = keep forever). The gateway prunes at startup and then hourly; must be >= 0 and <= 36500. |
 | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | `30m` | Maximum run time of a `background:true` Responses job; rows that time out or are left behind by a restart are marked `failed`. Must be positive. |
 | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | `200` | Data-plane (`/v1/*`) request body limit in MiB (1–1024). The 200 MiB default covers agent clients such as Codex, which resend the full history plus screenshots on every turn. Admin and user planes stay at 1 MiB. |
+| `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | `32` | Maximum idle upstream connections kept per host in the shared HTTP transport pool (1–1024). Applies to the shared SSRF-safe transport before first use. |
+| `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | `false` | Enable HTTP/2 for upstream HTTPS connections on the shared SSRF-safe transport. Must be a boolean; default `false` keeps HTTP/1.1. |
 | `-quota-exceeded-status` | `AIGATE_QUOTA_EXCEEDED_STATUS` | `429` | `429` or `403` only. Status code used when a quota check rejects a request. |
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | When quota reservation infrastructure fails (e.g. a database error), fail closed with `503` by default; set `true` to warn and admit the request without a reservation. Quota-limit rejections stay enforced either way. Must be a boolean. |
 | `-redis-url` | `AIGATE_REDIS_URL` | (empty) | Redis URL shared by rate limiting **and** routing runtime state (inflight, latency, health cooldown): `redis://` or `rediss://` (e.g. `redis://user:pass@host:6379/0`). Empty = in-process limiter and per-instance routing metrics, **per instance only** (correct for a single replica); a production multi-replica deployment **must** set Redis or each replica counts and routes on its own state. An invalid URL rejects startup (`invalid redis-url: ...`); a failed startup Ping only warns. See "Rate limiting" and "Routing runtime metrics". |
@@ -375,7 +377,7 @@ environment variable names are unchanged. Rules:
 
 - **Names**: YAML keys are dotted nested paths, e.g. `database.dsn` ↔ `-db-dsn` ↔
   `AIGATE_DB_DSN`; the environment variable remains `AIGATE_` + upper-case original key (the
-  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 49 options is
+  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 52 options is
   in the table below.
 - **Precedence**: command-line flag > environment variable > YAML file > built-in
   default, resolved independently per option.
@@ -399,7 +401,7 @@ environment variable names are unchanged. Rules:
   and `security.init-admin-token` may be written in YAML, but prefer environment variables
   or command-line flags; restrict the file to mode `0600`.
 
-Complete mapping (new YAML path ↔ unchanged flag / environment variable, 49 options):
+Complete mapping (new YAML path ↔ unchanged flag / environment variable, 52 options):
 
 | YAML path | Flag | Environment variable | Type |
 | --- | --- | --- | --- |
@@ -426,6 +428,8 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 49 op
 | `limits.quota-fail-open` | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | bool |
 | `limits.allow-response-storage` | `-allow-response-storage` | `AIGATE_ALLOW_RESPONSE_STORAGE` | bool |
 | `limits.response-background-timeout` | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | duration |
+| `limits.upstream-max-idle-conns-per-host` | `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | int |
+| `limits.upstream-http2` | `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | bool |
 | `retention.webhook-delivery-days` | `-webhook-delivery-retention-days` | `AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS` | int |
 | `retention.response-days` | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | int |
 | `retention.mcp-call-days` | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | int |

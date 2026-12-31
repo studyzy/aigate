@@ -195,6 +195,14 @@ limits:
   # 超时或进程重启遗留的行会被置为 failed。
   response-background-timeout: "30m"
 
+  # 上游单主机最大空闲连接数（默认 32，取值 1..1024）。
+  # 对应 flag: -upstream-max-idle-conns-per-host ｜ 环境变量: AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST
+  upstream-max-idle-conns-per-host: 32
+
+  # 上游 HTTPS 是否启用 HTTP/2（默认 false）。
+  # 对应 flag: -upstream-http2 ｜ 环境变量: AIGATE_UPSTREAM_HTTP2
+  upstream-http2: false
+
 # -----------------------------------------------------------------------------
 # retention：webhook 投递、Responses、MCP/Agent/护栏运行记录与通知的保留期
 # -----------------------------------------------------------------------------

@@ -240,6 +240,18 @@ func Load(args []string) (*Config, error) {
 		false,
 		"allow requests when quota reservation infrastructure fails (default false = fail-closed)",
 	)
+	fs.IntVar(
+		&parsed.UpstreamMaxIdleConnsPerHost,
+		"upstream-max-idle-conns-per-host",
+		32,
+		"max idle upstream connections per host (1..1024, default 32)",
+	)
+	fs.BoolVar(
+		&parsed.UpstreamHTTP2,
+		"upstream-http2",
+		false,
+		"enable HTTP/2 for upstream HTTPS connections (default false)",
+	)
 	fs.StringVar(
 		&parsed.InitAdminToken,
 		"init-admin-token",
