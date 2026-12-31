@@ -237,7 +237,7 @@ func TestNotifyAlertCreatesAdminRowsOnly(t *testing.T) {
 	disabledAdminID := seedNotifUser(t, store, "off-admin@example.com", model.RoleAdmin, false)
 	groupAdminID := seedNotifUser(t, store, "group-admin@example.com", model.RoleGroupAdmin, true)
 
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, SMTPConfig{})
 	data := map[string]any{
 		"rule": "error_rate", "kind": "error_rate", "value": 0.12, "threshold": 0.05,
 		"window": "5m0s", "model": "",

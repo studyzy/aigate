@@ -56,6 +56,11 @@ var yamlConfigEnvVars = []string{
 	"AIGATE_MEMORY", "AIGATE_MEMORY_CONFIG", "AIGATE_MEMORY_CONFIG_FILE",
 	"AIGATE_REDIS_URL", "AIGATE_METRICS_PUBLIC", "AIGATE_ALERT_CONFIG", "AIGATE_ALERT_CONFIG_FILE",
 	"AIGATE_MCP_OPENAPI_MANIFEST", "AIGATE_MCP_OPENAPI_SPEC_ROOT",
+	"AIGATE_PUBLIC_BASE_URL",
+	"AIGATE_OIDC_ENABLED", "AIGATE_OIDC_ISSUER_URL", "AIGATE_OIDC_CLIENT_ID",
+	"AIGATE_OIDC_CLIENT_SECRET", "AIGATE_OIDC_DISPLAY_NAME",
+	"AIGATE_SMTP_HOST", "AIGATE_SMTP_PORT", "AIGATE_SMTP_USERNAME",
+	"AIGATE_SMTP_PASSWORD", "AIGATE_SMTP_FROM", "AIGATE_SMTP_SECURITY",
 }
 
 // clearYAMLConfigEnv 清空映射表全部 AIGATE_* 环境变量，避免宿主环境干扰 YAML 加载结果。
@@ -136,6 +141,7 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		"  debug-addr: \"127.0.0.1:6060\"",
 		"  timezone: UTC",
 		"  dev: true",
+		"  public-base-url: \"https://aigate.example.com\"",
 		"database:",
 		"  type: postgres",
 		"  dsn: \"yaml-dsn\"",
@@ -196,6 +202,19 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		"mcp:",
 		"  openapi-manifest: /yaml/manifest.yaml",
 		fmt.Sprintf("  openapi-spec-root: %q", specRoot),
+		"oidc:",
+		"  enabled: true",
+		"  issuer-url: \"https://idp.example.com\"",
+		"  client-id: \"yaml-oidc-client\"",
+		"  client-secret: \"yaml-oidc-secret\"",
+		"  display-name: \"YAML SSO\"",
+		"email:",
+		"  host: \"smtp.example.com\"",
+		"  port: 587",
+		"  username: \"notify@example.com\"",
+		"  password: \"smtp-secret\"",
+		"  from: \"AIGate <no-reply@example.com>\"",
+		"  security: starttls",
 		"",
 	}, "\n"))
 	cfg, err := config.Load([]string{"-config", path})
@@ -261,6 +280,18 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		{"AlertConfigFile", cfg.AlertConfigFile, "/yaml/alerts.json"},
 		{"MCPOpenAPIManifest", cfg.MCPOpenAPIManifest, "/yaml/manifest.yaml"},
 		{"MCPOpenAPISpecRoot", cfg.MCPOpenAPISpecRoot, specRoot},
+		{"PublicBaseURL", cfg.PublicBaseURL, "https://aigate.example.com"},
+		{"OIDCEnabled", cfg.OIDCEnabled, true},
+		{"OIDCIssuerURL", cfg.OIDCIssuerURL, "https://idp.example.com"},
+		{"OIDCClientID", cfg.OIDCClientID, "yaml-oidc-client"},
+		{"OIDCClientSecret", cfg.OIDCClientSecret, "yaml-oidc-secret"},
+		{"OIDCDisplayName", cfg.OIDCDisplayName, "YAML SSO"},
+		{"SMTPHost", cfg.SMTPHost, "smtp.example.com"},
+		{"SMTPPort", cfg.SMTPPort, 587},
+		{"SMTPUsername", cfg.SMTPUsername, "notify@example.com"},
+		{"SMTPPassword", cfg.SMTPPassword, "smtp-secret"},
+		{"SMTPFrom", cfg.SMTPFrom, "AIGate <no-reply@example.com>"},
+		{"SMTPSecurity", cfg.SMTPSecurity, "starttls"},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -730,6 +761,126 @@ func TestLoad_InvalidEnvStillRejectedWithoutOverride(t *testing.T) {
 		t.Setenv("AIGATE_RESPONSE_BACKGROUND_TIMEOUT", "not-a-duration")
 		if _, err := config.Load(nil); err == nil {
 			t.Fatal("Load(nil) with invalid duration env succeeded, want error")
+		}
+	})
+}
+
+// TestLoad_OIDCAndSMTPValidation 覆盖 OIDC 与 SMTP/public-base-url 的默认值、加载与启动校验。
+func TestLoad_OIDCAndSMTPValidation(t *testing.T) {
+	t.Run("defaults are empty and disabled", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		cfg, err := config.Load([]string{"-dev"})
+		if err != nil {
+			t.Fatalf("Load(-dev) err = %v", err)
+		}
+		if cfg.OIDCEnabled || cfg.OIDCIssuerURL != "" || cfg.OIDCClientID != "" ||
+			cfg.OIDCClientSecret != "" || cfg.OIDCDisplayName != "" {
+			t.Fatalf("default OIDC = %+v, want all empty/disabled", cfg)
+		}
+		if cfg.SMTPHost != "" || cfg.SMTPPort != 0 || cfg.SMTPUsername != "" || cfg.SMTPPassword != "" ||
+			cfg.SMTPFrom != "" || cfg.SMTPSecurity != "starttls" || cfg.PublicBaseURL != "" {
+			t.Fatalf("default SMTP = host:%q port:%d security:%q public:%q, want empty except starttls",
+				cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPSecurity, cfg.PublicBaseURL)
+		}
+	})
+
+	t.Run("env overrides yaml", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		path := writeYAML(t, strings.Join([]string{
+			"oidc:",
+			"  enabled: false",
+			"  issuer-url: \"https://yaml.example.com\"",
+			"  client-id: \"yaml-id\"",
+			"email:",
+			"  host: \"smtp.yaml.example.com\"",
+			"  port: 25",
+			"  from: \"yaml@example.com\"",
+			"  security: none",
+			"server:",
+			"  public-base-url: \"https://yaml.example.com\"",
+			"",
+		}, "\n"))
+		t.Setenv("AIGATE_OIDC_ISSUER_URL", "https://env.example.com")
+		t.Setenv("AIGATE_SMTP_HOST", "smtp.env.example.com")
+		t.Setenv("AIGATE_PUBLIC_BASE_URL", "https://env.example.com")
+		cfg, err := config.Load([]string{"-config", path, "-dev"})
+		if err != nil {
+			t.Fatalf("Load(env over yaml) err = %v", err)
+		}
+		if cfg.OIDCIssuerURL != "https://env.example.com" || cfg.SMTPHost != "smtp.env.example.com" || cfg.PublicBaseURL != "https://env.example.com" {
+			t.Fatalf("env override = oidc:%q smtp:%q public:%q", cfg.OIDCIssuerURL, cfg.SMTPHost, cfg.PublicBaseURL)
+		}
+		if cfg.OIDCClientID != "yaml-id" || cfg.SMTPPort != 25 || cfg.SMTPSecurity != "none" {
+			t.Fatalf("yaml values lost = client_id:%q port:%d security:%q", cfg.OIDCClientID, cfg.SMTPPort, cfg.SMTPSecurity)
+		}
+	})
+
+	t.Run("flag overrides env", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		t.Setenv("AIGATE_SMTP_HOST", "smtp.env.example.com")
+		t.Setenv("AIGATE_OIDC_ISSUER_URL", "https://env.example.com")
+		cfg, err := config.Load([]string{"-dev", "-smtp-host", "smtp.flag.example.com", "-smtp-port", "587", "-smtp-from", "a@example.com", "-oidc-issuer-url", "https://flag.example.com"})
+		if err != nil {
+			t.Fatalf("Load(flag over env) err = %v", err)
+		}
+		if cfg.SMTPHost != "smtp.flag.example.com" || cfg.OIDCIssuerURL != "https://flag.example.com" {
+			t.Fatalf("flag override = smtp:%q oidc:%q", cfg.SMTPHost, cfg.OIDCIssuerURL)
+		}
+	})
+
+	// 校验用例表：每个用例通过 flag 注入非法配置，断言报错子串。
+	cases := []struct {
+		name    string
+		args    []string
+		wantSub string
+	}{
+		{"oidc disabled still validates issuer", []string{"-dev", "-oidc-issuer-url", "http://idp.example.com"}, "oidc-issuer-url must be an https URL"},
+		{"oidc loopback http allowed", []string{"-dev", "-oidc-issuer-url", "http://localhost:8080"}, ""},
+		{"oidc enabled missing required", []string{"-dev", "-oidc-enabled=true"}, "oidc-issuer-url, oidc-client-id and oidc-client-secret are required when oidc-enabled is true"},
+		{"email security invalid", []string{"-dev", "-smtp-security", "ssl"}, "smtp_security must be one of none, starttls, tls"},
+		{"smtp port out of range", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "65536", "-smtp-from", "a@example.com"}, "smtp_port must be between 1 and 65535"},
+		{"smtp from invalid", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "not-an-email"}, "smtp_from must be a valid email address"},
+		{"username with none non-loopback rejected", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "a@example.com", "-smtp-username", "notify", "-smtp-password", "secret", "-smtp-security", "none"}, "smtp_security must be starttls or tls when smtp_username is set"},
+		{"username without password rejected", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "a@example.com", "-smtp-username", "notify", "-smtp-security", "starttls"}, "smtp password is required when smtp_username is set"},
+		{"public base url invalid", []string{"-dev", "-public-base-url", "not-a-url"}, "public_base_url must be an absolute http(s) URL"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearYAMLConfigEnv(t)
+			_, err := config.Load(tc.args)
+			if tc.wantSub == "" {
+				if err != nil {
+					t.Fatalf("Load(%v) err = %v, want nil", tc.args, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(%v) err = %v, want substring %q", tc.args, err, tc.wantSub)
+			}
+		})
+	}
+
+	t.Run("public base url valid", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		cfg, err := config.Load([]string{"-dev", "-public-base-url", "https://aigate.example.com"})
+		if err != nil {
+			t.Fatalf("Load(public-base-url) err = %v", err)
+		}
+		if cfg.PublicBaseURL != "https://aigate.example.com" {
+			t.Fatalf("PublicBaseURL = %q", cfg.PublicBaseURL)
+		}
+	})
+
+	t.Run("examples load with new keys", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		for _, p := range []string{"../../etc/aigate.example.yaml", "../../docs/aigate.example.yaml"} {
+			cfg, err := config.Load([]string{"-config", p, "-dev"})
+			if err != nil {
+				t.Fatalf("Load(%s) err = %v", p, err)
+			}
+			if cfg.SMTPSecurity != "starttls" {
+				t.Fatalf("%s SMTPSecurity = %q, want starttls", p, cfg.SMTPSecurity)
+			}
 		}
 	})
 }

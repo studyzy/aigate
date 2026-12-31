@@ -78,30 +78,18 @@ func allowPrivateUpstreams(t *testing.T) {
 	t.Cleanup(func() { provider.SetAllowPrivateUpstreams(false) })
 }
 
-// configureSMTP 把测试 SMTP 配置写入设置表。
-func configureSMTP(t *testing.T, store *model.Store, host string, port int, security string) {
-	t.Helper()
-	// 首次读取会创建默认设置行；先建行再更新，避免更新落在不存在的行上被丢弃。
-	if _, err := store.GetSettings(context.Background()); err != nil {
-		t.Fatalf("ensure settings row: %v", err)
-	}
-	if _, err := store.UpdateSettings(context.Background(), map[string]any{
-		"smtp_host":     host,
-		"smtp_port":     port,
-		"smtp_from":     "AIGate <no-reply@example.com>",
-		"smtp_security": security,
-	}); err != nil {
-		t.Fatalf("configure smtp: %v", err)
-	}
-}
-
-func testSMTPConfig(fake *notify.FakeSMTP, security string) *model.SMTPSettings {
-	return &model.SMTPSettings{
-		Host:     fake.Host,
-		Port:     fake.Port,
+func smtpConfig(host string, port int, security string) notify.SMTPConfig {
+	return notify.SMTPConfig{
+		Host:     host,
+		Port:     port,
 		From:     "AIGate <no-reply@example.com>",
 		Security: security,
 	}
+}
+
+func testSMTPConfig(fake *notify.FakeSMTP, security string) *notify.SMTPConfig {
+	cfg := smtpConfig(fake.Host, fake.Port, security)
+	return &cfg
 }
 
 func validItem() notify.Item {
@@ -157,7 +145,7 @@ func TestSendCreatesNotificationAndSkipsMissingEmail(t *testing.T) {
 	allowPrivateUpstreams(t)
 	adminID := seedUser(t, store, "admin@example.com", model.RoleAdmin, true)
 	noMailID := seedUser(t, store, "", model.RoleAdmin, true)
-	svc := notify.NewService(store, 0)
+	svc := notify.NewService(store, 0, notify.SMTPConfig{})
 	svc.Start()
 	t.Cleanup(func() { svc.Stop(context.Background()) })
 
@@ -207,7 +195,7 @@ func TestSendCreatesNotificationAndSkipsMissingEmail(t *testing.T) {
 func TestSendValidation(t *testing.T) {
 	store := newStore(t)
 	userID := seedUser(t, store, "admin@example.com", model.RoleAdmin, true)
-	svc := notify.NewService(store, 0)
+	svc := notify.NewService(store, 0, notify.SMTPConfig{})
 	t.Cleanup(func() { svc.Stop(context.Background()) })
 
 	cases := []struct {
@@ -305,7 +293,7 @@ func TestRecipientResolutionAndDedup(t *testing.T) {
 		adminB := seedUser(t, store, "b@example.com", model.RoleAdmin, true)
 		disabledAdmin := seedUser(t, store, "d@example.com", model.RoleAdmin, false)
 		normal := seedUser(t, store, "n@example.com", model.RoleUser, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, notify.SMTPConfig{})
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
 		target := notify.Target{
@@ -333,7 +321,7 @@ func TestRecipientResolutionAndDedup(t *testing.T) {
 		store := newStore(t)
 		adminA := seedUser(t, store, "a@example.com", model.RoleAdmin, true)
 		adminB := seedUser(t, store, "b@example.com", model.RoleAdmin, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, notify.SMTPConfig{})
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
 		target := notify.Target{
@@ -354,7 +342,7 @@ func TestRecipientResolutionAndDedup(t *testing.T) {
 	t.Run("disabled explicit user gets no row", func(t *testing.T) {
 		store := newStore(t)
 		disabled := seedUser(t, store, "d@example.com", model.RoleUser, false)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, notify.SMTPConfig{})
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
 		if err := svc.Send(context.Background(), validItem(), notify.Target{UserIDs: []uint{disabled}}); err != nil {
@@ -368,7 +356,7 @@ func TestRecipientResolutionAndDedup(t *testing.T) {
 	t.Run("explicit enabled non-admin user is notified", func(t *testing.T) {
 		store := newStore(t)
 		normal := seedUser(t, store, "n@example.com", model.RoleUser, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, notify.SMTPConfig{})
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
 		if err := svc.Send(context.Background(), validItem(), notify.Target{UserIDs: []uint{normal}}); err != nil {
@@ -382,7 +370,7 @@ func TestRecipientResolutionAndDedup(t *testing.T) {
 	t.Run("unsupported role", func(t *testing.T) {
 		store := newStore(t)
 		admin := seedUser(t, store, "a@example.com", model.RoleAdmin, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, notify.SMTPConfig{})
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
 		for _, roles := range [][]string{
@@ -409,9 +397,9 @@ func TestSendEmailSuccessAndRetry(t *testing.T) {
 		store := newStore(t)
 		allowPrivateUpstreams(t)
 		fake := notify.StartFakeSMTP(t, notify.FakeSMTPOptions{})
-		configureSMTP(t, store, fake.Host, fake.Port, "none")
+		smtp := smtpConfig(fake.Host, fake.Port, "none")
 		userID := seedUser(t, store, "admin@example.com", model.RoleAdmin, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, smtp)
 		svc.Start()
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
@@ -434,9 +422,9 @@ func TestSendEmailSuccessAndRetry(t *testing.T) {
 		store := newStore(t)
 		allowPrivateUpstreams(t)
 		fake := notify.StartFakeSMTP(t, notify.FakeSMTPOptions{FailDataCount: 1})
-		configureSMTP(t, store, fake.Host, fake.Port, "none")
+		smtp := smtpConfig(fake.Host, fake.Port, "none")
 		userID := seedUser(t, store, "admin@example.com", model.RoleAdmin, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, smtp)
 		svc.Start()
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
@@ -459,9 +447,9 @@ func TestSendEmailSuccessAndRetry(t *testing.T) {
 		store := newStore(t)
 		allowPrivateUpstreams(t)
 		fake := notify.StartFakeSMTP(t, notify.FakeSMTPOptions{AlwaysFailData: true})
-		configureSMTP(t, store, fake.Host, fake.Port, "none")
+		smtp := smtpConfig(fake.Host, fake.Port, "none")
 		userID := seedUser(t, store, "admin@example.com", model.RoleAdmin, true)
-		svc := notify.NewService(store, 0)
+		svc := notify.NewService(store, 0, smtp)
 		svc.Start()
 		t.Cleanup(func() { svc.Stop(context.Background()) })
 
@@ -489,7 +477,7 @@ func TestSendTestEmail(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("not configured", func(t *testing.T) {
-		cfg := &model.SMTPSettings{Security: "none"}
+		cfg := &notify.SMTPConfig{Security: "none"}
 		err := notify.SendTestEmail(ctx, cfg, "user@example.com")
 		if !errors.Is(err, notify.ErrSMTPNotConfigured) {
 			t.Fatalf("SendTestEmail error = %v, want ErrSMTPNotConfigured", err)
@@ -497,7 +485,7 @@ func TestSendTestEmail(t *testing.T) {
 	})
 
 	t.Run("invalid config", func(t *testing.T) {
-		cfg := &model.SMTPSettings{
+		cfg := &notify.SMTPConfig{
 			Host:     "smtp.example.com",
 			Port:     587,
 			From:     "AIGate <no-reply@example.com>",
@@ -567,7 +555,7 @@ func TestDefaultSend(t *testing.T) {
 		t.Fatalf("rows with no default instance = %d, want 0", got)
 	}
 
-	svc := notify.NewService(store, 0)
+	svc := notify.NewService(store, 0, notify.SMTPConfig{})
 	svc.Start()
 	t.Cleanup(func() { svc.Stop(context.Background()) })
 	notify.SetDefault(svc)

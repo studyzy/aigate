@@ -80,12 +80,6 @@ func insertSecretRow(t *testing.T, db *gorm.DB, table, value string) uint {
 			t.Fatalf("insert webhook row: %v", err)
 		}
 		return row.ID
-	case "settings":
-		row := &model.Setting{SMTPPassword: value}
-		if err := db.Create(row).Error; err != nil {
-			t.Fatalf("insert settings row: %v", err)
-		}
-		return row.ID
 	}
 	t.Fatalf("insertSecretRow: unknown table %q", table)
 	return 0
@@ -126,12 +120,6 @@ func readSecretValue(t *testing.T, db *gorm.DB, table string, id uint) string {
 			t.Fatalf("read webhook row %d: %v", id, err)
 		}
 		return row.Secret
-	case "settings":
-		var row model.Setting
-		if err := db.First(&row, id).Error; err != nil {
-			t.Fatalf("read settings row %d: %v", id, err)
-		}
-		return row.SMTPPassword
 	}
 	t.Fatalf("readSecretValue: unknown table %q", table)
 	return ""
@@ -164,7 +152,6 @@ func TestRotateSecretsClassifiesAndIsIdempotent(t *testing.T) {
 	columns := []struct{ table, column string }{
 		{"credentials", "secrets_json"},
 		{"webhooks", "secret"},
-		{"settings", "smtp_password"},
 	}
 
 	// 先用旧密钥 A 生成旧 v2 密文，再用当前密钥 B 生成当前 v2 密文。
@@ -230,8 +217,8 @@ func TestRotateSecretsClassifiesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateSecrets: %v", err)
 	}
-	if first.Migrated != 6 || first.Skipped != 6 || first.Unrecoverable != 6 || first.Failed != 0 {
-		t.Fatalf("first run = %+v, want migrated=6 skipped=6 unrecoverable=6 failed=0", first)
+	if first.Migrated != 4 || first.Skipped != 4 || first.Unrecoverable != 4 || first.Failed != 0 {
+		t.Fatalf("first run = %+v, want migrated=4 skipped=4 unrecoverable=4 failed=0", first)
 	}
 
 	currentPrefix := crypto.CiphertextPrefixV2 + crypto.KeyID() + ":"
@@ -260,8 +247,8 @@ func TestRotateSecretsClassifiesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RotateSecrets (second run): %v", err)
 	}
-	if second.Migrated != 0 || second.Skipped != 12 || second.Unrecoverable != 6 || second.Failed != 0 {
-		t.Fatalf("second run = %+v, want migrated=0 skipped=12 unrecoverable=6 failed=0", second)
+	if second.Migrated != 0 || second.Skipped != 8 || second.Unrecoverable != 4 || second.Failed != 0 {
+		t.Fatalf("second run = %+v, want migrated=0 skipped=8 unrecoverable=4 failed=0", second)
 	}
 	if first.Migrated+first.Skipped != second.Migrated+second.Skipped {
 		t.Fatalf("migrated+skipped not stable: %d -> %d", first.Migrated+first.Skipped, second.Migrated+second.Skipped)
@@ -311,11 +298,11 @@ func TestRotateSecretsRequiresMasterKey(t *testing.T) {
 	}
 }
 
-// TestCountSecretRows 覆盖八列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
+// TestCountSecretRows 覆盖六列固定顺序与密文分类：启用加密时当前 v2 计入 CurrentKey，
 // 旧 v1 计入 LegacyV1，未知 key-id/非当前 v2 计入 UnknownKey，明文计入 Plaintext，空值忽略；
 // 禁用加密时所有 v2 计入 UnknownKey，v1 仍计入 LegacyV1。assistant_config 为单行配置表，
-// assistant_approvals 逐行统计；settings.oidc_client_secret 位于索引 5，
-// oidc_login_states.code_verifier 位于索引 6，settings.proxy_ca_key 追加在末尾（索引 7）。
+// assistant_config.internal_key_enc 位于索引 2，assistant_approvals.arguments_enc 位于索引 3，
+// oidc_login_states.code_verifier 位于索引 4，settings.proxy_ca_key 位于索引 5。
 func TestCountSecretRows(t *testing.T) {
 	t.Cleanup(func() { _ = crypto.Configure("", "") })
 	store, dsn := newTestStoreAt(t)
@@ -332,16 +319,12 @@ func TestCountSecretRows(t *testing.T) {
 	unknown := crypto.CiphertextPrefixV2 + rotateUnknownKeyID + ":AAAA"
 	legacyV1 := legacyV1Ciphertext(t, testMasterKey, "legacy-value")
 
-	for _, table := range []string{"credentials", "webhooks", "settings"} {
+	for _, table := range []string{"credentials", "webhooks"} {
 		insertSecretRow(t, db, table, "plain-value")
 		insertSecretRow(t, db, table, currentSealed)
 		insertSecretRow(t, db, table, legacyV1)
 		insertSecretRow(t, db, table, unknown)
 		insertSecretRow(t, db, table, "")
-	}
-	// settings.oidc_client_secret 列用独立的设置行播种同样五类值（空串行被忽略）。
-	for _, value := range []string{"plain-value", currentSealed, legacyV1, unknown, ""} {
-		insertOIDCSecretRow(t, db, value)
 	}
 	// assistant_config 按单行（id=1）统计：以明文行验证该列被纳入分类。
 	if err := db.Create(&model.AssistantConfig{
@@ -372,15 +355,13 @@ func TestCountSecretRows(t *testing.T) {
 	want := []model.SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "webhooks", Column: "secret", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
-		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
-		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "oidc_login_states", Column: "code_verifier", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 		{Table: "settings", Column: "proxy_ca_key", Plaintext: 1, CurrentKey: 1, LegacyV1: 1, UnknownKey: 1},
 	}
-	if len(got) != 8 {
-		t.Fatalf("CountSecretRows len = %d, want 8", len(got))
+	if len(got) != 6 {
+		t.Fatalf("CountSecretRows len = %d, want 6", len(got))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption enabled) = %+v, want %+v", got, want)
@@ -397,15 +378,13 @@ func TestCountSecretRows(t *testing.T) {
 	want = []model.SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "webhooks", Column: "secret", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
-		{Table: "settings", Column: "smtp_password", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "assistant_config", Column: "internal_key_enc", Plaintext: 1},
 		{Table: "assistant_approvals", Column: "arguments_enc", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
-		{Table: "settings", Column: "oidc_client_secret", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "oidc_login_states", Column: "code_verifier", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 		{Table: "settings", Column: "proxy_ca_key", Plaintext: 1, CurrentKey: 0, LegacyV1: 1, UnknownKey: 2},
 	}
-	if len(got) != 8 {
-		t.Fatalf("CountSecretRows len = %d, want 8", len(got))
+	if len(got) != 6 {
+		t.Fatalf("CountSecretRows len = %d, want 6", len(got))
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("CountSecretRows (encryption disabled) = %v, want %v", got, want)
@@ -423,8 +402,8 @@ func TestCountSecretRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CountSecretRows (assistant config current key): %v", err)
 	}
-	if got[3].Table != "assistant_config" || got[3].Column != "internal_key_enc" ||
-		got[3].CurrentKey != 1 || got[3].Plaintext != 0 {
-		t.Fatalf("assistant_config classification = %+v, want one CurrentKey row", got[3])
+	if got[2].Table != "assistant_config" || got[2].Column != "internal_key_enc" ||
+		got[2].CurrentKey != 1 || got[2].Plaintext != 0 {
+		t.Fatalf("assistant_config classification = %+v, want one CurrentKey row", got[2])
 	}
 }

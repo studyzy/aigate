@@ -1,5 +1,5 @@
 # AIGate 总配置文件示例（YAML）。
-# 键名规则：按主题嵌套（server、database、logging、limits、retention、security、integrations、cluster、mcp），
+# 键名规则：按主题嵌套（server、database、logging、limits、retention、security、integrations、cluster、mcp、oidc、email），
 # 键名不再等于命令行 flag；完整映射见 docs/deploy.zh-CN.md 的「YAML 配置文件」章节。
 # 命令行 flag 与环境变量名保持不变：环境变量为 `AIGATE_` + flag 名去掉 `-` 后大写、其余 `-` 换 `_`。
 # 例如 `database.dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`；用 `-config <path>` 或 `AIGATE_CONFIG` 指定本文件，未指定时不读取任何配置文件。
@@ -11,6 +11,8 @@ server:
   proxy-addr: ""
   debug-addr: ""
   timezone: Asia/Shanghai
+  # 站点公开访问地址（邮件链接与 OIDC 回调拼接用）；须为绝对 http(s) URL，无 query/fragment
+  public-base-url: ""
 
 database:
   type: mysql
@@ -52,3 +54,20 @@ logging:
   max-backups: 3
   max-age-days: 0
   slow-sql-threshold-ms: 200
+
+# OIDC 单点登录（部署级配置；启用时 issuer-url/client-id/client-secret 必填；client-secret 建议走环境变量）
+oidc:
+  enabled: false
+  issuer-url: ""
+  client-id: ""
+  client-secret: ""
+  display-name: ""
+
+# 邮件通知 SMTP（部署级配置；host 为空表示不发送邮件；security 可选 none | starttls | tls）
+email:
+  host: ""
+  port: 0
+  username: ""
+  password: ""
+  from: ""
+  security: starttls

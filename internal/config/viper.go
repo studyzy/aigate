@@ -327,6 +327,18 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&parsed.AlertConfigFile, "alert-config-file", "", "path to alert rules config file (JSON object)")
 	fs.StringVar(&parsed.MCPOpenAPIManifest, "mcp-openapi-manifest", "", "path to the startup OpenAPI manifest file (empty = no startup sync)")
 	fs.StringVar(&parsed.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", "", "trusted absolute root for local OpenAPI specs (empty = URL-only)")
+	fs.BoolVar(&parsed.OIDCEnabled, "oidc-enabled", false, "enable OIDC single sign-on (default false)")
+	fs.StringVar(&parsed.OIDCIssuerURL, "oidc-issuer-url", "", "OIDC issuer URL (https; http allowed only for localhost/127.0.0.1)")
+	fs.StringVar(&parsed.OIDCClientID, "oidc-client-id", "", "OIDC client ID")
+	fs.StringVar(&parsed.OIDCClientSecret, "oidc-client-secret", "", "OIDC client secret (sensitive)")
+	fs.StringVar(&parsed.OIDCDisplayName, "oidc-display-name", "", "OIDC display name shown on the login page")
+	fs.StringVar(&parsed.SMTPHost, "smtp-host", "", "SMTP host for notification email (empty = disabled)")
+	fs.IntVar(&parsed.SMTPPort, "smtp-port", 0, "SMTP port (1..65535 when smtp-host is set)")
+	fs.StringVar(&parsed.SMTPUsername, "smtp-username", "", "SMTP auth username")
+	fs.StringVar(&parsed.SMTPPassword, "smtp-password", "", "SMTP auth password (sensitive)")
+	fs.StringVar(&parsed.SMTPFrom, "smtp-from", "", "SMTP sender address")
+	fs.StringVar(&parsed.SMTPSecurity, "smtp-security", "starttls", "SMTP transport security: none | starttls | tls")
+	fs.StringVar(&parsed.PublicBaseURL, "public-base-url", "", "public base URL of the site (used in email links and OIDC callbacks)")
 	if err := fs.Parse(args); err != nil {
 		// -h/--help：把用法与 flag 列表打印到 stdout，交给调用方以成功退出。
 		if errors.Is(err, flag.ErrHelp) {

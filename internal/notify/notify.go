@@ -88,6 +88,7 @@ type Target struct {
 type Service struct {
 	store     *model.Store
 	retention time.Duration
+	smtp      SMTPConfig
 	ch        chan uint
 
 	// 以下字段允许测试注入（生产使用包级默认值）。
@@ -106,12 +107,13 @@ type Service struct {
 	stopOnce  sync.Once
 }
 
-// NewService 创建通知服务（retention <= 0 表示不清理历史通知）。
-func NewService(store *model.Store, retention time.Duration) *Service {
+// NewService 创建通知服务（retention <= 0 表示不清理历史通知；smtp 为启动配置注入的 SMTP 通道）。
+func NewService(store *model.Store, retention time.Duration, smtp SMTPConfig) *Service {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{
 		store:         store,
 		retention:     retention,
+		smtp:          smtp,
 		ch:            make(chan uint, queueCapacity),
 		now:           time.Now,
 		backoffs:      defaultBackoffs,
@@ -141,12 +143,7 @@ func (s *Service) Send(ctx context.Context, item Item, target Target) error {
 		return nil
 	}
 
-	cfg, cfgErr := s.store.GetSMTPSettings(ctx)
-	if cfgErr != nil {
-		// 读取/解密失败不等同于「未配置」：记录错误，行保持 pending 由 worker 重查后决定 skipped。
-		logger.Warn("load smtp settings for notification failed", "error", cfgErr)
-	}
-	smtpReady := cfgErr == nil && SMTPConfigured(cfg)
+	smtpReady := SMTPConfigured(&s.smtp)
 	now := s.now()
 	rows := make([]model.Notification, 0, len(recipients))
 	for i := range recipients {
@@ -164,7 +161,7 @@ func (s *Service) Send(ctx context.Context, item Item, target Target) error {
 		if _, reason := recipientEmailAddress(u); reason != "" {
 			row.EmailStatus = model.NotificationEmailSkipped
 			row.EmailError = reason
-		} else if cfgErr == nil && !smtpReady {
+		} else if !smtpReady {
 			row.EmailStatus = model.NotificationEmailSkipped
 			row.EmailError = skipSMTPNotConfigured
 		}

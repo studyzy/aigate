@@ -27,11 +27,11 @@ import (
 // 未入队的行不被写入失败标记之外的状态；Send 仍返回 nil。
 func TestQueueFullMarksEmailFailed(t *testing.T) {
 	store := newNotifStore(t)
-	configureNotifSMTPHost(t, store, "localhost", 2525, "none")
+	smtp := configureNotifSMTPHost("localhost", 2525, "none")
 	userA := seedNotifUser(t, store, "a@example.com", model.RoleAdmin, true)
 	userB := seedNotifUser(t, store, "b@example.com", model.RoleAdmin, true)
 
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, smtp)
 	svc.ch = make(chan uint, 1)
 	t.Cleanup(func() { svc.Stop(context.Background()) })
 
@@ -93,7 +93,7 @@ func TestDeliverSkipReasons(t *testing.T) {
 	if err := store.CreateNotifications(context.Background(), rows); err != nil {
 		t.Fatalf("CreateNotifications: %v", err)
 	}
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, SMTPConfig{})
 	svc.deliver(rows[0].ID)
 	svc.deliver(rows[1].ID)
 
@@ -126,7 +126,7 @@ func TestEnqueueQueueFullIgnoresCanceledContext(t *testing.T) {
 	if err := store.CreateNotifications(context.Background(), rows); err != nil {
 		t.Fatalf("CreateNotifications: %v", err)
 	}
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, SMTPConfig{})
 	svc.ch = make(chan uint, 0)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -160,7 +160,7 @@ func TestPruneLoop(t *testing.T) {
 		}
 		oldID, freshID := rows[0].ID, rows[1].ID
 
-		svc := NewService(store, time.Hour)
+		svc := NewService(store, time.Hour, SMTPConfig{})
 		svc.pruneInterval = 10 * time.Millisecond
 		svc.Start()
 		t.Cleanup(func() { svc.Stop(context.Background()) })
@@ -200,7 +200,7 @@ func TestPruneLoop(t *testing.T) {
 			t.Fatalf("create notifications: %v", err)
 		}
 
-		svc := NewService(store, 0)
+		svc := NewService(store, 0, SMTPConfig{})
 		svc.pruneInterval = 5 * time.Millisecond
 		svc.Start()
 		t.Cleanup(func() { svc.Stop(context.Background()) })
@@ -220,10 +220,10 @@ func TestSSRFStrictBlocksPrivateSMTP(t *testing.T) {
 
 	store := newNotifStore(t)
 	fake := StartFakeSMTP(t, FakeSMTPOptions{})
-	configureNotifSMTPHost(t, store, "127.0.0.1", fake.Port, "none")
+	smtp := configureNotifSMTPHost("127.0.0.1", fake.Port, "none")
 	userID := seedNotifUser(t, store, "admin@example.com", model.RoleAdmin, true)
 
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, smtp)
 	svc.maxAttempts = 1
 	svc.backoffs = []time.Duration{time.Millisecond}
 	svc.timeout = 2 * time.Second
@@ -254,7 +254,7 @@ func TestSSRFStrictBlocksPrivateSMTP(t *testing.T) {
 // TestStartStopIdempotent 校验 Start/Stop 可重复调用且不阻塞。
 func TestStartStopIdempotent(t *testing.T) {
 	store := newNotifStore(t)
-	svc := NewService(store, 0)
+	svc := NewService(store, 0, SMTPConfig{})
 	svc.Start()
 	svc.Start()
 

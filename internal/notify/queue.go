@@ -104,7 +104,7 @@ func (s *Service) pruneOnce() {
 	}
 }
 
-// deliver 处理单条待发通知：重读收件人与 SMTP 配置，按退避最多发送 maxAttempts 次，
+// deliver 处理单条待发通知：重读收件人并读取内存 SMTP 配置，按退避最多发送 maxAttempts 次，
 // 并把最终状态 / 错误摘要 / 尝试次数写回通知行。
 func (s *Service) deliver(notificationID uint) {
 	ctx := context.Background()
@@ -130,13 +130,7 @@ func (s *Service) deliver(notificationID uint) {
 		s.markSkipped(n.ID, reason)
 		return
 	}
-	cfg, err := s.store.GetSMTPSettings(ctx)
-	if err != nil {
-		// 读取/解密失败不等同于「未配置」：记日志并保持 pending，避免永久丢弃可重试的通知。
-		logger.Warn("load smtp settings for notification failed, leaving pending",
-			"notification_id", n.ID, "error", err)
-		return
-	}
+	cfg := &s.smtp
 	if !SMTPConfigured(cfg) {
 		s.markSkipped(n.ID, skipSMTPNotConfigured)
 		return
