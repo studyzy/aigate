@@ -15,6 +15,7 @@ package agentua_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -306,6 +307,69 @@ func TestDefaultSessionRulesCoverParentHeaders(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := compiled.ResolveParentSessionID(tc.agent, lookup(tc.values)); got != tc.want {
 				t.Fatalf("ResolveParentSessionID = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// reorderedLegacyJSON 返回把旧默认最后一条父会话规则移到首位后的原始 JSON 数组（不经规则规范化）。
+func reorderedLegacyJSON(t *testing.T) string {
+	t.Helper()
+	var items []map[string]any
+	if err := json.Unmarshal(agentua.LegacyDefaultSessionRulesJSON(), &items); err != nil {
+		t.Fatalf("Unmarshal(legacy): %v", err)
+	}
+	if len(items) == 0 {
+		t.Fatal("legacy default session rules is empty")
+	}
+	last := items[len(items)-1]
+	if last["parent_header"] != "x-parent-session-id" {
+		t.Fatalf("last legacy rule = %v, want parent_header x-parent-session-id", last)
+	}
+	reordered := append([]map[string]any{last}, items[:len(items)-1]...)
+	raw, err := json.Marshal(reordered)
+	if err != nil {
+		t.Fatalf("Marshal(reordered): %v", err)
+	}
+	return string(raw)
+}
+
+func TestEngineMigratesOnlyLegacyDefaultSessionRules(t *testing.T) {
+	legacy := string(agentua.LegacyDefaultSessionRulesJSON())
+	legacyRules, err := agentua.DecodeSessionRules([]byte(legacy))
+	if err != nil {
+		t.Fatalf("DecodeSessionRules(legacy): %v", err)
+	}
+	canonicalLegacy := agentua.MarshalSessionRules(legacyRules)
+	newDefault := string(agentua.DefaultSessionRulesJSON())
+	modifiedLegacy := strings.Replace(legacy, "x-parent-session-id", "x-other-parent", 1)
+	reorderedLegacy := reorderedLegacyJSON(t)
+	cases := []struct{ name, raw, want string }{
+		{"raw legacy replaced", legacy, newDefault},
+		{"canonicalized legacy replaced", canonicalLegacy, newDefault},
+		{"custom unchanged", `[{"header":"X-My-Session"}]`, `[{"header":"X-My-Session"}]`},
+		{"modified legacy unchanged", modifiedLegacy, modifiedLegacy},
+		{"reordered legacy unchanged", reorderedLegacy, reorderedLegacy},
+		{"explicit empty unchanged", "[]", "[]"},
+		{"new default unchanged", newDefault, newDefault},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newEngineStore(t)
+			if _, err := store.UpdateSettings(context.Background(), map[string]any{"session_identify_rules": tc.raw}); err != nil {
+				t.Fatalf("UpdateSettings: %v", err)
+			}
+			engine := agentua.NewEngine(store)
+			if err := engine.Start(context.Background()); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			engine.Stop()
+			st, err := store.GetSettings(context.Background())
+			if err != nil {
+				t.Fatalf("GetSettings: %v", err)
+			}
+			if st.SessionIdentifyRules != tc.want {
+				t.Fatalf("stored rules = %q, want %q", st.SessionIdentifyRules, tc.want)
 			}
 		})
 	}
