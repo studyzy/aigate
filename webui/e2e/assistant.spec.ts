@@ -190,6 +190,29 @@ test("enables the assistant, approves a write through the card and audits it", a
   await expect(card).toContainText("Executed (HTTP status 201)");
   await expect(page.getByRole("log")).toContainText("User " + username + " processed.");
 
+  // 时间线顺序：审批卡（嵌在工具调用块内）必须位于最终助手文本之前，且随后仍保持贴底。
+  const finalText = "User " + username + " processed.";
+  await expect
+    .poll(() =>
+      page.getByRole("log").evaluate((el, text) => {
+        const approval = el.querySelector('[data-testid^="approval-card-"]');
+        if (!approval) return "approval card is not inside the timeline";
+        const matches = Array.from(el.querySelectorAll("*")).filter((node) =>
+          (node.textContent ?? "").includes(text),
+        );
+        const textEl = matches[matches.length - 1];
+        if (!textEl) return "final assistant text is not inside the timeline";
+        if ((approval.compareDocumentPosition(textEl) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) {
+          return "approval card is not before the final assistant text";
+        }
+        return null;
+      }, finalText),
+    )
+    .toBeNull();
+  await expect
+    .poll(() => chatLog.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight))
+    .toBeLessThanOrEqual(4);
+
   const created = await findUser(request, username);
   expect(created?.email).toBe(username + "@example.com");
 
@@ -309,6 +332,25 @@ test("keeps a pending approval across a page reload and completes it", async ({ 
   await expect(approvalCard(page, approvalId)).toBeVisible();
 
   const reloadedCard = approvalCard(page, approvalId);
+  // 重载后审批卡仍挂在其 tool-call 块内，且时间线底部就是该审批/工具块（不是旧固定区）。
+  await expect
+    .poll(() => reloadedCard.evaluate((el) => Boolean(el.closest("[data-testid^='tool-call-']"))))
+    .toBe(true);
+  await expect
+    .poll(() =>
+      page.getByRole("log").evaluate((el, id) => {
+        const card = el.querySelector(`[data-testid="approval-card-${id}"]`);
+        if (!card) return "approval card is not inside the timeline";
+        const toolBlock = card.closest("[data-testid^='tool-call-']");
+        if (!toolBlock || !el.contains(toolBlock)) return "approval card is not inside a tool-call block";
+        const toolBlocks = Array.from(el.querySelectorAll("[data-testid^='tool-call-']"));
+        if (toolBlocks[toolBlocks.length - 1] !== toolBlock) {
+          return "approval/tool block is not the bottom block of the timeline";
+        }
+        return null;
+      }, approvalId),
+    )
+    .toBeNull();
   const passwordInput = reloadedCard.locator('input[type="password"]');
   await expect(passwordInput).toBeVisible();
   await passwordInput.fill("Passw0rd!e2e");
