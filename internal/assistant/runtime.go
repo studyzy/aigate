@@ -1142,24 +1142,10 @@ func (m *eventMapper) publishToolResult(choice trpcmodel.Choice) {
 	}
 	m.seenToolResults[id] = struct{}{}
 	result := sanitizeEventJSONField(m.service.sanitizer, []byte(content))
-	status := "completed"
-	errText := ""
-	if len(result) > 0 {
-		var decoded map[string]any
-		if err := json.Unmarshal(result, &decoded); err == nil {
-			if ok, exists := decoded["ok"].(bool); exists && !ok {
-				// 只有完整错误信封（ok:false 且带 error/status 字段）才判为错误；
-				// 普通成功数据中的 ok:false 业务字段不改变工具执行状态。
-				_, hasError := decoded["error"]
-				_, hasStatus := decoded["status"]
-				if hasError || hasStatus {
-					status = "error"
-					if message, ok := decoded["error"].(string); ok {
-						errText = truncateRunes(m.service.sanitizer.SanitizeText(message), 512)
-					}
-				}
-			}
-		}
+	// 与历史重建共用同一错误信封判定：仅完整错误信封（ok:false 且带 error/status）才算 error。
+	status, errText := timelineToolResultStatus(result)
+	if errText != "" {
+		errText = truncateRunes(m.service.sanitizer.SanitizeText(errText), 512)
 	}
 	name := strings.TrimSpace(msg.ToolName)
 	if name != "" {
