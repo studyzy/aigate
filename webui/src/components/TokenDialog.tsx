@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
+import { Button } from "tdesign-react";
 
 import { useI18n } from "@/i18n";
-import { Button } from "@/components/ui/primitives";
-import { useModalA11y } from "@/components/ui/useModalA11y";
+import { Dialog } from "@/components/td/Dialog";
 import { copyText } from "@/lib/clipboard";
 
 /** TokenDialog 只在创建/rotate 后展示一次明文 token，title 可覆盖默认文案。 */
@@ -18,37 +18,37 @@ export function TokenDialog({
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
   const preRef = useRef<HTMLPreElement>(null);
-  const panelRef = useModalA11y<HTMLDivElement>(true, onClose);
   const heading = title ?? t("key.oneTimeTitle");
 
-  // 纯 HTTP 部署下 navigator.clipboard 不存在（非安全上下文），
-  // 直接置 copied 会谎报成功；统一走共享回退路径并以真实结果为准。
   async function copy() {
     setCopied(await copyText(token, preRef.current));
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/40 dark:bg-scrim/65">
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={heading}
-        tabIndex={-1}
-        className="w-full max-w-lg rounded-xl bg-surface p-5 shadow-xl outline-none"
-      >
-        <h2 className="text-base font-semibold">{heading}</h2>
-        <p className="mt-1 text-sm text-slate-600">{t("key.oneTimeHint")}</p>
-        <pre ref={preRef} className="mt-3 overflow-x-auto rounded-lg bg-code p-3 text-xs text-emerald-300" data-testid="token-value">
-          {token}
-        </pre>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => void copy()}>
+    <Dialog
+      open
+      role="dialog"
+      ariaLabel={heading}
+      title={heading}
+      width={512}
+      closeOnOverlayClick={false}
+      closeBtn={false}
+      onClose={onClose}
+      footer={
+        <>
+          <Button theme="default" variant="outline" onClick={() => void copy()}>
             {copied ? t("common.copied") : t("common.copy")}
           </Button>
-          <Button onClick={onClose}>{t("common.close")}</Button>
-        </div>
-      </div>
-    </div>
+          <Button theme="primary" onClick={() => onClose()}>
+            {t("common.close")}
+          </Button>
+        </>
+      }
+    >
+      <p className="mt-1 text-sm text-slate-600">{t("key.oneTimeHint")}</p>
+      <pre ref={preRef} className="mt-3 overflow-x-auto rounded-lg bg-code p-3 text-xs text-emerald-300" data-testid="token-value">
+        {token}
+      </pre>
+    </Dialog>
   );
 }

@@ -7,7 +7,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 
 import "@testing-library/jest-dom/vitest";
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,6 +16,7 @@ import { setLang } from "@/i18n";
 import { zhCN } from "@/i18n/zh-CN";
 import { resolveAgentIcon } from "@/lib/brandIcons";
 import { rasterizeImageFileToIcon } from "@/lib/iconUpload";
+import { changeInput, pressEscape } from "@/test/tdesign";
 
 import { AgentIconPicker } from "./AgentIconPicker";
 
@@ -75,7 +76,7 @@ describe("AgentIconPicker", () => {
     vi.mocked(rasterizeImageFileToIcon).mockReset();
   });
 
-  it("shows default icon on trigger and opens dialog with large preview", () => {
+  it("shows default icon on trigger and opens dialog with large preview", async () => {
     renderPicker();
     const trigger = screen.getByTestId("agent-identify-icon");
     const defaultKey = resolveAgentIcon("openclaw").key;
@@ -83,12 +84,16 @@ describe("AgentIconPicker", () => {
     expect(brandIconOf(trigger)).toBe(defaultKey);
 
     fireEvent.click(trigger);
-    expect(screen.getByRole("dialog")).toHaveAttribute(
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveAttribute(
       "aria-label",
       zhCN["agentIdentify.iconDialogTitle"].replace("{name}", "openclaw"),
     );
     expect(screen.getByTestId("agent-identify-icon-preview")).toHaveAttribute("data-brand-icon", defaultKey);
     expect(screen.getByTestId("agent-identify-icon-reset")).toBeDisabled();
+    // closeBtn={true}：标题栏必须提供可访问的关闭按钮。
+    expect(within(dialog).getByRole("button", { name: zhCN["common.close"] })).toBeInTheDocument();
+    expect(screen.getByTestId("agent-identify-icon-close")).toBeInTheDocument();
   });
 
   it("filters builtin icons and applies selection without closing dialog", async () => {
@@ -96,7 +101,7 @@ describe("AgentIconPicker", () => {
     renderPicker({ onChange });
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
 
-    fireEvent.change(screen.getByTestId("agent-identify-icon-search"), { target: { value: "codex" } });
+    await changeInput(await screen.findByTestId("agent-identify-icon-search"), "codex");
     const option = screen.getByTestId("agent-identify-icon-option-codex");
     expect(option).toBeInTheDocument();
     expect(option.querySelector("span")).toHaveClass("bg-[#ffffff]");
@@ -116,7 +121,7 @@ describe("AgentIconPicker", () => {
     renderPicker();
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
 
-    const input = screen.getByTestId("agent-identify-icon-upload") as HTMLInputElement;
+    const input = (await screen.findByTestId("agent-identify-icon-upload")) as HTMLInputElement;
     expect(input.accept).toBe("image/png,image/jpeg,image/webp,image/svg+xml");
     const file = new File(["fake-bytes"], "logo.png", { type: "image/png" });
     fireEvent.change(input, { target: { files: [file] } });
@@ -139,7 +144,7 @@ describe("AgentIconPicker", () => {
     renderPicker({ initialIcon: "builtin:codex", onChange });
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
 
-    const reset = screen.getByTestId("agent-identify-icon-reset");
+    const reset = await screen.findByTestId("agent-identify-icon-reset");
     expect(reset).toBeEnabled();
     fireEvent.click(reset);
     expect(onChange).toHaveBeenCalledWith(null);
@@ -149,18 +154,18 @@ describe("AgentIconPicker", () => {
         resolveAgentIcon("openclaw").key,
       ),
     );
-    expect(reset).toBeDisabled();
+    await waitFor(() => expect(screen.getByTestId("agent-identify-icon-reset")).toBeDisabled());
   });
 
-  it("closes dialog with done button and Escape", () => {
+  it("closes dialog with done button and Escape", async () => {
     renderPicker();
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
-    fireEvent.click(screen.getByTestId("agent-identify-icon-done"));
-    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(await screen.findByTestId("agent-identify-icon-done"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
     fireEvent.click(screen.getByTestId("agent-identify-icon"));
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
