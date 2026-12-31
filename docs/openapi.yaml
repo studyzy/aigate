@@ -7250,10 +7250,12 @@ paths:
       summary: 读取管理助手会话详情
       description: |
         仅 `role=admin`；按任意字符串会话 id 读取当前管理员本人的会话详情：会话字段、界面消息历史投影、
-        审批安全视图、审批卡片与活跃运行（`active_run` 仅在存在时输出）。消息只投影脱敏后的
-        `user`/`assistant`/`tool` 历史（`arguments`/`result` 为脱敏 JSON 值），审批视图与卡片绝不含
-        `arguments_enc`、`args_sha256`、`admin_user_id` 或审批秘密值。会话不存在或不属于当前管理员统一 404
-        （`assistant resource not found`）；读取不审计。
+        审批安全视图、审批卡片、活跃运行（`active_run` 仅在存在时输出）与有序消息时间线 `timeline`
+        （恒为数组，顺序即展示顺序）。`active_run.last_event_seq` 为本次快照已纳入 `timeline` 的该 run
+        最大已持久化运行事件 `seq`（无事件为 0），可用作 SSE 续传游标。消息只投影脱敏后的
+        `user`/`assistant`/`tool` 历史（`arguments`/`result` 为脱敏 JSON 值），时间线只含脱敏数据且不含
+        `secret_once` 明文；审批视图与卡片绝不含 `arguments_enc`、`args_sha256`、`admin_user_id` 或审批秘密值。
+        会话不存在或不属于当前管理员统一 404（`assistant resource not found`）；读取不审计。
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -7409,14 +7411,16 @@ paths:
         `data: <AssistantEvent JSON>`，每 15 秒输出注释心跳 `: keepalive`；收到 `done` 事件后连接关闭。
         持久化事件 `seq` 单调递增，重连按 `seq > after` 回放；游标优先级为查询参数 `after` 高于
         请求头 `Last-Event-ID`，被采用的游标非整数返回 400（`invalid after query parameter` /
-        `invalid Last-Event-ID header`）。SSE 与运行生命周期解耦：客户端断开只取消订阅，不取消运行；
+        `invalid Last-Event-ID header`）。`after` 通常取自会话详情 `active_run.last_event_seq`，使详情
+        快照与流式增量不重叠。SSE 与运行生命周期解耦：客户端断开只取消订阅，不取消运行；
         SSE 开始后的错误不再补写 JSON，以 `error`/`done` 事件结束流。
 
         事件 `type` 与 `payload`：`message_delta` → `AssistantMessageDeltaPayload`；`tool_call` →
         `AssistantToolCallPayload`；`tool_result` → `AssistantToolResultPayload`；`approval_required` →
         `AssistantApprovalCard`；`approval_resolved` → `AssistantApprovalResolvedPayload`；
         `file_ready` → `AssistantFileReadyPayload`；`secret_once` → `AssistantSecretOncePayload`（仅在线
-        订阅者可见、不落库、不进入模型上下文）；`error` → `AssistantErrorPayload`；`done` →
+        订阅者可见、不落库、不进入模型上下文）；`file_ready` 与 `secret_once` 载荷均可带可选
+        `tool_call_id` 作为工具调用锚点；`error` → `AssistantErrorPayload`；`done` →
         `AssistantDonePayload`。所有事件载荷均为脱敏后的安全数据。本接口不审计。
       security:
         - bearerAuth: []
@@ -17892,7 +17896,11 @@ components:
 
     AssistantRun:
       type: object
-      description: 会话详情内嵌的活跃运行视图；不含租约与实例等内部调度字段。
+      description: |
+        会话详情内嵌的活跃运行视图；不含租约与实例等内部调度字段。
+        `last_event_seq` 为本次详情快照已纳入 `timeline` 的该 run 已持久化运行事件最大 `seq`
+        （无事件为 0；解码失败被跳过的已落库事件不计入 `timeline` 但仍计入游标），用作该 run 的
+        SSE 续传游标（`after` / `Last-Event-ID`）。
       properties:
         id:
           type: string
@@ -17917,7 +17925,11 @@ components:
           type: string
           format: date-time
           nullable: true
-      required: [id, session_id, mode_snapshot, status, cancel_requested, started_at]
+        last_event_seq:
+          type: integer
+          format: int64
+          description: 用于 SSE 续传的游标（本次详情快照对应的该 run 最大运行事件 seq）
+      required: [id, session_id, mode_snapshot, status, cancel_requested, started_at, last_event_seq]
 
     AssistantHistoryMessage:
       type: object
@@ -17956,7 +17968,7 @@ components:
     AssistantApproval:
       type: object
       description: |
-        审批安全视图（详情 `approvals` 数组与决策响应共用）：绝不包含 `arguments_enc`、`args_sha256`、
+        审批安全视图（详情 `approvals` 数组、时间线条目 `approval.approval` 与决策响应共用）：绝不包含 `arguments_enc`、`args_sha256`、
         `admin_user_id` 或审批秘密值，`reason` 已脱敏/截断。
       properties:
         id:
@@ -18047,7 +18059,7 @@ components:
     AssistantApprovalCard:
       type: object
       description: |
-        审批卡片（`approval_required` 事件载荷与详情 `cards` 元素）：已脱敏/掩码的安全视图；
+        审批卡片（`approval_required` 事件载荷、详情 `cards` 元素与时间线条目 `approval.card`）：已脱敏/掩码的安全视图；
         终态卡片只保留元数据，不含原始参数、秘密字段值或状态变更正文。`secret_fields` 只列字段名，
         秘密值由管理员在卡片输入并经决策接口提交，不落明文；`required_secret_fields` 是其中由接口
         OpenAPI `required` 推导的必填子集，其余可选字段留空即保持底层接口不修改原值的语义。
@@ -18125,10 +18137,80 @@ components:
           type: integer
       required: [approval_id, mode, operation, target, changes, destructive, risk_score, expires_at, timeout_seconds]
 
+    AssistantTimelineApproval:
+      type: object
+      description: |
+        时间线条目内嵌的审批（`tool_call` 的 `approval` 与兜底 `approval` 条目的 `approval` 共用）：
+        `card` 为审批卡片安全视图，`approval` 为审批安全视图（对应审批行不存在时可省略）。
+      properties:
+        card:
+          $ref: '#/components/schemas/AssistantApprovalCard'
+        approval:
+          $ref: '#/components/schemas/AssistantApproval'
+      required: [card]
+
+    AssistantTimelineItem:
+      type: object
+      description: |
+        会话详情 `timeline` 的有序条目（数组顺序即展示顺序）：字段按 `kind` 取用，空值省略。
+        运行中与已结束会话同构；`arguments` 与 `result` 为脱敏后的 JSON 值，条目中不含 `secret_once`
+        明文或任何内部审批字段。`id` 在会话内稳定唯一，用于详情快照与 SSE 增量按 ID 合并去重
+        （异常数据导致重复时追加 `#n` 后缀）。
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+          enum: [user_message, assistant_text, tool_call, tool_result, approval, file, error, stopped]
+        run_id:
+          type: string
+          description: 条目所属运行 ID（无归属时可省略）
+        content:
+          type: string
+          description: '`user_message` / `assistant_text` 的文本内容'
+        tool_call_id:
+          type: string
+        tool_name:
+          type: string
+        operation:
+          type: string
+        arguments:
+          description: 脱敏后的 JSON 参数值（如 `tool_call`）
+        status:
+          type: string
+          enum: [requested, completed, error]
+          description: 工具调用或孤立工具结果的状态；仅结果为带 `ok:false` 且含 `error`/`status` 的 JSON 对象时判为 `error`
+        result:
+          description: 脱敏后的 JSON 结果值
+        error:
+          type: string
+        approval:
+          $ref: '#/components/schemas/AssistantTimelineApproval'
+        files:
+          type: array
+          description: '`tool_call` 内嵌的文件下载信息（`FileReady` 结构；时间线条目不含 `tool_call_id`）'
+          items:
+            $ref: '#/components/schemas/AssistantFileReadyPayload'
+        approval_id:
+          type: string
+          description: 兜底 `approval` 条目的审批 ID
+        file:
+          $ref: '#/components/schemas/AssistantFileReadyPayload'
+        code:
+          type: string
+          description: '`error` 条目的稳定错误码'
+        message:
+          type: string
+          description: '`error` 条目的脱敏消息'
+      required: [id, kind]
+
     AssistantSessionDetail:
       type: object
       description: |
-        会话详情：`messages` / `approvals` / `cards` 恒为数组（无数据时为空数组）；`active_run` 仅在存在活跃运行时输出。
+        会话详情：`messages` / `approvals` / `cards` / `timeline` 恒为数组（无数据时为空数组）；
+        `active_run` 仅在存在活跃运行时输出。`timeline` 是后端权威的有序消息时间线（顺序即展示顺序），
+        旧字段 `messages`/`approvals`/`cards` 保持不变以兼容旧消费者；存在 `active_run` 时其
+        `last_event_seq` 给出该 run 的 SSE 续传游标。
       properties:
         session:
           $ref: '#/components/schemas/AssistantSession'
@@ -18146,7 +18228,12 @@ components:
             $ref: '#/components/schemas/AssistantApprovalCard'
         active_run:
           $ref: '#/components/schemas/AssistantRun'
-      required: [session, messages, approvals, cards]
+        timeline:
+          type: array
+          description: 有序消息时间线（顺序即展示顺序；条目结构见 `AssistantTimelineItem`）
+          items:
+            $ref: '#/components/schemas/AssistantTimelineItem'
+      required: [session, messages, approvals, cards, timeline]
 
     AssistantStartRun:
       type: object
@@ -18284,7 +18371,9 @@ components:
 
     AssistantFileReadyPayload:
       type: object
-      description: '`file_ready` 事件载荷：指向既有导出接口的受限下载信息（模型不读取导出正文）。'
+      description: |
+        `file_ready` 事件载荷（同时也是时间线条目 `files`/`file` 的元素结构）：指向既有导出接口的
+        受限下载信息（模型不读取导出正文）。时间线条目中的元素不含 `tool_call_id`。
       properties:
         operation:
           type: string
@@ -18294,18 +18383,26 @@ components:
           type: string
         query:
           type: string
+        tool_call_id:
+          type: string
+          description: 关联的工具调用 ID（`omitempty`；无法从上下文获取时不输出）
         filename_hint:
           type: string
       required: [operation, method, path]
 
     AssistantSecretOncePayload:
       type: object
-      description: '`secret_once` 事件载荷：一次性明文映射，仅在线订阅者可见，不落库、不进模型上下文。'
+      description: |
+        `secret_once` 事件载荷：一次性明文映射，仅在线订阅者可见，不落库、不进模型上下文，
+        也不会出现在会话详情 `timeline` 中。
       properties:
         values:
           type: object
           additionalProperties:
             type: string
+        tool_call_id:
+          type: string
+          description: 关联的工具调用 ID（`omitempty`；无法从上下文获取时不输出），前端据此把明文卡内嵌到对应工具调用块
       required: [values]
 
     AssistantErrorPayload:
