@@ -14,15 +14,17 @@ import { useOptionalAuth } from "@/lib/auth";
 
 import { AgentIdentificationTab } from "./AgentIdentificationTab";
 import { AgentProxyTab } from "./AgentProxyTab";
+import { SessionIdentificationTab } from "./SessionIdentificationTab";
 
 // CURRENCY_OPTIONS 是常见 ISO 4217 结算币种选项。
 const CURRENCY_OPTIONS = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "KRW"];
 
-type SettingsTab = "general" | "agent-identification" | "agent-proxy" | "email" | "oidc";
+type SettingsTab = "general" | "agent-identification" | "session-identification" | "agent-proxy" | "email" | "oidc";
 
 const SETTINGS_TABS = [
   { key: "general", labelKey: "settings.tab.general" },
   { key: "agent-identification", labelKey: "settings.tab.agentIdentification" },
+  { key: "session-identification", labelKey: "settings.tab.sessionIdentification" },
   { key: "agent-proxy", labelKey: "settings.tab.agentProxy" },
   { key: "email", labelKey: "settings.tab.email" },
   { key: "oidc", labelKey: "settings.tab.oidc" },
@@ -324,6 +326,16 @@ export function SettingsPage() {
         </div>
       ) : null}
 
+      {tab === "session-identification" ? (
+        <div
+          role="tabpanel"
+          id="settings-panel-session-identification"
+          aria-labelledby="settings-tab-session-identification"
+        >
+          <SessionIdentificationTab />
+        </div>
+      ) : null}
+
       {tab === "agent-proxy" ? (
         <div role="tabpanel" id="settings-panel-agent-proxy" aria-labelledby="settings-tab-agent-proxy">
           <AgentProxyTab />
@@ -473,7 +485,7 @@ export function SettingsPage() {
         </div>
       ) : null}
 
-      {tab !== "agent-identification" && tab !== "agent-proxy" ? (
+      {tab !== "agent-identification" && tab !== "session-identification" && tab !== "agent-proxy" ? (
         <div
           className="sticky bottom-0 z-10 mt-6 flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-line bg-surface p-3 shadow-lg"
           data-testid="settings-actions"

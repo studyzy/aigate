@@ -27,6 +27,9 @@ var defaultWorkdirRulesJSON []byte
 //go:embed default_session_rules.json
 var defaultSessionRulesJSON []byte
 
+//go:embed legacy_default_session_rules.json
+var legacyDefaultSessionRulesJSON []byte
+
 // DefaultRulesJSON 返回初始规则 JSON 的副本；只用于引擎首次启动写入配置。
 func DefaultRulesJSON() []byte { return append([]byte(nil), defaultRulesJSON...) }
 
@@ -38,6 +41,11 @@ func DefaultWorkdirRulesJSON() []byte { return append([]byte(nil), defaultWorkdi
 
 // DefaultSessionRulesJSON 返回初始会话识别规则 JSON 的副本；只用于引擎首次启动写入配置。
 func DefaultSessionRulesJSON() []byte { return append([]byte(nil), defaultSessionRulesJSON...) }
+
+// LegacyDefaultSessionRulesJSON 返回清理前旧默认会话识别规则（41 条）JSON 的副本；仅用于启动迁移的语义等价比较。
+func LegacyDefaultSessionRulesJSON() []byte {
+	return append([]byte(nil), legacyDefaultSessionRulesJSON...)
+}
 
 // defaultCompiledSessionRules 是默认会话识别规则的已编译只读实例（供未注入引擎时的回退使用）。
 var defaultCompiledSessionRules = mustCompileDefaultSessionRules()

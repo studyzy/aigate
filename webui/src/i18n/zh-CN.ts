@@ -1112,6 +1112,7 @@ export const zhCN: Record<MessageKey, string> = {
   "settings.agentUASampleKindNone": "未匹配",
   "settings.tab.general": "通用与配额",
   "settings.tab.agentIdentification": "智能体识别",
+  "settings.tab.sessionIdentification": "会话识别",
   "settings.tab.email": "邮件与通知",
   "settings.tab.oidc": "单点登录（OIDC）",
   "settings.tab.agentProxy": "Agent 透明代理",

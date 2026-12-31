@@ -188,3 +188,30 @@ func (s *SessionRules) ResolveParentSessionID(agent string, headerValue func(str
 	}
 	return ""
 }
+
+// legacyDefaultSessionRules 是清理前默认会话识别规则（41 条）的解码结果，仅用于启动迁移的语义等价比较。
+var legacyDefaultSessionRules = mustDecodeLegacyDefaultSessionRules()
+
+// mustDecodeLegacyDefaultSessionRules 解码内嵌旧默认会话识别规则；资产非法属于构建缺陷。
+func mustDecodeLegacyDefaultSessionRules() []SessionRule {
+	rules, err := DecodeSessionRules(legacyDefaultSessionRulesJSON)
+	if err != nil {
+		panic("agentua: invalid legacy_default_session_rules.json: " + err.Error())
+	}
+	return rules
+}
+
+// isLegacyDefaultSessionRules 判断原始配置解析后是否与旧默认会话识别规则逐元素完全等价
+// （含顺序、Agent 与规范化头名）；解析失败返回 false。
+func isLegacyDefaultSessionRules(raw string) bool {
+	rules, err := DecodeSessionRules([]byte(raw))
+	if err != nil || len(rules) != len(legacyDefaultSessionRules) {
+		return false
+	}
+	for i := range rules {
+		if rules[i] != legacyDefaultSessionRules[i] {
+			return false
+		}
+	}
+	return true
+}

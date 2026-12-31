@@ -3411,41 +3411,46 @@ API Key 作用域填入会话键（同一首条消息的不同会话会合并）
 （见下）。辅助请求、有状态 Responses、非 chat 入口或没有计入用户消息的请求按 `single` 处理且不派生
 会话。
 
-DSH 请求的会话标识取 `X-Conversation-ID` / `x-deepseek-harness-session-id`，其次
-`session-id` / `session_id` / `x-client-request-id` / `x-session-id`，最后请求体
-`prompt_cache_key`；推断时忽略 DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
+DSH 请求的会话标识按 `settings.session_identify_rules` 解析（默认顺序：全局 `X-Aigate-Session-Id`、
+`X-Conversation-Id`；DSH `X-Deepseek-Harness-Session-Id`；通用兜底 `X-Session-Id`、`Session-Id`、
+`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`），最后请求体
+`prompt_cache_key`；DSH 父会话头为 `X-Deepseek-Harness-Subagent-Parent-Session-Id`。推断时忽略
+DSH 注入的上下文消息（含辅助指令），按计入的用户消息序列分组：
 新增真人提问，或满足条件（非紧跟带工具调用的 assistant 之后）的 DSH 通知 / 代理消息会改变序列，
 工具续跑保持同一序列；DSH 的会话标题、摘要修复、压缩摘要等辅助请求按 `single` 处理。
 
-omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识取 `x-litellm-session-id`，其次
-`x-session-id` / `session-id` / `session_id` / `x-client-request-id` /
-`x-claude-code-session-id` / `x-opencode-session`，最后请求体 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略 omp 渲染在
+omp 请求（`User-Agent` 产品 token 为 `omp`）的会话标识按 `settings.session_identify_rules` 解析
+（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；omp `X-Litellm-Session-Id`；通用兜底
+`X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、
+`X-Opencode-Session`），最后请求体 `prompt_cache_key`。推断时忽略 omp 渲染在
 `user` 消息中的内联工具输出、工具调用失败反馈、`<system-injection>` / `<title-request>` /
 `<recap>` / `<composer-prediction>` 等注入消息以及非用户插话的 `<system-notice>`，按计入的
 用户消息序列分组（新增真人提问——含用户工作期间的插话——会改变序列，工具续跑保持同一序列）；
 只有注入/辅助消息的请求按 `single` 处理。
 
-pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识取 `x-session-id`，其次 `session-id` /
-`session_id` / `x-client-request-id` / `x-session-affinity` / `x-opencode-session`，最后请求体
-`prompt_cache_key`（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略
+pi 请求（`User-Agent` 产品 token 为 `pi`）的会话标识按 `settings.session_identify_rules` 解析
+（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`，无 pi 专用规则，随后通用兜底
+`X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、
+`X-Opencode-Session`），最后请求体 `prompt_cache_key`。推断时忽略
 注入在 `user` 消息中的 `<hindsight_*>` 等上下文消息，承接上一 Agent 的上下文消息只取
 `[End of prior conversation context. ...]` 标记之后的真实提问，按计入的用户消息序列分组（新增
 真人提问会改变序列，工具续跑保持同一序列）；下一条指令预测与上下文摘要等辅助请求按 `single`
 处理。
 
 Claude Code CLI 请求（`User-Agent` 产品 token 为 `claude-cli`）的会话标识按
-`settings.session_identify_rules` 解析（子代理场景默认优先 `x-claude-code-agent-id`，其次
-`x-claude-code-session-id` 等），其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
+`settings.session_identify_rules` 解析（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；
+Claude 仅 `X-Claude-Code-Session-Id`，无默认 Claude 父会话规则；通用兜底 `X-Session-Id`、
+`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`），
+其次请求体 `metadata.user_id` JSON 字符串内的 `session_id`
 （也接受对象形态或 `metadata.session_id` 直接值），最后 `prompt_cache_key`；轮次键基于该会话标识
 与计入用户消息序列生成。推断时忽略 Claude Code 的本地斜杠命令及其输出、`Tool loaded.`、
 transcript 包装与注入的 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑
 保持同一序列）；会话标题生成、安全监控与对话摘要等辅助请求按 `single` 处理。
 
-Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识取 `x-session-id`，其次
-`x-session-affinity` / `session-id` / `session_id` / `x-opencode-session` /
-`x-client-request-id` / `x-kilocode-taskid`，最后请求体 `prompt_cache_key`
-（`X-Conversation-ID` / `x-deepseek-harness-session-id` 同样优先）。推断时忽略合成的
+Kilo Code 请求（`User-Agent` 产品 token 为 `kilo-code`）的会话标识按 `settings.session_identify_rules`
+解析（默认顺序：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；通用兜底 `X-Session-Id`、
+`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`；
+最后 kilo-code `X-Kilocode-Taskid`），最后请求体 `prompt_cache_key`。推断时忽略合成的
 `<environment_details>` 块、`<system-reminder>` 块以及最大步数提示、后台任务续跑等内部注入的
 `user` 消息，按计入的用户消息序列分组（新增真人提问会改变序列，工具续跑保持同一序列）；会话标题
 生成、上下文压缩与对话摘要等辅助请求按 `single` 处理。
@@ -3911,8 +3916,11 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
 种子规则（`codex`、`kilo-code`、`dsh`，该字段没有旧列可迁移，见下文「工作目录规则」）；显式保存 `[]`
 后重启不会重新写入，恒为数组。
 `settings.session_identify_rules` 列为空串（尚未初始化）时同样由启动阶段一次性写入默认会话识别
-种子规则（既有客户端会话头、opencode 会话头与父会话头，以及 `X-Parent-Session-Id` 通用兜底，见下文
-「会话识别规则」）；显式保存 `[]` 后重启不会重新写入，恒为数组。
+种子规则（17 条：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude `X-Claude-Code-Session-Id`；
+Codex `Thread-Id`；DSH 会话/父会话；omp `X-Litellm-Session-Id`；OpenCode 会话/父会话；
+kilo-code `X-Kilocode-Taskid`；底部通用兜底，见下文「会话识别规则」）；显式保存 `[]` 后重启不会重新
+写入，恒为数组。启动时若已存规则与旧 41 条默认种子语义等价，会自动替换为新 17 条默认；管理员自定义
+规则或显式 `[]` 不动。
 
 除规则字段外其余字段默认 `"[]"`、`"[]"`、`token`、`site`、`0`、`0`、`0`、`5`、`CNY`；SMTP 字段默认
 `smtp_security = "starttls"`，其余为空/`0`（因此 `smtp_password_set` 为 `false`）；OIDC 字段默认 `oidc_enabled = false`、其余为空串（因此 `oidc_client_secret_set` 为 `false`）；成本告警字段默认
@@ -3965,47 +3973,23 @@ curl -OJ "http://127.0.0.1:8080/admin/usage/export?format=csv&start=2026-09-01" 
     {"agent": "dsh", "pattern": "Current working directory: \"?([^\"\\r\\n]+)\"?"}
   ],
   "session_identify_rules": [
+    {"header": "X-Aigate-Session-Id"},
     {"header": "X-Conversation-Id"},
-    {"header": "X-Deepseek-Harness-Session-Id"},
-    {"agent": "codex", "header": "Thread-Id"},
-    {"agent": "codex", "header": "Session-Id"},
-    {"agent": "codex", "header": "Session_id"},
-    {"agent": "codex", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Litellm-Session-Id"},
-    {"agent": "omp", "header": "X-Session-Id"},
-    {"agent": "omp", "header": "Session-Id"},
-    {"agent": "omp", "header": "Session_id"},
-    {"agent": "omp", "header": "X-Client-Request-Id"},
-    {"agent": "omp", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "omp", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "header": "Session-Id"},
-    {"agent": "dsh", "header": "Session_id"},
-    {"agent": "dsh", "header": "X-Client-Request-Id"},
-    {"agent": "dsh", "header": "X-Session-Id"},
-    {"agent": "claude-cli", "header": "X-Claude-Code-Agent-Id"},
     {"agent": "claude-cli", "header": "X-Claude-Code-Session-Id"},
-    {"agent": "pi", "header": "X-Session-Id"},
-    {"agent": "pi", "header": "Session-Id"},
-    {"agent": "pi", "header": "Session_id"},
-    {"agent": "pi", "header": "X-Client-Request-Id"},
-    {"agent": "pi", "header": "X-Session-Affinity"},
-    {"agent": "pi", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Session-Id"},
-    {"agent": "kilo-code", "header": "X-Session-Affinity"},
-    {"agent": "kilo-code", "header": "Session-Id"},
-    {"agent": "kilo-code", "header": "Session_id"},
-    {"agent": "kilo-code", "header": "X-Opencode-Session"},
-    {"agent": "kilo-code", "header": "X-Client-Request-Id"},
-    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"},
+    {"agent": "codex", "header": "Thread-Id"},
+    {"agent": "dsh", "header": "X-Deepseek-Harness-Session-Id"},
+    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
+    {"agent": "omp", "header": "X-Litellm-Session-Id"},
     {"agent": "opencode", "header": "X-Opencode-Session-Id"},
     {"agent": "opencode", "header": "X-Session-Affinity"},
-    {"agent": "opencode", "header": "X-Session-Id"},
-    {"agent": "opencode", "header": "X-Opencode-Session"},
-    {"agent": "dsh", "parent_header": "X-Deepseek-Harness-Subagent-Parent-Session-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Parent-Agent-Id"},
-    {"agent": "claude-cli", "parent_header": "X-Claude-Code-Session-Id"},
     {"agent": "opencode", "parent_header": "X-Opencode-Parent-Session-Id"},
-    {"parent_header": "X-Parent-Session-Id"}
+    {"header": "X-Session-Id"},
+    {"header": "Session-Id"},
+    {"header": "Session_id"},
+    {"header": "X-Client-Request-Id"},
+    {"header": "X-Session-Affinity"},
+    {"header": "X-Opencode-Session"},
+    {"agent": "kilo-code", "header": "X-Kilocode-Taskid"}
   ],
   "smtp_host": "",
   "smtp_port": 0,
@@ -4285,7 +4269,7 @@ curl -X PUT http://127.0.0.1:8080/admin/settings \
 - **Agent 识别先行**：chat / Anthropic / Responses 入口在写入会话与轮次前完成完整 Agent 识别（含系统提示词惰性匹配），会话规则按该 Agent 作用域筛选；`agent` 为空的规则对所有 Agent 生效。
 - **会话标识**：按数组顺序扫描 `header` 列，跳过 Agent 不匹配或规则未配置 `header` 的项，取第一条去空白后非空的请求头值并按 `sanitizeSessionID` 清洗（去空白；超 128 字节、非法 UTF-8、含 C0/DEL 控制字符按缺失处理，不回退）。配置规则全部未命中且为聊天入口时回退既有客户端请求体来源：Codex 取 `client_metadata`/`x-codex-turn-metadata` 的 `thread_id`、`session_id`，Claude 取 metadata 的 `session_id`，随后各既有客户端回退 `prompt_cache_key`；非聊天入口只按配置规则读请求头。解析出合法标识时写入 `llm_usage_logs.session_key`/`session_id`，会话键为 `sha256(JSON [api_key_id, session_id])` 的 64 位十六进制。
 - **父会话标识**：按数组顺序扫描 `parent_header` 列，规则同 `header`；命中但清洗失败按缺失处理且不回退请求体。全部未命中且为聊天入口时，Codex 取元数据 `parent_thread_id`，其次 `parent_session_id`，`thread_source=subagent` 且无父字段时回退 `session_id`（顶层 subagent 的父会话即根会话）；其他客户端不读请求体父字段。父标识仅在会话标识非空且父标识不同于自身时写入 `sessions.parent_session_id`（忽略自环）。
-- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 41 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。默认种子包含：全局 `X-Conversation-ID`、`x-deepseek-harness-session-id`；既有 codex / omp / dsh / claude-cli / pi / kilo-code 的会话头顺序；opencode 的 `x-opencode-session-id` > `x-session-affinity` > `x-session-id` > `x-opencode-session`；claude-cli 子代理优先 `x-claude-code-agent-id`（主会话仍用 `x-claude-code-session-id`）；父会话头 DSH、Claude Code（`x-claude-code-parent-agent-id`、`x-claude-code-session-id`）、OpenCode 以及通用 `X-Parent-Session-Id` 兜底。
+- **默认种子**：`settings.session_identify_rules` 列为空串（尚未初始化）时，启动阶段一次性写入上方 GET 示例中的 17 条规则（顺序即优先级）；显式保存 `[]` 后重启不会重新写入。17 条默认依次为：全局 `X-Aigate-Session-Id`、`X-Conversation-Id`；Claude 仅 `X-Claude-Code-Session-Id`；Codex `Thread-Id`；DSH 会话头 `X-Deepseek-Harness-Session-Id` 与父会话头 `X-Deepseek-Harness-Subagent-Parent-Session-Id`；omp `X-Litellm-Session-Id`；OpenCode 会话头 `X-Opencode-Session-Id`、`X-Session-Affinity` 与父会话头 `X-Opencode-Parent-Session-Id`；底部通用兜底 `X-Session-Id`、`Session-Id`、`Session_id`、`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`；以及 kilo-code `X-Kilocode-Taskid`。启动时若已存规则与旧 41 条默认种子解析后语义等价（`DecodeSessionRules` 规范化比较，含顺序/Agent/头名，忽略头名大小写、字段顺序与空白），会自动替换为新 17 条默认；管理员自定义规则或显式 `[]` 不动。
 - **与轮次无关**：只做会话与父会话识别，不改变轮次分类逻辑；辅助请求、有状态 Responses 续接与内部路由调用只要解析出会话标识就记录会话。显式会话缺失时，chat 轮次推断成功会派生 `aigate-auto:` 会话并写入 `sessions`（见 `/admin/usage/turns`）。
 
 `sessions` 表与合并迁移：
@@ -5243,8 +5227,10 @@ decisions > realtime > passthrough > chat（含 `passthrough` 叶子候选的服
 
 **路由决策频率。** `classification_frequency` 决定同一会话内路由策略多久跑一次。会话与轮次
 判定复用与用量记账同源的每请求结果（见上文「会话识别规则」与轮次接口）：会话标识由
-`settings.session_identify_rules` 及文档化的请求体兜底解析（`X-Conversation-ID`、
-`x-deepseek-harness-session-id`、各客户端会话头或 `prompt_cache_key`）；`per_message` 的轮次键
+`settings.session_identify_rules`（默认种子：全局 `X-Aigate-Session-Id` / `X-Conversation-Id`、
+各客户端会话头，随后通用头兜底 `X-Session-Id`、`Session-Id`、`Session_id`、
+`X-Client-Request-Id`、`X-Session-Affinity`、`X-Opencode-Session`）与文档化的请求体兜底
+（Claude metadata `session_id`、Codex 元数据或 `prompt_cache_key`）解析；`per_message` 的轮次键
 取 `X-Conversation-Request-ID`、客户端轮次 ID（如 Codex `turn_id`）或计入用户消息序列推断
 （与 `/admin/usage/turns` 的 `inferred` 分组一致：工具续跑保持同一轮，新增真人提问开启新轮）。
 `every_request` 每次请求都跑策略；`per_session` 每个显式会话只跑一次，后续请求复用缓存的候选

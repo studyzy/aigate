@@ -251,7 +251,8 @@ func (e *Engine) ResolveParentSessionID(agent string, headerValue func(string) s
 // （并发启动时以实际写入结果为准，避免本地快照与数据库不一致）；seed 为 false 时返回错误。
 // agent_workdir_rules 为空串同样表示尚未初始化：seed 为 true 时校验默认种子后 CAS 写入并回读
 // 权威值，seed 为 false 时返回错误；非空则解码编译，失败返回错误（Reload 保留旧快照）。
-// session_identify_rules 未初始化时以同样方式写入默认会话识别规则。
+// session_identify_rules 未初始化时以同样方式写入默认会话识别规则；seed 为 true 且库中值
+// 与旧默认规则完全等价时按原值 CAS 迁移为新默认（Reload 不迁移）。
 func (e *Engine) load(ctx context.Context, seed bool) error {
 	st, err := e.store.GetSettings(ctx)
 	if err != nil {
@@ -318,6 +319,20 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 		return err
 	}
 	sessionRaw := st.SessionIdentifyRules
+	if seed && sessionRaw != "" && isLegacyDefaultSessionRules(sessionRaw) {
+		replaced, err := e.store.ReplaceSessionIdentifyRulesIfEqual(ctx, sessionRaw, string(DefaultSessionRulesJSON()))
+		if err != nil {
+			return fmt.Errorf("migrate legacy session_identify_rules: %w", err)
+		}
+		if replaced {
+			logger.Info("migrated legacy default session_identify_rules")
+		}
+		st, err = e.store.GetSettings(ctx)
+		if err != nil {
+			return fmt.Errorf("load session_identify_rules after migration: %w", err)
+		}
+		sessionRaw = st.SessionIdentifyRules
+	}
 	if sessionRaw == "" {
 		if !seed {
 			return errors.New("session_identify_rules is not initialized")

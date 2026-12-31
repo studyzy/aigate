@@ -550,8 +550,8 @@ func TestComputeTurnInfo_OMPChatGrouping(t *testing.T) {
 }
 
 // TestComputeTurnInfo_OMPSessionSourcesAndInterjection：omp 的 provider 会话头与通用会话头
-// 得到同一轮次键；用户工作期间插话算新的真人提问；非 omp 请求不读取 omp 会话头；超长会话头
-// 忽略后按通用规则派生会话。
+// 得到同一轮次键；用户工作期间插话算新的真人提问；非 omp 请求不读取 omp 会话头、omp 请求
+// 不读取 Claude 会话头；超长会话头忽略后按通用规则派生会话。
 func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	t.Parallel()
 
@@ -564,7 +564,6 @@ func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 		"session-id",
 		"session_id",
 		"x-client-request-id",
-		"x-claude-code-session-id",
 		"x-opencode-session",
 		"X-Conversation-ID",
 	}
@@ -590,6 +589,14 @@ func TestComputeTurnInfo_OMPSessionSourcesAndInterjection(t *testing.T) {
 	if got := computeTurnInfo(plain, 7, KindChat, body); got.Source != "inferred" ||
 		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
 		t.Fatalf("non-omp request used omp session header (derives from first ask): %+v", got)
+	}
+
+	claudeHeader := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	claudeHeader.Header.Set("User-Agent", ompTestUA)
+	claudeHeader.Header.Set("x-claude-code-session-id", "omp-session-1")
+	if got := computeTurnInfo(claudeHeader, 7, KindChat, body); got.Source != "inferred" ||
+		got.SessionID != deriveAutoSessionID("hello") || got.Key == wantKey {
+		t.Fatalf("omp request must not read claude session header (derives from first ask): %+v", got)
 	}
 
 	over := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)

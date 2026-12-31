@@ -2061,4 +2061,6 @@ failures only log a warning and retry on the next start). Fresh installs from th
 include all of these structures and must not run the script. On first start with an empty
 `settings.session_identify_rules` column, the new binary writes the default session rule seeds (the same one-time
 compare-and-swap seed semantics as the Agent rules); an explicit `[]` saved by an administrator is never
-re-seeded on restart.
+re-seeded on restart. If `session_identify_rules` already holds rules semantically equivalent to the legacy
+41-rule default seed, startup automatically replaces them with the new 17-rule default; administrator-customized
+rules or an explicit `[]` are left unchanged.

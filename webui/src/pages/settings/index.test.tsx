@@ -20,6 +20,7 @@ import { api } from "@/lib/api";
 
 import { AgentIdentificationTab } from "./AgentIdentificationTab";
 import { SettingsPage } from "./index";
+import { SessionIdentificationTab } from "./SessionIdentificationTab";
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 
@@ -115,6 +116,17 @@ function renderAgentTab() {
     <QueryClientProvider client={client}>
       <ToastProvider>
         <AgentIdentificationTab />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+function renderSessionTab() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <SessionIdentificationTab />
       </ToastProvider>
     </QueryClientProvider>,
   );
@@ -229,6 +241,21 @@ describe("SettingsPage", () => {
     expect(await screen.findAllByTestId("settings-platform-currency")).not.toHaveLength(0);
     const generalTabs = screen.getAllByRole("tab", { name: "General & Quota" });
     expect(generalTabs[generalTabs.length - 1]).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens session identification directly from ?tab=session-identification and switches to agent identification", async () => {
+    renderPage("/settings?tab=session-identification");
+    expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Session Identification" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.queryByTestId("settings-actions")).toBeNull();
+    expect(screen.queryByTestId("agent-identify-save")).toBeNull();
+
+    await openTab("Agent Identification");
+    expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
+    expect(screen.queryByTestId("agent-session-save")).toBeNull();
   });
 
   it("saves only general fields from the general tab", async () => {
@@ -664,7 +691,7 @@ describe("SettingsPage", () => {
     });
     expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
     expect(await screen.findByTestId("agent-workdir-save")).toBeTruthy();
-    expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
+    expect(screen.queryByTestId("agent-session-save")).toBeNull();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
     expect(putBodies).toHaveLength(0);
   });
@@ -775,7 +802,7 @@ describe("SettingsPage", () => {
     storedSettings.agent_identify_rules = [
       { source: "header", header: "User-Agent", pattern: "^openclaw", name: "openclaw" },
     ];
-    renderPage("/settings?tab=agent-identification");
+    renderPage("/settings?tab=session-identification");
 
     expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
     expect(screen.getByText("Session Identification Rules")).toBeTruthy();
@@ -819,7 +846,7 @@ describe("SettingsPage", () => {
       return Promise.resolve({ ...storedSettings });
     });
 
-    renderPage("/settings?tab=agent-identification");
+    renderPage("/settings?tab=session-identification");
     const save = await screen.findByTestId("agent-session-save");
     fireEvent.click(screen.getByTestId("agent-session-add"));
     fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
@@ -869,7 +896,7 @@ describe("SettingsPage", () => {
       return Promise.resolve({ ...storedSettings });
     });
 
-    renderPage("/settings?tab=agent-identification");
+    renderPage("/settings?tab=session-identification");
     const save = await screen.findByTestId("agent-session-save");
     fireEvent.click(screen.getByTestId("agent-session-add"));
     fireEvent.change(screen.getByTestId("agent-session-agent"), { target: { value: "opencode" } });
@@ -960,6 +987,33 @@ describe("SettingsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByTestId("agent-identify-save")).toBeTruthy();
     expect(await screen.findAllByTestId("agent-identify-rule-row")).toHaveLength(1);
+    expect(putBodies).toHaveLength(0);
+  });
+
+  it("SessionIdentificationTab shows error without rule save button when GET rejects and recovers on retry", async () => {
+    storedSettings.session_identify_rules = [{ agent: "opencode", header: "x-opencode-session-id" }];
+    let getAttempts = 0;
+    vi.mocked(api).mockImplementation((path: string, init?: RequestInit) => {
+      if (path === "/admin/settings" && init?.method === "PUT") {
+        putBodies.push(JSON.parse(String(init.body)));
+        return Promise.resolve({ ...storedSettings });
+      }
+      if (path === "/admin/settings") {
+        getAttempts += 1;
+        if (getAttempts === 1) return Promise.reject(new Error("500 settings unavailable"));
+        return Promise.resolve({ ...storedSettings });
+      }
+      return Promise.resolve({ ...storedSettings });
+    });
+
+    renderSessionTab();
+    expect(await screen.findByRole("alert")).toHaveTextContent("500 settings unavailable");
+    expect(screen.queryByTestId("agent-session-save")).toBeNull();
+    expect(putBodies).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByTestId("agent-session-save")).toBeTruthy();
+    expect(await screen.findAllByTestId("agent-session-row")).toHaveLength(1);
     expect(putBodies).toHaveLength(0);
   });
 
