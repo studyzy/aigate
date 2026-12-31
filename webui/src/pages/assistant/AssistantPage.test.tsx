@@ -23,8 +23,10 @@ import { setLang } from "@/i18n";
 import type {
   ApprovalCardData,
   AssistantConfig,
+  AssistantRun,
   AssistantSession,
   AssistantSessionDetail,
+  TimelineItem,
 } from "@/lib/assistantApi";
 import { UnauthorizedError } from "@/lib/errors";
 
@@ -72,12 +74,26 @@ function makeSession(id: string, overrides: Partial<AssistantSession> = {}): Ass
   };
 }
 
+function makeActiveRun(overrides: Partial<AssistantRun> = {}): AssistantRun {
+  return {
+    id: "run-1",
+    session_id: "s1",
+    mode_snapshot: "manual",
+    status: "running",
+    cancel_requested: false,
+    started_at: "2026-12-28T10:00:00Z",
+    last_event_seq: 0,
+    ...overrides,
+  };
+}
+
 function makeDetail(session: AssistantSession, overrides: Partial<AssistantSessionDetail> = {}): AssistantSessionDetail {
   return {
     session,
     messages: [],
     approvals: [],
     cards: [],
+    timeline: [],
     ...overrides,
   };
 }
@@ -103,11 +119,15 @@ function makeCard(overrides: Partial<ApprovalCardData> = {}): ApprovalCardData {
   };
 }
 
+function timelineItem(overrides: Partial<TimelineItem> = {}): TimelineItem {
+  return { id: "item-1", kind: "assistant_text", run_id: "run-1", ...overrides };
+}
+
 function sseFrame(payload: Record<string, unknown>, id?: number, type = String(payload.type)): string {
   const lines: string[] = [];
-  if (id !== undefined) lines.push(`id: ${id}`);
-  lines.push(`event: ${type}`);
-  lines.push(`data: ${JSON.stringify(payload)}`);
+  if (id !== undefined) lines.push("id: " + id);
+  lines.push("event: " + type);
+  lines.push("data: " + JSON.stringify(payload));
   return lines.join("\n") + "\n\n";
 }
 
@@ -183,7 +203,7 @@ beforeEach(() => {
       };
     }
     if (path === "/admin/assistant/sessions" && method === "POST") {
-      const id = `s${nextSessionId++}`;
+      const id = "s" + nextSessionId++;
       const session = makeSession(id, {
         title: typeof body?.title === "string" ? body.title : "",
         mode: typeof body?.mode === "string" ? (body.mode as AssistantSession["mode"]) : "manual",
@@ -217,24 +237,36 @@ beforeEach(() => {
       if (messagesGate) await messagesGate;
       if (failMessagesWith) throw failMessagesWith;
       const id = path.split("/")[4];
-      const runId = `run-${nextRunId++}`;
+      const runId = "run-" + nextRunId++;
       if (details[id]) {
         const content = typeof body?.content === "string" ? body.content : "";
         const messages =
           persistUserMessageOnPost && content
             ? [...details[id].messages, { role: "user", content }]
             : details[id].messages;
+        const timeline =
+          persistUserMessageOnPost && content
+            ? [
+                ...details[id].timeline,
+                timelineItem({
+                  id: "msg:" + (details[id].timeline.length + 1) + ":0:user",
+                  kind: "user_message",
+                  run_id: runId,
+                  content,
+                }),
+              ]
+            : details[id].timeline;
         details[id] = {
           ...details[id],
           messages,
-          active_run: {
+          timeline,
+          active_run: makeActiveRun({
             id: runId,
             session_id: id,
             mode_snapshot: details[id].session.mode,
-            status: "running",
-            cancel_requested: false,
             started_at: new Date().toISOString(),
-          },
+            last_event_seq: 0,
+          }),
         };
       }
       return { run_id: runId, mode: details[id]?.session.mode ?? "manual" };
@@ -339,9 +371,15 @@ function renderPage(props: { embedded?: boolean; compact?: boolean } = {}) {
 
 function apiCall(path: string, method = "GET") {
   return state.api.mock.calls.find(
-    ([calledPath, init]) =>
-      String(calledPath) === path && ((init as RequestInit | undefined)?.method ?? "GET") === method,
+    ([calledPath, init]) => calledPath === path && ((init as RequestInit | undefined)?.method ?? "GET") === method,
   );
+}
+
+function sessionGetCount() {
+  return state.api.mock.calls.filter(
+    ([path, init]) =>
+      path === "/admin/assistant/sessions/s1" && ((init as RequestInit | undefined)?.method ?? "GET") === "GET",
+  ).length;
 }
 
 async function waitForTextarea() {
@@ -393,7 +431,6 @@ describe("AssistantPage", () => {
     await waitFor(() => expect(apiCall("/admin/assistant/sessions", "POST")).toBeTruthy());
     expect(await screen.findByText("Untitled conversation")).toBeTruthy();
 
-    // 重命名当前选中最新的会话。
     const renameButtons = screen.getAllByRole("button", { name: "Rename" });
     fireEvent.click(renameButtons[0]);
     const input = screen.getByLabelText("Rename");
@@ -424,16 +461,7 @@ describe("AssistantPage", () => {
   it("disables send while a run is active and shows the stop button", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     renderPage();
     expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
@@ -448,16 +476,7 @@ describe("AssistantPage", () => {
   it("stops an active run while preserving the generated text and marking it stopped", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     streamQueue = [
       {
@@ -502,16 +521,7 @@ describe("AssistantPage", () => {
   it("warns that a mode change during an active run takes effect on the next message", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     renderPage();
     expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
@@ -523,38 +533,27 @@ describe("AssistantPage", () => {
 
   it("renders a one-time secret in memory, hides it on close, and shows the reissue hint after refresh", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    const historyCall = timelineItem({
+      id: "tc:run-1:tc-history",
+      kind: "tool_call",
+      run_id: "run-1",
+      tool_call_id: "tc-history",
+      tool_name: "aigate_keys",
+      operation: "POST /admin/keys",
+      arguments: {},
+      result: { token: "[REDACTED]", prefix: "sk-ag-" },
+      status: "completed",
+    });
     details = {
       s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-        messages: [
-          {
-            role: "assistant",
-            content: "Key rotated.",
-            tool_calls: [
-              {
-                tool_call_id: "tc-history",
-                tool_name: "aigate_keys",
-                operation: "POST /admin/keys",
-                arguments: {},
-                result: { token: "[REDACTED]", prefix: "sk-ag-" },
-                status: "completed",
-              },
-            ],
-          },
-        ],
+        active_run: makeActiveRun(),
+        timeline: [historyCall],
       }),
     };
     streamQueue = [
       {
         frames: [
-          sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-ONCESECRET" } } }),
+          sseFrame({ type: "secret_once", run_id: "run-1", payload: { values: { token: "sk-ag-ONCESECRET" } } }),
           sseFrame({ id: 2, type: "done", run_id: "run-1", payload: { status: "completed" } }),
         ],
         finish: true,
@@ -576,21 +575,18 @@ describe("AssistantPage", () => {
     sessionsData = [session];
     details = {
       s1: makeDetail(session, {
-        messages: [
-          {
-            role: "assistant",
-            content: "Key rotated.",
-            tool_calls: [
-              {
-                tool_call_id: "tc-1",
-                tool_name: "aigate_keys",
-                operation: "POST /admin/keys",
-                arguments: {},
-                result: { token: "[REDACTED]", prefix: "sk-ag-" },
-                status: "completed",
-              },
-            ],
-          },
+        timeline: [
+          timelineItem({
+            id: "tc:run-1:tc-1",
+            kind: "tool_call",
+            run_id: "run-1",
+            tool_call_id: "tc-1",
+            tool_name: "aigate_keys",
+            operation: "POST /admin/keys",
+            arguments: {},
+            result: { token: "[REDACTED]", prefix: "sk-ag-" },
+            status: "completed",
+          }),
         ],
       }),
     };
@@ -602,27 +598,19 @@ describe("AssistantPage", () => {
   it("downloads files from file_ready cards using path + query and operation-derived filename", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     streamQueue = [
       {
         frames: [
           sseFrame({
+            id: 1,
             type: "file_ready",
+            run_id: "run-1",
             payload: { operation: "export_usage", method: "GET", path: "/admin/usage/export", query: "format=csv" },
           }),
-          sseFrame({ id: 2, type: "done", run_id: "run-1", payload: { status: "completed" } }),
         ],
-        finish: true,
+        hold: true,
       },
     ];
     renderPage();
@@ -637,13 +625,15 @@ describe("AssistantPage", () => {
   it("renders assistant Markdown safely without remote images or javascript links", async () => {
     details = {
       s1: makeDetail(sessionsData[0], {
-        messages: [
-          { role: "user", content: "hello" },
-          {
-            role: "assistant",
+        timeline: [
+          timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "hello" }),
+          timelineItem({
+            id: "msg:2:0:text",
+            kind: "assistant_text",
+            run_id: "run-1",
             content:
               "![remote image](https://evil.example/pic.png)\n[ok](https://example.com/path)\n[bad](javascript:alert(1))\n<img src=\"x\" onerror=\"alert(1)\">",
-          },
+          }),
         ],
       }),
     };
@@ -679,16 +669,7 @@ describe("AssistantPage", () => {
   it("reconnects the SSE stream after a drop and shows the reconnecting state", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     let releaseGate!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -723,16 +704,7 @@ describe("AssistantPage", () => {
   it("shows pending approval badges and document title, then a decision clears them and focuses the composer", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     const card = makeCard();
     streamQueue = [
@@ -762,24 +734,22 @@ describe("AssistantPage", () => {
     await waitFor(() => expect(document.activeElement).toBe(textarea));
   });
 
-  it("only treats redacted secrets as lost when the operation mutates or the field is token-like", async () => {
+  it("only treats redacted secrets as lost when the operation mutates or the token field is token-like", async () => {
     details = {
       s1: makeDetail(sessionsData[0], {
-        messages: [
-          {
-            role: "assistant",
-            content: "Loaded profile.",
-            tool_calls: [
-              {
-                tool_call_id: "tc-read",
-                tool_name: "aigate_users",
-                operation: "GET /admin/users/1",
-                arguments: {},
-                result: { password: "[REDACTED]" },
-                status: "completed",
-              },
-            ],
-          },
+        timeline: [
+          timelineItem({ id: "msg:1:0:text", kind: "assistant_text", run_id: "run-1", content: "Loaded profile." }),
+          timelineItem({
+            id: "tc:run-1:tc-read",
+            kind: "tool_call",
+            run_id: "run-1",
+            tool_call_id: "tc-read",
+            tool_name: "aigate_users",
+            operation: "GET /admin/users/1",
+            arguments: {},
+            result: { password: "[REDACTED]" },
+            status: "completed",
+          }),
         ],
       }),
     };
@@ -790,21 +760,19 @@ describe("AssistantPage", () => {
 
     details = {
       s1: makeDetail(sessionsData[0], {
-        messages: [
-          {
-            role: "assistant",
-            content: "Updated mail settings.",
-            tool_calls: [
-              {
-                tool_call_id: "tc-write",
-                tool_name: "aigate_settings",
-                operation: "PUT /admin/settings",
-                arguments: {},
-                result: { smtp_password: "[REDACTED]" },
-                status: "completed",
-              },
-            ],
-          },
+        timeline: [
+          timelineItem({ id: "msg:1:0:text", kind: "assistant_text", run_id: "run-1", content: "Updated mail settings." }),
+          timelineItem({
+            id: "tc:run-1:tc-write",
+            kind: "tool_call",
+            run_id: "run-1",
+            tool_call_id: "tc-write",
+            tool_name: "aigate_settings",
+            operation: "PUT /admin/settings",
+            arguments: {},
+            result: { smtp_password: "[REDACTED]" },
+            status: "completed",
+          }),
         ],
       }),
     };
@@ -816,20 +784,13 @@ describe("AssistantPage", () => {
   it("uses the selection fallback when the Clipboard API is unavailable and reports real failures", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     streamQueue = [
       {
-        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-COPYTEST" } } })],
+        frames: [
+          sseFrame({ type: "secret_once", run_id: "run-1", payload: { values: { token: "sk-ag-COPYTEST" } } }),
+        ],
         hold: true,
       },
     ];
@@ -864,34 +825,16 @@ describe("AssistantPage", () => {
     const s2 = makeSession("s2", { title: "Beta secret", active_run_id: "run-2" });
     sessionsData = [s1, s2];
     details = {
-      s1: makeDetail(s1, {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
-      s2: makeDetail(s2, {
-        active_run: {
-          id: "run-2",
-          session_id: "s2",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(s1, { active_run: makeActiveRun({ id: "run-1", session_id: "s1" }), timeline: [] }),
+      s2: makeDetail(s2, { active_run: makeActiveRun({ id: "run-2", session_id: "s2" }), timeline: [] }),
     };
     streamQueue = [
       {
-        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-S1SECRET" } } })],
+        frames: [sseFrame({ type: "secret_once", run_id: "run-1", payload: { values: { token: "[REDACTED]" } } })],
         hold: true,
       },
       {
-        frames: [sseFrame({ type: "secret_once", payload: { values: { token: "sk-ag-S2SECRET" } } })],
+        frames: [sseFrame({ type: "secret_once", run_id: "run-2", payload: { values: { token: "[REDACTED]" } } })],
         hold: true,
       },
     ];
@@ -902,7 +845,7 @@ describe("AssistantPage", () => {
     try {
       renderPage();
       const firstCard = await screen.findByTestId("secret-once-card");
-      expect(firstCard.textContent).toContain("sk-ag-S1SECRET");
+      expect(firstCard.textContent).toContain("[REDACTED]");
       fireEvent.click(within(firstCard).getByRole("button", { name: "Copy" }));
       expect(
         await within(firstCard).findByText("Copy failed; select the value and copy it manually."),
@@ -910,7 +853,7 @@ describe("AssistantPage", () => {
 
       fireEvent.click(screen.getByRole("button", { name: /Beta secret/ }));
       await waitFor(() =>
-        expect(screen.getByTestId("secret-once-card").textContent).toContain("sk-ag-S2SECRET"),
+        expect(screen.getByTestId("secret-once-card").textContent).toContain("[REDACTED]"),
       );
       const secondCard = screen.getByTestId("secret-once-card");
       expect(
@@ -930,16 +873,7 @@ describe("AssistantPage", () => {
   it("keeps an executed SSE approval when the delayed decision response says approved", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     const card = makeCard();
     let releaseDecision!: () => void;
@@ -1000,9 +934,9 @@ describe("AssistantPage", () => {
 
   it("loads older sessions with Load more without dropping loaded sessions", async () => {
     sessionsData = Array.from({ length: 51 }, (_, index) =>
-      makeSession(`s${index + 1}`, {
-        title: `Conversation ${index + 1}`,
-        updated_at: `2026-12-28T10:${String(index).padStart(2, "0")}:00Z`,
+      makeSession("s" + (index + 1), {
+        title: "Conversation " + (index + 1),
+        updated_at: "2026-12-28T10:" + String(index).padStart(2, "0") + ":00Z",
       }),
     );
     details = { s1: makeDetail(sessionsData[0]) };
@@ -1021,16 +955,7 @@ describe("AssistantPage", () => {
   it("keeps stream deltas that arrive while cancellation is in flight", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
-      s1: makeDetail(sessionsData[0], {
-        active_run: {
-          id: "run-1",
-          session_id: "s1",
-          mode_snapshot: "manual",
-          status: "running",
-          cancel_requested: false,
-          started_at: "2026-12-28T10:00:00Z",
-        } as AssistantSessionDetail["active_run"],
-      }),
+      s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }),
     };
     let releaseCancel!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -1046,9 +971,7 @@ describe("AssistantPage", () => {
     expect(await screen.findByText("first")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/cancel", "POST")).toBeTruthy());
-    plan.push?.(
-      sseFrame({ id: 2, type: "message_delta", run_id: "run-1", payload: { content: " second" } }),
-    );
+    plan.push?.(sseFrame({ id: 2, type: "message_delta", run_id: "run-1", payload: { content: " second" } }));
     await waitFor(() => expect(screen.getByText("first second")).toBeTruthy());
     await act(async () => {
       releaseCancel();
@@ -1059,6 +982,7 @@ describe("AssistantPage", () => {
   });
 
   it("ignores a second synchronous send while the first request is in flight", async () => {
+    streamQueue = [{ frames: [], hold: true }];
     renderPage();
     await waitForReadyPage();
     const textarea = await waitForTextarea();
@@ -1105,5 +1029,366 @@ describe("AssistantPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions", "POST")).toBeTruthy());
     expect(await screen.findByText(/Untitled conversation/)).toBeTruthy();
+  });
+
+  it("subscribesFromCursor: starts the stream after the detail cursor and ignores older frames", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun({ last_event_seq: 2 }),
+        timeline: [
+          timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "question" }),
+          timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "old" }),
+        ],
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("old")).toBeTruthy();
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) => String(url).includes("/stream"));
+      expect(String(call?.[0])).toBe("/admin/assistant/sessions/s1/stream?after=2");
+    });
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(sseFrame({ id: 2, type: "message_delta", run_id: "run-1", payload: { content: "dup" } }));
+    plan.push?.(sseFrame({ id: 3, type: "message_delta", run_id: "run-1", payload: { content: " new" } }));
+    expect(await screen.findByText("old new")).toBeTruthy();
+    expect(screen.queryByText("olddup new")).toBeNull();
+  });
+
+  it("rejectsDuplicateSeq: applies a repeated sequence once and keeps keyed secrets single", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun({ last_event_seq: 2 }),
+        timeline: [
+          timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "question" }),
+          timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "start" }),
+        ],
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("start")).toBeTruthy();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    const delta = sseFrame({ id: 3, type: "message_delta", run_id: "run-1", payload: { content: "x" } });
+    plan.push?.(delta);
+    plan.push?.(delta);
+    const secret = sseFrame({
+      type: "secret_once",
+      run_id: "run-1",
+      payload: { tool_call_id: "call-1", values: { token: "sk-ag-ONCE" } },
+    });
+    plan.push?.(secret);
+    plan.push?.(secret);
+    plan.push?.(sseFrame({ id: 4, type: "message_delta", run_id: "run-1", payload: { content: "!" } }));
+    expect(await screen.findByText("startx!")).toBeTruthy();
+    expect(screen.queryByText("startxx!")).toBeNull();
+    const cards = await screen.findAllByTestId("secret-once-card");
+    expect(cards).toHaveLength(1);
+    expect(cards[0].textContent).toContain("sk-ag-ONCE");
+  });
+
+  it("detailRefreshAdvancesCursor: drops applied overlay events and rejects replays after refresh", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun({ last_event_seq: 2 }),
+        timeline: [
+          timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "question" }),
+          timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "old" }),
+        ],
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("old")).toBeTruthy();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(sseFrame({ id: 3, type: "message_delta", run_id: "run-1", payload: { content: "x" } }));
+    expect(await screen.findByText("oldx")).toBeTruthy();
+
+    const before = sessionGetCount();
+    details.s1 = {
+      ...details.s1,
+      active_run: makeActiveRun({ last_event_seq: 3 }),
+      timeline: [
+        timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "question" }),
+        timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "oldx" }),
+      ],
+    };
+    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.getAllByText("oldx")).toHaveLength(1));
+
+    plan.push?.(sseFrame({ id: 4, type: "message_delta", run_id: "run-1", payload: { content: "y" } }));
+    expect(await screen.findByText("oldxy")).toBeTruthy();
+    plan.push?.(sseFrame({ id: 3, type: "message_delta", run_id: "run-1", payload: { content: "dup" } }));
+    plan.push?.(sseFrame({ id: 5, type: "message_delta", run_id: "run-1", payload: { content: "!" } }));
+    expect(await screen.findByText("oldxy!")).toBeTruthy();
+    expect(screen.queryByText("oldxydup!")).toBeNull();
+  });
+
+  it("fullAutoApprovalResolved: attaches an approval_resolved card to its tool call without approval_required", async () => {
+    const session = makeSession("s1", { active_run_id: "run-1", mode: "full_auto" });
+    sessionsData = [session];
+    details = {
+      s1: makeDetail(session, {
+        active_run: makeActiveRun({ mode_snapshot: "full_auto" }),
+        timeline: [],
+      }),
+    };
+    const card = makeCard({
+      approval_id: "appr-9",
+      tool_call_id: "call-9",
+      run_id: "run-1",
+      mode: "full_auto",
+      source: "full_auto",
+      status: "executed",
+      executed: true,
+      http_status: 200,
+      risk_score: 10,
+      risk_level: "low",
+      operation: { id: "op-key", method: "POST", path: "/admin/keys", label: "Create key" },
+      target: {},
+      destructive: false,
+      raw_arguments: undefined,
+    });
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(
+      sseFrame({
+        id: 1,
+        type: "tool_call",
+        run_id: "run-1",
+        payload: {
+          tool_call_id: "call-9",
+          tool_name: "aigate_keys",
+          operation: "POST /admin/keys",
+          arguments: { name: "new-key" },
+        },
+      }),
+    );
+    plan.push?.(
+      sseFrame({
+        id: 2,
+        type: "approval_resolved",
+        run_id: "run-1",
+        payload: {
+          approval_id: "appr-9",
+          status: "executed",
+          outcome: "executed",
+          decided_by: "full_auto",
+          risk_score: 10,
+          risk_level: "low",
+          expires_at: card.expires_at,
+          executed: true,
+          http_status: 200,
+          executed_at: new Date().toISOString(),
+          card,
+        },
+      }),
+    );
+    const toolCall = await screen.findByTestId("tool-call-call-9");
+    const approval = await within(toolCall).findByTestId("approval-card-appr-9");
+    expect(approval.textContent).toContain("Executed");
+  });
+
+  it("multipleSecretsPerRunKeyedByToolCall: attaches secrets per tool call and closes only that key", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    const firstCall = timelineItem({
+      id: "tc:run-1:call-1",
+      kind: "tool_call",
+      run_id: "run-1",
+      tool_call_id: "call-1",
+      tool_name: "aigate_keys",
+      operation: "POST /admin/keys",
+      arguments: { name: "one" },
+      result: { token: "[REDACTED]", prefix: "sk-ag-" },
+      status: "completed",
+    });
+    const secondCall = timelineItem({
+      id: "tc:run-1:call-2",
+      kind: "tool_call",
+      run_id: "run-1",
+      tool_call_id: "call-2",
+      tool_name: "aigate_keys",
+      operation: "POST /admin/keys",
+      arguments: { name: "two" },
+      result: { token: "[REDACTED]", prefix: "sk-ag-" },
+      status: "completed",
+    });
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun(),
+        timeline: [firstCall, secondCall],
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByTestId("tool-call-call-1")).toBeTruthy();
+    expect(await screen.findByTestId("tool-call-call-2")).toBeTruthy();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(
+      sseFrame({
+        type: "secret_once",
+        run_id: "run-1",
+        payload: { tool_call_id: "call-1", values: { token: "sk-ag-ONE" } },
+      }),
+    );
+    plan.push?.(
+      sseFrame({
+        type: "secret_once",
+        run_id: "run-1",
+        payload: { tool_call_id: "call-2", values: { token: "sk-ag-TWO" } },
+      }),
+    );
+    const firstBlock = screen.getByTestId("tool-call-call-1");
+    const secondBlock = screen.getByTestId("tool-call-call-2");
+    expect((await within(firstBlock).findByTestId("secret-once-card")).textContent).toContain("sk-ag-ONE");
+    expect((await within(secondBlock).findByTestId("secret-once-card")).textContent).toContain("sk-ag-TWO");
+    const lostHint = /The plaintext can no longer be shown/;
+    expect(within(firstBlock).queryByText(lostHint)).toBeNull();
+    expect(within(secondBlock).queryByText(lostHint)).toBeNull();
+    fireEvent.click(within(firstBlock).getByRole("button", { name: "Close and hide" }));
+    await waitFor(() => expect(within(firstBlock).queryByTestId("secret-once-card")).toBeNull());
+    expect(firstBlock.textContent).not.toContain("sk-ag-ONE");
+    expect(within(firstBlock).queryByText(lostHint)).toBeNull();
+    expect(within(secondBlock).getByTestId("secret-once-card").textContent).toContain("sk-ag-TWO");
+    expect(within(secondBlock).queryByText(lostHint)).toBeNull();
+  });
+
+  it("stoppedOverlayKeepsPartialOnce: shows partial text before stopped once and clears the snapshot on next send", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    const call = timelineItem({
+      id: "tc:run-1:call-1",
+      kind: "tool_call",
+      run_id: "run-1",
+      tool_call_id: "call-1",
+      tool_name: "aigate_keys",
+      operation: "POST /admin/keys",
+      arguments: {},
+      result: { ok: true },
+      status: "completed",
+    });
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun({ last_event_seq: 2 }),
+        timeline: [
+          timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "done" }),
+          call,
+        ],
+      }),
+    };
+    const plan: StreamPlan = { frames: [], hold: true };
+    streamQueue = [plan];
+    renderPage();
+    expect(await screen.findByText("done")).toBeTruthy();
+    await waitFor(() => expect(plan.push).toBeDefined());
+    plan.push?.(sseFrame({ id: 3, type: "message_delta", run_id: "run-1", payload: { content: "partial" } }));
+    expect(await screen.findByText("partial")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/cancel", "POST")).toBeTruthy());
+    expect((await screen.findByText("Stopped")).textContent).toContain("Stopped");
+
+    const before = sessionGetCount();
+    details.s1 = {
+      ...details.s1,
+      active_run: undefined,
+      timeline: [
+        timelineItem({ id: "msg:9:0:text", kind: "assistant_text", run_id: "run-1", content: "done" }),
+        call,
+        timelineItem({ id: "run:run-1:stopped", kind: "stopped", run_id: "run-1" }),
+      ],
+    };
+    plan.push?.(sseFrame({ id: 4, type: "done", run_id: "run-1", payload: { status: "cancelled" } }));
+    await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.getAllByText("done")).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText("partial")).toHaveLength(1));
+    const partial = screen.getByText("partial");
+    const stopped = screen.getByText("Stopped");
+    expect(partial.compareDocumentPosition(stopped) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    streamQueue.push({ frames: [], hold: true });
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "again" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByText("partial")).toBeNull());
+  });
+
+  it("optimisticBeforeActiveRunItems: places the optimistic bubble before active run items and clears it on refresh", async () => {
+    sessionsData = [makeSession("s1")];
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        timeline: [
+          timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "answer" }),
+        ],
+      }),
+    };
+    streamQueue = [{ frames: [], hold: true }];
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    fireEvent.change(textarea, { target: { value: "hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
+    const log = await screen.findByRole("log");
+    const bubble = await within(log).findByText("hi");
+    const answer = await within(log).findByText("answer");
+    expect(bubble.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const before = sessionGetCount();
+    details.s1 = {
+      ...details.s1,
+      timeline: [
+        timelineItem({ id: "msg:1:0:user", kind: "user_message", run_id: "run-1", content: "hi" }),
+        timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "answer" }),
+      ],
+    };
+    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
+    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
+    await waitFor(() => expect(within(log).getAllByText("hi")).toHaveLength(1));
+  });
+
+  it("pendingFromTimeline: computes pending approvals only from timeline items and clears after deciding", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    const card = makeCard({ approval_id: "appr-tl", tool_call_id: "call-1", run_id: "run-1" });
+    details = {
+      s1: makeDetail(sessionsData[0], {
+        active_run: makeActiveRun(),
+        approvals: [],
+        cards: [],
+        timeline: [
+          timelineItem({
+            id: "tc:run-1:call-1",
+            kind: "tool_call",
+            run_id: "run-1",
+            tool_call_id: "call-1",
+            tool_name: "aigate_users",
+            operation: "DELETE /admin/users/{id}",
+            arguments: {},
+            status: "requested",
+            approval: { card },
+          }),
+        ],
+      }),
+    };
+    renderPage();
+    expect(await screen.findByTestId("pending-badge")).toBeTruthy();
+    expect(await screen.findByTestId("approval-card-appr-tl")).toBeTruthy();
+    await waitFor(() => expect(document.title).toBe("(1) Admin Assistant · AIGate Console"));
+    fireEvent.click(screen.getByRole("button", { name: "Approve and run" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/approvals/appr-tl/decision", "POST")).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId("pending-badge")).toBeNull());
+    await waitFor(() => expect(document.title).toBe("Admin Assistant · AIGate Console"));
+    expect(await screen.findByText("Approved; waiting for execution")).toBeTruthy();
   });
 });

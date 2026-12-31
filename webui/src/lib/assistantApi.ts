@@ -293,6 +293,7 @@ export interface FileReadyPayload {
 /** SecretOncePayload 对齐 secret_once 事件载荷。 */
 export interface SecretOncePayload {
   values: Record<string, string>;
+  tool_call_id?: string;
 }
 
 /** ToolCallPayload 对齐 tool_call 事件载荷。 */
