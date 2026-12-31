@@ -6,6 +6,8 @@ export interface Column<T> {
   header: ReactNode;
   render: (row: T) => ReactNode;
   className?: string;
+  /** ariaSort 供可排序列声明当前排序方向，供读屏器播报。 */
+  ariaSort?: "ascending" | "descending" | "none";
 }
 
 export function Table<T>({
@@ -30,7 +32,7 @@ export function Table<T>({
           <thead className="bg-surface-muted/70 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             <tr>
               {columns.map((c) => (
-                <th scope="col" key={c.key} className={"px-4 py-3 " + (c.className ?? "")}>
+                <th scope="col" key={c.key} aria-sort={c.ariaSort} className={"px-4 py-3 " + (c.className ?? "")}>
                   {c.header}
                 </th>
               ))}

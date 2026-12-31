@@ -52,20 +52,24 @@ type TrendMetric = "cost" | "tokens";
 const PAGE_SIZES = [10, 25, 50, 100];
 
 function sumDailyRows(rows: UsageSummaryRow[]): {
+  request_count: number;
   prompt_tokens: number;
   completion_tokens: number;
   cost_platform_nanos: string;
 } {
+  let requests = 0;
   let promptTokens = 0;
   let completionTokens = 0;
   let cost = 0n;
   for (const row of rows) {
+    requests += row.request_count;
     promptTokens += row.prompt_tokens;
     completionTokens += row.completion_tokens;
     const nanos = row.cost_platform_nanos ?? "0";
     if (/^\d+$/.test(nanos)) cost += BigInt(nanos);
   }
   return {
+    request_count: requests,
     prompt_tokens: promptTokens,
     completion_tokens: completionTokens,
     cost_platform_nanos: cost.toString(),
@@ -167,21 +171,25 @@ export function MyDashboardPage() {
   const currency =
     breakdown.data?.platform_currency || daily.data?.platform_currency || "";
   const monthRule = pickMonthQuota(quota.data?.usages ?? []);
-  const usedText = monthRule ? formatQuotaAmount(monthRule.used, monthRule.unit, currency) : "";
+  // 额度已用金额与看板金额统一走紧凑格式，避免同一页面出现 ¥1.17781546 与 ¥1.1778 两种精度。
+  const usedText = monthRule
+    ? monthRule.unit === "cost"
+      ? formatNanosCompact(monthRule.used, currency)
+      : formatQuotaAmount(monthRule.used, monthRule.unit, "")
+    : "";
   const limitText = monthRule
     ? monthRule.limit < 0
       ? t("my.dashboard.quotaUnlimited")
       : monthRule.unit === "cost"
-        ? formatQuotaAmount(
-            (BigInt(monthRule.limit) * 1_000_000_000n).toString(),
-            monthRule.unit,
-            currency,
-          )
+        ? formatNanosCompact((BigInt(monthRule.limit) * 1_000_000_000n).toString(), currency)
         : formatQuotaAmount(String(monthRule.limit), monthRule.unit, "")
     : "";
   const percent = monthRule
     ? quotaUsagePercent(monthRule.used, monthRule.limit, monthRule.unit)
     : null;
+  // 整数百分比会把 0.08% 显示成 0%；有实际用量时改成 "<1%"，并给进度条留 1% 可见宽度。
+  const percentUnderOne =
+    percent === 0 && monthRule && /^\d+$/.test(monthRule.used) && BigInt(monthRule.used) > 0n;
 
   const keyLabel = (id: number | undefined): string => {
     if (id === undefined) return "—";
@@ -211,13 +219,27 @@ export function MyDashboardPage() {
         : { key, dir: "desc" },
     );
   };
+  const sortDir = (key: SortKey): "ascending" | "descending" | "none" =>
+    sort.key !== key ? "none" : sort.dir === "asc" ? "ascending" : "descending";
   const sortHeader = (label: string, key: SortKey) => (
     <button
       type="button"
       onClick={() => toggleSort(key)}
-      className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide hover:text-slate-900"
+      className={
+        "inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide hover:text-slate-900 " +
+        (sort.key === key ? "text-slate-900" : "")
+      }
     >
       {label}
+      {sort.key === key ? (
+        <svg aria-hidden="true" viewBox="0 0 12 12" className="h-3 w-3 text-blue-600" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path
+            d={sort.dir === "desc" ? "M2 4l4 4 4-4" : "M2 8l4-4 4 4"}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ) : null}
     </button>
   );
   const dimensionHeader =
@@ -242,30 +264,35 @@ export function MyDashboardPage() {
       header: sortHeader(t("my.dashboard.col.requests"), "requests"),
       render: (row) => formatNumber(row.request_count),
       className: "tabular-nums",
+      ariaSort: sortDir("requests"),
     },
     {
       key: "input",
       header: sortHeader(t("my.dashboard.col.input"), "input"),
       render: (row) => formatNumber(row.prompt_tokens),
       className: "tabular-nums",
+      ariaSort: sortDir("input"),
     },
     {
       key: "output",
       header: sortHeader(t("my.dashboard.col.output"), "output"),
       render: (row) => formatNumber(row.completion_tokens),
       className: "tabular-nums",
+      ariaSort: sortDir("output"),
     },
     {
       key: "total",
       header: sortHeader(t("my.dashboard.col.total"), "total"),
       render: (row) => formatNumber(row.total_tokens),
       className: "tabular-nums",
+      ariaSort: sortDir("total"),
     },
     {
       key: "cost",
       header: sortHeader(t("my.dashboard.col.cost"), "cost"),
       render: (row) => formatNanosCompact(row.cost_platform_nanos, currency),
       className: "tabular-nums",
+      ariaSort: sortDir("cost"),
     },
   ];
   const groupRowKey = (row: UserUsageDashboardRow): string => {
@@ -360,24 +387,29 @@ export function MyDashboardPage() {
       />
 
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PRESET_BUTTONS.map((item) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            {t("my.dashboard.rangeLabel")}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {PRESET_BUTTONS.map((item) => (
+              <Button
+                key={item.preset}
+                variant={preset === item.preset ? "primary" : "secondary"}
+                size="sm"
+                onClick={() => applyPreset(item.preset)}
+              >
+                {t(item.label)}
+              </Button>
+            ))}
             <Button
-              key={item.preset}
-              variant={preset === item.preset ? "primary" : "secondary"}
+              variant={preset === "custom" ? "primary" : "secondary"}
               size="sm"
-              onClick={() => applyPreset(item.preset)}
+              onClick={() => setPreset("custom")}
             >
-              {t(item.label)}
+              {t("my.dashboard.range.custom")}
             </Button>
-          ))}
-          <Button
-            variant={preset === "custom" ? "primary" : "secondary"}
-            size="sm"
-            onClick={() => setPreset("custom")}
-          >
-            {t("my.dashboard.range.custom")}
-          </Button>
+          </div>
         </div>
         {preset === "custom" ? (
           <div className="flex flex-wrap items-end gap-2">
@@ -439,7 +471,7 @@ export function MyDashboardPage() {
             <Spinner label={t("common.loading")} />
           ) : monthRule ? (
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-slate-700">
                     {t("my.dashboard.quotaUsed") + " " + usedText + " / " + limitText}
@@ -456,19 +488,22 @@ export function MyDashboardPage() {
                   </span>
                 </div>
                 {percent !== null ? (
-                  <span className="text-sm font-medium text-slate-700">
-                    {t("my.dashboard.quotaUsedPercent", { percent })}
+                  <span className="text-sm font-semibold tabular-nums text-slate-900">
+                    {percentUnderOne
+                      ? t("my.dashboard.quotaUsedPercentUnderOne")
+                      : t("my.dashboard.quotaUsedPercent", { percent })}
                   </span>
                 ) : null}
               </div>
               {percent !== null ? (
-                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                // 暗色主题下 slate-100 已被换成深色，不能再叠加 dark:bg-slate-800（会把轨道变回亮白）。
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
                     className={
                       "h-full rounded-full " +
                       (percent >= 100 ? "bg-red-600" : "bg-blue-600 dark:bg-blue-400")
                     }
-                    style={{ width: Math.min(100, percent) + "%" }}
+                    style={{ width: Math.min(100, Math.max(percent, percentUnderOne ? 1 : 0)) + "%" }}
                   />
                 </div>
               ) : null}
@@ -504,12 +539,13 @@ export function MyDashboardPage() {
           <h2 className="text-sm font-semibold text-slate-900">
             {t("my.dashboard.summaryTitle")}
           </h2>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex min-w-0 max-w-full gap-1.5 overflow-x-auto pb-1">
             {TABS.map((item) => (
               <Button
                 key={item.key}
                 variant={tab === item.key ? "primary" : "secondary"}
                 size="sm"
+                className="shrink-0"
                 onClick={() => setTab(item.key)}
               >
                 {t(item.label)}
@@ -518,22 +554,36 @@ export function MyDashboardPage() {
           </div>
         </div>
         {totals ? (
-          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500">
-            <div className="flex items-baseline gap-1.5">
-              <dt>{t("my.dashboard.totals.input")}</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">
+          <dl className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+            <div className="min-w-0 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+              <dt className="truncate text-[11px] font-medium text-slate-500">
+                {t("my.dashboard.totals.requests")}
+              </dt>
+              <dd className="mt-1 truncate text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl">
+                {formatNumber(totals.request_count)}
+              </dd>
+            </div>
+            <div className="min-w-0 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+              <dt className="truncate text-[11px] font-medium text-slate-500">
+                {t("my.dashboard.totals.input")}
+              </dt>
+              <dd className="mt-1 truncate text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl">
                 {formatNumber(totals.prompt_tokens)}
               </dd>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <dt>{t("my.dashboard.totals.output")}</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">
+            <div className="min-w-0 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+              <dt className="truncate text-[11px] font-medium text-slate-500">
+                {t("my.dashboard.totals.output")}
+              </dt>
+              <dd className="mt-1 truncate text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl">
                 {formatNumber(totals.completion_tokens)}
               </dd>
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <dt>{t("my.dashboard.totals.cost")}</dt>
-              <dd className="font-semibold tabular-nums text-slate-900">
+            <div className="min-w-0 rounded-xl border border-line bg-surface-muted/40 px-3 py-2.5">
+              <dt className="truncate text-[11px] font-medium text-slate-500">
+                {t("my.dashboard.totals.cost")}
+              </dt>
+              <dd className="mt-1 truncate text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl">
                 {formatNanosCompact(totals.cost_platform_nanos, currency)}
               </dd>
             </div>
@@ -612,9 +662,16 @@ export function MyDashboardPage() {
             />
             {logs.data ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-slate-500">
-                  {t("my.dashboard.totalItems", { total: logs.data.total })}
-                </span>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                  <span>{t("my.dashboard.totalItems", { total: logs.data.total })}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t("my.dashboard.pageInfo", {
+                      page,
+                      pages: Math.max(1, Math.ceil(logs.data.total / pageSize)),
+                    })}
+                  </span>
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1.5 text-xs text-slate-500">
                     <span>{t("my.dashboard.perPage")}</span>
