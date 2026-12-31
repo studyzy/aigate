@@ -37,15 +37,19 @@ const bindingSnapshotTTL = 30 * time.Second
 
 // bindingSnapshot 是一次加载得到的只读快照，替换后不再修改。
 type bindingSnapshot struct {
-	bindings map[uint]Binding
+	bindings     map[uint]Binding
+	users        map[uint]UserMapping
+	internalKeys map[uint]bool
 }
 
 // BindingEngine 持有进程内绑定快照；请求路径只读快照，不访问存储。
 type BindingEngine struct {
-	store    Store
-	ttl      time.Duration
-	snapshot atomic.Pointer[bindingSnapshot]
-	reloadMu sync.Mutex
+	store               Store
+	ttl                 time.Duration
+	userMappingStore    UserMappingStore
+	internalKeyResolver func(ctx context.Context) ([]uint, error)
+	snapshot            atomic.Pointer[bindingSnapshot]
+	reloadMu            sync.Mutex
 
 	startOnce sync.Once
 	startErr  error
@@ -55,13 +59,36 @@ type BindingEngine struct {
 	cancel    context.CancelFunc
 }
 
+// EngineOption 用于可选地配置 BindingEngine 的用户映射来源与内部专用 key 排除来源。
+type EngineOption func(*BindingEngine)
+
+// WithUserMappingStore 配置用户级映射存储；未配置时仅按手工绑定解析。
+func WithUserMappingStore(s UserMappingStore) EngineOption {
+	return func(e *BindingEngine) {
+		e.userMappingStore = s
+	}
+}
+
+// WithInternalKeyResolver 配置内部专用 LLM key ID 解析函数：每次 reload 时调用，结果写入快照 internalKeys。
+func WithInternalKeyResolver(fn func(ctx context.Context) ([]uint, error)) EngineOption {
+	return func(e *BindingEngine) {
+		e.internalKeyResolver = fn
+	}
+}
+
 // NewBindingEngine 创建引擎；Start 或 Reload 之前 Resolve / Identity 视快照为空，恒返回 false。
 // ttl 为后台刷新周期；ttl <= 0 时使用默认的 30 秒。
-func NewBindingEngine(s Store, ttl time.Duration) *BindingEngine {
+func NewBindingEngine(s Store, ttl time.Duration, opts ...EngineOption) *BindingEngine {
 	if ttl <= 0 {
 		ttl = bindingSnapshotTTL
 	}
-	return &BindingEngine{store: s, ttl: ttl}
+	e := &BindingEngine{store: s, ttl: ttl}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(e)
+		}
+	}
+	return e
 }
 
 // Start 做首次加载并启动后台 TTL 刷新（重复调用沿用首次结果）。
@@ -115,7 +142,8 @@ func (e *BindingEngine) Reload() {
 	}
 }
 
-// reload 全量读取绑定并整体替换快照；读取失败不替换，调用方决定返回错误还是记告警。
+// reload 串行全量读取手工绑定、用户映射与内部专用 key 列表并整体替换快照；
+// 任一步读取失败都不替换旧快照，调用方决定返回错误还是记告警。
 func (e *BindingEngine) reload(ctx context.Context) error {
 	if e == nil {
 		return nil
@@ -130,16 +158,51 @@ func (e *BindingEngine) reload(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("load memory bindings: %w", err)
 	}
-	next := &bindingSnapshot{bindings: make(map[uint]Binding, len(bindings))}
+
+	next := &bindingSnapshot{
+		bindings:     make(map[uint]Binding, len(bindings)),
+		users:        make(map[uint]UserMapping),
+		internalKeys: make(map[uint]bool),
+	}
 	for _, b := range bindings {
 		next.bindings[b.APIKeyID] = b
 	}
+
+	if e.userMappingStore != nil {
+		mappings, err := e.userMappingStore.ListUserMappings(ctx)
+		if err != nil {
+			return fmt.Errorf("load memory user mappings: %w", err)
+		}
+		for _, m := range mappings {
+			next.users[m.OwnerUserID] = m
+		}
+	}
+
+	if e.internalKeyResolver != nil {
+		ids, err := e.internalKeyResolver(ctx)
+		if err != nil {
+			return fmt.Errorf("resolve internal memory keys: %w", err)
+		}
+		for _, id := range ids {
+			next.internalKeys[id] = true
+		}
+	}
+
 	e.snapshot.Store(next)
 	return nil
 }
 
-// Resolve 按 AIGate API Key 返回快照中的启用绑定；未绑定或已禁用返回 false。
+// Resolve 按 AIGate API Key 返回快照中的启用手工绑定；未绑定、已禁用或为内部专用 key 返回 false。
 func (e *BindingEngine) Resolve(apiKeyID uint) (Binding, bool) {
+	return e.ResolveFor(apiKeyID, 0)
+}
+
+// ResolveFor 按 AIGate API Key 与所属用户解析绑定，优先级依次为：
+//  1. 内部专用 LLM key 排除（最高优先，覆盖手工绑定）；
+//  2. 手工绑定行：Enabled 为 true 返回该行（含 TaskID），Enabled 为 false 显式关闭、直接返回 false；
+//  3. ownerUserID != 0 且存在用户映射时返回自动映射绑定（TaskID 为空、Enabled 为 true）；
+//  4. 其余情况返回 false。
+func (e *BindingEngine) ResolveFor(apiKeyID, ownerUserID uint) (Binding, bool) {
 	if e == nil {
 		return Binding{}, false
 	}
@@ -147,17 +210,38 @@ func (e *BindingEngine) Resolve(apiKeyID uint) (Binding, bool) {
 	if snap == nil {
 		return Binding{}, false
 	}
-	b, ok := snap.bindings[apiKeyID]
-	if !ok || !b.Enabled {
+	if snap.internalKeys[apiKeyID] {
 		return Binding{}, false
 	}
-	return b, true
+	if b, ok := snap.bindings[apiKeyID]; ok {
+		if !b.Enabled {
+			return Binding{}, false
+		}
+		return b, true
+	}
+	if ownerUserID != 0 {
+		if u, ok := snap.users[ownerUserID]; ok {
+			return Binding{
+				APIKeyID:     apiKeyID,
+				MemoryUserID: u.MemoryUserID,
+				TeamID:       u.TeamID,
+				AgentID:      u.AgentID,
+				Enabled:      true,
+			}, true
+		}
+	}
+	return Binding{}, false
 }
 
-// Identity 由快照绑定与调用方提供的会话构造 Core 身份；未绑定或已禁用返回 false。
-// SpaceID 留空由持有配置的调用方按 service_id 注入；SessionID 原样传递，空会话由调用方兜底。
+// Identity 由快照绑定与调用方提供的会话构造 Core 身份（按 ownerUserID=0 解析）。
 func (e *BindingEngine) Identity(apiKeyID uint, sessionID string) (Identity, bool) {
-	b, ok := e.Resolve(apiKeyID)
+	return e.IdentityFor(apiKeyID, 0, sessionID)
+}
+
+// IdentityFor 由 ResolveFor 解析出的绑定与调用方提供的会话构造 Core 身份；未命中返回 false。
+// SpaceID 留空由持有配置的调用方按 service_id 注入；SessionID 原样传递，空会话由调用方兜底。
+func (e *BindingEngine) IdentityFor(apiKeyID, ownerUserID uint, sessionID string) (Identity, bool) {
+	b, ok := e.ResolveFor(apiKeyID, ownerUserID)
 	if !ok {
 		return Identity{}, false
 	}

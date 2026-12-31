@@ -43,3 +43,18 @@ type Binding struct {
 type Store interface {
 	ListBindings(ctx context.Context) ([]Binding, error)
 }
+
+// UserMapping 是 AIGate 用户到 Core 默认身份的映射：当 API Key 没有手工绑定行时，
+// 按密钥所属 OwnerUserID 使用对应的三元组自动映射。
+type UserMapping struct {
+	OwnerUserID  uint
+	MemoryUserID string
+	TeamID       string
+	AgentID      string
+}
+
+// UserMappingStore 提供用户级映射的全量只读加载接口；BindingEngine 通过可选配置消费，
+// 不向 Store 接口新增方法。
+type UserMappingStore interface {
+	ListUserMappings(ctx context.Context) ([]UserMapping, error)
+}
