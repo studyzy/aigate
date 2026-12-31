@@ -480,7 +480,7 @@ func run() error {
 	if redisClient != nil {
 		rl = ratelimit.NewWithClient(redisClient)
 	} else {
-		logger.Warn("redis is not configured; rate limits are enforced per instance only")
+		logger.Info("redis is not configured; rate limits are enforced per instance only")
 		rl = ratelimit.NewMemory()
 	}
 	defer rl.Close()

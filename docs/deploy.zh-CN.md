@@ -573,7 +573,7 @@ Lua 脚本刻意**不调用** Redis `TIME`，因此不存在多实例时钟漂�
 其配置的上限为 `0`（`0` 只关闭拒绝，不关闭计数），因此 `usage-based` 与策略限额预过滤能读到
 真实用量。
 
-**Redis 与 fail-open。** `-redis-url` 为空时使用进程内限流器，并记告警
+**Redis 与 fail-open。** `-redis-url` 为空时使用进程内限流器，并记 INFO 日志
 `redis is not configured; rate limits are enforced per instance only`；多副本部署必须配置
 `redis://` / `rediss://` 才能共享计数与路由运行态。非法 URL 拒绝启动（`invalid redis-url: ...`），启动时
 Ping 失败只产生告警。运行期 Redis 命令出错按 fail-open 处理：记 `slog.Warn` 并放行本次请求，

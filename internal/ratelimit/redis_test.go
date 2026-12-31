@@ -14,9 +14,12 @@
 package ratelimit_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -273,6 +276,27 @@ func TestNew_EmptyUsesMemory(t *testing.T) {
 	}
 	if _, err := ratelimit.New("://bad"); err == nil {
 		t.Error("New(\"://bad\"): got nil error, want ParseURL error")
+	}
+}
+
+// 未配置 Redis 回退进程内限流是预期的单实例形态：记录 Info，不输出 WARN。
+func TestNew_EmptyUsesMemoryLogsInfoNotWarn(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	lim, err := ratelimit.New("")
+	if err != nil {
+		t.Fatalf("New(\"\"): %v", err)
+	}
+	t.Cleanup(func() { _ = lim.Close() })
+	out := buf.String()
+	if !strings.Contains(out, "level=INFO") || !strings.Contains(out, "rate limits are enforced per instance only") {
+		t.Fatalf("New(\"\") logs = %q, want INFO fallback message", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("New(\"\") logs = %q, want no WARN for in-memory fallback", out)
 	}
 }
 

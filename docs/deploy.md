@@ -682,7 +682,7 @@ rejection, not counting), so `usage-based` and the strategy limit pre-filter can
 real usage.
 
 **Redis and fail-open.** With `-redis-url` empty the gateway uses an in-process limiter
-and logs `redis is not configured; rate limits are enforced per instance only`; a
+and logs at INFO `redis is not configured; rate limits are enforced per instance only`; a
 multi-replica deployment must configure `redis://` / `rediss://` to share counters and routing
 runtime state.
 An invalid URL refuses to start (`invalid redis-url: ...`); a failed startup Ping only

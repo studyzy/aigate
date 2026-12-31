@@ -400,6 +400,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Missing Redis fallback logs at INFO, not WARN.** When Redis is not configured, rate limiting and reversible tokenization falling back to per-instance in-memory storage are expected single-instance modes; their startup log lines moved from WARN to INFO (`ratelimit.New("")` and startup wiring).
 - **Breaking: YAML master configuration is grouped into topic sections.** All 49 YAML keys
   moved from flat keys named after flags to nested paths under nine topics — `server`,
   `database`, `logging`, `limits`, `retention`, `security`, `integrations`, `cluster` and `mcp`

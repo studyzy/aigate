@@ -123,11 +123,11 @@ func RetryAfter(remaining time.Duration) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-// New 按 URL 选择实现：空串 → 进程内 + logger.Warn；非空 → Redis 实现。
+// New 按 URL 选择实现：空串 → 进程内 + logger.Info；非空 → Redis 实现。
 // ParseURL 失败返回 error；Ping 失败仅 logger.Warn，不阻止启动（fail-open）。
 func New(redisURL string) (Limiter, error) {
 	if redisURL == "" {
-		logger.Warn("redis is not configured; rate limits are enforced per instance only")
+		logger.Info("redis is not configured; rate limits are enforced per instance only")
 		return NewMemory(), nil
 	}
 	opts, err := redis.ParseURL(redisURL)
