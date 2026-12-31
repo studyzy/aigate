@@ -49,12 +49,6 @@ func (tierTestStrategies) ValidateConfig(
 	return json.RawMessage(raw), nil
 }
 
-func withTierTestStrategies(t *testing.T) {
-	t.Helper()
-	admin.SetServiceModelStrategies(tierTestStrategies{})
-	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
-}
-
 type targetTierResp struct {
 	ID              uint   `json:"id"`
 	ServiceModelID  uint   `json:"service_model_id"`
@@ -71,8 +65,7 @@ func tiersArgs(decisionModelID uint, defaultModelID uint) string {
 }
 
 func TestServiceModelTierTargetRoundTrip(t *testing.T) {
-	withTierTestStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 	upA := createModel(t, srv, token, "up-tier-a", model.ModelTypeOpenAI)
 	upB := createModel(t, srv, token, "up-tier-b", model.ModelTypeOpenAI)
 
@@ -136,8 +129,7 @@ func TestServiceModelTierTargetRoundTrip(t *testing.T) {
 }
 
 func TestServiceModelTierDecisionRouteValidation(t *testing.T) {
-	withTierTestStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 	upA := createModel(t, srv, token, "up-route-a", model.ModelTypeOpenAI)
 	upB := createModel(t, srv, token, "up-route-b", model.ModelTypeOpenAI)
 	upC := createModel(t, srv, token, "up-route-c", model.ModelTypeOpenAI)
@@ -247,8 +239,7 @@ func TestServiceModelTierDecisionRouteValidation(t *testing.T) {
 func TestServiceModelTierImport(t *testing.T) {
 	t.Run("valid real and dry-run", func(t *testing.T) {
 		for _, dryRun := range []bool{false, true} {
-			withTierTestStrategies(t)
-			srv, store, token := newAdminServer(t)
+			srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 			upA := createModel(t, srv, token, "up-import-a", model.ModelTypeOpenAI)
 			args := `{"decision_model_id":` + itoa(upA) +
 				`,"tiers":[{"id":"simple","name":"SIMPLE"},{"id":"complex","name":"COMPLEX"}]` +
@@ -293,8 +284,7 @@ func TestServiceModelTierImport(t *testing.T) {
 
 	t.Run("undefined tier rejected real and dry-run", func(t *testing.T) {
 		for _, dryRun := range []bool{false, true} {
-			withTierTestStrategies(t)
-			srv, store, token := newAdminServer(t)
+			srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 			upA := createModel(t, srv, token, "up-import-b", model.ModelTypeOpenAI)
 			args := `{"decision_model_id":` + itoa(upA) + `,` +
 				`"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple"}`
@@ -326,8 +316,7 @@ func TestServiceModelTierImport(t *testing.T) {
 
 	t.Run("default model must be imported target", func(t *testing.T) {
 		for _, dryRun := range []bool{false, true} {
-			withTierTestStrategies(t)
-			srv, store, token := newAdminServer(t)
+			srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 			upA := createModel(t, srv, token, "up-import-c", model.ModelTypeOpenAI)
 			args := `{"decision_model_id":` + itoa(upA) +
 				`,"tiers":[{"id":"simple","name":"SIMPLE"}],"fallback_tier":"simple","default_model_id":999999}`
@@ -357,8 +346,7 @@ func TestServiceModelTierImport(t *testing.T) {
 	})
 
 	t.Run("import target tier length", func(t *testing.T) {
-		withTierTestStrategies(t)
-		srv, store, token := newAdminServer(t)
+		srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 		createModel(t, srv, token, "up-import-d", model.ModelTypeOpenAI)
 		resp, _ := runImport(t, srv, token, map[string]any{
 			"dry_run": false,
@@ -389,8 +377,7 @@ func TestServiceModelTierImport(t *testing.T) {
 	})
 
 	t.Run("target only import allows undefined tier until route save", func(t *testing.T) {
-		withTierTestStrategies(t)
-		srv, store, token := newAdminServer(t)
+		srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(tierTestStrategies{}))
 		upA := createModel(t, srv, token, "up-import-e", model.ModelTypeOpenAI)
 		createModel(t, srv, token, "up-import-f", model.ModelTypeOpenAI)
 		status, body := doRequest(t, srv, http.MethodPost, "/admin/service-models", token, map[string]any{

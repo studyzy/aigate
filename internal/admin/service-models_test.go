@@ -74,13 +74,6 @@ func (stubStrategies) ValidateConfig(ctx context.Context, strategy, raw string) 
 	return json.RawMessage(raw), nil
 }
 
-// withStrategies 注入测试用策略能力，并在用例结束后清空（全局状态，用例间必须隔离）。
-func withStrategies(t *testing.T) {
-	t.Helper()
-	admin.SetServiceModelStrategies(stubStrategies{})
-	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
-}
-
 // stubPreviewer 是测试用的预览能力：固定返回一个上游选择结果。
 type stubPreviewer struct{}
 
@@ -96,12 +89,6 @@ func (stubPreviewer) Preview(
 		Cause:           "cheapest",
 		Detail:          map[string]any{"tier": "simple"},
 	}, nil
-}
-
-func withPreviewer(t *testing.T) {
-	t.Helper()
-	admin.SetServiceModelPreviewer(stubPreviewer{})
-	t.Cleanup(func() { admin.SetServiceModelPreviewer(nil) })
 }
 
 // serviceModelResp 是下游模型的对外表示。
@@ -227,8 +214,7 @@ func TestProviderModelsEndpointsRenamed(t *testing.T) {
 // TestListServiceModelsMode 钉住列表响应的 mode 由候选上游协议族推导，
 // 口径与 GET /v1/models.mode 一致；protocol_type 在 down 行仍为空串。
 func TestListServiceModelsMode(t *testing.T) {
-	withStrategies(t)
-	srv, _, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	chat := createModel(t, srv, adminToken, "mode-svc-chat", model.ModelTypeOpenAI)
 	emb := createModel(t, srv, adminToken, "mode-svc-emb", model.ModelTypeEmbeddings)
 	dec := createModel(t, srv, adminToken, "mode-svc-dec", model.ModelTypeDecisions)
@@ -316,8 +302,7 @@ func TestListServiceModelsMode(t *testing.T) {
 // TestServiceModelSingleResourceOmitsMode 钉住单资源响应（创建 / 读取 / 更新）都不带 mode 键：
 // mode 只在列表响应返回（列表口径见 TestListServiceModelsMode）。
 func TestServiceModelSingleResourceOmitsMode(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/service-models", token, serviceModelBody("Chat-Single"))
 	assertStatus(t, status, http.StatusCreated, raw)
@@ -349,8 +334,7 @@ func TestServiceModelSingleResourceOmitsMode(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestServiceModelsCRUD(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	created := createServiceModelBody(t, srv, token, serviceModelBody("Chat-A"))
 	if created.ID == 0 || created.NameKey != "chat-a" || !created.Enabled {
@@ -410,8 +394,7 @@ func TestServiceModelsCRUD(t *testing.T) {
 
 // 归一化后同名的下游名冲突必须 409（不是 400、不是 500）。
 func TestServiceModelsNameKeyConflict(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	createServiceModelBody(t, srv, token, serviceModelBody("Chat-A"))
 	for _, name := range []string{"chat-a", "CHAT-A", " chat-a "} {
@@ -439,8 +422,7 @@ func TestServiceModelsNameKeyConflict(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestServiceModelsTargetsEndpoint(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Chat-Targets"))
 	upA := createModel(t, srv, token, "up-a", model.ModelTypeOpenAI)
 	upB := createModel(t, srv, token, "up-b", model.ModelTypeOpenAI)
@@ -527,8 +509,7 @@ func TestServiceModelsTargetsEndpoint(t *testing.T) {
 
 // auto_created 由系统维护，写入接口不得修改它。
 func TestServiceModelTargetsAutoCreatedReadOnly(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	pmID := createModel(t, srv, token, "up-w", model.ModelTypeOpenAI)
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("svc-w"))
 	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
@@ -553,8 +534,7 @@ func TestServiceModelTargetsAutoCreatedReadOnly(t *testing.T) {
 
 // 响应必须真实暴露 auto_created：库里的 true 要原样读出，且写入接口不能把它改回 false。
 func TestServiceModelTargetsAutoCreatedExposed(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("svc-auto"))
 	up := createModel(t, srv, token, "up-auto", model.ModelTypeOpenAI)
 	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
@@ -618,7 +598,7 @@ func TestServiceModelsStrategiesEndpoint(t *testing.T) {
 		t.Fatalf("status = %d, want 503 without injected strategies (body=%s)", status, body)
 	}
 
-	withStrategies(t)
+	srv, _, token = newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	status, body = doRequest(t, srv, http.MethodGet, "/admin/service-models/strategies", token, nil)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body=%s)", status, body)
@@ -638,8 +618,7 @@ func TestServiceModelsStrategiesEndpoint(t *testing.T) {
 }
 
 func TestServiceModelsPreviewEndpoint(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Chat-Preview"))
 	path := "/admin/service-models/" + itoa(svc.ID) + "/preview"
 	payload := map[string]any{"api_key_id": 3, "request": map[string]any{"messages": []any{}}}
@@ -650,7 +629,9 @@ func TestServiceModelsPreviewEndpoint(t *testing.T) {
 		t.Fatalf("status = %d, want 503 without injected previewer (body=%s)", status, body)
 	}
 
-	withPreviewer(t)
+	srv, _, token = newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}), admin.WithRouterPreviewer(stubPreviewer{}))
+	svc = createServiceModelBody(t, srv, token, serviceModelBody("Chat-Preview"))
+	path = "/admin/service-models/" + itoa(svc.ID) + "/preview"
 	// 缺 api_key_id → 400。
 	status, body = doRequest(t, srv, http.MethodPost, path, token, map[string]any{"request": map[string]any{}})
 	assertStatus(t, status, http.StatusBadRequest, body)
@@ -683,8 +664,7 @@ func TestServiceModelsPreviewEndpoint(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestKeyBindingsUseServiceModelIDs(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	ownerID := seedOwner(t, store)
 	svcA := createServiceModelBody(t, srv, token, serviceModelBody("Bind-A"))
 	svcB := createServiceModelBody(t, srv, token, serviceModelBody("Bind-B"))
@@ -770,8 +750,7 @@ func TestKeyCreateBindingsAreAtomic(t *testing.T) {
 
 // 通配密钥的详情与列表视图必须一致地回显 service_model_id: 0 项。
 func TestKeyBindingsAllModelsEcho(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	ownerID := seedOwner(t, store)
 
 	status, body := doRequest(t, srv, http.MethodPost, "/admin/keys", token, map[string]any{
@@ -809,8 +788,7 @@ func assertAllModelsBindingView(t *testing.T, bindings []bindingResp) {
 
 // 0 与正 ID 混用在创建与整体替换两条路径都是 400，且不产生半更新。
 func TestKeyBindingsAllModelsExclusiveRejected(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	ownerID := seedOwner(t, store)
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Exclusive-Svc"))
 	mixed := []map[string]any{{"service_model_id": 0}, {"service_model_id": svc.ID}}
@@ -864,8 +842,7 @@ func assertExclusiveError(t *testing.T, body []byte) {
 
 // 上游模型被关联边引用时删除必须 409，解除引用后才能删。
 func TestDeleteProviderModelCascadesEmptyAutoServiceModel(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	up := createModel(t, srv, token, "cascade-up", model.ModelTypeOpenAI)
 	svc, err := store.GetServiceModelByNameKey(context.Background(),
 		model.NormalizeServiceModelName("mock/cascade-up"))
@@ -882,8 +859,7 @@ func TestDeleteProviderModelCascadesEmptyAutoServiceModel(t *testing.T) {
 }
 
 func TestDeleteProviderModelRejectedWhenReferenced(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Ref-Svc"))
 	up := createModel(t, srv, token, "up-ref", model.ModelTypeOpenAI)
 
@@ -919,8 +895,7 @@ func TestDeleteProviderModelRejectedWhenReferenced(t *testing.T) {
 
 // 删下游模型时同事务级联清关联边、密钥绑定与 scope=model 的护栏绑定。
 func TestDeleteServiceModelCascades(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Cascade-Svc"))
 	up := createModel(t, srv, token, "up-cascade", model.ModelTypeOpenAI)
 	ownerID := seedOwner(t, store)
@@ -984,8 +959,7 @@ func TestDeleteServiceModelCascades(t *testing.T) {
 // TestDeleteServiceModelReferencedByTarget 覆盖管理面 409：downB 是 downA 的候选目标时
 // 删除 downB 被拒（引用保护），detach 边后可删。
 func TestDeleteServiceModelReferencedByTarget(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	downB := createServiceModelBody(t, srv, token, serviceModelBody("Referenced-Down-B"))
 	downA := createServiceModelBody(t, srv, token, serviceModelBody("Referencing-Down-A"))
 
@@ -1024,8 +998,7 @@ func TestDeleteServiceModelReferencedByTarget(t *testing.T) {
 
 // 上游模型删除与下游模型删除互不干扰：删除上游不清理 scope=model 的下游护栏绑定。
 func TestDeleteProviderModelKeepsDownstreamGuardrailBindings(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	// 先建上游再建下游，使两者 ID 空间上有交集风险（上游 ID 更小）。
 	up := createModel(t, srv, token, "up-keep", model.ModelTypeOpenAI)
 	for i := 0; i < 3; i++ {
@@ -1079,8 +1052,7 @@ func TestDeleteCredentialRejectedByMCPServer(t *testing.T) {
 
 // 下游模型删除清理关联边（实体删除的级联口径）。
 func TestTargetsCleanedOnEntityDelete(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Clean-Svc"))
 	up := createModel(t, srv, token, "up-clean", model.ModelTypeOpenAI)
 
@@ -1103,8 +1075,7 @@ func TestTargetsCleanedOnEntityDelete(t *testing.T) {
 // 旧的 scope/scope_id 写入字段被忽略：创建与更新都按无边界的候选边处理，
 // 响应不再暴露作用域字段。
 func TestServiceModelsTargetsIgnoreLegacyScope(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Chat-Legacy"))
 	up := createModel(t, srv, token, "up-legacy", model.ModelTypeOpenAI)
 	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
@@ -1189,8 +1160,7 @@ func TestCredentialsDiscoverKeepsTransientAPIKey(t *testing.T) {
 // TestServiceModelResponseHasKindDown 断言 /admin/service-models 的模型响应带 kind:"down"，
 // 且协议值为空串（protocol_type 只对 up 行有意义）。
 func TestServiceModelResponseHasKindDown(t *testing.T) {
-	withStrategies(t)
-	srv, _, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModel(t, srv, adminToken, "kind-down")
 
 	status, body := doRequest(t, srv, http.MethodGet, "/admin/service-models/"+itoa(svc.ID), adminToken, nil)
@@ -1218,8 +1188,7 @@ func TestServiceModelResponseHasKindDown(t *testing.T) {
 // TestKindMismatchIsNotFound 断言跨视图访问种类不符的行按 404 处理，而不是 500：
 // up 行不在 /admin/service-models 视图里，down 行不在 /admin/provider-models 视图里。
 func TestKindMismatchIsNotFound(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	upID := createModel(t, srv, token, "kind-mismatch-up", model.ModelTypeOpenAI)
 	svc := createServiceModel(t, srv, token, "kind-mismatch-down")
 
@@ -1247,8 +1216,7 @@ func TestKindMismatchIsNotFound(t *testing.T) {
 // TestServiceModelTargetRejectsSelfReference：候选边不能指向服务模型自身，
 // 创建与更新都返回 400，且不落库。
 func TestServiceModelTargetRejectsSelfReference(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Chat-Self"))
 	base := "/admin/service-models/" + itoa(svc.ID) + "/targets"
 

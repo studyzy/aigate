@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -401,8 +402,7 @@ func TestModelGroups_CreateAutoCreatesServiceModelAndDeleteCleansAutoTargets(t *
 
 // 模型组的自动候选边不阻塞整组跨族改 model_type；任一行的手工候选边仍阻塞整组变更。
 func TestModelGroups_CrossFamilyAllowedWhenOnlyAutoEdgesExist(t *testing.T) {
-	withStrategies(t)
-	srv, _, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	c1 := createCredential(t, srv, adminToken, "family-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken,

@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -501,8 +502,7 @@ func TestAuditProviderGroupUpdateVariantID(t *testing.T) {
 
 // TestAuditServiceTargetUpdate 断言更新服务模型关联边时记录目标资源与实际变化字段。
 func TestAuditServiceTargetUpdate(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("svc-audit"))
 	upA := createModel(t, srv, token, "up-audit-a", model.ModelTypeOpenAI)
 

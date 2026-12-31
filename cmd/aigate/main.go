@@ -536,9 +536,6 @@ func run() error {
 	// 由根兜底 handler 按匹配到的 pattern 分发，具体 pattern 仍由根 mux 优先接管。
 	batchAliases := http.NewServeMux()
 	proxyHandler.RegisterBatchProviderAliases(batchAliases)
-	// 路由策略目录与预览由数据面实现、管理面暴露：在此桥接，避免管理面依赖数据面内部结构。
-	admin.SetServiceModelStrategies(proxyHandler)
-	admin.SetServiceModelPreviewer(proxyHandler)
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// 管理面路由由下方在管理助手 Runtime 就绪后统一经 admin.Register 注册，同时传入护栏引擎、
@@ -547,8 +544,13 @@ func run() error {
 	// Memory 绑定刷新回调仅在 -memory=core 时经 adminOpts 以 WithMemoryBindingChanged 注入，
 	// 使绑定写操作即时刷新快照；-memory=none 不注入任何记忆装配项。
 	agw := agentgw.NewGateway(store)
-	// 代理启用状态随 adminOpts 一并传给受限工具 mux 与主 mux 两次注册，避免任一处漏掉。
-	adminOpts := []admin.RegisterOption{admin.WithAgentProxyEnabled(cfg.ProxyAddr != "")}
+	// 代理启用状态与路由策略能力随 adminOpts 一并传给受限工具 mux 与主 mux 两次注册，避免任一处漏掉。
+	// 路由策略目录与预览由数据面实现、管理面经 RegisterOption 桥接，避免管理面依赖数据面内部结构。
+	adminOpts := []admin.RegisterOption{
+		admin.WithAgentProxyEnabled(cfg.ProxyAddr != ""),
+		admin.WithRouterStrategies(proxyHandler),
+		admin.WithRouterPreviewer(proxyHandler),
+	}
 	if memoryBindingEng != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
 	}

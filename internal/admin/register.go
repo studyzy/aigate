@@ -49,6 +49,8 @@ import (
 // opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
 // WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调，
 // WithAgentProxyEnabled 注入代理监听是否启用（影响管理面 proxy_enabled 与 CA 下载）。
+// WithRouterStrategies 注入路由策略目录与校验能力（未注入时策略目录返回 503）；
+// WithRouterPreviewer 注入路由预览能力（未注入时预览端点返回 503）。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -95,12 +97,12 @@ func Register(
 	m.HandleFunc("POST /admin/provider-model-groups/{id}/variants", handleCreateModelGroupVariant(store, src))
 
 	// 下游模型（service models）：对外模型名 + 路由策略 + 关联边。
-	m.HandleFunc("POST /admin/service-models", handleCreateServiceModel(store))
-	m.HandleFunc("GET /admin/service-models/strategies", handleListRouterStrategies())
+	m.HandleFunc("POST /admin/service-models", handleCreateServiceModel(store, cfg.routerStrategies))
+	m.HandleFunc("GET /admin/service-models/strategies", handleListRouterStrategies(cfg.routerStrategies))
 	m.HandleFunc("GET /admin/service-models/{id}", handleGetServiceModel(store))
-	m.HandleFunc("PUT /admin/service-models/{id}", handleUpdateServiceModel(store))
+	m.HandleFunc("PUT /admin/service-models/{id}", handleUpdateServiceModel(store, cfg.routerStrategies))
 	m.HandleFunc("DELETE /admin/service-models/{id}", handleDeleteServiceModel(store, guardrails))
-	m.HandleFunc("POST /admin/service-models/{id}/preview", withoutAudit(handlePreviewServiceModel(store)))
+	m.HandleFunc("POST /admin/service-models/{id}/preview", withoutAudit(handlePreviewServiceModel(store, cfg.routerPreviewer)))
 	m.HandleFunc("GET /admin/service-models/{id}/targets", handleListServiceModelTargets(store))
 	m.HandleFunc("POST /admin/service-models/{id}/targets", handleCreateServiceModelTarget(store))
 	m.HandleFunc("PUT /admin/service-models/{id}/targets/{target_id}", handleUpdateServiceModelTarget(store))
@@ -170,7 +172,7 @@ func Register(
 	m.HandleFunc("DELETE /admin/webhooks/{id}", handleDeleteWebhook(store))
 	m.HandleFunc("GET /admin/webhooks/{id}/deliveries", handleListWebhookDeliveries(store))
 
-	m.HandleFunc("POST /admin/import", handleImport(store))
+	m.HandleFunc("POST /admin/import", handleImport(store, cfg.routerStrategies))
 
 	// MCP 服务器管理：只在装配了 gw 时注册（子树继承 auth.RequireAdmin）。
 	if gw != nil {
@@ -275,6 +277,22 @@ type registerOptions struct {
 	onBindingChanged  func()
 	assistant         *assistant.Service
 	agentProxyEnabled bool
+	routerStrategies  RouterStrategies
+	routerPreviewer   RouterPreviewer
+}
+
+// WithRouterStrategies 注入路由策略目录、语义校验与候选派生能力。
+func WithRouterStrategies(s RouterStrategies) RegisterOption {
+	return func(o *registerOptions) {
+		o.routerStrategies = s
+	}
+}
+
+// WithRouterPreviewer 注入路由预览能力。
+func WithRouterPreviewer(p RouterPreviewer) RegisterOption {
+	return func(o *registerOptions) {
+		o.routerPreviewer = p
+	}
 }
 
 // WithAssistant 注入管理助手服务；nil 时不注册任何助手路由（访问 404）。

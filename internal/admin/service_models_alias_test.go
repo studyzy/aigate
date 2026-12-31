@@ -17,6 +17,7 @@ package admin_test
 
 import (
 	"context"
+	"github.com/tencentcloud/aigate/internal/admin"
 	"net/http"
 	"slices"
 	"strings"
@@ -83,8 +84,7 @@ func findAliasServiceModel(t *testing.T, rows []aliasServiceModelResp, name stri
 }
 
 func TestServiceModelAliasCreateUpdateList(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	const path = "/admin/service-models"
 
 	// 创建：别名 trim 后保序，响应直接回显规范化后的别名。
@@ -142,8 +142,7 @@ func TestServiceModelAliasCreateUpdateList(t *testing.T) {
 }
 
 func TestServiceModelAliasConflicts(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	const path = "/admin/service-models"
 
 	// 停用模型同样占住命名空间。
@@ -189,8 +188,7 @@ func TestServiceModelAliasConflicts(t *testing.T) {
 }
 
 func TestImportServiceModelsAliases(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	payload := map[string]any{
 		"service_models": []map[string]any{ // renamed:asserts-absence
@@ -248,8 +246,7 @@ func TestImportServiceModelsAliases(t *testing.T) {
 // TestImportDryRunAliasConflictsWithStoredAlias dry-run 必须校验库内别名命名空间，
 // 与真实导入同口径报错，且错误详情不暴露内部哨兵。
 func TestImportDryRunAliasConflictsWithStoredAlias(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	createServiceModelBody(t, srv, token, aliasServiceModelBody("holder", "Taken-Alias"))
 
 	for _, dryRun := range []bool{true, false} {
@@ -279,8 +276,6 @@ func TestImportDryRunAliasConflictsWithStoredAlias(t *testing.T) {
 // TestImportDryRunAliasConflictsWithinPayload dry-run 已计划但尚未落库的行
 // 也要与后续行做同口径的命名空间校验，冲突行不得记为 created。
 func TestImportDryRunAliasConflictsWithinPayload(t *testing.T) {
-	withStrategies(t)
-
 	for _, tc := range []struct {
 		name    string
 		second  map[string]any
@@ -297,7 +292,7 @@ func TestImportDryRunAliasConflictsWithinPayload(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, _, token := newAdminServer(t)
+			srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 			rows := []map[string]any{importAliasRow("first", "Shared-Alias"), tc.second}
 			resp, body := runImport(t, srv, token, importAliasPayload(true, rows...))
 			if resp.Summary.Created != 1 || resp.Summary.Errors != 1 {
@@ -325,8 +320,7 @@ func TestImportDryRunAliasConflictsWithinPayload(t *testing.T) {
 
 // TestImportDryRunValidAliasStillCreated 合法别名的 dry-run 仍按 created 计划，且不写库。
 func TestImportDryRunValidAliasStillCreated(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	resp, body := runImport(t, srv, token,
 		importAliasPayload(true, importAliasRow("fresh", " Fresh-Alias ")))

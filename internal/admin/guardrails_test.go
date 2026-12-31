@@ -55,7 +55,7 @@ func (uncataloguedKind) Evaluate(context.Context, *guardrail.EvalInput, json.Raw
 
 // newGuardrailServer 装配带真实护栏引擎的管理面服务；引擎只做一次同步 Reload，
 // 不启动 TTL 刷新与运行记录写入器（测试不需要后台 goroutine）。
-func newGuardrailServer(t *testing.T) (*httptest.Server, *model.Store, string, *guardrail.Engine) {
+func newGuardrailServer(t *testing.T, opts ...admin.RegisterOption) (*httptest.Server, *model.Store, string, *guardrail.Engine) {
 	t.Helper()
 	store := newTestStore(t)
 	eng := guardrail.NewEngine(store)
@@ -63,7 +63,7 @@ func newGuardrailServer(t *testing.T) (*httptest.Server, *model.Store, string, *
 		t.Fatalf("initial guardrail reload: %v", err)
 	}
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, eng, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, eng, nil, nil, nil, opts...)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)
@@ -1246,8 +1246,7 @@ func TestGuardrailMaskedConfigCannotBeWrittenBack(t *testing.T) {
 // 该删除会级联清掉 scope=model 的护栏绑定，若不 Reload，本实例的旧快照仍会让护栏
 // 命中一个已不存在的下游名（设计 §6.4 要求所有写路径同步 Reload）。
 func TestDeleteServiceModelReloadsGuardrailSnapshot(t *testing.T) {
-	withStrategies(t)
-	srv, store, token, eng := newGuardrailServer(t)
+	srv, store, token, eng := newGuardrailServer(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	created := createGuardrail(t, srv, token, keywordBody("reload-on-delete"))
 	svc := createServiceModelBody(t, srv, token, serviceModelBody("Reload-Svc"))
@@ -1292,8 +1291,7 @@ func TestDeleteServiceModelReloadsGuardrailSnapshot(t *testing.T) {
 // 引擎快照同步刷新：级联会清掉 scope=model 的护栏绑定，若不 Reload，本实例的旧快照仍会
 // 让护栏命中一个已不存在的下游名（设计 §6.4 要求所有写路径同步 Reload）。
 func TestDeleteProviderModelReloadsGuardrailSnapshot(t *testing.T) {
-	withStrategies(t)
-	srv, store, token, eng := newGuardrailServer(t)
+	srv, store, token, eng := newGuardrailServer(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	created := createGuardrail(t, srv, token, keywordBody("reload-after-upstream-delete"))
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-models", token, map[string]any{
