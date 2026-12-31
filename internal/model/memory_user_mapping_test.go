@@ -277,7 +277,9 @@ func TestListActiveMemoryUserMappingsFiltersOwner(t *testing.T) {
 	}
 }
 
-// TestMemoryUserMappingListDueUserIDs 验证到期扫描只返回未软删的 pending/failed 且 next_retry_at<=now 的用户，按到期时间升序并受 limit 约束。
+// TestMemoryUserMappingListDueUserIDs 验证到期扫描只返回未软删的 pending/failed 用户：
+// next_retry_at<=now，或 next_retry_at 为 NULL（开通中崩溃遗留）且租约不存在/已过期；
+// 仍持有未过期租约的行不得被扫描选中。结果按 next_retry_at 升序（NULL 在前）、同值按 id 升序并受 limit 约束。
 func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
 	t.Parallel()
 
@@ -288,20 +290,26 @@ func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
 	past2 := now.Add(-2 * time.Minute)
 	past3 := now.Add(-time.Minute)
 	future := now.Add(5 * time.Minute)
+	expiredLease := now.Add(-time.Minute)
+	activeLease := now.Add(time.Hour)
 
 	specs := []struct {
 		userID uint
 		status string
 		retry  *time.Time
+		lease  *time.Time
 	}{
-		{101, model.MemoryUserMappingPending, &past2},
-		{102, model.MemoryUserMappingFailed, &past3},
-		{103, model.MemoryUserMappingPending, &past1},
-		{104, model.MemoryUserMappingPending, &future},
-		{105, model.MemoryUserMappingPending, nil},
-		{106, model.MemoryUserMappingActive, &past1},
-		{107, model.MemoryUserMappingPending, &past1},
-		{108, model.MemoryUserMappingFailed, &now},
+		{101, model.MemoryUserMappingPending, &past2, nil},
+		{102, model.MemoryUserMappingFailed, &past3, nil},
+		{103, model.MemoryUserMappingPending, &past1, nil},
+		{104, model.MemoryUserMappingPending, &future, nil},
+		{105, model.MemoryUserMappingPending, nil, &expiredLease}, // 崩溃遗留：无重试时间但租约已过期，应重试
+		{106, model.MemoryUserMappingActive, &past1, nil},
+		{107, model.MemoryUserMappingPending, &past1, nil},
+		{108, model.MemoryUserMappingFailed, &now, nil},
+		{109, model.MemoryUserMappingPending, nil, &activeLease}, // 仍持有未过期租约，不得选中
+		{110, model.MemoryUserMappingFailed, nil, nil},           // 无重试时间且租约不存在，应重试
+		{111, model.MemoryUserMappingPending, &future, &expiredLease},
 	}
 	for _, sp := range specs {
 		token := fmt.Sprintf("tok-%d", sp.userID)
@@ -309,7 +317,7 @@ func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("AcquireMemoryUserMappingLease(%d) = (%v, %v)", sp.userID, ok, err)
 		}
-		fields := map[string]any{"next_retry_at": sp.retry, "lease_until": (*time.Time)(nil)}
+		fields := map[string]any{"next_retry_at": sp.retry, "lease_until": sp.lease}
 		if sp.status != model.MemoryUserMappingPending {
 			fields["status"] = sp.status
 		}
@@ -334,7 +342,7 @@ func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListDueMemoryUserMappingUserIDs: %v", err)
 	}
-	want := []uint{103, 101, 102, 108}
+	want := []uint{105, 110, 103, 101, 102, 108}
 	if len(got) != len(want) {
 		t.Fatalf("due user IDs = %v, want %v", got, want)
 	}
@@ -345,7 +353,7 @@ func TestMemoryUserMappingListDueUserIDs(t *testing.T) {
 	}
 
 	limited, err := store.ListDueMemoryUserMappingUserIDs(ctx, now, 2)
-	if err != nil || len(limited) != 2 || limited[0] != 103 || limited[1] != 101 {
-		t.Fatalf("limit=2 result = %v, err=%v, want [103 101]", limited, err)
+	if err != nil || len(limited) != 2 || limited[0] != 105 || limited[1] != 110 {
+		t.Fatalf("limit=2 result = %v, err=%v, want [105 110]", limited, err)
 	}
 }

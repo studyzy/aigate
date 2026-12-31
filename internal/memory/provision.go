@@ -155,7 +155,7 @@ func (p *Provisioner) Enqueue(userID uint) {
 
 // Start 启动 2 个 worker、1 个仅执行一次的启动存量扫描 goroutine 与 1 个周期到期重试扫描 goroutine。
 func (p *Provisioner) Start() {
-	if p == nil {
+	if p == nil || !p.cfg.AutoProvision {
 		return
 	}
 	p.startOnce.Do(func() {
@@ -199,7 +199,7 @@ func (p *Provisioner) runWorker() {
 
 func (p *Provisioner) runInitialScan() {
 	defer p.wg.Done()
-	if p.deps.Dir == nil {
+	if !p.cfg.AutoProvision || p.deps.Dir == nil {
 		return
 	}
 	users, err := p.deps.Dir.ListEnabledUsers(p.baseCtx)
@@ -289,7 +289,7 @@ func (p *Provisioner) Stop(ctx context.Context) {
 
 // ProvisionNow 同步为指定用户执行一次完整开通流程（不经队列）。
 func (p *Provisioner) ProvisionNow(ctx context.Context, userID uint) error {
-	if p == nil {
+	if p == nil || !p.cfg.AutoProvision {
 		return nil
 	}
 	if ctx == nil {
@@ -366,9 +366,16 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 			var cse *CoreStatusError
 			if errors.As(err, &cse) && cse.HTTPStatus == http.StatusNotFound {
 				memoryUserID = ""
-				// 旧 memory_user_id 已不存在，原 UserKeyPlain 属于旧用户，必须清空防止串号。
+				// 旧 memory_user_id 已不存在，原 UserKeyPlain 属于旧用户，必须清空并立即落库防止串号。
 				userKey = ""
+				rec.MemoryUserID = ""
 				rec.UserKeyPlain = ""
+				if err := p.updateFenced(taskCtx, userID, token, map[string]any{
+					"memory_user_id": "",
+					"user_key_plain": "",
+				}); err != nil {
+					return err
+				}
 			} else {
 				return err
 			}
@@ -383,7 +390,16 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 		}
 		if foundID != "" {
 			if foundID != rec.MemoryUserID {
+				// 切换到不同 Memory 用户：旧密钥属于旧用户，立即清空并落库防止后续重试读回。
 				userKey = ""
+				rec.UserKeyPlain = ""
+				rec.MemoryUserID = foundID
+				if err := p.updateFenced(taskCtx, userID, token, map[string]any{
+					"memory_user_id": foundID,
+					"user_key_plain": "",
+				}); err != nil {
+					return err
+				}
 			}
 			memoryUserID = foundID
 		}
@@ -419,9 +435,10 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 				}
 				memoryUserID = parsed.UserID
 				userKey = parsed.DefaultUserKey
-				fields := map[string]any{"memory_user_id": memoryUserID}
-				if userKey != "" {
-					fields["user_key_plain"] = userKey
+				// 始终写入 user_key_plain：空值会清空旧 user_key_enc，避免旧用户密钥被读回。
+				fields := map[string]any{
+					"memory_user_id": memoryUserID,
+					"user_key_plain": userKey,
 				}
 				if err := p.updateFenced(taskCtx, userID, token, fields); err != nil {
 					return err
@@ -448,6 +465,12 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 				userKey = ""
 				rec.MemoryUserID = foundID
 				rec.UserKeyPlain = ""
+				if err := p.updateFenced(taskCtx, userID, token, map[string]any{
+					"memory_user_id": foundID,
+					"user_key_plain": "",
+				}); err != nil {
+					return err
+				}
 				break
 			}
 			if attempt == 2 {

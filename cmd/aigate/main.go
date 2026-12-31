@@ -84,6 +84,11 @@ func hasVersionFlag(args []string) bool {
 	return false
 }
 
+// memoryProvisionerEnabled 判断是否应构造并启动按用户开通器：仅 -memory=core 且显式开启 auto_provision 时启用。
+func memoryProvisionerEnabled(cfg *config.Config, memCfg memory.Config) bool {
+	return cfg != nil && cfg.Memory == "core" && memCfg.AutoProvision
+}
+
 // gatewayFeatures 是 GET /version 暴露的可选能力开关，供前端隐藏未启用的入口。
 type gatewayFeatures struct {
 	RequestLogs bool `json:"request_logs"`
@@ -339,15 +344,19 @@ func run() error {
 		}
 		defer memoryBindingEng.Stop()
 
-		memoryProvisioner = memory.NewProvisioner(memCfg, memory.ProvisionerDeps{
-			Meta:           metaClient,
-			Dir:            memoryUserDirectory{store: store},
-			Repo:           memoryUserMappingRepo{store: store},
-			AdminUserKeyFn: adminUserKeyToken,
-			Reload:         memoryBindingEng.Reload,
-		})
-		memoryProvisioner.Start()
-		addCleanup(func(ctx context.Context) { memoryProvisioner.Stop(ctx) })
+		// auto_provision=false 时不构造、不启动开通器：避免任何 Core meta 请求与 pending 占位行，
+		// 同时保持 memoryProvisioner 为 nil 使新增用户 hook 不挂载。
+		if memoryProvisionerEnabled(cfg, memCfg) {
+			memoryProvisioner = memory.NewProvisioner(memCfg, memory.ProvisionerDeps{
+				Meta:           metaClient,
+				Dir:            memoryUserDirectory{store: store},
+				Repo:           memoryUserMappingRepo{store: store},
+				AdminUserKeyFn: adminUserKeyToken,
+				Reload:         memoryBindingEng.Reload,
+			})
+			memoryProvisioner.Start()
+			addCleanup(func(ctx context.Context) { memoryProvisioner.Stop(ctx) })
+		}
 	}
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。

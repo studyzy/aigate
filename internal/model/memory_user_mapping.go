@@ -139,17 +139,22 @@ func (s *Store) ListActiveMemoryUserMappings(ctx context.Context) ([]MemoryUserM
 	return rows, nil
 }
 
-// ListDueMemoryUserMappingUserIDs 列出未软删且到达重试时间（status 为 pending/failed、next_retry_at 非空且 <= now）的用户 ID，
-// 按 next_retry_at 升序排列，最多返回 limit 条；now 由调用方传入 UTC 时间。
+// ListDueMemoryUserMappingUserIDs 列出未软删且到达重试时间的用户 ID：
+// status 为 pending/failed，next_retry_at 为空（开通中崩溃遗留占位行）或 <= now，
+// 且未持有未过期租约（lease_until 为空或 < now）；
+// 按 next_retry_at 升序（NULL 在前）、同值按 id 升序排列，最多返回 limit 条；now 由调用方传入 UTC 时间。
 func (s *Store) ListDueMemoryUserMappingUserIDs(ctx context.Context, now time.Time, limit int) ([]uint, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
 	ids := make([]uint, 0)
 	if err := s.db.WithContext(ctx).Model(&MemoryUserMapping{}).
-		Where("deleted_at = ? AND status IN ? AND next_retry_at IS NOT NULL AND next_retry_at <= ?",
-			deletedAtSentinel, []string{MemoryUserMappingPending, MemoryUserMappingFailed}, now).
+		Where("deleted_at = ? AND status IN ?",
+			deletedAtSentinel, []string{MemoryUserMappingPending, MemoryUserMappingFailed}).
+		Where("(next_retry_at IS NULL OR next_retry_at <= ?)", now).
+		Where("(lease_until IS NULL OR lease_until < ?)", now).
 		Order("next_retry_at ASC").
+		Order("id ASC").
 		Limit(limit).
 		Pluck("user_id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("list due memory user mapping user IDs: %w", err)

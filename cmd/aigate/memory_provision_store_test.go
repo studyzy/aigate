@@ -242,27 +242,35 @@ func TestMemoryUserMappingRepoListDueUserIDs(t *testing.T) {
 	if ok, err := repo.Acquire(ctx, 1, "tok-1", now.Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("Acquire(1) = (%v, %v)", ok, err)
 	}
-	if _, err := repo.Update(ctx, 1, "tok-1", map[string]any{"next_retry_at": &past}); err != nil {
+	if _, err := repo.Update(ctx, 1, "tok-1", map[string]any{"next_retry_at": &past, "lease_until": (*time.Time)(nil)}); err != nil {
 		t.Fatalf("Update(1) next_retry_at: %v", err)
 	}
 	if ok, err := repo.Acquire(ctx, 2, "tok-2", now.Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("Acquire(2) = (%v, %v)", ok, err)
 	}
-	if _, err := repo.Update(ctx, 2, "tok-2", map[string]any{"next_retry_at": &future}); err != nil {
+	if _, err := repo.Update(ctx, 2, "tok-2", map[string]any{"next_retry_at": &future, "lease_until": (*time.Time)(nil)}); err != nil {
 		t.Fatalf("Update(2) next_retry_at: %v", err)
 	}
 	if ok, err := repo.Acquire(ctx, 3, "tok-3", now.Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("Acquire(3) = (%v, %v)", ok, err)
 	}
 	past3 := past.Add(-time.Second)
-	if _, err := repo.Update(ctx, 3, "tok-3", map[string]any{"status": model.MemoryUserMappingFailed, "next_retry_at": &past3}); err != nil {
+	if _, err := repo.Update(ctx, 3, "tok-3", map[string]any{"status": model.MemoryUserMappingFailed, "next_retry_at": &past3, "lease_until": (*time.Time)(nil)}); err != nil {
 		t.Fatalf("Update(3) failed: %v", err)
 	}
 	if ok, err := repo.Acquire(ctx, 4, "tok-4", now.Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("Acquire(4) = (%v, %v)", ok, err)
 	}
-	if _, err := repo.Update(ctx, 4, "tok-4", map[string]any{"next_retry_at": &past, "status": model.MemoryUserMappingActive}); err != nil {
+	if _, err := repo.Update(ctx, 4, "tok-4", map[string]any{"next_retry_at": &past, "lease_until": (*time.Time)(nil), "status": model.MemoryUserMappingActive}); err != nil {
 		t.Fatalf("Update(4) active: %v", err)
+	}
+
+	// user 5: 到期 pending 但租约仍未过期，不得被扫描选中。
+	if ok, err := repo.Acquire(ctx, 5, "tok-5", now.Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("Acquire(5) = (%v, %v)", ok, err)
+	}
+	if _, err := repo.Update(ctx, 5, "tok-5", map[string]any{"next_retry_at": &past}); err != nil {
+		t.Fatalf("Update(5) next_retry_at: %v", err)
 	}
 
 	got, err := repo.ListDueUserIDs(ctx, now, 200)

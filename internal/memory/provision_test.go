@@ -319,6 +319,9 @@ type provRow struct {
 type provRepo struct {
 	mu   sync.Mutex
 	rows map[uint]*provRow
+
+	acquireCalls atomic.Int32
+	updateCalls  atomic.Int32
 }
 
 func newProvRepo() *provRepo {
@@ -340,6 +343,7 @@ func (r *provRepo) Acquire(ctx context.Context, userID uint, token string, lease
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now().UTC()
+	r.acquireCalls.Add(1)
 	row, ok := r.rows[userID]
 	if !ok {
 		lu := leaseUntil
@@ -364,6 +368,7 @@ func (r *provRepo) Acquire(ctx context.Context, userID uint, token string, lease
 func (r *provRepo) Update(ctx context.Context, userID uint, leaseToken string, fields map[string]any) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.updateCalls.Add(1)
 	row, ok := r.rows[userID]
 	if !ok || row.leaseToken != leaseToken || row.rec.Status == "active" {
 		return false, nil
@@ -754,6 +759,76 @@ func TestProvisionClearsStaleUserKeyWhenMemoryUserID404(t *testing.T) {
 	row := f.repo.getRow(7)
 	if row == nil || row.rec.Status != "active" || row.rec.MemoryUserID != "found-existing" {
 		t.Fatalf("row = %+v, want active found-existing", row)
+	}
+}
+
+// TestProvisionPersistsClearedStaleUserKey 验证切换到不同 Memory 用户时清空的 user_key_plain 立即落库，
+// 中途失败后重试不会读回旧用户密钥。
+func TestProvisionPersistsClearedStaleUserKey(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 8, Username: "switchuser", Type: "user", Enabled: true})
+	f.repo.putRow(&provRow{
+		rec: memory.MappingRecord{UserID: 8, MemoryUserID: "deleted-old", UserKeyPlain: "uk-OLD-user", Status: "pending"},
+	})
+	f.core.users["found-existing"] = provUser{UserID: "found-existing", Username: "found-existing", ExternalID: "aigate:8", DefaultKey: "uk-found"}
+	// 令后续 team/create 失败，开通停在 pending，以便检查已持久化的映射行。
+	f.core.teamCreateCode = http.StatusInternalServerError
+	f.core.teamCreateMsg = "boom"
+
+	if err := f.p.ProvisionNow(context.Background(), 8); err == nil {
+		t.Fatal("ProvisionNow should fail at team/create")
+	}
+	row := f.repo.getRow(8)
+	if row == nil {
+		t.Fatal("row missing")
+	}
+	if row.rec.MemoryUserID != "found-existing" {
+		t.Fatalf("persisted MemoryUserID = %q, want found-existing", row.rec.MemoryUserID)
+	}
+	if row.rec.UserKeyPlain != "" {
+		t.Fatalf("persisted UserKeyPlain = %q, want empty after switching memory user", row.rec.UserKeyPlain)
+	}
+}
+
+// TestProvisionAutoProvisionDisabledDoesNothing 验证 auto_provision=false 时 Start 与 ProvisionNow
+// 均不发 Core 请求、不写映射表、不触发绑定重载。
+func TestProvisionAutoProvisionDisabledDoesNothing(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 5, Username: "disableduser", Type: "user", Enabled: true})
+	cfg, err := memory.ParseConfig(json.RawMessage(fmt.Sprintf(`{"endpoint":%q,"auto_provision":false,"admin_user_key_credential_id":1,"meta_timeout_ms":2000}`, f.srv.URL)))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	p := memory.NewProvisioner(cfg, memory.ProvisionerDeps{
+		Meta:           memory.NewMetaClient(cfg, nil),
+		Dir:            f.dir,
+		Repo:           f.repo,
+		AdminUserKeyFn: func(context.Context) (string, error) { return f.sysKey, nil },
+		Reload:         func() { f.reload.Add(1) },
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		p.Stop(ctx)
+	})
+	p.Start()
+	if err := p.ProvisionNow(context.Background(), 5); err != nil {
+		t.Fatalf("ProvisionNow with auto_provision=false: %v", err)
+	}
+	// 给 Start 仍可能启动的后台 goroutine 留出调度时间，再断言零调用零写入。
+	time.Sleep(200 * time.Millisecond)
+	if calls := f.core.snapshotCalls(); len(calls) != 0 {
+		t.Fatalf("auto_provision=false 时仍发起 %d 次 Core 请求: %+v", len(calls), calls)
+	}
+	if n := f.repo.acquireCalls.Load(); n != 0 {
+		t.Fatalf("auto_provision=false 时 Acquire 调用 %d 次, want 0", n)
+	}
+	if n := f.repo.updateCalls.Load(); n != 0 {
+		t.Fatalf("auto_provision=false 时 Update 调用 %d 次, want 0", n)
+	}
+	if row := f.repo.getRow(5); row != nil {
+		t.Fatalf("auto_provision=false 时不应产生映射行: %+v", row)
+	}
+	if n := f.reload.Load(); n != 0 {
+		t.Fatalf("auto_provision=false 时不应触发 Reload, got %d", n)
 	}
 }
 

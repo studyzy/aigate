@@ -957,6 +957,23 @@ func TestLoadMemoryConfig(t *testing.T) {
 	}
 }
 
+// TestMemoryProvisionerEnabled：仅 -memory=core 且显式开启 auto_provision 时才构造/启动开通器；
+// auto_provision=false 时不得启动后台开通（避免 Core meta 请求与 pending 占位行）。
+func TestMemoryProvisionerEnabled(t *testing.T) {
+	if memoryProvisionerEnabled(&config.Config{Memory: "core"}, memory.Config{AutoProvision: false}) {
+		t.Error("auto_provision=false 不应启用开通器")
+	}
+	if memoryProvisionerEnabled(&config.Config{Memory: "none"}, memory.Config{AutoProvision: true}) {
+		t.Error("memory=none 不应启用开通器")
+	}
+	if !memoryProvisionerEnabled(&config.Config{Memory: "core"}, memory.Config{AutoProvision: true}) {
+		t.Error("memory=core 且 auto_provision=true 应启用开通器")
+	}
+	if memoryProvisionerEnabled(nil, memory.Config{AutoProvision: true}) {
+		t.Error("nil 配置不应启用开通器")
+	}
+}
+
 // TestExtractDisabledNoMemoryMiddleware：-memory=core 且 extract=false 时不构造 Memory 写侧
 // Dispatcher（内存中间件 sink 列表为空），与 callback=none 组合后不挂载 callback.Middleware。
 func TestExtractDisabledNoMemoryMiddleware(t *testing.T) {
