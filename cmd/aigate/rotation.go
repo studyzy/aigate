@@ -15,10 +15,10 @@ package main
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -38,14 +38,14 @@ func runSecretRotation(ctx context.Context, store *model.Store, retryInterval ti
 		if err == nil && res.Failed == 0 {
 			// 完成提示须与计数同条输出：运维需先清理 tokenvault 中旧密钥加密的条目，
 			// 才能移除 -previous-master-key（详见 docs/deploy）。
-			slog.Info(
+			logger.Info(
 				"master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)",
 				"migrated", res.Migrated,
 				"skipped", res.Skipped,
 				"unrecoverable", res.Unrecoverable,
 			)
 			if res.Unrecoverable > 0 {
-				slog.Warn(
+				logger.Warn(
 					"secret rotation found unrecoverable ciphertext; repair those rows before removing -previous-master-key",
 					"unrecoverable", res.Unrecoverable,
 				)
@@ -57,9 +57,9 @@ func runSecretRotation(ctx context.Context, store *model.Store, retryInterval ti
 			return
 		}
 		if err != nil {
-			slog.Warn("master key rotation failed; retrying", "error", err)
+			logger.Warn("master key rotation failed; retrying", "error", err)
 		} else {
-			slog.Warn("master key rotation had failed rows; retrying",
+			logger.Warn("master key rotation had failed rows; retrying",
 				"failed", res.Failed, "migrated", res.Migrated)
 		}
 		timer := time.NewTimer(retryInterval)

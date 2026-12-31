@@ -14,10 +14,9 @@
 package main
 
 import (
-	"log/slog"
-
 	"github.com/tencentcloud/aigate/internal/config"
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -116,7 +115,7 @@ func logSecurityFindings(findings []securityFinding) {
 			warnings++
 		}
 		args := append([]any{"check", f.Check, "warn", f.Warn}, f.Attrs...)
-		slog.Info("security self-check", args...)
+		logger.Info("security self-check", args...)
 	}
-	slog.Info("security self-check complete", "warnings", warnings)
+	logger.Info("security self-check complete", "warnings", warnings)
 }
