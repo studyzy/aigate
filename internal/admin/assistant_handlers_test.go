@@ -518,6 +518,7 @@ type assistantRunResponse struct {
 	ErrorMessage    string  `json:"error_message"`
 	StartedAt       string  `json:"started_at"`
 	EndedAt         *string `json:"ended_at"`
+	LastEventSeq    int64   `json:"last_event_seq"`
 }
 
 type assistantSessionDetailResponse struct {
@@ -526,6 +527,12 @@ type assistantSessionDetailResponse struct {
 	Approvals []json.RawMessage        `json:"approvals"`
 	Cards     []json.RawMessage        `json:"cards"`
 	ActiveRun *assistantRunResponse    `json:"active_run"`
+	Timeline  []struct {
+		ID         string `json:"id"`
+		Kind       string `json:"kind"`
+		ToolCallID string `json:"tool_call_id"`
+		ApprovalID string `json:"approval_id"`
+	} `json:"timeline"`
 }
 
 type assistantApprovalResponse struct {
@@ -1946,5 +1953,100 @@ func TestAssistantSessionListAndDetailSummaryFields(t *testing.T) {
 	detail := mustDecode[assistantSessionDetailResponse](t, body)
 	if detail.Session.PendingApprovalCount != 1 || detail.Session.LastMessagePreview != got.LastMessagePreview {
 		t.Fatalf("detail summary = %+v, want preview %q count 1", detail.Session, got.LastMessagePreview)
+	}
+	if len(detail.Timeline) != 2 || detail.Timeline[0].Kind != assistant.TimelineKindUserMessage ||
+		detail.Timeline[1].Kind != assistant.TimelineKindApproval {
+		t.Fatalf("detail timeline = %+v, want [user_message, approval]", detail.Timeline)
+	}
+}
+
+// TestAssistantSessionDetailTimelineAndActiveCursor 断言会话详情返回 message 时间线与活动 run 游标：
+// 已结束 run 由会话事件重建为 user_message/assistant_text 且不返回 active_run；
+// 活动 run 返回已持久化事件的最大 seq，并把 run 事件投影进 timeline。
+func TestAssistantSessionDetailTimelineAndActiveCursor(t *testing.T) {
+	t.Parallel()
+
+	f := newAssistantAdminFixture(t)
+	ctx := context.Background()
+
+	// 已结束 run：会话事件归属 run-done，timeline 重建为 user_message + assistant_text。
+	doneSession := f.createSession(t, f.adminToken, "timeline done", "manual")
+	if _, err := f.store.ClaimAssistantRun(ctx, doneSession.ID, f.adminID, "run-done", "manual", "fixture", time.Now().UTC().Add(-time.Minute)); err != nil {
+		t.Fatalf("claim run-done: %v", err)
+	}
+	if err := f.store.FinishAssistantRun(ctx, "run-done", "completed", "", ""); err != nil {
+		t.Fatalf("finish run-done: %v", err)
+	}
+	userEvent, err := json.Marshal(&trpcevent.Event{
+		RequestID: "run-done",
+		Response: &trpcmodel.Response{
+			Object:  trpcmodel.ObjectTypeChatCompletion,
+			Choices: []trpcmodel.Choice{{Message: trpcmodel.Message{Role: trpcmodel.RoleUser, Content: "hello timeline"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal user event: %v", err)
+	}
+	if err := f.store.AppendAssistantSessionEvent(ctx, doneSession.ID, userEvent); err != nil {
+		t.Fatalf("append user event: %v", err)
+	}
+	assistantEvent, err := json.Marshal(&trpcevent.Event{
+		RequestID: "run-done",
+		Response: &trpcmodel.Response{
+			Object:  trpcmodel.ObjectTypeChatCompletion,
+			Choices: []trpcmodel.Choice{{Message: trpcmodel.Message{Role: trpcmodel.RoleAssistant, Content: "hi from assistant"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal assistant event: %v", err)
+	}
+	if err := f.store.AppendAssistantSessionEvent(ctx, doneSession.ID, assistantEvent); err != nil {
+		t.Fatalf("append assistant event: %v", err)
+	}
+
+	status, body := doRequest(t, f.srv, http.MethodGet, "/admin/assistant/sessions/"+doneSession.ID, f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	doneDetail := mustDecode[assistantSessionDetailResponse](t, body)
+	if doneDetail.ActiveRun != nil {
+		t.Errorf("finished session active_run = %+v, want nil", doneDetail.ActiveRun)
+	}
+	if len(doneDetail.Timeline) != 2 || doneDetail.Timeline[0].Kind != assistant.TimelineKindUserMessage ||
+		doneDetail.Timeline[1].Kind != assistant.TimelineKindAssistantText {
+		t.Errorf("finished timeline = %+v, want [user_message, assistant_text]", doneDetail.Timeline)
+	}
+
+	// 活动 run：claim 使用当前时间保持租约有效；run 事件投影为 assistant_text 并返回游标。
+	liveSession := f.createSession(t, f.adminToken, "timeline live", "manual")
+	if _, err := f.store.ClaimAssistantRun(ctx, liveSession.ID, f.adminID, "run-live", "manual", "fixture", time.Now().UTC()); err != nil {
+		t.Fatalf("claim run-live: %v", err)
+	}
+	runEventPayload, err := json.Marshal(assistant.Event{
+		Type:    "message_delta",
+		Payload: []byte("{\"content\":\"hi\"}"),
+	})
+	if err != nil {
+		t.Fatalf("marshal run event: %v", err)
+	}
+	if err := f.store.AppendAssistantRunEvent(ctx, "run-live", 1, runEventPayload); err != nil {
+		t.Fatalf("append run event: %v", err)
+	}
+
+	status, body = doRequest(t, f.srv, http.MethodGet, "/admin/assistant/sessions/"+liveSession.ID, f.adminToken, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	liveDetail := mustDecode[assistantSessionDetailResponse](t, body)
+	if liveDetail.ActiveRun == nil || liveDetail.ActiveRun.ID != "run-live" {
+		t.Fatalf("live active_run = %+v, want run-live", liveDetail.ActiveRun)
+	}
+	if liveDetail.ActiveRun.LastEventSeq != 1 {
+		t.Errorf("active_run.last_event_seq = %d, want 1", liveDetail.ActiveRun.LastEventSeq)
+	}
+	foundText := false
+	for _, item := range liveDetail.Timeline {
+		if item.ID == "run:run-live:text:1" && item.Kind == assistant.TimelineKindAssistantText {
+			foundText = true
+		}
+	}
+	if !foundText {
+		t.Errorf("live timeline = %+v, want assistant_text id run:run-live:text:1", liveDetail.Timeline)
 	}
 }
