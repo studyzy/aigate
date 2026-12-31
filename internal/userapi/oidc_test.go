@@ -38,6 +38,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 	"github.com/tencentcloud/aigate/internal/ratelimit"
+	"github.com/tencentcloud/aigate/internal/userapi"
 )
 
 // ---------------------------------------------------------------------------
@@ -264,18 +265,16 @@ func signIDTokenRaw(key *rsa.PrivateKey, claims map[string]any) (string, error) 
 	return signingInput + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 
-// enableOIDC 经设置写入启用 OIDC 所需的全部字段（测试未配置主密钥，secret 明文即合法存储）。
-func enableOIDC(t *testing.T, store *model.Store, issuer string) {
+// enableOIDC 构造启用 OIDC 所需的最小启动配置（不再写入数据库）。
+func enableOIDC(t *testing.T, issuer string) userapi.OIDCConfig {
 	t.Helper()
-	if _, err := store.UpdateSettings(context.Background(), map[string]any{
-		"oidc_enabled":       true,
-		"oidc_issuer_url":    issuer,
-		"oidc_client_id":     "cid",
-		"oidc_client_secret": "sec",
-		"oidc_display_name":  "Corp SSO",
-		"public_base_url":    "https://aigate.example.com",
-	}); err != nil {
-		t.Fatalf("enable OIDC settings: %v", err)
+	return userapi.OIDCConfig{
+		Enabled:       true,
+		IssuerURL:     issuer,
+		ClientID:      "cid",
+		ClientSecret:  "sec",
+		DisplayName:   "Corp SSO",
+		PublicBaseURL: "https://aigate.example.com",
 	}
 }
 
@@ -437,17 +436,17 @@ type oidcProvidersResp struct {
 func TestOIDCProviders(t *testing.T) {
 	t.Parallel()
 
-	srv, store := newTestServer(t)
+	srvDisabled, _ := newOIDCServer(t, userapi.OIDCConfig{})
 
-	status, body := doRequest(t, srv, http.MethodGet, "/api/auth/providers", "", nil)
+	status, body := doRequest(t, srvDisabled, http.MethodGet, "/api/auth/providers", "", nil)
 	assertStatus(t, status, http.StatusOK, body)
 	const wantDisabled = `{"oidc":{"enabled":false,"display_name":""}}`
 	if got := strings.TrimSpace(string(body)); got != wantDisabled {
 		t.Fatalf("providers disabled response: want %s, got %s", wantDisabled, got)
 	}
 
-	enableOIDC(t, store, "https://idp.example.com")
-	status, body = doRequest(t, srv, http.MethodGet, "/api/auth/providers", "", nil)
+	srvEnabled, _ := newOIDCServer(t, userapi.OIDCConfig{Enabled: true, DisplayName: "Corp SSO"})
+	status, body = doRequest(t, srvEnabled, http.MethodGet, "/api/auth/providers", "", nil)
 	assertStatus(t, status, http.StatusOK, body)
 	got := mustDecode[oidcProvidersResp](t, body)
 	if !got.OIDC.Enabled {
@@ -459,9 +458,8 @@ func TestOIDCProviders(t *testing.T) {
 }
 
 func TestOIDCStartRedirectsWithBindingCookieAndState(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 
 	resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")
 	if err != nil {
@@ -550,7 +548,7 @@ func TestOIDCStartRedirectsWithBindingCookieAndState(t *testing.T) {
 func TestOIDCStartDisabled404(t *testing.T) {
 	t.Parallel()
 
-	srv, _ := newTestServer(t)
+	srv, _ := newOIDCServer(t, userapi.OIDCConfig{})
 
 	resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")
 	if err != nil {
@@ -566,12 +564,91 @@ func TestOIDCStartDisabled404(t *testing.T) {
 	if errBody.Error.Message != "oidc login is not enabled" {
 		t.Errorf("error message = %q, want %q", errBody.Error.Message, "oidc login is not enabled")
 	}
+
+	status, providersBody := doRequest(t, srv, http.MethodGet, "/api/auth/providers", "", nil)
+	assertStatus(t, status, http.StatusOK, providersBody)
+	got := mustDecode[oidcProvidersResp](t, providersBody)
+	if got.OIDC.Enabled || got.OIDC.DisplayName != "" {
+		t.Errorf("providers disabled = %+v, want disabled with empty display_name", got.OIDC)
+	}
+}
+
+func TestOIDCStartRequiresBarePublicBaseURL(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		publicBaseURL string
+	}{
+		{name: "empty", publicBaseURL: ""},
+		{name: "with path", publicBaseURL: "https://aigate.example.com/ui"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := userapi.OIDCConfig{
+				Enabled:       true,
+				IssuerURL:     "https://idp.example.com",
+				ClientID:      "cid",
+				ClientSecret:  "sec",
+				DisplayName:   "Corp SSO",
+				PublicBaseURL: tc.publicBaseURL,
+			}
+			srv, _ := newOIDCServer(t, cfg)
+
+			resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")
+			if err != nil {
+				t.Fatalf("GET /api/auth/oidc/start: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusFound {
+				t.Fatalf("start status: want %d, got %d", http.StatusFound, resp.StatusCode)
+			}
+			if got, want := resp.Header.Get("Location"), "/ui/login?sso_error=1"; got != want {
+				t.Fatalf("start Location = %q, want %q", got, want)
+			}
+			if c := findCookie(resp.Cookies(), auth.OIDCStateCookieName); c != nil {
+				t.Fatalf("invalid public_base_url must not set state cookie: %+v", c)
+			}
+
+			status, body := doRequest(t, srv, http.MethodGet, "/api/auth/providers", "", nil)
+			assertStatus(t, status, http.StatusOK, body)
+			got := mustDecode[oidcProvidersResp](t, body)
+			if !got.OIDC.Enabled {
+				t.Errorf("providers enabled: want enabled true, got false")
+			}
+			if got.OIDC.DisplayName != "Corp SSO" {
+				t.Errorf("providers display_name: want %q, got %q", "Corp SSO", got.OIDC.DisplayName)
+			}
+		})
+	}
+}
+
+func TestOIDCCallbackRejectsInvalidPublicBaseURL(t *testing.T) {
+	cases := []struct {
+		name          string
+		publicBaseURL string
+	}{
+		{name: "empty", publicBaseURL: ""},
+		{name: "with path", publicBaseURL: "https://aigate.example.com/ui"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idp := startMockOIDP(t)
+			good := enableOIDC(t, idp.issuer)
+			srvGood, store := newOIDCServer(t, good)
+			state, cookie := beginOIDCLogin(t, srvGood, idp)
+
+			bad := good
+			bad.PublicBaseURL = tc.publicBaseURL
+			srvBad := newOIDCServerOn(t, store, nil, bad)
+			assertOIDCFailure(t, doCallback(t, srvBad, state, "good-code", cookie))
+		})
+	}
 }
 
 func TestOIDCStartRateLimited(t *testing.T) {
-	srv, store := newTestServerWithLimiter(t, ratelimit.NewMemory())
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, _ := newOIDCServerWithLimiter(t, ratelimit.NewMemory(), enableOIDC(t, idp.issuer))
 
 	for i := 0; i < 60; i++ {
 		resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")
@@ -599,12 +676,11 @@ func TestOIDCStartRateLimited(t *testing.T) {
 
 func TestOIDCStartDiscoveryFailureRedirects(t *testing.T) {
 	providerSetAllowPrivateUpstreams(t)
-	srv, store := newTestServer(t)
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	t.Cleanup(failing.Close)
-	enableOIDC(t, store, failing.URL)
+	srv, _ := newOIDCServer(t, enableOIDC(t, failing.URL))
 
 	resp, err := getNoRedirect(t, srv.URL+"/api/auth/oidc/start")
 	if err != nil {
@@ -623,9 +699,8 @@ func TestOIDCStartDiscoveryFailureRedirects(t *testing.T) {
 }
 
 func TestOIDCStartSecureCookieBehindProxy(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, _ := newOIDCServer(t, enableOIDC(t, idp.issuer))
 
 	req, err := http.NewRequest(http.MethodGet, srv.URL+"/api/auth/oidc/start", nil)
 	if err != nil {
@@ -658,9 +733,8 @@ func TestOIDCStartSecureCookieBehindProxy(t *testing.T) {
 }
 
 func TestOIDCStartSecondStartOverwritesCookie(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 
 	state1, cookie1 := startOIDC(t, srv.URL)
 	state2, cookie2 := startOIDC(t, srv.URL)
@@ -691,9 +765,8 @@ func TestOIDCStartSecondStartOverwritesCookie(t *testing.T) {
 }
 
 func TestOIDCStartCleansExpiredStates(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 
 	ctx := context.Background()
 	now := time.Now()
@@ -725,9 +798,8 @@ func TestOIDCStartCleansExpiredStates(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestOIDCCallbackCreatesUserAndSession(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	idp.setClaims(map[string]any{
 		"email":          "alice@example.com",
 		"email_verified": true,
@@ -773,9 +845,8 @@ func TestOIDCCallbackCreatesUserAndSession(t *testing.T) {
 }
 
 func TestOIDCCallbackMatchesExistingAdminAndKeepsRole(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	adminID, _ := seedLoginUser(t, store, "admin", model.RoleAdmin, "admin@corp.test", "pw123456", true)
 	idp.setClaims(map[string]any{
 		"email":          "Admin@Corp.Test ",
@@ -816,9 +887,8 @@ func TestOIDCCallbackMatchesExistingAdminAndKeepsRole(t *testing.T) {
 }
 
 func TestOIDCCallbackUsernameCollisionUsesSuffix(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	_, _ = seedLoginUser(t, store, "alice", model.RoleUser, "other@example.com", "", true)
 	idp.setClaims(map[string]any{
 		"email":          "alice@corp.test",
@@ -839,9 +909,8 @@ func TestOIDCCallbackUsernameCollisionUsesSuffix(t *testing.T) {
 }
 
 func TestOIDCCallbackLongUsernameCollisionKeepsSuffixWithinLimit(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	// 本地部分超过 128 字节，截断后的 128 字节用户名先被占用，触发 -2 后缀。
 	truncatedBase := strings.Repeat("a", 128)
 	_, _ = seedLoginUser(t, store, truncatedBase, model.RoleUser, "other@example.com", "", true)
@@ -868,9 +937,8 @@ func TestOIDCCallbackLongUsernameCollisionKeepsSuffixWithinLimit(t *testing.T) {
 }
 
 func TestOIDCCallbackUserFieldsFallback(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	ctx := context.Background()
 
 	loginWithClaims := func(claims map[string]any) {
@@ -926,9 +994,8 @@ func TestOIDCCallbackUserFieldsFallback(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsDisabledUser(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	id, _ := seedLoginUser(t, store, "alice", model.RoleUser, "alice@example.com", "secret123", false)
 	ctx := context.Background()
 	before, err := store.GetUserByID(ctx, id)
@@ -949,9 +1016,8 @@ func TestOIDCCallbackRejectsDisabledUser(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsProjectType(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	id, _ := seedLoginUser(t, store, "project-account", model.RoleUser, "proj@corp.test", "", true)
 	ctx := context.Background()
 	if _, err := store.UpdateUser(ctx, id, map[string]any{"type": model.UserTypeProject}); err != nil {
@@ -987,9 +1053,8 @@ func TestOIDCCallbackRejectsProjectType(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsMissingOrUnverifiedEmail(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	ctx := context.Background()
 
 	cases := []struct {
@@ -1017,9 +1082,8 @@ func TestOIDCCallbackRejectsMissingOrUnverifiedEmail(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsMissingOrMismatchedCookie(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	ctx := context.Background()
 
 	// 无 Cookie：绑定校验失败且状态行不得被消费。
@@ -1039,9 +1103,8 @@ func TestOIDCCallbackRejectsMissingOrMismatchedCookie(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsReplayedState(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 
 	state, cookie := beginOIDCLogin(t, srv, idp)
 	assertOIDCSuccess(t, doCallback(t, srv, state, "good-code", cookie))
@@ -1057,9 +1120,8 @@ func TestOIDCCallbackRejectsReplayedState(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsExpiredStateAndProviderError(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	ctx := context.Background()
 	now := time.Now()
 
@@ -1093,9 +1155,8 @@ func TestOIDCCallbackRejectsExpiredStateAndProviderError(t *testing.T) {
 }
 
 func TestOIDCCallbackRejectsInvalidIDToken(t *testing.T) {
-	srv, store := newTestServer(t)
 	idp := startMockOIDP(t)
-	enableOIDC(t, store, idp.issuer)
+	srv, store := newOIDCServer(t, enableOIDC(t, idp.issuer))
 	ctx := context.Background()
 
 	// IdP 用 JWKS 之外的密钥签 ID Token。
