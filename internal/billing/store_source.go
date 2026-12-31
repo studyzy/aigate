@@ -140,6 +140,7 @@ func (s *StoreSource) Model(ctx context.Context, modelID uint) (ModelInfo, error
 		EnablePeak:        m.EnablePeakPricing,
 		UseUpstreamCost:   m.UseUpstreamCost,
 		CustomPassthrough: provider.HasProtocolFamily(m.Protocols, provider.FamilyPassthrough),
+		Family:            protocolFamily(m.Protocols),
 	}
 
 	s.mu.Lock()
@@ -179,10 +180,15 @@ func (s *StoreSource) Prices(ctx context.Context, modelID uint) ([]DatedPrice, e
 			ID:          p.ID,
 			EffectiveAt: p.EffectiveAt,
 			Base: BasePrice{
-				Input:      p.BaseInputNanos,
-				Output:     p.BaseOutputNanos,
-				CacheRead:  p.BaseCacheReadNanos,
-				CacheWrite: p.BaseCacheWriteNanos,
+				Input:          p.BaseInputNanos,
+				Output:         p.BaseOutputNanos,
+				CacheRead:      p.BaseCacheReadNanos,
+				CacheWrite:     p.BaseCacheWriteNanos,
+				InputCharacter: p.BaseInputCharacterNanos,
+				InputAudio:     p.BaseInputAudioNanos,
+				OutputAudio:    p.BaseOutputAudioNanos,
+				InputSecond:    p.BaseInputSecondNanos,
+				OutputSecond:   p.BaseOutputSecondNanos,
 			},
 			Rates:          convertRates(snap.Rates),
 			Schedule:       sched,
@@ -198,6 +204,19 @@ func (s *StoreSource) Prices(ctx context.Context, modelID uint) ([]DatedPrice, e
 	s.prices[modelID] = cacheEntry[[]DatedPrice]{value: out, expiresAt: s.expiry()}
 	s.mu.Unlock()
 	return out, nil
+}
+
+// protocolFamily 把模型协议集合映射为音频计价家族：命中 speech / transcription 返回对应族名，
+// 其它（含 chat）返回空串；多协议同时命中时与 provider.ModeForProtocols 一致优先 speech。
+func protocolFamily(protocols []string) string {
+	switch {
+	case provider.HasProtocolFamily(protocols, provider.FamilySpeech):
+		return FamilySpeech
+	case provider.HasProtocolFamily(protocols, provider.FamilyTranscription):
+		return FamilyTranscription
+	default:
+		return ""
+	}
 }
 
 // convertRates 把存储层的扩展费率行逐字段映射为计费包的 Rate。

@@ -542,16 +542,23 @@ func (s *Store) ListAIModelPriceRates(ctx context.Context, priceID uint) ([]AIMo
 	return rates, nil
 }
 
-// UpdateAIModelPriceForCorrection 覆盖更新价目快照的 peak_hours 与 4 个基础价列（仅纠错路径使用）。
-func (s *Store) UpdateAIModelPriceForCorrection(ctx context.Context, id uint, peakHours string, baseInput, baseOutput, baseCacheRead, baseCacheWrite int64) error {
+// UpdateAIModelPriceForCorrection 覆盖更新价目快照的 peak_hours 与全部 9 个基础价列（仅纠错路径使用）。
+func (s *Store) UpdateAIModelPriceForCorrection(ctx context.Context, id uint, peakHours string,
+	baseInput, baseOutput, baseCacheRead, baseCacheWrite,
+	baseInputCharacter, baseInputAudio, baseOutputAudio, baseInputSecond, baseOutputSecond int64) error {
 	err := s.db.WithContext(ctx).Model(&AIModelPrice{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"peak_hours":             peakHours,
-			"base_input_nanos":       baseInput,
-			"base_output_nanos":      baseOutput,
-			"base_cache_read_nanos":  baseCacheRead,
-			"base_cache_write_nanos": baseCacheWrite,
+			"peak_hours":                 peakHours,
+			"base_input_nanos":           baseInput,
+			"base_output_nanos":          baseOutput,
+			"base_cache_read_nanos":      baseCacheRead,
+			"base_cache_write_nanos":     baseCacheWrite,
+			"base_input_character_nanos": baseInputCharacter,
+			"base_input_audio_nanos":     baseInputAudio,
+			"base_output_audio_nanos":    baseOutputAudio,
+			"base_input_second_nanos":    baseInputSecond,
+			"base_output_second_nanos":   baseOutputSecond,
 		}).Error
 	if err != nil {
 		return fmt.Errorf("update ai model price for correction: %w", err)

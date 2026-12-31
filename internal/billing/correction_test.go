@@ -662,6 +662,41 @@ func TestCorrectPrice_ValidationFailuresMakeNoChanges(t *testing.T) {
 			},
 		},
 		{
+			name: "negative input character base",
+			in: billing.PriceCorrection{
+				PeakHours: "{}",
+				Base:      billing.BasePrice{InputCharacter: -1},
+			},
+		},
+		{
+			name: "negative input audio base",
+			in: billing.PriceCorrection{
+				PeakHours: "{}",
+				Base:      billing.BasePrice{InputAudio: -1},
+			},
+		},
+		{
+			name: "negative output audio base",
+			in: billing.PriceCorrection{
+				PeakHours: "{}",
+				Base:      billing.BasePrice{OutputAudio: -1},
+			},
+		},
+		{
+			name: "negative input second base",
+			in: billing.PriceCorrection{
+				PeakHours: "{}",
+				Base:      billing.BasePrice{InputSecond: -1},
+			},
+		},
+		{
+			name: "negative output second base",
+			in: billing.PriceCorrection{
+				PeakHours: "{}",
+				Base:      billing.BasePrice{OutputSecond: -1},
+			},
+		},
+		{
 			name: "negative rate",
 			in: billing.PriceCorrection{
 				PeakHours: "{}",
@@ -1806,5 +1841,108 @@ func TestCorrectPrice_CustomPricingRejected(t *testing.T) {
 	}
 	if n := countRawRows(t, raw, "ai_model_price_corrections"); n != 0 {
 		t.Fatalf("ai_model_price_corrections = %d, want 0", n)
+	}
+}
+
+// TestCorrectionAudioUsageRecalculated 钉住音频价目纠错：修改 OutputAudio 后，
+// 快照头新列持久化、前后快照 JSON 带 5 个新字段，含音频用量的归算明细按音频公式重算并更新汇总。
+func TestCorrectionAudioUsageRecalculated(t *testing.T) {
+	store, raw := newCorrectionTestStore(t)
+	ctx := context.Background()
+	m := &model.AIModel{
+		ModelType: model.AIModelKindUp, ModelID: "m-audio-correction", ModelName: "m-audio-correction",
+		URL: "https://upstream.example/v1", Currency: "CNY",
+		Protocols: []string{protocol.TypeOpenAISpeech}, QuotaDay: -1, Enabled: true,
+	}
+	if err := store.CreateProviderModel(ctx, m); err != nil {
+		t.Fatalf("create provider model: %v", err)
+	}
+	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	p := &model.AIModelPrice{
+		ProviderModelID:      m.ID,
+		Currency:             "CNY",
+		EffectiveAt:          at,
+		PeakHours:            "{}",
+		BaseInputNanos:       1_000_000,
+		BaseOutputNanos:      2_000_000,
+		BaseOutputAudioNanos: 12_000_000,
+	}
+	if err := store.CreateProviderModelPrice(ctx, p, nil); err != nil {
+		t.Fatalf("create price: %v", err)
+	}
+	created := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	computed := &model.LLMUsageLog{
+		APIKeyID:              2,
+		UserID:                1,
+		ProviderModelID:       m.ID,
+		ServiceModelID:        3,
+		GroupID:               4,
+		PromptTokens:          10,
+		CompletionTokens:      20,
+		TotalTokens:           30,
+		CompletionAudioTokens: 20,
+		CostVendorNanos:       250,
+		CostPlatformNanos:     250,
+		PriceID:               p.ID,
+		PricingPeriod:         "",
+		PricingSource:         model.PricingSourceComputed,
+		FXRateMicros:          1_000_000,
+		CreatedAt:             created,
+	}
+	computed.SetCountTowardQuota(true)
+	if err := store.InsertUsageLog(ctx, computed); err != nil {
+		t.Fatalf("insert usage: %v", err)
+	}
+	if err := store.UpsertDailyUsage(ctx, computed); err != nil {
+		t.Fatalf("upsert daily usage: %v", err)
+	}
+
+	correction := billing.PriceCorrection{
+		PeakHours: "{}",
+		Base: billing.BasePrice{
+			Input: 1_000_000, Output: 2_000_000, OutputAudio: 24_000_000,
+		},
+	}
+	res, err := billing.CorrectPrice(ctx, store, p.ID, correction)
+	if err != nil {
+		t.Fatalf("CorrectPrice: %v", err)
+	}
+	if res.AffectedUsageCount != 1 || res.SkippedUpstreamCount != 0 || res.PeakHoursChanged {
+		t.Fatalf("result = %+v, want affected=1 skipped=0 peak_hours_changed=false", res)
+	}
+	rows, err := store.ListUsageLogsByPriceSource(ctx, p.ID, model.PricingSourceComputed, 0, 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("computed rows = %+v err=%v", rows, err)
+	}
+	// 新价：输入文本 10×1M/1M=10，输出音频 20×24M/1M=480，合计 490。
+	if rows[0].CostVendorNanos != 490 || rows[0].CostPlatformNanos != 490 {
+		t.Fatalf("recomputed audio costs = %d/%d, want 490/490", rows[0].CostVendorNanos, rows[0].CostPlatformNanos)
+	}
+	header, err := store.GetProviderModelPrice(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("get price: %v", err)
+	}
+	if header.BaseOutputAudioNanos != 24_000_000 || header.BaseInputNanos != 1_000_000 || header.BaseOutputNanos != 2_000_000 {
+		t.Fatalf("header after correction = %+v", header)
+	}
+	summary := findUsageSummary(t, store, m.ID, 3)
+	if summary.CostVendorNanos != 490 || summary.CostPlatformNanos != 490 {
+		t.Fatalf("daily summary = %d/%d, want 490/490", summary.CostVendorNanos, summary.CostPlatformNanos)
+	}
+	var recs []model.AIModelPriceCorrection
+	if err := raw.Order("id ASC").Find(&recs).Error; err != nil {
+		t.Fatalf("list corrections: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("corrections = %d, want 1", len(recs))
+	}
+	for _, key := range []string{"input_character_nanos", "input_audio_nanos", "output_audio_nanos", "input_second_nanos", "output_second_nanos"} {
+		if !strings.Contains(recs[0].BeforeJSON, "\""+key+"\"") || !strings.Contains(recs[0].AfterJSON, "\""+key+"\"") {
+			t.Fatalf("snapshot JSON missing %s: before=%s after=%s", key, recs[0].BeforeJSON, recs[0].AfterJSON)
+		}
+	}
+	if !strings.Contains(recs[0].BeforeJSON, "\"output_audio_nanos\":\"12000000\"") ||
+		!strings.Contains(recs[0].AfterJSON, "\"output_audio_nanos\":\"24000000\"") {
+		t.Fatalf("audio base prices must be JSON strings: before=%s after=%s", recs[0].BeforeJSON, recs[0].AfterJSON)
 	}
 }

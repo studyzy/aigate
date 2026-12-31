@@ -172,10 +172,14 @@ func newUsageID() string {
 // 金额溢出饱和到 MaxInt64 时仅告警，落库保留饱和值。
 func (r *Recorder) bill(ctx context.Context, entry *model.LLMUsageLog) {
 	res, err := r.biller.Compute(ctx, entry.ProviderModelID, billing.Input{
-		At:           entry.CreatedAt,
-		Tokens:       billing.ToTokens(entry.PromptCacheReadTokens, entry.PromptCacheWriteTokens, entry.PromptTokens, entry.CompletionTokens),
-		Quantity:     entry.UsageQuantity,
-		ReportedCost: entry.ReportedCost,
+		At:                    entry.CreatedAt,
+		Tokens:                billing.ToTokens(entry.PromptCacheReadTokens, entry.PromptCacheWriteTokens, entry.PromptTokens, entry.CompletionTokens),
+		Quantity:              entry.UsageQuantity,
+		ReportedCost:          entry.ReportedCost,
+		InputCharacters:       int64(entry.InputCharacters),
+		PromptAudioTokens:     int64(entry.PromptAudioTokens),
+		CompletionAudioTokens: int64(entry.CompletionAudioTokens),
+		InputAudioSeconds:     entry.InputAudioSeconds,
 	})
 	if err != nil {
 		slog.Warn("usage billing failed, storing zero cost",

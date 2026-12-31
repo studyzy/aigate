@@ -32,6 +32,8 @@ type ModelInfo struct {
 	// 用于按协议族选择价目口径：非 custom 模型忽略自定义计价快照，
 	// custom 模型只接受自定义计价快照。
 	CustomPassthrough bool
+	// Family 是模型所属的音频计价家族（speech / transcription）；其它模型为空。
+	Family string
 }
 
 // Source 是计价引擎的全部数据来源。引擎本身不访问数据库、不读时钟，
@@ -60,6 +62,11 @@ type Input struct {
 	Quantity int64
 	// ReportedCost 是上游自报的本次成本（币种单位）；nil 表示上游未报。
 	ReportedCost *float64
+	// 音频计量：输入字符数、输入/输出音频 token、输入音频秒；非音频请求为 0。
+	InputCharacters       int64
+	PromptAudioTokens     int64
+	CompletionAudioTokens int64
+	InputAudioSeconds     float64
 }
 
 // Result 是一次计价的结果。
@@ -105,7 +112,8 @@ func NewEngine(src Source, loc *time.Location) *Engine {
 // 计费口径：选价按模型协议族判定（见 selectEffectivePrice）——非 custom-passthrough 模型
 // 只选 PricingMode 为空的 token 快照，协议切换后遗留的自定义快照不参与计费；
 // custom-passthrough 模型取最新生效快照并要求其为自定义计价。选中自定义快照时按快照单价
-// × in.Quantity 自算，忽略上游自报、峰谷与基础价/费率，且不读取日历。token 计价按上游
+// × in.Quantity 自算，忽略上游自报、峰谷与基础价/费率，且不读取日历。音频模型
+// （mi.Family 为 speech / transcription）自算时走音频公式，忽略峰谷与扩展费率档位。token 计价按上游
 // 自报优先（UseUpstreamCost 且 ReportedCost > 0），否则按记账时刻判定峰谷后取对应费率自算；
 // 峰谷时段无法评估时 fail-closed 按高峰价计价。两种口径共用后续币种折算与平台金额逻辑。
 //
@@ -147,27 +155,34 @@ func (e *Engine) Compute(ctx context.Context, modelID uint, in Input) (Result, e
 			res.FromUpstream = true
 			res.PricingPeriod = ""
 		default:
-			// 未启用峰谷定价的模型恒按 period=""（基础价与通配费率行）计价，从不高价计价；
-			// 启用后时段不可评估时 period 保持 peak——fail-closed 取高峰价，绝不静默打折。
-			period := ""
-			if mi.EnablePeak {
-				// 取 48 小时窗口，覆盖跨午夜窗口在前一天开始的情形；先置 peak 作 fail-closed 兜底。
-				period = "peak"
-				cal, err := e.src.Calendar(ctx, in.At.Add(-calendarLookback), in.At)
-				if err != nil {
-					return Result{}, fmt.Errorf("load calendar for model %d: %w", modelID, err)
-				}
-				if p, evaluable := IsPeak(in.At, selected.Schedule, cal); evaluable {
-					if p {
-						period = "peak"
-					} else {
-						period = "offpeak"
+			if cost, ok := audioCostNanos(in, selected.Base, mi.Family); ok {
+				// 音频模型（speech / transcription）：按音频公式自算，忽略峰谷与扩展费率档位。
+				res.VendorNanos = cost
+				res.PricingPeriod = ""
+				res.Peak = false
+			} else {
+				// 未启用峰谷定价的模型恒按 period=""（基础价与通配费率行）计价，从不高价计价；
+				// 启用后时段不可评估时 period 保持 peak——fail-closed 取高峰价，绝不静默打折。
+				period := ""
+				if mi.EnablePeak {
+					// 取 48 小时窗口，覆盖跨午夜窗口在前一天开始的情形；先置 peak 作 fail-closed 兜底。
+					period = "peak"
+					cal, err := e.src.Calendar(ctx, in.At.Add(-calendarLookback), in.At)
+					if err != nil {
+						return Result{}, fmt.Errorf("load calendar for model %d: %w", modelID, err)
+					}
+					if p, evaluable := IsPeak(in.At, selected.Schedule, cal); evaluable {
+						if p {
+							period = "peak"
+						} else {
+							period = "offpeak"
+						}
 					}
 				}
+				res.PricingPeriod = period
+				res.Peak = period == "peak"
+				res.VendorNanos = CostNanos(in.Tokens, selected.Base, selected.Rates, period)
 			}
-			res.PricingPeriod = period
-			res.Peak = period == "peak"
-			res.VendorNanos = CostNanos(in.Tokens, selected.Base, selected.Rates, period)
 		}
 	}
 

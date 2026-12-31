@@ -55,7 +55,10 @@ func (e *Engine) EstimatePlatformNanos(ctx context.Context, modelID uint, at tim
 	case model.PricingModeField:
 		qty = 0
 	}
-	res, err := e.Compute(ctx, modelID, Input{At: at, Tokens: tokens, Quantity: qty})
+	res, err := e.Compute(ctx, modelID, Input{
+		At: at, Tokens: tokens, Quantity: qty,
+		InputCharacters: tokens.InputCharacters, InputAudioSeconds: tokens.InputAudioSeconds,
+	})
 	if err != nil {
 		return 0, err
 	}

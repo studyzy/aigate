@@ -56,10 +56,15 @@ type priceCorrectionSnapshotJSON struct {
 }
 
 type priceCorrectionBaseJSON struct {
-	InputNanos      int64 `json:"input_nanos,string"`
-	OutputNanos     int64 `json:"output_nanos,string"`
-	CacheReadNanos  int64 `json:"cache_read_nanos,string"`
-	CacheWriteNanos int64 `json:"cache_write_nanos,string"`
+	InputNanos          int64 `json:"input_nanos,string"`
+	OutputNanos         int64 `json:"output_nanos,string"`
+	CacheReadNanos      int64 `json:"cache_read_nanos,string"`
+	CacheWriteNanos     int64 `json:"cache_write_nanos,string"`
+	InputCharacterNanos int64 `json:"input_character_nanos,string"`
+	InputAudioNanos     int64 `json:"input_audio_nanos,string"`
+	OutputAudioNanos    int64 `json:"output_audio_nanos,string"`
+	InputSecondNanos    int64 `json:"input_second_nanos,string"`
+	OutputSecondNanos   int64 `json:"output_second_nanos,string"`
 }
 
 type priceCorrectionRateJSON struct {
@@ -139,10 +144,15 @@ func buildPriceCorrectionSnapshot(h model.AIModelPrice, base BasePrice, rates []
 		EffectiveAt:     h.EffectiveAt.UTC().Format(time.RFC3339Nano),
 		PeakHours:       peakHours,
 		Base: priceCorrectionBaseJSON{
-			InputNanos:      base.Input,
-			OutputNanos:     base.Output,
-			CacheReadNanos:  base.CacheRead,
-			CacheWriteNanos: base.CacheWrite,
+			InputNanos:          base.Input,
+			OutputNanos:         base.Output,
+			CacheReadNanos:      base.CacheRead,
+			CacheWriteNanos:     base.CacheWrite,
+			InputCharacterNanos: base.InputCharacter,
+			InputAudioNanos:     base.InputAudio,
+			OutputAudioNanos:    base.OutputAudio,
+			InputSecondNanos:    base.InputSecond,
+			OutputSecondNanos:   base.OutputSecond,
 		},
 		Rates: normalizedRates,
 	}
@@ -176,7 +186,9 @@ func normalizePriceCorrection(in PriceCorrection) (PriceCorrection, []model.AIMo
 	if err := model.ValidatePriceRates(modelRates); err != nil {
 		return PriceCorrection{}, nil, PeakSchedule{}, err
 	}
-	if in.Base.Input < 0 || in.Base.Output < 0 || in.Base.CacheRead < 0 || in.Base.CacheWrite < 0 {
+	if in.Base.Input < 0 || in.Base.Output < 0 || in.Base.CacheRead < 0 || in.Base.CacheWrite < 0 ||
+		in.Base.InputCharacter < 0 || in.Base.InputAudio < 0 || in.Base.OutputAudio < 0 ||
+		in.Base.InputSecond < 0 || in.Base.OutputSecond < 0 {
 		return PriceCorrection{}, nil, PeakSchedule{}, model.NewValidationError("base prices must not be negative")
 	}
 	normalizedPeakHours, err := NormalizePeakHours(in.PeakHours)
@@ -229,10 +241,15 @@ func correctPriceInTx(ctx context.Context, tx *model.Store, priceID uint, in Pri
 		return res, err
 	}
 	beforeJSON, err := buildPriceCorrectionSnapshot(oldHeader, BasePrice{
-		Input:      oldHeader.BaseInputNanos,
-		Output:     oldHeader.BaseOutputNanos,
-		CacheRead:  oldHeader.BaseCacheReadNanos,
-		CacheWrite: oldHeader.BaseCacheWriteNanos,
+		Input:          oldHeader.BaseInputNanos,
+		Output:         oldHeader.BaseOutputNanos,
+		CacheRead:      oldHeader.BaseCacheReadNanos,
+		CacheWrite:     oldHeader.BaseCacheWriteNanos,
+		InputCharacter: oldHeader.BaseInputCharacterNanos,
+		InputAudio:     oldHeader.BaseInputAudioNanos,
+		OutputAudio:    oldHeader.BaseOutputAudioNanos,
+		InputSecond:    oldHeader.BaseInputSecondNanos,
+		OutputSecond:   oldHeader.BaseOutputSecondNanos,
 	}, convertRates(oldRates))
 	if err != nil {
 		return res, err
@@ -251,7 +268,9 @@ func correctPriceInTx(ctx context.Context, tx *model.Store, priceID uint, in Pri
 	}
 
 	if err := tx.UpdateAIModelPriceForCorrection(ctx, priceID, in.PeakHours,
-		in.Base.Input, in.Base.Output, in.Base.CacheRead, in.Base.CacheWrite); err != nil {
+		in.Base.Input, in.Base.Output, in.Base.CacheRead, in.Base.CacheWrite,
+		in.Base.InputCharacter, in.Base.InputAudio, in.Base.OutputAudio,
+		in.Base.InputSecond, in.Base.OutputSecond); err != nil {
 		return res, err
 	}
 	if err := tx.ReplaceAIModelPriceRates(ctx, priceID, modelRates); err != nil {
@@ -267,8 +286,13 @@ func correctPriceInTx(ctx context.Context, tx *model.Store, priceID uint, in Pri
 			return res, err
 		}
 	}
+	family, err := loadCorrectionFamily(ctx, tx, oldHeader.ProviderModelID)
+	if err != nil {
+		return res, err
+	}
 	affected, err := recomputeComputedUsage(ctx, tx, priceID, usageRecalcConfig{
 		base:            in.Base,
+		family:          family,
 		rates:           in.Rates,
 		recheckPeak:     peakChanged,
 		schedule:        newSchedule,
@@ -340,11 +364,21 @@ func CorrectPriceGroup(ctx context.Context, store *model.Store, groupID, priceID
 // usageRecalcConfig 描述一次按当前价目快照重算自算用量的参数。
 type usageRecalcConfig struct {
 	base            BasePrice
+	family          string
 	rates           []Rate
 	recheckPeak     bool
 	schedule        PeakSchedule
 	calendar        Calendar
 	updateUnchanged bool
+}
+
+// loadCorrectionFamily 读取价目归属模型的音频计价家族（speech / transcription / 空）。
+func loadCorrectionFamily(ctx context.Context, tx *model.Store, providerModelID uint) (string, error) {
+	m, err := tx.GetProviderModel(ctx, providerModelID)
+	if err != nil {
+		return "", fmt.Errorf("load provider model %d: %w", providerModelID, err)
+	}
+	return protocolFamily(m.Protocols), nil
 }
 
 // loadCorrectionCalendar 读取与某价目快照历史自算用量时间范围匹配的计费日历。
@@ -422,15 +456,29 @@ func recomputeComputedUsage(ctx context.Context, tx *model.Store, priceID uint, 
 		for i := range rows {
 			row := rows[i]
 			tok := ToTokens(row.PromptCacheReadTokens, row.PromptCacheWriteTokens, row.PromptTokens, row.CompletionTokens)
-			period := row.PricingPeriod
-			if cfg.recheckPeak && period != "" {
-				// 不可评估时保持 peak：与数据面一致 fail-closed 取高峰价。
-				period = model.PricingPeriodPeak
-				if peak, evaluable := IsPeak(row.CreatedAt, cfg.schedule, cfg.calendar); evaluable && !peak {
-					period = model.PricingPeriodOffpeak
-				}
+			in := Input{
+				Tokens:                tok,
+				InputCharacters:       int64(row.InputCharacters),
+				PromptAudioTokens:     int64(row.PromptAudioTokens),
+				CompletionAudioTokens: int64(row.CompletionAudioTokens),
+				InputAudioSeconds:     row.InputAudioSeconds,
 			}
-			vendor := CostNanos(tok, cfg.base, cfg.rates, period)
+			period := row.PricingPeriod
+			var vendor int64
+			if audioCost, ok := audioCostNanos(in, cfg.base, cfg.family); ok {
+				// 音频模型走音频公式，与数据面一致不使用峰谷时段。
+				vendor = audioCost
+				period = ""
+			} else {
+				if cfg.recheckPeak && period != "" {
+					// 不可评估时保持 peak：与数据面一致 fail-closed 取高峰价。
+					period = model.PricingPeriodPeak
+					if peak, evaluable := IsPeak(row.CreatedAt, cfg.schedule, cfg.calendar); evaluable && !peak {
+						period = model.PricingPeriodOffpeak
+					}
+				}
+				vendor = CostNanos(tok, cfg.base, cfg.rates, period)
+			}
 			platform := int64(0)
 			if row.FXRateMicros > 0 {
 				platform = ConvertNanos(vendor, row.FXRateMicros)
@@ -548,13 +596,23 @@ func ResyncPriceUsage(ctx context.Context, store *model.Store, priceID uint, rec
 				return err
 			}
 		}
+		family, err := loadCorrectionFamily(ctx, tx, header.ProviderModelID)
+		if err != nil {
+			return err
+		}
 		resynced, err = recomputeComputedUsage(ctx, tx, priceID, usageRecalcConfig{
 			base: BasePrice{
-				Input:      header.BaseInputNanos,
-				Output:     header.BaseOutputNanos,
-				CacheRead:  header.BaseCacheReadNanos,
-				CacheWrite: header.BaseCacheWriteNanos,
+				Input:          header.BaseInputNanos,
+				Output:         header.BaseOutputNanos,
+				CacheRead:      header.BaseCacheReadNanos,
+				CacheWrite:     header.BaseCacheWriteNanos,
+				InputCharacter: header.BaseInputCharacterNanos,
+				InputAudio:     header.BaseInputAudioNanos,
+				OutputAudio:    header.BaseOutputAudioNanos,
+				InputSecond:    header.BaseInputSecondNanos,
+				OutputSecond:   header.BaseOutputSecondNanos,
 			},
+			family:          family,
 			rates:           convertRates(rateRows),
 			recheckPeak:     recheckPeak,
 			schedule:        schedule,
