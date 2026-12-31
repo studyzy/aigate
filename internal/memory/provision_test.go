@@ -77,6 +77,10 @@ type provCoreMock struct {
 	seq            int
 	teamCreateCode int
 	teamCreateMsg  string
+	userCreateCode int
+	userCreateMsg  string
+	hookOnce       sync.Once
+	onTeamList     func()
 }
 
 func newProvCoreMock() *provCoreMock {
@@ -154,6 +158,13 @@ func (m *provCoreMock) handler() http.Handler {
 				return
 			}
 			m.mu.Lock()
+			if m.userCreateCode != 0 {
+				code, msg := m.userCreateCode, m.userCreateMsg
+				m.userCreateCode = 0
+				m.mu.Unlock()
+				m.writeJSON(w, code, map[string]any{"code": code, "message": msg})
+				return
+			}
 			if _, exists := m.users[uid]; exists {
 				m.mu.Unlock()
 				m.writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "message": "duplicate user_id"})
@@ -193,6 +204,9 @@ func (m *provCoreMock) handler() http.Handler {
 			m.mu.Unlock()
 			m.okData(w, map[string]any{"key_id": k.KeyID, "key_value": k.KeyValue})
 		case "/v3/meta/team/list":
+			if m.onTeamList != nil {
+				m.hookOnce.Do(m.onTeamList)
+			}
 			name := provStr(body["name"])
 			items := make([]map[string]any, 0)
 			m.mu.Lock()
@@ -223,8 +237,9 @@ func (m *provCoreMock) handler() http.Handler {
 		case "/v3/meta/agent/list":
 			m.mu.Lock()
 			items := make([]map[string]any, 0)
+			ownerFilter := provStr(body["owner_user_id"])
 			for _, a := range m.agents {
-				if a.TeamID == provStr(body["team_id"]) && a.Name == provStr(body["name"]) {
+				if a.TeamID == provStr(body["team_id"]) && a.Name == provStr(body["name"]) && a.Status == provStr(body["status"]) && (ownerFilter == "" || a.OwnerUserID == ownerFilter) {
 					items = append(items, map[string]any{"agent_id": a.AgentID, "status": a.Status, "name": a.Name})
 				}
 			}
@@ -676,6 +691,115 @@ func TestProvisionProjectAndUserNamespaceIsolation(t *testing.T) {
 	if !seenExt["aigate:7"] || !seenExt["aigate:8"] {
 		t.Errorf("expected external_id aigate:7 and aigate:8, got %v", seenExt)
 	}
+}
+
+func TestProvisionRetryCandidatesAreNotCompounded(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 42, Username: "retryname", Type: "user", Enabled: true})
+	// 前 2 次冲突且 find-by-external 未命中（模拟候选被占），第 3 次成功。
+	f.core.users["retryname"] = provUser{UserID: "retryname", Username: "other1", ExternalID: "ext:1", DefaultKey: "k1"}
+	f.core.users["retryname-u42"] = provUser{UserID: "retryname-u42", Username: "other2", ExternalID: "ext:2", DefaultKey: "k2"}
+
+	if err := f.p.ProvisionNow(context.Background(), 42); err != nil {
+		t.Fatalf("ProvisionNow: %v", err)
+	}
+	var tried []string
+	for _, c := range f.core.snapshotCalls() {
+		if c.Path == "/v3/meta/user/create" {
+			tried = append(tried, provStr(c.Body["user_id"]))
+		}
+	}
+	want := []string{"retryname", "retryname-u42", "retryname-u42-2"}
+	if strings.Join(tried, ",") != strings.Join(want, ",") {
+		t.Fatalf("create candidates = %v, want clean non-compounded %v", tried, want)
+	}
+	if row := f.repo.getRow(42); row == nil || row.rec.MemoryUserID != "retryname-u42-2" {
+		t.Fatalf("row = %+v, want memory_user_id retryname-u42-2", row)
+	}
+}
+
+func TestProvisionClearsStaleUserKeyWhenMemoryUserID404(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 7, Username: "newname", Type: "user", Enabled: true})
+	// 本地残留 MemoryUserID="deleted-old" 与旧用户的 default key；Core 中 deleted-old 已 404，
+	// 而 find-by-external("aigate:7") 指向已存在的 Core 用户 "found-existing"。
+	f.repo.putRow(&provRow{
+		rec: memory.MappingRecord{UserID: 7, MemoryUserID: "deleted-old", UserKeyPlain: "uk-OLD-user", Status: "pending"},
+	})
+	f.core.users["found-existing"] = provUser{UserID: "found-existing", Username: "found-existing", ExternalID: "aigate:7", DefaultKey: "uk-found"}
+
+	if err := f.p.ProvisionNow(context.Background(), 7); err != nil {
+		t.Fatalf("ProvisionNow: %v", err)
+	}
+	// 因为本地 UserKeyPlain 已失效清空，应当签发临时 key（不带旧 key），team/create 绝不使用 uk-OLD-user。
+	for _, c := range f.core.snapshotCalls() {
+		if c.Path == "/v3/meta/team/create" && c.UserKey == "uk-OLD-user" {
+			t.Fatal("team/create used stale UserKeyPlain from a 404'd memory_user_id")
+		}
+	}
+	if f.core.countPath("/v3/meta/user-key/create") != 1 {
+		t.Errorf("expected 1 temp user-key/create, got %d", f.core.countPath("/v3/meta/user-key/create"))
+	}
+	row := f.repo.getRow(7)
+	if row == nil || row.rec.Status != "active" || row.rec.MemoryUserID != "found-existing" {
+		t.Fatalf("row = %+v, want active found-existing", row)
+	}
+}
+
+func TestProvisionRevokesTempKeyWhenCtxCancelled(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 3, Username: "studyzy", Type: "user", Enabled: true})
+	f.repo.putRow(&provRow{
+		rec: memory.MappingRecord{UserID: 3, MemoryUserID: "studyzy", Status: "pending"},
+	})
+	f.core.users["studyzy"] = provUser{UserID: "studyzy", Username: "studyzy", ExternalID: "aigate:3"}
+
+	callerCtx, cancelCaller := context.WithCancel(context.Background())
+	f.core.onTeamList = func() {
+		// 在开通流程进行到 team/list 时取消调用方 ctx。
+		cancelCaller()
+	}
+
+	if err := f.p.ProvisionNow(callerCtx, 3); err != nil {
+		t.Fatalf("ProvisionNow must not be interrupted by caller ctx cancel: %v", err)
+	}
+	// 验证取消后的 callerCtx 确实已取消，且吊销请求在真实服务器端被处理（即 revoke 未被取消上下文阻断）。
+	select {
+	case <-callerCtx.Done():
+	default:
+		t.Fatal("expected callerCtx to be cancelled")
+	}
+	for _, c := range f.core.snapshotCalls() {
+		if c.Path == "/v3/meta/agent/list" {
+			if c.Body["owner_user_id"] != "studyzy" || c.Body["status"] != "active" {
+				t.Errorf("agent/list body filter = %v, want owner_user_id=studyzy and status=active", c.Body)
+			}
+		}
+	}
+	f.core.mu.Lock()
+	defer f.core.mu.Unlock()
+	for id, k := range f.core.keys {
+		if k.Name == "aigate-provision-tmp" && !k.Revoked {
+			t.Errorf("temp key %s was not revoked after caller ctx cancel", id)
+		}
+	}
+}
+
+func TestProvisionerConcurrentStartStopNoRace(t *testing.T) {
+	f := newProvFixture(t, memory.UserRef{ID: 31, Username: "concuser", Type: "user", Enabled: true})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			f.p.Start()
+		}()
+		go func(i int) {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+			defer cancel()
+			f.p.Stop(ctx)
+			f.p.Enqueue(uint(100 + i))
+		}(i)
+	}
+	wg.Wait()
 }
 
 func TestProvisionerEnqueueNonBlockingAndStop(t *testing.T) {

@@ -105,10 +105,11 @@ type Provisioner struct {
 	cfg  Config
 	deps ProvisionerDeps
 
-	baseCtx context.Context
-	cancel  context.CancelFunc
-	queue   chan uint
-	stopCh  chan struct{}
+	baseCtx  context.Context
+	cancel   context.CancelFunc
+	queue    chan uint
+	stopCh   chan struct{}
+	stopDone chan struct{}
 
 	startOnce sync.Once
 	stopOnce  sync.Once
@@ -122,12 +123,13 @@ type Provisioner struct {
 func NewProvisioner(cfg Config, deps ProvisionerDeps) *Provisioner {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Provisioner{
-		cfg:     cfg,
-		deps:    deps,
-		baseCtx: ctx,
-		cancel:  cancel,
-		queue:   make(chan uint, provisionQueueCap),
-		stopCh:  make(chan struct{}),
+		cfg:      cfg,
+		deps:     deps,
+		baseCtx:  ctx,
+		cancel:   cancel,
+		queue:    make(chan uint, provisionQueueCap),
+		stopCh:   make(chan struct{}),
+		stopDone: make(chan struct{}),
 	}
 }
 
@@ -155,17 +157,16 @@ func (p *Provisioner) Start() {
 		return
 	}
 	p.startOnce.Do(func() {
+		// wg.Add 必须与 p.stopped 检查处于同一个 p.mu 临界区，避免与 Stop 的 wg.Wait 竞态。
 		p.mu.Lock()
-		stopped := p.stopped
-		p.mu.Unlock()
-		if stopped {
+		defer p.mu.Unlock()
+		if p.stopped {
 			return
 		}
+		p.wg.Add(provisionWorkers + 1)
 		for i := 0; i < provisionWorkers; i++ {
-			p.wg.Add(1)
 			go p.runWorker()
 		}
-		p.wg.Add(1)
 		go p.runInitialScan()
 	})
 }
@@ -217,21 +218,31 @@ func (p *Provisioner) Stop(ctx context.Context) {
 		ctx = context.Background()
 	}
 	p.stopOnce.Do(func() {
-		p.mu.Lock()
-		p.stopped = true
-		close(p.stopCh)
-		p.mu.Unlock()
+		go func() {
+			// 先在 p.mu 下置 stopped=true，阻止后续 Start 的 wg.Add 与 Enqueue 投递，再等待 wg。
+			p.mu.Lock()
+			p.stopped = true
+			close(p.stopCh)
+			p.mu.Unlock()
+
+			done := make(chan struct{})
+			go func() {
+				p.wg.Wait()
+				close(done)
+			}()
+			select {
+			case <-done:
+				p.cancel()
+			case <-ctx.Done():
+				p.cancel()
+				<-done
+			}
+			close(p.stopDone)
+		}()
 	})
-	done := make(chan struct{})
-	go func() {
-		p.wg.Wait()
-		close(done)
-	}()
 	select {
-	case <-done:
-		p.cancel()
+	case <-p.stopDone:
 	case <-ctx.Done():
-		p.cancel()
 	}
 }
 
@@ -314,6 +325,9 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 			var cse *CoreStatusError
 			if errors.As(err, &cse) && cse.HTTPStatus == http.StatusNotFound {
 				memoryUserID = ""
+				// 旧 memory_user_id 已不存在，原 UserKeyPlain 属于旧用户，必须清空防止串号。
+				userKey = ""
+				rec.UserKeyPlain = ""
 			} else {
 				return err
 			}
@@ -327,16 +341,20 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 			return err
 		}
 		if foundID != "" {
+			if foundID != rec.MemoryUserID {
+				userKey = ""
+			}
 			memoryUserID = foundID
 		}
 	}
 
 	// 3. 不存在则按候选名创建；候选冲突（500/非限额 409）回查后换后缀重试。
 	if memoryUserID == "" {
-		candidate := provisionCandidate(u)
+		baseCandidate := provisionCandidate(u)
+		candidate := baseCandidate
 		for attempt := 0; attempt < 3; attempt++ {
 			if attempt > 0 {
-				candidate = provisionRetryCandidate(candidate, userID, attempt)
+				candidate = provisionRetryCandidate(baseCandidate, userID, attempt)
 			}
 			data, createErr := p.deps.Meta.PostMeta(taskCtx, "/v3/meta/user/create", map[string]any{
 				"username":      u.Username,
@@ -386,7 +404,9 @@ func (p *Provisioner) provisionWithLease(taskCtx context.Context, u UserRef, rec
 			}
 			if foundID != "" {
 				memoryUserID = foundID
+				userKey = ""
 				rec.MemoryUserID = foundID
+				rec.UserKeyPlain = ""
 				break
 			}
 			if attempt == 2 {
