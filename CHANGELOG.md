@@ -417,6 +417,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Gemini tool parameters protojson integer strings.** On Gemini ingress bridged to OpenAI-compatible upstreams,
+  `parameters` integer constraints serialized by protojson as strings (e.g. `"maxItems":"12"`) are normalized to JSON
+  integers before forwarding, preventing strict upstream JSON Schema validators from rejecting tool declarations;
+  `parametersJsonSchema` is left unchanged.
+
 - **Model output cap no longer shrinks budgets by estimated prompt length.**
   Output-budget capping previously computed `min(max_output_tokens, context_window - estimated input - 4096)` (floor 1024).
   Because input estimation divides byte length by 2, long sessions were heavily overestimated (e.g. ~285k real input tokens

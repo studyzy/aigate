@@ -470,6 +470,81 @@ func TestGeminiIngressBridgeOpenAINonStream(t *testing.T) {
 	assertGemTextAndUsage(t, out, "bridge ok", 7, 4)
 }
 
+func TestGeminiIngressBridgeOpenAIProtoInt64Schema(t *testing.T) {
+	t.Parallel()
+
+	reply := mustMarshalMapP(t, map[string]any{
+		"id": "chatcmpl-int", "object": "chat.completion", "model": "up-model",
+		"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": "ok"}, "finish_reason": "stop"}},
+		"usage":   map[string]any{"prompt_tokens": 5, "completion_tokens": 2, "total_tokens": 7},
+	})
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(reply)
+	})
+	m := mustCreateProviderModel(t, e.store, newProviderModel("up-model", e.upstream.URL+"/v1"))
+	_, token := mustCreateKey(t, e.store, e.user.ID, 0, m.ID)
+
+	body := string(mustMarshalMapP(t, map[string]any{
+		"tools": []any{map[string]any{"functionDeclarations": []any{
+			map[string]any{
+				"name": "update_steps",
+				"parameters": map[string]any{
+					"type":          "OBJECT",
+					"minProperties": "1",
+					"properties": map[string]any{
+						"steps": map[string]any{
+							"type": "ARRAY", "maxItems": "12", "minItems": "1",
+							"items": map[string]any{
+								"type": "OBJECT",
+								"properties": map[string]any{
+									"title": map[string]any{"type": "STRING", "maxLength": "80", "minLength": "1"},
+									"tag":   map[string]any{"type": "STRING", "enum": []any{"12"}},
+								},
+							},
+						},
+					},
+				},
+			},
+			map[string]any{
+				"name": "raw_json_schema_tool",
+				"parametersJsonSchema": map[string]any{
+					"type": "object", "maxProperties": 4,
+					"properties": map[string]any{"q": map[string]any{"type": "string"}},
+				},
+			},
+		}}},
+		"contents": []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": "plan"}}}},
+	}))
+	resp := gemPost(t, e, "/v1beta/models/"+m.ModelID+":generateContent", body, map[string]string{"x-goog-api-key": token})
+	out := readAll(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status=%d body=%s", resp.StatusCode, out)
+	}
+
+	up := e.rec.Body()
+	tools := up["tools"].([]any)
+	fn0 := tools[0].(map[string]any)["function"].(map[string]any)
+	params := fn0["parameters"].(map[string]any)
+	steps := params["properties"].(map[string]any)["steps"].(map[string]any)
+	if steps["maxItems"] != float64(12) || steps["minItems"] != float64(1) || params["minProperties"] != float64(1) {
+		t.Fatalf("Gemini parameters int64 字符串应归一化为 JSON 整数: steps=%v root=%v", steps["maxItems"], params["minProperties"])
+	}
+	itemProps := steps["items"].(map[string]any)["properties"].(map[string]any)
+	title := itemProps["title"].(map[string]any)
+	if title["maxLength"] != float64(80) || title["minLength"] != float64(1) {
+		t.Fatalf("嵌套 items 的字符串长度限制应归一化为整数: %v", title)
+	}
+	tagEnum := itemProps["tag"].(map[string]any)["enum"].([]any)
+	if tagEnum[0] != "12" {
+		t.Fatalf("enum 中的字符串值不得被改写: %v", tagEnum)
+	}
+	fn1 := tools[1].(map[string]any)["function"].(map[string]any)
+	if fn1["parameters"].(map[string]any)["maxProperties"] != float64(4) {
+		t.Fatalf("parametersJsonSchema 应保持原样: %v", fn1["parameters"])
+	}
+}
+
 func TestGeminiIngressBridgeAntigravityMultiTurnTools(t *testing.T) {
 	t.Parallel()
 

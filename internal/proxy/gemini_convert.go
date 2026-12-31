@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 )
 
@@ -551,7 +552,37 @@ func gemBridgeWarnUnpairedCalls(msgs []map[string]any) {
 	}
 }
 
-// gemBridgeTools 只转换 functionDeclarations，schema 原样保留不做清洗。
+// gemSchemaInt64Keys 是 Gemini Schema 中 protojson 编码为十进制字符串的 int64 约束字段。
+var gemSchemaInt64Keys = map[string]bool{
+	"maxItems": true, "minItems": true,
+	"maxProperties": true, "minProperties": true,
+	"maxLength": true, "minLength": true,
+}
+
+// gemBridgeNormalizeSchemaInts 原地修正 protojson 把 int64 编成字符串的值（如 "maxItems":"12"），
+// 避免桥接到 OpenAI / vLLM 上游时因 JSON Schema 元校验失败被拒；仅处理字段名匹配项，不动 enum 等字符串值。
+func gemBridgeNormalizeSchemaInts(v any) {
+	switch node := v.(type) {
+	case map[string]any:
+		for k, val := range node {
+			if gemSchemaInt64Keys[k] {
+				if s, ok := val.(string); ok {
+					if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+						node[k] = n
+					}
+				}
+				continue
+			}
+			gemBridgeNormalizeSchemaInts(val)
+		}
+	case []any:
+		for _, item := range node {
+			gemBridgeNormalizeSchemaInts(item)
+		}
+	}
+}
+
+// gemBridgeTools 只转换 functionDeclarations；parametersJsonSchema 原样保留，parameters 仅归一化 int64 字符串约束。
 func gemBridgeTools(v any) []map[string]any {
 	arr, _ := v.([]any)
 	tools := make([]map[string]any, 0)
@@ -578,7 +609,10 @@ func gemBridgeTools(v any) []map[string]any {
 				fn["description"] = desc
 			}
 			params := map[string]any{"type": "object", "properties": map[string]any{}}
-			if p, ok := gemBridgeFirstMap(d, "parametersJsonSchema", "parameters_json_schema", "parameters"); ok {
+			if p, ok := gemBridgeFirstMap(d, "parametersJsonSchema", "parameters_json_schema"); ok {
+				params = p
+			} else if p, ok := gemBridgeFirstMap(d, "parameters"); ok {
+				gemBridgeNormalizeSchemaInts(p)
 				params = p
 			}
 			fn["parameters"] = params
