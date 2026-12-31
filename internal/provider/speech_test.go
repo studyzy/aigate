@@ -98,6 +98,20 @@ func speechProvider() provider.Provider {
 	return provider.GetProvider("openai-speech")
 }
 
+// makeMP3Frames 构造 n 个 MPEG-1 Layer III 128kbps/44.1kHz 帧（每帧 417 字节、1152 采样）。
+// 39 帧时长 ≈ 1.019 秒，按 floor(sec*speed*20) 在 speed=1 时为 20。
+func makeMP3Frames(n int) []byte {
+	const frameLen = 417
+	buf := make([]byte, n*frameLen)
+	for i := 0; i < n; i++ {
+		off := i * frameLen
+		buf[off] = 0xFF
+		buf[off+1] = 0xFB
+		buf[off+2] = 0x90
+	}
+	return buf
+}
+
 // TestSpeech_PathAuthModelRewrite 验证上游路径、鉴权、自定义头、model 改写与非注入请求形状。
 func TestSpeech_PathAuthModelRewrite(t *testing.T) {
 	allowPrivateForTest(t)
@@ -351,7 +365,7 @@ func TestSpeech_MediaTypeMapping(t *testing.T) {
 		{name: "non audio maps pcm", upstreamCT: "application/json", responseFmt: "pcm", wantCT: "audio/pcm"},
 		{name: "empty content type and format defaults mp3", upstreamCT: "", responseFmt: "", wantCT: "audio/mpeg"},
 		{name: "empty content type maps mp3", upstreamCT: "", responseFmt: "mp3", wantCT: "audio/mpeg"},
-		{name: "empty content type maps opus", upstreamCT: "", responseFmt: "opus", wantCT: "audio/ogg"},
+		{name: "empty content type maps opus", upstreamCT: "", responseFmt: "opus", wantCT: "audio/opus"},
 		{name: "unknown format defaults mp3", upstreamCT: "text/plain", responseFmt: "amr", wantCT: "audio/mpeg"},
 	}
 	for _, tc := range cases {
@@ -378,6 +392,81 @@ func TestSpeech_MediaTypeMapping(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSpeech_EmptyResponseFormatDefaultsToMP3 验证 response_format 缺省时按 mp3 归一，
+// 二进制流与注入 SSE 都能解析 mp3 容器时长并按时长公式结算 tokens。
+func TestSpeech_EmptyResponseFormatDefaultsToMP3(t *testing.T) {
+	allowPrivateForTest(t)
+
+	mp3 := makeMP3Frames(39)
+
+	t.Run("binary stream", func(t *testing.T) {
+		srv, _ := startSpeechServer(t, http.StatusOK, "audio/mpeg", mp3)
+		rec := httptest.NewRecorder()
+		res, status, err := speechProvider().Speech(
+			context.Background(), "sk-test", srv.URL+"/v1", "up-m",
+			[]byte(`{"model":"old"}`), rec, rec, nil,
+			provider.SpeechOptions{ResponseFormat: "", Speed: 1, SpeedValid: true},
+		)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("Speech = (%+v, %d, %v)", res, status, err)
+		}
+		if gotCT := rec.Header().Get("Content-Type"); gotCT != "audio/mpeg" {
+			t.Fatalf("client Content-Type = %q, want audio/mpeg", gotCT)
+		}
+		if res.ContentType != "audio/mpeg" || !res.Streamed {
+			t.Fatalf("result = %+v", res)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), mp3) {
+			t.Fatalf("client body mismatch: got %d bytes, want %d", rec.Body.Len(), len(mp3))
+		}
+		if res.Usage == nil ||
+			res.Usage.PromptTokens != 0 ||
+			res.Usage.CompletionTokens != 20 ||
+			res.Usage.CompletionAudioTokens != 20 ||
+			res.Usage.TotalTokens != 20 {
+			t.Fatalf("usage = %+v, want duration-derived 20 tokens", res.Usage)
+		}
+	})
+
+	t.Run("forced usage SSE", func(t *testing.T) {
+		sse := speechSSEStream(
+			`{"type":"speech.audio.delta","audio":"`+base64.StdEncoding.EncodeToString(mp3)+`"}`,
+			`{"type":"speech.audio.done","usage":{"input_tokens":4,"output_tokens":999}}`,
+		)
+		srv, got := startSpeechServer(t, http.StatusOK, "text/event-stream", sse)
+		rec := httptest.NewRecorder()
+		res, status, err := speechProvider().Speech(
+			context.Background(), "sk-test", srv.URL+"/v1", "up-m",
+			[]byte(`{"model":"old","input":"hi"}`), rec, rec, nil,
+			provider.SpeechOptions{ForceUsageSSE: true, ResponseFormat: "", Speed: 1, SpeedValid: true},
+		)
+		if err != nil || status != http.StatusOK {
+			t.Fatalf("Speech = (%+v, %d, %v)", res, status, err)
+		}
+		capReq := <-got
+		wantReqBody := `{"model":"up-m","input":"hi","stream_format":"sse"}`
+		if string(capReq.body) != wantReqBody {
+			t.Fatalf("upstream body = %s, want %s", capReq.body, wantReqBody)
+		}
+		if gotCT := rec.Header().Get("Content-Type"); gotCT != "audio/mpeg" {
+			t.Fatalf("client Content-Type = %q, want audio/mpeg", gotCT)
+		}
+		if res.ContentType != "audio/mpeg" || !res.Streamed {
+			t.Fatalf("result = %+v", res)
+		}
+		if !bytes.Equal(rec.Body.Bytes(), mp3) {
+			t.Fatalf("client body mismatch: got %d bytes, want %d", rec.Body.Len(), len(mp3))
+		}
+		if res.Usage == nil ||
+			res.Usage.PromptTokens != 4 ||
+			res.Usage.CompletionTokens != 20 ||
+			res.Usage.CompletionAudioTokens != 20 ||
+			res.Usage.TotalTokens != 24 {
+			t.Fatalf("usage = %+v, want duration-derived 20 completion tokens", res.Usage)
+		}
+	})
 }
 
 // TestSpeech_Non2xxBufferedNoWrite 验证非 2xx 只缓冲错误体、不写客户端响应。

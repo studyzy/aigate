@@ -48,6 +48,9 @@ func (p *OpenAIProvider) Speech(
 	customHeaders map[string]string,
 	opts SpeechOptions,
 ) (*SpeechResult, int, error) {
+	// 归一 response_format：缺省按 mp3（audio/mpeg），供媒体类型映射与时长追踪共用；
+	// 非空未知格式保持原样（时长解析器会按未知格式处理）。
+	opts.ResponseFormat = normalizeSpeechFormat(opts.ResponseFormat)
 	body, err := buildSpeechRequest(model, reqBody, opts)
 	if err != nil {
 		return nil, 0, err
@@ -324,7 +327,16 @@ func speechDurationTokens(sec, speed float64) int {
 	return tokens
 }
 
-// speechMediaType 把响应格式名映射为音频媒体类型，缺省或未知格式回退 audio/mpeg。
+// normalizeSpeechFormat 把 response_format 归一为小写，缺省时按 mp3 处理。
+func normalizeSpeechFormat(format string) string {
+	normalized := strings.ToLower(strings.TrimSpace(format))
+	if normalized == "" {
+		return "mp3"
+	}
+	return normalized
+}
+
+// speechMediaType 把响应格式名映射为媒体类型，缺省或未知格式回退 audio/mpeg。
 func speechMediaType(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "", "mp3":
@@ -334,7 +346,7 @@ func speechMediaType(format string) string {
 	case "wav":
 		return "audio/wav"
 	case "opus":
-		return "audio/ogg"
+		return "audio/opus"
 	case "flac":
 		return "audio/flac"
 	case "aac":
