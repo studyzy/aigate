@@ -159,7 +159,32 @@ describe("MyKeysPage", () => {
     });
   });
 
-  it("edits a key with an all-models binding without resubmitting bindings", async () => {
+  it("submits the wildcard binding when all models is selected", async () => {
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "New key" }));
+    const drawer = await screen.findByRole("dialog", { name: "New key" });
+    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "all-models-key" } });
+    fireEvent.click(within(drawer).getByLabelText("chat-model"));
+    fireEvent.click(within(drawer).getByLabelText("All models"));
+    const chat = within(drawer).getByLabelText("chat-model") as HTMLInputElement;
+    expect(chat.disabled).toBe(true);
+    expect(chat.checked).toBe(false);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys", "POST")).toHaveLength(1);
+    });
+    const call = apiCalls("/api/user/keys", "POST")[0];
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload).toEqual({
+      name: "all-models-key",
+      max_tokens: 0,
+      bindings: [{ service_model_id: 0 }],
+    });
+  });
+
+  it("edits a key with an all-models binding with all models checked and editable", async () => {
     listedKeys = [allModelsKeyRow];
     renderPage();
 
@@ -168,7 +193,7 @@ describe("MyKeysPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit key" });
     const allModels = within(drawer).getByLabelText("All models") as HTMLInputElement;
     expect(allModels.checked).toBe(true);
-    expect(allModels.disabled).toBe(true);
+    expect(allModels.disabled).toBe(false);
     expect((within(drawer).getByLabelText("chat-model") as HTMLInputElement).disabled).toBe(true);
 
     fireEvent.click(within(drawer).getByLabelText("Enabled"));
@@ -183,8 +208,36 @@ describe("MyKeysPage", () => {
       name: "admin-granted-key",
       max_tokens: 1000,
       enabled: false,
+      bindings: [{ service_model_id: 0 }],
     });
-    expect(payload).not.toHaveProperty("bindings");
+  });
+
+  it("turns all models off and selects explicit models instead", async () => {
+    listedKeys = [allModelsKeyRow];
+    renderPage();
+
+    const row = (await screen.findByText("admin-granted-key")).closest("tr") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
+    const drawer = await screen.findByRole("dialog", { name: "Edit key" });
+    const allModels = within(drawer).getByLabelText("All models") as HTMLInputElement;
+    fireEvent.click(allModels);
+    expect(allModels.checked).toBe(false);
+    const chat = within(drawer).getByLabelText("chat-model") as HTMLInputElement;
+    expect(chat.disabled).toBe(false);
+    fireEvent.click(chat);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(apiCalls("/api/user/keys/5", "PUT")).toHaveLength(1);
+    });
+    const call = apiCalls("/api/user/keys/5", "PUT")[0];
+    const payload = JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+    expect(payload).toEqual({
+      name: "admin-granted-key",
+      max_tokens: 1000,
+      enabled: true,
+      bindings: [{ service_model_id: 11 }],
+    });
   });
 
   it("rotates a key and shows the new one-time token", async () => {

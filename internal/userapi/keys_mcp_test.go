@@ -277,9 +277,9 @@ func TestUserKeyUpdateScopeRejectsWithoutPartialWrite(t *testing.T) {
 	assertUserKeyMCPGrants(t, mustDecode[userKeyMCPResp](t, body).MCPServers, wantAlphaGrant(f))
 }
 
-// TestUserKeyRejectsAllModelsBinding 覆盖自助接口不接受 service_model_id = 0：
-// POST 与 PUT 都返回 403 + model not available for this user，且 PUT 不产生半更新。
-func TestUserKeyRejectsAllModelsBinding(t *testing.T) {
+// TestUserKeyAllModelsBindingAccepted 覆盖自助接口可写 service_model_id = 0：
+// 创建与更新均正常回显通配绑定；混用正 ID 或缺省 service_model_id 仍按 400 拒绝且不产生半更新。
+func TestUserKeyAllModelsBindingAccepted(t *testing.T) {
 	t.Parallel()
 
 	f := newKeyMCPScopeFixture(t)
@@ -287,16 +287,16 @@ func TestUserKeyRejectsAllModelsBinding(t *testing.T) {
 
 	status, body := doRequest(t, f.srv, http.MethodPost, "/api/user/keys", f.userToken,
 		map[string]any{"name": "self-wildcard", "bindings": allModels})
-	assertStatus(t, status, http.StatusForbidden, body)
-	if got := mustDecode[errBodyResp](t, body).Error.Message; got != "model not available for this user" {
-		t.Fatalf("error = %q, want model not available for this user", got)
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[userKeyResp](t, body)
+	if len(created.Bindings) != 1 || created.Bindings[0].ServiceModelID != 0 {
+		t.Fatalf("bindings = %+v, want wildcard service_model_id 0", created.Bindings)
 	}
 
-	// 被拒后没有新密钥落库。
 	status, body = doRequest(t, f.srv, http.MethodGet, "/api/user/keys", f.userToken, nil)
 	assertStatus(t, status, http.StatusOK, body)
-	if got := mustDecode[userKeyListResp](t, body); len(got.Keys) != 1 {
-		t.Fatalf("key list = %+v, want only the seeded key", got.Keys)
+	if got := mustDecode[userKeyListResp](t, body); len(got.Keys) != 2 {
+		t.Fatalf("key list = %+v, want the seeded key and the wildcard key", got.Keys)
 	}
 
 	detail := "/api/user/keys/" + itoa(f.keyID)
@@ -308,18 +308,39 @@ func TestUserKeyRejectsAllModelsBinding(t *testing.T) {
 		"name":     "renamed",
 		"bindings": allModels,
 	})
-	assertStatus(t, status, http.StatusForbidden, body)
-	if got := mustDecode[errBodyResp](t, body).Error.Message; got != "model not available for this user" {
-		t.Fatalf("error = %q, want model not available for this user", got)
+	assertStatus(t, status, http.StatusOK, body)
+	updated := mustDecode[userKeyResp](t, body)
+	if updated.Name != "renamed" || len(updated.Bindings) != 1 || updated.Bindings[0].ServiceModelID != 0 {
+		t.Fatalf("updated = %+v, want renamed with wildcard binding", updated)
 	}
 
-	status, body = doRequest(t, f.srv, http.MethodGet, detail, f.userToken, nil)
-	assertStatus(t, status, http.StatusOK, body)
-	after := mustDecode[userKeyResp](t, body)
-	if !reflect.DeepEqual(before.Bindings, after.Bindings) {
-		t.Fatalf("bindings after 403 = %+v, want unchanged %+v", after.Bindings, before.Bindings)
+	// 混用正 ID 与缺省 service_model_id 都是 400，且不得留下半更新。
+	for _, tc := range []struct {
+		name     string
+		bindings []map[string]any
+		want     string
+	}{
+		{"mixed wildcard and model", []map[string]any{{"service_model_id": 0}, {"service_model_id": f.modelID}}, "service_model_id 0 must be exclusive"},
+		{"missing service_model_id", []map[string]any{{}}, "service_model_id is required"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body := doRequest(t, f.srv, http.MethodPut, detail, f.userToken, map[string]any{
+				"name":     "bad-update",
+				"bindings": tc.bindings,
+			})
+			assertStatus(t, status, http.StatusBadRequest, body)
+			if got := mustDecode[errBodyResp](t, body).Error.Message; got != tc.want {
+				t.Fatalf("error = %q, want %q", got, tc.want)
+			}
+			status, body = doRequest(t, f.srv, http.MethodGet, detail, f.userToken, nil)
+			assertStatus(t, status, http.StatusOK, body)
+			after := mustDecode[userKeyResp](t, body)
+			if after.Name != updated.Name || !reflect.DeepEqual(after.Bindings, updated.Bindings) {
+				t.Fatalf("state after rejected update = %+v, want unchanged %+v", after, updated)
+			}
+		})
 	}
-	if after.Name != before.Name {
-		t.Fatalf("name after 403 = %q, want unchanged %q", after.Name, before.Name)
+	if len(before.Bindings) != 1 || before.Bindings[0].ServiceModelID != f.modelID {
+		t.Fatalf("seeded bindings = %+v, want model %d", before.Bindings, f.modelID)
 	}
 }

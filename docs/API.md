@@ -7606,7 +7606,7 @@ newest-first ordering, and row-level isolation are unchanged. `/admin/usage/logs
 
 - **Count limit** — `settings.user_key_limit` (default `5`; `0` = unlimited). Exceeding it returns `400 key limit reached (limit N)`.
 - **Model scope** — a new or updated key may only bind downstream service models inside the member's effective allowlist: the owner's `users.allowed_model_ids` intersected with the effective group allowlist (`user_groups.allowed_model_ids_cap` ∩ `user_groups.allowed_model_ids` along the active ancestor chain). An empty layer means "not restricted"; when every layer is empty the user may bind any non-deleted downstream service model (whether enabled or not). Creating a key uses the user's current group; updating uses the key's `group_id` snapshot. Binding a service model outside the set returns `400 model not available for this user`; when an allowlist exists but the intersection has no models, it returns `400 no available models, please contact an administrator`.
-  A wildcard binding (`service_model_id: 0`) is rejected on this plane (`403 model not available for this user`) and does not affect the scope.
+  A wildcard binding (`service_model_id: 0`, "all models") is also selectable on this plane: the key can call the owner's effective allowlist (falls back to the owning group when the member is unset, to the parent group along the active ancestor chain when the group is unset, and to every enabled downstream model — including future ones — when no layer is set); runtime still narrows by that set, so it does not widen the scope. `0` must be exclusive: mixing positive ids or duplicating returns `400`; each binding item must explicitly provide `service_model_id` (missing returns `400 service_model_id is required`).
 - **MCP grant scope** — `mcp_servers` (§3.3) is readable on the user plane; on create or update it may only select servers and tools already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 mcp server not available for this user` or `403 mcp tool not available for this user`. The whole request is validated before any write.
 - **Agent grant scope** — `agents` (§3.3) on create or update may only select Agents already granted to the user's existing keys (a per-user union, not a site-wide one). Exceeding it returns `403 agent not available for this user`. The whole request is validated before any write.
 
@@ -7628,7 +7628,7 @@ The key object is the same shape as the admin key object (§3.3). `token` is ret
 |-------|------|----------|---------|-------|
 | `name` | string | no | `""` | |
 | `max_tokens` | integer | no | `0` | `<= 0` means no cap. |
-| `bindings` | array | no | none | `[{service_model_id}]`; every entry must be inside the member's effective allowlist (member allowlist ∩ group allowlist). The wildcard `service_model_id: 0` is not accepted here: `403 model not available for this user`. |
+| `bindings` | array | no | none | `[{service_model_id}]`; positive ids must be inside the member's effective allowlist (member allowlist ∩ group allowlist); `[{service_model_id: 0}]` alone means "all models" (runtime narrows by the owner's effective allowlist). Each item must explicitly provide `service_model_id` (missing returns `400 service_model_id is required`); mixing `0` with positive ids or duplicating returns `400`. |
 | `mcp_servers` | array | no | none | `[{server_id, allowed_tools}]`; must stay within the union of the user's existing grants. Empty `allowed_tools` means "all tools of this server" but cannot widen a narrowed tool ceiling. |
 | `agents` | array | no | none | `[{agent_id}]`; must stay within the union of the Agents already granted to the user's existing keys. |
 
@@ -7648,7 +7648,7 @@ Response `201 Created` — the key object with a one-time `token`.
 |--------|-----------|
 | 201 | Created. |
 | 400 | Invalid JSON; key limit reached; a model outside the allowed scope; no available models; an invalid binding set. |
-| 403 | `mcp_servers` / `agents` outside the user-level grant union; `bindings` containing `service_model_id: 0` (`model not available for this user`). |
+| 403 | `mcp_servers` / `agents` outside the user-level grant union. |
 | 404 | The target user does not exist. |
 
 #### GET /api/user/keys
@@ -7670,7 +7670,7 @@ Partial update.
 | `name` | string | |
 | `max_tokens` | integer | |
 | `enabled` | bool | |
-| `bindings` | array | When present, replaces all bindings; re-validated against the model scope. The wildcard `service_model_id: 0` is not accepted (`403 model not available for this user`). |
+| `bindings` | array | When present, replaces all bindings; re-validated against the model scope. `[{service_model_id: 0}]` alone means "all models", with the same rules as POST. |
 | `mcp_servers` | array | When present, replaces all MCP server grants; re-validated against the user-level union; `[]` clears them. |
 | `agents` | array | When present, replaces all Agent grants; re-validated against the user-level union; `[]` clears them. |
 

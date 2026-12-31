@@ -16,6 +16,7 @@ package userapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -38,8 +39,11 @@ const (
 // Token 仅在创建/rotate 响应中一次性填充（其余场景经 omitempty 省略）。
 type userKeyResponse = dto.KeyResponse
 
-// userKeyBindingRequest 是绑定关系请求体（与管理面口径一致，恰好一个 primary 由 model 层校验）。
-type userKeyBindingRequest = dto.BindingRequest
+// userKeyBindingRequest 是自助绑定请求项。指针用于区分「显式 service_model_id: 0（所有模型）」
+// 与字段缺失：缺失不得被当成通配哨兵，否则拼错字段名会静默提权成所有模型。
+type userKeyBindingRequest struct {
+	ServiceModelID *uint `json:"service_model_id"`
+}
 
 type userKeyCreateRequest struct {
 	Name       string                  `json:"name"`
@@ -60,7 +64,7 @@ type userKeyUpdateRequest struct {
 	Agents     *[]dto.KeyAgentGrant     `json:"agents"`
 }
 
-// handleCreateUserKey 实现 `POST /api/user/keys`：数量上限 → 通配绑定 403 → 模型/MCP/Agent 授权范围 → 落库的校验顺序。
+// handleCreateUserKey 实现 `POST /api/user/keys`：数量上限 → 模型/MCP/Agent 授权范围 → 落库的校验顺序。
 func handleCreateUserKey(store *model.Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		self, ok := currentUser(w, r)
@@ -84,12 +88,12 @@ func handleCreateUserKey(store *model.Store) http.HandlerFunc {
 			httpx.WriteError(w, status, msg)
 			return
 		}
-		// 自助接口不接受通配绑定，范围校验之前先拒：0 不是该用户可自助选择的模型。
-		if containsAllModelsBinding(req.Bindings) {
-			httpx.WriteError(w, http.StatusForbidden, msgModelNotAllowed)
+		bindings, err := userKeyBindingIDs(req.Bindings)
+		if err != nil {
+			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if ok, msg, err := validateModelScope(r.Context(), store, target.ID, target.GroupID, req.Bindings); err != nil {
+		if ok, msg, err := validateModelScope(r.Context(), store, target.ID, target.GroupID, bindings); err != nil {
 			writeInternalError(w, err)
 			return
 		} else if !ok {
@@ -140,7 +144,7 @@ func handleCreateUserKey(store *model.Store) http.HandlerFunc {
 		err = store.WithTxRetry(r.Context(), 3, func(tx *model.Store) error {
 			// 死锁重试会重开事务；清掉上一次尝试里已回滚的自增 ID。
 			key.ID = 0
-			if err := tx.CreateAPIKeyWithServiceModels(r.Context(), key, dto.ToServiceModelIDs(req.Bindings)); err != nil {
+			if err := tx.CreateAPIKeyWithServiceModels(r.Context(), key, bindings); err != nil {
 				return err
 			}
 			if len(grants) > 0 {
@@ -223,14 +227,16 @@ func handleUpdateUserKey(store *model.Store) http.HandlerFunc {
 			return
 		}
 		// 所有范围/参数校验先完成，再执行任何写操作：403/400 返回时不得留下半更新。
-		// 自助接口不接受通配绑定，范围校验之前先拒：0 不是该用户可自助选择的模型。
-		if req.Bindings != nil && containsAllModelsBinding(*req.Bindings) {
-			httpx.WriteError(w, http.StatusForbidden, msgModelNotAllowed)
-			return
-		}
+		var bindingIDs []uint
 		if req.Bindings != nil {
+			ids, err := userKeyBindingIDs(*req.Bindings)
+			if err != nil {
+				httpx.WriteError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			bindingIDs = ids
 			// 已有 Key 以自身的 group_id 快照做分组归因，换组后不随用户当前分组变化。
-			if ok, msg, err := validateModelScope(r.Context(), store, target.ID, key.GroupID, *req.Bindings); err != nil {
+			if ok, msg, err := validateModelScope(r.Context(), store, target.ID, key.GroupID, bindingIDs); err != nil {
 				writeInternalError(w, err)
 				return
 			} else if !ok {
@@ -285,7 +291,7 @@ func handleUpdateUserKey(store *model.Store) http.HandlerFunc {
 		err := store.WithTxRetry(r.Context(), 3, func(tx *model.Store) error {
 			if req.Bindings != nil {
 				if err := tx.ReplaceKeyServiceModels(
-					r.Context(), key.ID, dto.ToServiceModelIDs(*req.Bindings),
+					r.Context(), key.ID, bindingIDs,
 				); err != nil {
 					return err
 				}
@@ -430,13 +436,15 @@ func enforceKeyLimit(ctx context.Context, store *model.Store, ownerID uint) (int
 // validateModelScope 校验请求绑定均落在该成员的有效允许模型集合（所在分组 ∩ 成员）内。
 // 分组与成员都没有显式白名单（restricted=false）时放行任意存在的下游模型；
 // 有白名单但交集为空时返回 msgNoAvailableModels，绑定越界返回 msgModelNotAllowed。
+// 通配 0（所有模型）在用户面也可自助选择：Key 实际见到的就是属主的有效允许模型集合，
+// 运行时仍由 EffectiveAllowedModelIDs 收窄，因此只校验正 ID。
 // 返回 (是否通过, 提示文案, error)。
 func validateModelScope(
 	ctx context.Context,
 	store *model.Store,
 	ownerID uint,
 	groupID uint,
-	bindings []userKeyBindingRequest,
+	ids []uint,
 ) (bool, string, error) {
 	allowed, restricted, err := store.EffectiveAllowedModelIDs(ctx, ownerID, groupID)
 	if err != nil {
@@ -448,23 +456,27 @@ func validateModelScope(
 	if len(allowed) == 0 {
 		return false, msgNoAvailableModels, nil
 	}
-	for _, b := range bindings {
-		if _, ok := allowed[b.ServiceModelID]; !ok {
+	for _, id := range ids {
+		if id == 0 {
+			continue
+		}
+		if _, ok := allowed[id]; !ok {
 			return false, msgModelNotAllowed, nil
 		}
 	}
 	return true, "", nil
 }
 
-// containsAllModelsBinding 判断请求绑定里是否含 service_model_id = 0 的通配哨兵；
-// 该哨兵只允许管理面设置，自助接口必须在任何写入之前以 403 拒绝。
-func containsAllModelsBinding(bindings []userKeyBindingRequest) bool {
+// userKeyBindingIDs 提取自助绑定 ID 列表；service_model_id 必须显式出现（0 = 所有模型）。
+func userKeyBindingIDs(bindings []userKeyBindingRequest) ([]uint, error) {
+	ids := make([]uint, 0, len(bindings))
 	for _, b := range bindings {
-		if b.ServiceModelID == 0 {
-			return true
+		if b.ServiceModelID == nil {
+			return nil, errors.New("service_model_id is required")
 		}
+		ids = append(ids, *b.ServiceModelID)
 	}
-	return false
+	return ids, nil
 }
 
 // mcpGrantCeiling 是单台服务器在该用户名下已有密钥的工具上限：

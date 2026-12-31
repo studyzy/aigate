@@ -28,6 +28,9 @@ const WEEKDAY_ANCHORS: (Date | null)[] = [
   null,
 ];
 
+const CELL = 13;
+const CELL_CLASS = "h-[13px] w-[13px] rounded-[3px]";
+
 /** levelFor 把当日总 Token 映射到 0~4 级：0 与无数据恒为 0，非零按最大值线性分 4 档。 */
 function levelFor(value: number, max: number): number {
   if (value <= 0 || max <= 0) return 0;
@@ -37,6 +40,7 @@ function levelFor(value: number, max: number): number {
 /**
  * ActivityHeatmap 是个人看板的活动图：列=周（周一起始）、行=周一至周日，
  * 每格为某天的总 Token 活跃度；网格按 [start, end] 所在整周补齐，范围外显示占位。
+ * 右侧概览用文字补齐色块无法表达的精确值，也避免宽屏下卡片大面积留白。
  */
 export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapProps): JSX.Element | null {
   const { lang, t } = useI18n();
@@ -50,20 +54,30 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
   // 只取范围内按日行：row.date 兼容 RFC3339（截前 10 位），缺失日期跳过。
   const dateByLabel = new Map<string, { total: number; cost: string }>();
   let maxTotal = 0;
+  let busiestLabel = "";
+  let totalTokens = 0;
+  let totalCost = 0n;
   for (const row of rows) {
     const label = row.date?.slice(0, 10);
     if (!label || label < startLabel || label > endLabel) continue;
     const total = row.total_tokens;
     dateByLabel.set(label, { total, cost: row.cost_platform_nanos ?? "0" });
-    if (total > maxTotal) maxTotal = total;
+    totalTokens += total;
+    const cost = row.cost_platform_nanos ?? "0";
+    if (/^\d+$/.test(cost)) totalCost += BigInt(cost);
+    if (total > maxTotal) {
+      maxTotal = total;
+      busiestLabel = label;
+    }
   }
   const hasActivity = maxTotal > 0;
+  const activeDays = Array.from(dateByLabel.values()).filter((item) => item.total > 0).length;
 
   const gridStart = startOfWeekUtc(startUtc);
   const weekCount = diffDaysUtc(startOfWeekUtc(endUtc), gridStart) / 7 + 1;
 
   // 月份标签：对 [start, end] 覆盖到的每个自然月取锚点 max(该月 1 日, start)，
-  // 放到包含锚点的周列。11px 窄列下相邻列的标签会重叠，因此锚点落在同列或相邻周列时
+  // 放到包含锚点的周列。窄列下相邻列的标签会重叠，因此锚点落在同列或相邻周列时
   // 合并为一个标签（如 "Nov / Dec"），落在较早列；相隔多周的月份仍各自独立成标签。
   const monthFormatter = new Intl.DateTimeFormat(lang, { month: "short", timeZone: "UTC" });
   const monthAnchors: { weekIndex: number; text: string }[] = [];
@@ -105,7 +119,7 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
             key={"empty-" + formatDateLabelUtc(date)}
             data-empty="true"
             aria-hidden="true"
-            className="h-[11px] w-[11px] rounded-[2px]"
+            className={CELL_CLASS}
             style={{ gridColumn: weekIndex + 1, gridRow: dayIndex + 2 }}
           />,
         );
@@ -129,7 +143,7 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
           role="img"
           title={cellText}
           aria-label={cellText}
-          className="h-[11px] w-[11px] rounded-[2px]"
+          className={CELL_CLASS}
           style={{
             gridColumn: weekIndex + 1,
             gridRow: dayIndex + 2,
@@ -140,66 +154,90 @@ export function ActivityHeatmap({ start, end, rows, currency }: ActivityHeatmapP
     }
   }
 
+  const stats: { label: string; value: string }[] = [
+    { label: t("my.dashboard.activityActiveDays"), value: formatNumber(activeDays) },
+    { label: t("my.dashboard.activityBusiestDay"), value: busiestLabel || "—" },
+    { label: t("my.dashboard.activityTotalTokens"), value: formatNumber(totalTokens) },
+    { label: t("my.dashboard.activityCost"), value: formatNanosCompact(totalCost.toString(), currency) },
+  ];
+
   return (
     <section
       data-testid="activity-heatmap"
       className="rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="text-sm font-semibold text-slate-900">{t("my.dashboard.activityTitle")}</h2>
         {!hasActivity ? (
           <span className="text-xs text-slate-500">{t("my.dashboard.activityEmpty")}</span>
         ) : null}
       </div>
-      <div className="mt-3 flex min-w-0 gap-1.5">
-        {/* 左侧星期标签列：首行 16px 占位与网格的月份标签行对齐（含 3px 行间距）。 */}
-        <div className="grid shrink-0 grid-rows-[16px_repeat(7,11px)] gap-[3px]">
-          <span aria-hidden="true" />
-          {WEEKDAY_ANCHORS.map((anchor, dayIndex) => (
-            <span
-              key={dayIndex}
-              className="text-[10px] leading-[11px] text-slate-500"
-              style={{ gridRow: dayIndex + 2 }}
-            >
-              {anchor ? weekdayFormatter.format(anchor) : ""}
-            </span>
-          ))}
-        </div>
-        <div className="overflow-x-auto">
-          <div
-            className="grid"
-            style={{
-              gridTemplateColumns: "repeat(" + weekCount + ", 11px)",
-              gridTemplateRows: "16px repeat(7, 11px)",
-              gap: "3px",
-            }}
-          >
-            {monthLabels.map((label) => (
-              <span
-                key={label.weekIndex}
-                data-month-label="true"
-                className="whitespace-nowrap text-[10px] leading-4 text-slate-500"
-                style={{ gridColumn: label.weekIndex + 1, gridRow: 1 }}
+      {!hasActivity ? (
+        <p className="mt-1 text-xs text-slate-500">{t("my.dashboard.activityEmptyHint")}</p>
+      ) : null}
+      <div className="mt-3 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-8">
+        <div className="min-w-0">
+          <div className="flex min-w-0 gap-1.5">
+            {/* 左侧星期标签列：首行 16px 占位与网格的月份标签行对齐（含 3px 行间距）。 */}
+            <div className={"grid shrink-0 grid-rows-[16px_repeat(7," + CELL + "px)] gap-[3px]"}>
+              <span aria-hidden="true" />
+              {WEEKDAY_ANCHORS.map((anchor, dayIndex) => (
+                <span
+                  key={dayIndex}
+                  className="text-[10px] leading-[13px] text-slate-500"
+                  style={{ gridRow: dayIndex + 2 }}
+                >
+                  {anchor ? weekdayFormatter.format(anchor) : ""}
+                </span>
+              ))}
+            </div>
+            <div className="overflow-x-auto">
+              <div
+                className="grid"
+                style={{
+                  gridTemplateColumns: "repeat(" + weekCount + ", " + CELL + "px)",
+                  gridTemplateRows: "16px repeat(7, " + CELL + "px)",
+                  gap: "3px",
+                }}
               >
-                {label.text}
-              </span>
-            ))}
-            {cells}
+                {monthLabels.map((label) => (
+                  <span
+                    key={label.weekIndex}
+                    data-month-label="true"
+                    className="whitespace-nowrap text-[10px] leading-4 text-slate-500"
+                    style={{ gridColumn: label.weekIndex + 1, gridRow: 1 }}
+                  >
+                    {label.text}
+                  </span>
+                ))}
+                {cells}
+              </div>
+            </div>
+          </div>
+          <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-500">
+            <span>{t("my.dashboard.legendLess")}</span>
+            <span className="flex items-center gap-[3px]" aria-hidden="true">
+              {[0, 1, 2, 3, 4].map((level) => (
+                <span
+                  key={level}
+                  className={CELL_CLASS}
+                  style={{ backgroundColor: "rgb(var(--heat-" + level + "))" }}
+                />
+              ))}
+            </span>
+            <span>{t("my.dashboard.legendMore")}</span>
           </div>
         </div>
-      </div>
-      <div className="mt-3 flex items-center justify-end gap-1.5 text-xs text-slate-500">
-        <span>{t("my.dashboard.legendLess")}</span>
-        <span className="flex items-center gap-[3px]" aria-hidden="true">
-          {[0, 1, 2, 3, 4].map((level) => (
-            <span
-              key={level}
-              className="h-[11px] w-[11px] rounded-[2px]"
-              style={{ backgroundColor: "rgb(var(--heat-" + level + "))" }}
-            />
+        <dl className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-4 lg:w-[360px] lg:grid-cols-2">
+          {stats.map((stat) => (
+            <div key={stat.label} className="min-w-0 rounded-xl border border-line bg-surface-muted/40 px-3 py-2">
+              <dt className="truncate text-[11px] font-medium text-slate-500">{stat.label}</dt>
+              <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-slate-900">
+                {stat.value}
+              </dd>
+            </div>
           ))}
-        </span>
-        <span>{t("my.dashboard.legendMore")}</span>
+        </dl>
       </div>
     </section>
   );

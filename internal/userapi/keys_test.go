@@ -562,13 +562,16 @@ func TestUserKeyBindingsUseServiceModelIDs(t *testing.T) {
 		t.Errorf("binding view should carry the downstream name_key: %+v", created.Bindings[0])
 	}
 
-	// 未声明的绑定字段不被识别：服务端看不到显式 service_model_id，绑定项为零值，
-	// 由自助接口的通配前置检查以 403 拒绝，不会静默绑到别的模型上。
+	// 未声明的绑定字段不被识别：缺少显式 service_model_id 的绑定项必须被拒，
+	// 不能因零值被当成通配服务模型而静默放大成「所有模型」。
 	status, body = doRequest(t, srv, http.MethodPost, "/api/user/keys", userToken, map[string]any{
 		"name":     "unknown-field-binding",
 		"bindings": []map[string]any{{"model_id": m1}},
 	})
-	assertStatus(t, status, http.StatusForbidden, body)
+	assertStatus(t, status, http.StatusBadRequest, body)
+	if msg := mustDecode[errBodyResp](t, body).Error.Message; msg != "service_model_id is required" {
+		t.Fatalf("error = %q, want service_model_id is required", msg)
+	}
 }
 
 // TestUserModelScopeFromAllowedModels 钉住「用户可绑定的模型 = 分组白名单 ∩ 成员白名单」：
@@ -667,6 +670,7 @@ func TestUserKeyNoAvailableModelsUnchanged(t *testing.T) {
 	}{
 		{"explicit binding", []uint{m1}},
 		{"empty bindings", nil},
+		{"all models binding", []uint{0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := createSelfKey(t, srv, userToken, tc.ids...)
@@ -675,5 +679,47 @@ func TestUserKeyNoAvailableModelsUnchanged(t *testing.T) {
 				t.Fatalf("error = %q, want no available models, please contact an administrator", msg)
 			}
 		})
+	}
+}
+
+// TestUserAllModelsKeyBoundByEffectiveAllowedModels 覆盖自助通配绑定：用户选择「所有模型」
+// 后仍只在属主有效允许模型集合内生效（成员白名单 ∩ 分组链），不扩大范围。
+func TestUserAllModelsKeyBoundByEffectiveAllowedModels(t *testing.T) {
+	t.Parallel()
+
+	srv, store := newTestServer(t)
+	_, adminToken := seedUser(t, store, "root", model.RoleAdmin, 0, true)
+	m1 := seedServiceModelViaAPI(t, srv, adminToken, "uk-all-m1")
+	m2 := seedServiceModelViaAPI(t, srv, adminToken, "uk-all-m2")
+	groupID := seedGroupWithAllowedModels(t, store, "dept-all", m1, m2)
+	uid, userToken := seedUser(t, store, "u1", model.RoleUser, groupID, true)
+	setUserAllowedModels(t, store, uid, m2) // 有效允许集合 = {m2}
+
+	status, body := createSelfKey(t, srv, userToken, 0)
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[userKeyResp](t, body)
+	if len(created.Bindings) != 1 || created.Bindings[0].ServiceModelID != 0 {
+		t.Fatalf("bindings = %+v, want wildcard service_model_id 0", created.Bindings)
+	}
+	allowed, restricted, err := store.EffectiveAllowedModelIDs(t.Context(), uid, groupID)
+	if err != nil || !restricted {
+		t.Fatalf("EffectiveAllowedModelIDs = (%v, %v, %v), want restricted {m2}", allowed, restricted, err)
+	}
+	if _, ok := allowed[m2]; !ok || len(allowed) != 1 {
+		t.Fatalf("effective allowed = %v, want only model %d", allowed, m2)
+	}
+
+	// 通配 Key 仍可改回显式绑定，改回后范围仍在属主有效允许集合内。
+	detail := "/api/user/keys/" + itoa(created.ID)
+	status, body = doRequest(t, srv, http.MethodPut, detail, userToken, map[string]any{
+		"bindings": []map[string]any{{"service_model_id": m1}},
+	})
+	assertStatus(t, status, http.StatusBadRequest, body)
+	status, body = doRequest(t, srv, http.MethodPut, detail, userToken, map[string]any{
+		"bindings": []map[string]any{{"service_model_id": m2}},
+	})
+	assertStatus(t, status, http.StatusOK, body)
+	if got := mustDecode[userKeyResp](t, body); len(got.Bindings) != 1 || got.Bindings[0].ServiceModelID != m2 {
+		t.Fatalf("bindings after update = %+v, want [%d]", got.Bindings, m2)
 	}
 }
