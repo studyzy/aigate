@@ -59,6 +59,8 @@ export const en = {
   "provider.protocol.cohereRerank": "Cohere Rerank",
   "provider.protocol.openaiRealtime": "OpenAI Realtime",
   "provider.protocol.geminiLive": "Gemini Live",
+  "provider.protocol.openaiSpeech": "OpenAI Speech",
+  "provider.protocol.openaiTranscriptions": "OpenAI Transcriptions",
   "provider.protocol.customPassthrough": "Custom API passthrough",
   "provider.existingModels": "Existing models ({count})",
   "provider.existing": "already added",

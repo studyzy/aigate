@@ -898,6 +898,17 @@ describe("ProvidersPage", () => {
     });
   });
 
+  it("offers openai-speech and openai-transcriptions in the other protocol select", async () => {
+    renderPage();
+    await screen.findByTestId("provider-row-openai");
+    fireEvent.click(screen.getByRole("button", { name: "New provider" }));
+    const drawer = await screen.findByRole("dialog", { name: "New provider" });
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
+    const values = [...select.options].map((o) => o.value);
+    expect(values).toContain("openai-speech");
+    expect(values).toContain("openai-transcriptions");
+  });
+
   it("maps discovered mode to protocol on create and offers systemone", async () => {
     installApi(baseModels, [], {
       discover: {

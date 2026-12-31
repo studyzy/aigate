@@ -60,6 +60,8 @@ export const zhCN: Record<MessageKey, string> = {
   "provider.protocol.cohereRerank": "Cohere 重排",
   "provider.protocol.openaiRealtime": "OpenAI 实时语音",
   "provider.protocol.geminiLive": "Gemini 实时语音",
+  "provider.protocol.openaiSpeech": "OpenAI 语音合成",
+  "provider.protocol.openaiTranscriptions": "OpenAI 语音转写",
   "provider.protocol.customPassthrough": "自定义 API 直通",
   "provider.existingModels": "现有模型（{count}）",
   "provider.existing": "已添加",
