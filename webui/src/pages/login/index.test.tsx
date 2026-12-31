@@ -12,6 +12,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { clearToken, getToken } from "@/lib/session";
+import { changeInput } from "@/test/tdesign";
 
 import { LoginPage } from "./index";
 
@@ -64,9 +65,9 @@ function renderLogin(role: string, options: LoginOptions = {}) {
   return { fetchMock };
 }
 
-function submitToken() {
+async function submitToken() {
   fireEvent.click(screen.getByRole("button", { name: "Sign in with admin token" }));
-  fireEvent.change(screen.getByLabelText("Access token"), { target: { value: "test-token" } });
+  await changeInput("Access token", "test-token");
   fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 }
 
@@ -85,7 +86,8 @@ describe("LoginPage", () => {
   it("validates the token through /api/user/me and lets an admin in", async () => {
     setLang("en");
     const { fetchMock } = renderLogin("admin");
-    submitToken();
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+    await submitToken();
 
     expect(await screen.findByText("home page")).toBeTruthy();
     expect(getToken()).toBe("test-token");
@@ -96,9 +98,7 @@ describe("LoginPage", () => {
     setLang("en");
     renderLogin("admin");
     fireEvent.click(screen.getByRole("button", { name: "Sign in with admin token" }));
-    fireEvent.change(screen.getByLabelText("Access token"), {
-      target: { value: "\u200btest-token\u2060\ufeff" },
-    });
+    await changeInput("Access token", "\u200btest-token\u2060\ufeff");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByText("home page")).toBeTruthy();
@@ -134,8 +134,8 @@ describe("LoginPage", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: " alice " } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
+    await changeInput("Username or email", " alice ");
+    await changeInput("Password", "secret123");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByText("personal page")).toBeTruthy();
@@ -145,7 +145,7 @@ describe("LoginPage", () => {
   it("lands a group_admin on the groups page", async () => {
     setLang("en");
     renderLogin("group_admin");
-    submitToken();
+    await submitToken();
 
     expect(await screen.findByText("groups page")).toBeTruthy();
     expect(getToken()).toBe("test-token");
@@ -154,7 +154,7 @@ describe("LoginPage", () => {
   it("sends a plain user to the personal workspace", async () => {
     setLang("en");
     renderLogin("user");
-    submitToken();
+    await submitToken();
 
     expect(await screen.findByText("personal page")).toBeTruthy();
     expect(getToken()).toBe("test-token");
@@ -163,7 +163,7 @@ describe("LoginPage", () => {
   it("lands a project_admin on the personal workspace", async () => {
     setLang("en");
     renderLogin("project_admin");
-    submitToken();
+    await submitToken();
 
     expect(await screen.findByText("personal page")).toBeTruthy();
     expect(getToken()).toBe("test-token");
@@ -280,8 +280,8 @@ describe("LoginPage", () => {
     });
     expect(screen.queryByTestId("login-oidc")).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("Username or email"), { target: { value: "alice" } });
-    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "secret123" } });
+    await changeInput("Username or email", "alice");
+    await changeInput("Password", "secret123");
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByText("personal page")).toBeTruthy();

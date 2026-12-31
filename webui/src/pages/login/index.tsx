@@ -1,9 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { CheckIcon } from "tdesign-icons-react";
+import { Button, Input } from "tdesign-react";
 
 import { Brand } from "@/components/Brand";
 import { LangSwitch } from "@/components/LangSwitch";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { homePathForRole, type AuthUser } from "@/lib/auth";
@@ -156,9 +159,7 @@ export function LoginPage() {
             {[t("login.featureRouting"), t("login.featureQuota"), t("login.featureObservability")].map((item) => (
               <li key={item} className="flex items-center gap-3">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/30">
-                  <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M3.4 8.4 6.4 11.4 12.6 4.8" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
+                  <CheckIcon size={12} />
                 </span>
                 {item}
               </li>
@@ -199,45 +200,42 @@ export function LoginPage() {
           ) : null}
 
           {isToken ? (
-            <>
-              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="token">
-                {t("login.token")}
-              </label>
-              <input
-                id="token"
-                type="password"
-                autoComplete="off"
-                autoFocus
-                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-                value={token}
-                onChange={(e) => setValue(e.target.value)}
-              />
-            </>
+            <div className="mt-6">
+              <Field label={t("login.token")}>
+                <Input
+                  type="password"
+                  autocomplete="off"
+                  autofocus
+                  size="large"
+                  value={token}
+                  onChange={(value) => setValue(value)}
+                />
+              </Field>
+            </div>
           ) : (
             <>
-              <label className="mt-6 block text-[13px] font-medium text-slate-700" htmlFor="account">
-                {t("login.account")}
-              </label>
-              <input
-                id="account"
-                type="text"
-                autoComplete="username"
-                autoFocus
-                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-                value={account}
-                onChange={(e) => setAccount(e.target.value)}
-              />
-              <label className="mt-4 block text-[13px] font-medium text-slate-700" htmlFor="password">
-                {t("login.password")}
-              </label>
-              <input
-                id="password"
-                type="password"
-                autoComplete="current-password"
-                className="mt-1.5 h-10 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none transition-colors hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
+              <div className="mt-6">
+                <Field label={t("login.account")}>
+                  <Input
+                    autocomplete="username"
+                    autofocus
+                    size="large"
+                    value={account}
+                    onChange={(value) => setAccount(value)}
+                  />
+                </Field>
+              </div>
+              <div className="mt-4">
+                <Field label={t("login.password")}>
+                  <Input
+                    type="password"
+                    autocomplete="current-password"
+                    size="large"
+                    value={password}
+                    onChange={(value) => setPassword(value)}
+                  />
+                </Field>
+              </div>
             </>
           )}
 
@@ -246,20 +244,27 @@ export function LoginPage() {
               {error}
             </p>
           ) : null}
-          <button
+          <Button
             type="submit"
+            tag="button"
+            theme="primary"
+            size="large"
+            block
             disabled={busy || !canSubmit}
-            className="mt-6 w-full rounded-lg bg-blue-600 px-3 py-2.5 text-sm font-medium text-[rgb(var(--c-on-accent))] shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-6"
           >
             {t("login.submit")}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
-            className="mt-4 w-full rounded-lg px-2 py-1 text-center text-[13px] font-medium text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200"
+            theme="default"
+            variant="text"
+            block
+            className="mt-4"
             onClick={() => switchMode(isToken ? "password" : "token")}
           >
             {isToken ? t("login.usePassword") : t("login.useToken")}
-          </button>
+          </Button>
         </form>
       </section>
     </div>
