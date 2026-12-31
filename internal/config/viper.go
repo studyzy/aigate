@@ -346,6 +346,14 @@ func Load(args []string) (*Config, error) {
 		false,
 		"migrate existing plaintext and legacy ciphertext rows to the current master key/provider and exit (requires -master-key)",
 	)
+	fs.StringVar(&parsed.LogLevel, "log-level", "info", "log level: debug | info | warn | error")
+	fs.StringVar(&parsed.LogFormat, "log-format", "text", "log output format: text | json")
+	fs.StringVar(&parsed.LogFile, "log-file", "", "log file path (empty = stderr only; non-empty writes to stderr and file)")
+	fs.BoolVar(&parsed.LogConsole, "log-console", true, "write logs to stderr (default true; requires -log-file when false)")
+	fs.BoolVar(&parsed.LogAddSource, "log-add-source", true, "include caller source in log output")
+	fs.IntVar(&parsed.LogMaxSizeMB, "log-max-size-mb", 100, "max log file size in MiB before rotation (0 = disable rotation, 1..10240)")
+	fs.IntVar(&parsed.LogMaxBackups, "log-max-backups", 3, "number of old log files to keep (0..100; 0 = discard old files)")
+	fs.IntVar(&parsed.LogMaxAgeDays, "log-max-age-days", 0, "days to keep old log files (0 = keep forever, 1..3650)")
 	fs.StringVar(
 		&parsed.RequestLog,
 		"request-log",
