@@ -207,7 +207,7 @@ func copyFilesResponse(w http.ResponseWriter, resp *http.Response) {
 	if flusher, ok := w.(http.Flusher); ok {
 		dst = filesFlushWriter{ResponseWriter: w, flusher: flusher}
 	}
-	if _, err := io.Copy(dst, resp.Body); err != nil {
+	if _, err := copyWithPooledBuffer(dst, resp.Body); err != nil {
 		logger.Warn("files response copy failed", "status", resp.StatusCode)
 	}
 }
