@@ -95,14 +95,24 @@ func TestEnforceResponsesMaxTokens(t *testing.T) {
 	}
 }
 
-func TestCapOutputBudgetByModelShrinksToContextRoom(t *testing.T) {
+// TestCapOutputBudgetByModelDoesNotShrinkByEstimatedInput 回归线上故障：长会话真实输入约 28 万
+// token（窗口 51.2 万，余量充足），按字节估算却超过窗口，旧逻辑把客户端的 10000 压到 1024/2818，
+// 导致模型只输出 1024 个 token 就以 max_output_tokens 截断。输入长度不得参与输出上限收敛。
+func TestCapOutputBudgetByModelDoesNotShrinkByEstimatedInput(t *testing.T) {
 	t.Parallel()
 
-	// 300k 字符按 2 字符/token 估算 150k 输入，窗口 200k 只剩 200k-150k-4096=45904。
-	body := map[string]any{"input": strings.Repeat("a", 300000), "max_output_tokens": float64(65536)}
-	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 200000, MaxOutputTokens: 65536})
-	if got := body["max_output_tokens"]; got != float64(45903) {
-		t.Fatalf("max_output_tokens = %v, want 45903", got)
+	resolved := &model.Resolved{ContextWindow: 511966, MaxOutputTokens: 65536}
+
+	body := map[string]any{"input": strings.Repeat("中", 350000), "max_output_tokens": float64(10000)}
+	capOutputBudgetByModel(body, resolved)
+	if got := body["max_output_tokens"]; got != float64(10000) {
+		t.Fatalf("max_output_tokens = %v, want client budget 10000 preserved", got)
+	}
+
+	rbody := map[string]any{"input": strings.Repeat("中", 350000), "max_output_tokens": float64(10000)}
+	capResponsesOutputBudgetByModel(rbody, resolved)
+	if got := rbody["max_output_tokens"]; got != float64(10000) {
+		t.Fatalf("responses max_output_tokens = %v, want client budget 10000 preserved", got)
 	}
 }
 
@@ -126,13 +136,21 @@ func TestCapOutputBudgetByModelNeverRaises(t *testing.T) {
 	}
 }
 
-func TestCapOutputBudgetByModelKeepsFloor(t *testing.T) {
+// TestCapOutputBudgetByModelDoesNotFloorToMinOutput 输入即使接近或超过声明窗口，也不把输出预算
+// 压到 1024 地板值；窗口是否超限交由上游按真实 tokenizer 判定并返回明确错误。
+func TestCapOutputBudgetByModelDoesNotFloorToMinOutput(t *testing.T) {
 	t.Parallel()
 
 	body := map[string]any{"input": strings.Repeat("a", 500000), "max_output_tokens": float64(65536)}
 	capOutputBudgetByModel(body, &model.Resolved{ContextWindow: 200000, MaxOutputTokens: 65536})
-	if got := body["max_output_tokens"]; got != float64(outputBudgetMinFloor) {
-		t.Fatalf("max_output_tokens = %v, want floor %d", got, outputBudgetMinFloor)
+	if got := body["max_output_tokens"]; got != float64(65536) {
+		t.Fatalf("max_output_tokens = %v, want 65536", got)
+	}
+
+	rbody := map[string]any{"input": strings.Repeat("a", 500000), "max_output_tokens": float64(20000)}
+	capResponsesOutputBudgetByModel(rbody, &model.Resolved{ContextWindow: 200000, MaxOutputTokens: 65536})
+	if got := rbody["max_output_tokens"]; got != float64(20000) {
+		t.Fatalf("responses max_output_tokens = %v, want 20000", got)
 	}
 }
 

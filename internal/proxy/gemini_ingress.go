@@ -740,9 +740,9 @@ func buildGeminiPassthroughBody(inboundBody []byte, keyMaxTokens int, target *mo
 	if keyMaxTokens > 0 {
 		limit = keyMaxTokens
 	}
-	// 客户端提供了有效 orig 时才叠加模型窗口/输出上限；未提供 orig 时不因模型 MaxOutputTokens 主动补齐。
-	if orig > 0 && target != nil {
-		if ml := outputBudgetLimit(openAIBody, target); ml > 0 && (limit == 0 || ml < limit) {
+	// 客户端提供了有效 orig 时才叠加模型输出上限；未提供 orig 时不因模型 MaxOutputTokens 主动补齐。
+	if orig > 0 && target != nil && target.MaxOutputTokens > 0 {
+		if ml := target.MaxOutputTokens; limit == 0 || ml < limit {
 			limit = ml
 		}
 	}
