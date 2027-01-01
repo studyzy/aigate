@@ -42,10 +42,10 @@ const GENERAL_KEYS = [
   "cost_spike_min_amount",
 ] as const satisfies readonly (keyof Settings)[];
 
-// SettingsUpdatePayload 对齐 PUT /admin/settings：不回传只读的 *_set 标记。
+// SettingsUpdatePayload 对齐 PUT /admin/settings：仅提交设置页当前提供的字段子集。
 type SettingsUpdatePayload = Partial<Settings>;
 
-// restoreTabFields 只把当前 Tab 的字段从已保存数据拷回 form，保留其他 Tab 的草稿。
+// restoreTabFields 只把 general 字段从已保存数据拷回 form（其他 Tab 各自管理草稿状态）。
 function restoreTabFields(form: Settings, saved: Settings | undefined): Settings {
   if (!saved) return form;
   const next = { ...form };

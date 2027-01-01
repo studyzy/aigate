@@ -842,7 +842,13 @@ func TestLoad_OIDCAndSMTPValidation(t *testing.T) {
 		{"smtp from invalid", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "not-an-email"}, "smtp_from must be a valid email address"},
 		{"username with none non-loopback rejected", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "a@example.com", "-smtp-username", "notify", "-smtp-password", "secret", "-smtp-security", "none"}, "smtp_security must be starttls or tls when smtp_username is set"},
 		{"username without password rejected", []string{"-dev", "-smtp-host", "smtp.example.com", "-smtp-port", "587", "-smtp-from", "a@example.com", "-smtp-username", "notify", "-smtp-security", "starttls"}, "smtp password is required when smtp_username is set"},
-		{"public base url invalid", []string{"-dev", "-public-base-url", "not-a-url"}, "public_base_url must be an absolute http(s) URL"},
+		{"public base url invalid", []string{"-dev", "-public-base-url", "not-a-url"}, "public-base-url must be an absolute http(s) URL"},
+		{"public base url with path rejected", []string{"-dev", "-public-base-url", "https://aigate.example.com/ui"}, "public-base-url must not contain a path"},
+		{"oidc enabled requires public base url", []string{"-dev", "-oidc-enabled=true", "-oidc-issuer-url", "https://idp.example.com", "-oidc-client-id", "cid", "-oidc-client-secret", "sec"}, "public-base-url is required when oidc-enabled is true"},
+		{"issuer too long", []string{"-dev", "-oidc-issuer-url", "https://idp.example.com/" + strings.Repeat("a", 500)}, "oidc-issuer-url is too long"},
+		{"client id too long", []string{"-dev", "-oidc-client-id", strings.Repeat("c", 256)}, "oidc-client-id is too long"},
+		{"display name too long", []string{"-dev", "-oidc-display-name", strings.Repeat("x", 65)}, "oidc-display-name is too long"},
+		{"secret too long", []string{"-dev", "-oidc-client-secret", strings.Repeat("s", 513)}, "oidc-client-secret is too long"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -886,6 +892,39 @@ func TestLoad_OIDCAndSMTPValidation(t *testing.T) {
 		clearYAMLConfigEnv(t)
 		if _, err := config.Load([]string{"-dev", "-oidc-issuer-url", "http://LOCALHOST:8080"}); err != nil {
 			t.Fatalf("Load(LOCALHOST) err = %v, want nil", err)
+		}
+	})
+
+	t.Run("secret value is not echoed in validation error", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		const secret = "s3cr3t-with-#hash:colon"
+		_, err := config.Load([]string{"-dev", "-oidc-issuer-url", "ftp://bad"})
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Fatalf("Load err = %v, must not contain secret", err)
+		}
+	})
+
+	t.Run("yaml client-secret with special chars loads verbatim", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		path := writeYAML(t, "oidc:\n  client-secret: 'a:b#c'\n")
+		cfg, err := config.Load([]string{"-config", path, "-dev"})
+		if err != nil {
+			t.Fatalf("Load err = %v", err)
+		}
+		if cfg.OIDCClientSecret != "a:b#c" {
+			t.Fatalf("OIDCClientSecret = %q, want a:b#c", cfg.OIDCClientSecret)
+		}
+	})
+
+	t.Run("flag overrides yaml oidc enabled", func(t *testing.T) {
+		clearYAMLConfigEnv(t)
+		path := writeYAML(t, "oidc:\n  enabled: false\n")
+		cfg, err := config.Load([]string{"-config", path, "-dev", "-oidc-enabled=true", "-oidc-issuer-url", "https://idp.example.com", "-oidc-client-id", "cid", "-oidc-client-secret", "sec", "-public-base-url", "https://aigate.example.com"})
+		if err != nil {
+			t.Fatalf("Load err = %v", err)
+		}
+		if !cfg.OIDCEnabled {
+			t.Fatalf("OIDCEnabled = false, want flag override true")
 		}
 	})
 

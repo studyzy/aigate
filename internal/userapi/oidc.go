@@ -206,14 +206,14 @@ func handleOIDCCallback(store *model.Store, oidcCfg OIDCConfig, onUserCreated fu
 			return
 		}
 
-		// ⑤ 还原 PKCE verifier，按当前设置换 token 并校验 ID Token。
+		// ⑤ 还原 PKCE verifier，按启动配置换 token 并校验 ID Token。
 		verifier, err := crypto.Open(row.CodeVerifier)
 		if err != nil {
 			logger.Warn("oidc callback failed", "stage", "open code verifier", "error", err)
 			oidcFailureRedirectHandler(w, r)
 			return
 		}
-		cfg, meta, ok := oidcCallbackConfig(ctx, store, oidcCfg)
+		cfg, meta, ok := oidcCallbackConfig(ctx, oidcCfg)
 		if !ok {
 			oidcFailureRedirectHandler(w, r)
 			return
@@ -270,9 +270,9 @@ func handleOIDCCallback(store *model.Store, oidcCfg OIDCConfig, onUserCreated fu
 
 // oidcCallbackConfig 按启动配置构造回调使用的 OIDC 配置并拉取 discovery 文档。
 // 未启用、配置项缺失或 discovery 失败时记录阶段日志并返回 ok=false。
-func oidcCallbackConfig(ctx context.Context, store *model.Store, oidcCfg OIDCConfig) (oidc.Config, *oidc.ProviderMetadata, bool) {
+func oidcCallbackConfig(ctx context.Context, oidcCfg OIDCConfig) (oidc.Config, *oidc.ProviderMetadata, bool) {
 	if !oidcCfg.Enabled || strings.TrimSpace(oidcCfg.IssuerURL) == "" || strings.TrimSpace(oidcCfg.ClientID) == "" {
-		logger.Warn("oidc callback failed", "stage", "load settings", "error", "oidc login is not configured")
+		logger.Warn("oidc callback failed", "stage", "validate config", "error", "oidc login is not configured")
 		return oidc.Config{}, nil, false
 	}
 	if !oidcPublicBaseURLOK(oidcCfg.PublicBaseURL) {
