@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Admin Assistant TDesign Chat UI.** The assistant chat bubbles and composer now use
+  `@tdesign-react/chat` `ChatMessage` / `ChatSender` (markdown still rendered by the existing
+  `AssistantMarkdown` via the `markdown-0` slot; mode selector and send/stop actions via
+  `footer-prefix` / `actions` slots), with AIGate light/dark theme tokens mapped onto the chat
+  CSS variables. The rest of the assistant page (header, banners, empty state, session list,
+  approval/tool/file/secret cards) is aligned to TDesign components and `tdesign-icons-react`;
+  the self-drawn `icons.tsx` is removed. The page is split into hooks and focused components.
 - **Memory per-owner-user auto mapping.** New `memory_user_mappings` table (per-user Core identity + lease-based provisioning state, incremental DDL `sql/20261231-memory-user-mappings*.sql`) plus an idempotent background provisioner: for every enabled AIGate user/project (startup scan, admin/userapi create hooks, OIDC user creation, and the data plane's unmapped-owner hook) the gateway creates a same-name Core meta user (`auth_provider: "aigate"`, `external_id: "aigate:<users.id>"`), personal team and default agent, persists the triple and encrypted `default_user_key` (reused on resume; one-off temp `aigate-provision-tmp` user keys only as a fallback and revoked afterwards), and enqueues periodic retry scans for pending/failed rows. New memory config fields (in the YAML `integrations.memory.config` section): `admin_user_key_credential_id` (first header secret item holding the Core `system_admin` `user_key`, validated at startup via `/v3/meta/auth/verify`), `auto_provision` (defaults to on when the admin credential is set), `internal_api_key_ids`, `meta_timeout_ms` (`500`–`30000`, default `5000`), served by an isolated `MetaClient` that sends `x-tdai-user-key` and never injects identity into meta bodies. The binding engine now resolves `internal keys > enabled=false > enabled=true > owner-user mapping`, with the unmapped case failing open and enqueuing provisioning; keys owned by `admin` named `memory-core-llm` are auto-discovered on every reload and never inject or write back memory (prevents a Core LLM self-loop).
 - **Request-log `agent` field.** `GET /admin/request-logs` rows and the `GET /admin/request-logs/{id}`
   detail gain `agent` — the client Agent resolved for the request, enriched from the matching usage log

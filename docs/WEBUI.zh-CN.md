@@ -204,6 +204,10 @@ RPM/TPM 对应上游模型行（`model_type='up'`）的 `ai_model.rpm_limit` / `
   助手回复以 Markdown 渲染（react-markdown + remark-gfm），禁用远程图片（渲染为文本链接）、链接仅允许
   http/https 并带 `target="_blank" rel="noopener noreferrer"`，不启用原始 HTML；审批预览、参数、工具结果、
   错误与 reason 一律以纯文本/JSON 查看器展示，不走 Markdown。
+  聊天气泡与输入区使用 TDesign Chat（`@tdesign-react/chat`）的 `ChatMessage` / `ChatSender`：用户与助手
+  气泡由 `ChatMessage` 渲染（助手 Markdown 仍由 `AssistantMarkdown` 注入 `markdown-0` 插槽），输入区由
+  `ChatSender` 提供（模式选择与发送/停止按钮通过 `footer-prefix` / `actions` 插槽挂载）；时间线其余条目、
+  头部、告警、空态、会话列表与卡片统一使用 TDesign 组件与 `tdesign-icons-react`。
 - **审批卡**：`approval_required` 与时间线内嵌审批渲染为对应工具调用块内的结构化卡片（随新输出上移，
   不再固定在消息区底部）：操作接口与对象（深链到既有 `/ui/users/:id`、`/ui/keys/:id`、
   `/ui/groups/:id`、`/ui/projects/:id`、`/ui/agents/:id`、`/ui/mcp/:id` 等页面）、改动 `from→to`、影响标签、
