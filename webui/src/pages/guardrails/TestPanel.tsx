@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, Select, Textarea } from "tdesign-react";
 
 import {
   guardrailApi,
@@ -6,7 +7,8 @@ import {
   type GuardrailTestInput,
   type GuardrailTestResult,
 } from "@/api/guardrails";
-import { Badge, Button, Field, PageHeader, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
+import { Badge, PageHeader } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 
@@ -65,39 +67,36 @@ export function TestPanel() {
       <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-800">{t("guardrail.testUpstreamHint")}</p>
       <div className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-surface p-5 shadow-card">
         <Field label={t("guardrail.testGuardrail")}>
-          <Select value={selectedId} onChange={(e) => setId(e.target.value)}>
-            {items.length === 0 ? <option value="">—</option> : null}
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name} (#{item.id})
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={selectedId}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              ...(items.length === 0 ? [{ value: "", label: "—" }] : []),
+              ...items.map((item) => ({ value: String(item.id), label: item.name + " (#" + item.id + ")" })),
+            ]}
+            onChange={(next) => setId(String(next))}
+          />
         </Field>
         <Field label={t("guardrail.testStage")}>
-          <Select value={stage} onChange={(e) => setStage(e.target.value)}>
-            {STAGES.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={stage}
+            popupProps={{ destroyOnClose: true }}
+            options={STAGES.map((item) => ({ value: item, label: item }))}
+            onChange={(next) => setStage(String(next))}
+          />
         </Field>
         <div className="col-span-2">
           <Field label={t("guardrail.testText")}>
-            <textarea
-              className="w-full rounded-md border border-line-strong px-3 py-2 text-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-              rows={4}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-            />
+            <div className="[&_textarea]:w-full">
+              <Textarea rows={4} value={text} onChange={(value) => setText(String(value))} />
+            </div>
           </Field>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-slate-500">{t("guardrail.testExamples")}</span>
         {EXAMPLES.map((example) => (
-          <Button key={example.key} variant="secondary" onClick={() => setText(example.text)}>
+          <Button key={example.key} theme="default" variant="outline" onClick={() => setText(example.text)}>
             {t(example.key)}
           </Button>
         ))}
@@ -109,6 +108,7 @@ export function TestPanel() {
             })
           }
           disabled={!selectedId || text.trim() === "" || run.isPending}
+          tag="button"
         >
           {t("guardrail.testRun")}
         </Button>

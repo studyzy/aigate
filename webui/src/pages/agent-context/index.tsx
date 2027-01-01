@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, Checkbox, Input, Select, Table, Textarea, type TableProps } from "tdesign-react";
 
 import {
   AGENT_CONTEXT_SYSTEM_MODES,
@@ -11,10 +12,11 @@ import {
   type AgentContextPromptConfig,
   type AgentContextSystemMode,
 } from "@/api/agentContext";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
@@ -82,57 +84,59 @@ export function AgentContextPage() {
   const modeLabel = (mode: AgentContextSystemMode) => t(("agentContext.mode." + mode) as MessageKey);
   const agentLabel = (policy: AgentContextPolicy) => policy.agent || t("agentContext.globalDefault");
 
-  const columns: Column<AgentContextPolicy>[] = [
+  const columns: TableProps<AgentContextPolicy>["columns"] = [
     {
-      key: "agent",
-      header: t("agentContext.agent"),
-      render: (p) => <span className="font-medium">{agentLabel(p)}</span>,
+      colKey: "agent",
+      title: t("agentContext.agent"),
+      cell: ({ row: p }) => <span className="font-medium">{agentLabel(p)}</span>,
     },
     {
-      key: "enabled",
-      header: t("common.enabled"),
-      render: (p) => (p.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "enabled",
+      title: t("common.enabled"),
+      cell: ({ row: p }) => (p.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
     },
     {
-      key: "mode",
-      header: t("agentContext.systemMode"),
-      render: (p) => <Badge>{modeLabel(p.config?.prompt?.system?.mode ?? "keep")}</Badge>,
+      colKey: "mode",
+      title: t("agentContext.systemMode"),
+      cell: ({ row: p }) => <Badge>{modeLabel(p.config?.prompt?.system?.mode ?? "keep")}</Badge>,
     },
     {
-      key: "systemText",
-      header: t("agentContext.systemText"),
+      colKey: "systemText",
+      title: t("agentContext.systemText"),
       className: "max-w-xs",
-      render: (p) => (
+      cell: ({ row: p }) => (
         <span className="block truncate" title={p.config?.prompt?.system?.text}>
           {p.config?.prompt?.system?.text || "—"}
         </span>
       ),
     },
     {
-      key: "suffix",
-      header: t("agentContext.userMessageSuffix"),
+      colKey: "suffix",
+      title: t("agentContext.userMessageSuffix"),
       className: "max-w-xs",
-      render: (p) => (
+      cell: ({ row: p }) => (
         <span className="block truncate" title={p.config?.prompt?.user_message_suffix}>
           {p.config?.prompt?.user_message_suffix || "—"}
         </span>
       ),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (p) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row: p }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(p)}>
+          <Button theme="default" variant="text" size="small" onClick={() => setEditing(p)}>
             {t("common.edit")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(p)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(p)}>
             {t("common.delete")}
           </Button>
         </div>
       ),
     },
   ];
+
+  const rows = list.data?.items ?? [];
 
   return (
     <section>
@@ -145,13 +149,12 @@ export function AgentContextPage() {
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t("agentContext.emptyTitle")} description={t("agentContext.emptyHint")} />
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.items ?? []}
-          rowKey={(p) => p.id}
-          empty={<EmptyState title={t("agentContext.emptyTitle")} description={t("agentContext.emptyHint")} />}
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -205,10 +208,10 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={save.isPending} onClick={submit}>
+          <Button disabled={save.isPending} onClick={submit} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -216,16 +219,18 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
     >
       <div className="space-y-3">
         <Field label={t("agentContext.agent")} hint={t("agentContext.agentHint")}>
-          <Input value={form.agent} onChange={(e) => set("agent", e.target.value)} />
+          <Input value={form.agent} onChange={(value) => set("agent", value)} />
         </Field>
         <Field label={t("agentContext.systemMode")}>
-          <Select value={form.mode} onChange={(e) => set("mode", e.target.value as AgentContextSystemMode)}>
-            {AGENT_CONTEXT_SYSTEM_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {t(("agentContext.mode." + mode) as MessageKey)}
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={form.mode}
+            popupProps={{ destroyOnClose: true }}
+            options={AGENT_CONTEXT_SYSTEM_MODES.map((mode) => ({
+              value: mode,
+              label: t(("agentContext.mode." + mode) as MessageKey),
+            }))}
+            onChange={(value) => set("mode", String(value) as AgentContextSystemMode)}
+          />
         </Field>
         {form.mode === "replace" || form.mode === "clear" ? (
           <p role="note" className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
@@ -233,48 +238,37 @@ function AgentContextDrawer({ policy, onClose }: { policy: AgentContextPolicy | 
           </p>
         ) : null}
         <Field label={t("agentContext.systemText")} hint={t("agentContext.systemTextHint")}>
-          <textarea
-            className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-            value={form.systemText}
-            onChange={(e) => set("systemText", e.target.value)}
-          />
+          <div className="[&_textarea]:h-24 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+            <Textarea value={form.systemText} onChange={(value) => set("systemText", String(value))} />
+          </div>
         </Field>
         <Field label={t("agentContext.userMessageSuffix")}>
-          <Input value={form.userMessageSuffix} onChange={(e) => set("userMessageSuffix", e.target.value)} />
+          <Input value={form.userMessageSuffix} onChange={(value) => set("userMessageSuffix", value)} />
         </Field>
         <div className="space-y-1">
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={form.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
-            />
-            {t("common.enabled")}
-          </label>
+          <Checkbox
+            checked={form.enabled}
+            onChange={(checked) => set("enabled", checked)}
+            label={t("common.enabled")}
+          />
           <p className="text-xs text-slate-500">{t("agentContext.enabledHint")}</p>
         </div>
         <div className="space-y-3 border-t border-line pt-3">
           <p className="text-xs text-slate-500">{t("agentContext.filterHint")}</p>
           <Field label={t("agentContext.toolsDisabled")}>
-            <textarea
-              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-              value={form.toolsDisabled}
-              onChange={(e) => set("toolsDisabled", e.target.value)}
-            />
+            <div className="[&_textarea]:h-24 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+              <Textarea value={form.toolsDisabled} onChange={(value) => set("toolsDisabled", String(value))} />
+            </div>
           </Field>
           <Field label={t("agentContext.mcpDisabledServers")}>
-            <textarea
-              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-              value={form.mcpDisabledServers}
-              onChange={(e) => set("mcpDisabledServers", e.target.value)}
-            />
+            <div className="[&_textarea]:h-24 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+              <Textarea value={form.mcpDisabledServers} onChange={(value) => set("mcpDisabledServers", String(value))} />
+            </div>
           </Field>
           <Field label={t("agentContext.skillsDisabled")}>
-            <textarea
-              className="h-24 w-full rounded-md border border-line-strong bg-surface px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-              value={form.skillsDisabled}
-              onChange={(e) => set("skillsDisabled", e.target.value)}
-            />
+            <div className="[&_textarea]:h-24 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+              <Textarea value={form.skillsDisabled} onChange={(value) => set("skillsDisabled", String(value))} />
+            </div>
           </Field>
         </div>
         {error ? <p className="text-sm text-red-600 dark:text-red-400">{error}</p> : null}

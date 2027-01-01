@@ -16,6 +16,7 @@ import type { Guardrail, GuardrailTemplate } from "@/api/guardrails";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { selectOptionIn } from "@/test/tdesign";
 
 import { TemplatePanel } from "./TemplatePanel";
 
@@ -117,7 +118,7 @@ describe("TemplatePanel", () => {
 
     expect(screen.queryByTestId("template-parameters")).toBeNull();
     expect(screen.getByLabelText("Chat model for llm_enrichment")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Chat model for llm_enrichment"), { target: { value: "3" } });
+    await selectOptionIn(screen.getByLabelText("Chat model for llm_enrichment") as HTMLElement, "judge");
     const instantiate = screen.getByRole("button", { name: "Instantiate" }) as HTMLButtonElement;
     expect(instantiate.disabled).toBe(false);
     fireEvent.click(instantiate);

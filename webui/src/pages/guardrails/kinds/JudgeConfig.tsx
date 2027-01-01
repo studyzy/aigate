@@ -1,5 +1,7 @@
+import { Button, Input, Select } from "tdesign-react";
+
 import { useModels, type GuardrailConfig } from "@/api/guardrails";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 // llm_judge 的 config 对齐 internal/guardrail/llmjudge/llmjudge.go；裁判恒 fail_open，
@@ -39,25 +41,26 @@ export function JudgeConfig({
       <Field label={t("judge.model")}>
         <Select
           value={String(config.model_id ?? 0)}
-          onChange={(e) => onChange({ ...config, model_id: Number(e.target.value) })}
-        >
-          <option value="0">—</option>
-          {(models.data?.models ?? []).map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.model_name || model.model_id} (#{model.id})
-            </option>
-          ))}
-        </Select>
+          popupProps={{ destroyOnClose: true }}
+          options={[
+            { value: "0", label: "—" },
+            ...(models.data?.models ?? []).map((model) => ({
+              value: String(model.id),
+              label: (model.model_name || model.model_id) + " (#" + model.id + ")",
+            })),
+          ]}
+          onChange={(value) => onChange({ ...config, model_id: Number(value) })}
+        />
       </Field>
       <Field label={t("judge.threshold")}>
         <Input
           type="number"
           value={config.threshold === undefined || config.threshold === null ? "" : String(config.threshold)}
-          onChange={(e) => onChange({ ...config, threshold: e.target.value === "" ? undefined : Number(e.target.value) })}
+          onChange={(value) => onChange({ ...config, threshold: value === "" ? undefined : Number(value) })}
         />
       </Field>
       <Field label={t("judge.timeout")} hint={"10s"}>
-        <Input value={String(config.timeout ?? "")} onChange={(e) => onChange({ ...config, timeout: e.target.value })} />
+        <Input value={String(config.timeout ?? "")} onChange={(value) => onChange({ ...config, timeout: value })} />
       </Field>
 
       <div>
@@ -67,14 +70,14 @@ export function JudgeConfig({
             <Field label={t("judge.criterionName")}>
               <Input
                 value={criterion.name ?? ""}
-                onChange={(e) => patchCriterion(index, { name: e.target.value })}
+                onChange={(value) => patchCriterion(index, { name: value })}
               />
             </Field>
             <div className="mt-2">
               <Field label={t("judge.criterionDescription")}>
                 <Input
                   value={criterion.description ?? ""}
-                  onChange={(e) => patchCriterion(index, { description: e.target.value })}
+                  onChange={(value) => patchCriterion(index, { description: value })}
                 />
               </Field>
             </div>
@@ -83,12 +86,13 @@ export function JudgeConfig({
                 <Input
                   type="number"
                   value={String(numberOrZero(criterion.weight))}
-                  onChange={(e) => patchCriterion(index, { weight: Number(e.target.value) })}
+                  onChange={(value) => patchCriterion(index, { weight: Number(value) })}
                 />
               </Field>
             </div>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
               className="mt-1"
               onClick={() => onChange({ ...config, criteria: criteria.filter((_, i) => i !== index) })}
             >
@@ -97,7 +101,8 @@ export function JudgeConfig({
           </div>
         ))}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() =>
             onChange({ ...config, criteria: [...criteria, { name: "", description: "", weight: 100 }] })
           }

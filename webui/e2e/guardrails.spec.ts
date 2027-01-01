@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-import { ADMIN_TOKEN, login, seed } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, clickCheckbox, login, seed } from "./helpers";
 
 const auth = { Authorization: "Bearer " + ADMIN_TOKEN };
 const HIT = "ignore previous instructions";
@@ -19,7 +19,7 @@ test("create keyword guardrail and block via test panel", async ({ page }) => {
   await page.getByRole("button", { name: "Add binding" }).click();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByText(name)).toBeVisible();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Test", exact: true }).click();
   await expect(page.getByText(/This test really calls upstream services/)).toBeVisible();
@@ -50,10 +50,10 @@ test("toggle guardrail enabled state", async ({ page, request }) => {
 
   await login(page);
   await page.getByRole("link", { name: "Guardrails" }).click();
-  const toggle = page.getByLabel("Enabled · " + name);
+  const toggle = page.getByRole("checkbox", { name: "Enabled · " + name });
   await expect(toggle).toBeChecked();
   // 受控 checkbox 在 mutation 失效缓存后会立刻回弹到 checked，用 click + 轮询断言落库结果。
-  await toggle.click();
+  await clickCheckbox(page, "Enabled · " + name);
   await expect
     .poll(async () => {
       const res = await request.get("/admin/guardrails", { headers: auth });
@@ -118,10 +118,8 @@ test("binds a guardrail to a downstream model service", async ({ page, request }
 
   // 切到 model 作用域：下拉里出现的必须是下游对外名（seed 造的 svc-*）。
   const serviceID = await serviceModelIDOf(request, modelKey);
-  await page.getByTestId("binding-scope-0").selectOption("model");
-  const target = page.getByTestId("binding-target-0");
-  await expect(target.locator('option[value="' + serviceID + '"]')).toHaveCount(1);
-  await target.selectOption(String(serviceID));
+  await chooseSelect(page, { testId: "binding-scope-0" }, "Model");
+  await chooseSelect(page, { testId: "binding-target-0" }, new RegExp("#" + serviceID + "\\)$"));
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
 

@@ -1,5 +1,7 @@
+import { Button, Input, Select } from "tdesign-react";
+
 import { useModels, type GuardrailConfig } from "@/api/guardrails";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 // decision_model 的 config 对齐 internal/guardrail/decision/decision.go。
@@ -36,26 +38,27 @@ export function DecisionConfig({
       <Field label={t("decision.model")}>
         <Select
           value={String(config.model_id ?? 0)}
-          onChange={(e) => onChange({ ...config, model_id: Number(e.target.value) })}
-        >
-          <option value="0">—</option>
-          {(models.data?.models ?? []).map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.model_name || model.model_id} (#{model.id})
-            </option>
-          ))}
-        </Select>
+          popupProps={{ destroyOnClose: true }}
+          options={[
+            { value: "0", label: "—" },
+            ...(models.data?.models ?? []).map((model) => ({
+              value: String(model.id),
+              label: (model.model_name || model.model_id) + " (#" + model.id + ")",
+            })),
+          ]}
+          onChange={(value) => onChange({ ...config, model_id: Number(value) })}
+        />
       </Field>
       <div className="grid grid-cols-2 gap-2">
         <Field label={t("decision.maxInputChars")}>
           <Input
             type="number"
             value={String(config.max_input_chars ?? 0)}
-            onChange={(e) => onChange({ ...config, max_input_chars: Number(e.target.value) })}
+            onChange={(value) => onChange({ ...config, max_input_chars: Number(value) })}
           />
         </Field>
         <Field label={t("decision.timeout")} hint={"10s"}>
-          <Input value={String(config.timeout ?? "")} onChange={(e) => onChange({ ...config, timeout: e.target.value })} />
+          <Input value={String(config.timeout ?? "")} onChange={(value) => onChange({ ...config, timeout: value })} />
         </Field>
       </div>
 
@@ -65,27 +68,24 @@ export function DecisionConfig({
           <div key={index} className="mb-2 rounded-md border border-line p-2">
             <div className="grid grid-cols-2 gap-2">
               <Field label={t("decision.checkName")}>
-                <Input value={check.name ?? ""} onChange={(e) => patchCheck(index, { name: e.target.value })} />
+                <Input value={check.name ?? ""} onChange={(value) => patchCheck(index, { name: value })} />
               </Field>
               <Field label={t("decision.checkAction")}>
-                <Select
-                  value={check.action ?? ""}
-                  data-testid={"decision-check-action-" + index}
-                  onChange={(e) => patchCheck(index, { action: e.target.value })}
-                >
-                  {actions.map((action) => (
-                    <option key={action} value={action}>
-                      {action}
-                    </option>
-                  ))}
-                </Select>
+                <div data-testid={"decision-check-action-" + index}>
+                  <Select
+                    value={check.action ?? ""}
+                    popupProps={{ destroyOnClose: true }}
+                    options={actions.map((action) => ({ value: action, label: action }))}
+                    onChange={(value) => patchCheck(index, { action: String(value) })}
+                  />
+                </div>
               </Field>
             </div>
             <div className="mt-2">
               <Field label={t("decision.checkInstructions")}>
                 <Input
                   value={check.instructions ?? ""}
-                  onChange={(e) => patchCheck(index, { instructions: e.target.value })}
+                  onChange={(value) => patchCheck(index, { instructions: value })}
                 />
               </Field>
             </div>
@@ -94,14 +94,15 @@ export function DecisionConfig({
                 <Input
                   type="number"
                   value={check.threshold === undefined || check.threshold === null ? "" : String(check.threshold)}
-                  onChange={(e) =>
-                    patchCheck(index, { threshold: e.target.value === "" ? undefined : Number(e.target.value) })
+                  onChange={(value) =>
+                    patchCheck(index, { threshold: value === "" ? undefined : Number(value) })
                   }
                 />
               </Field>
             </div>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
               className="mt-1"
               onClick={() => onChange({ ...config, checks: checks.filter((_, i) => i !== index) })}
             >
@@ -110,7 +111,8 @@ export function DecisionConfig({
           </div>
         ))}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() =>
             onChange({
               ...config,

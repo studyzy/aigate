@@ -12,8 +12,10 @@ import {
   type GuardrailPreset,
   type KindCapability,
 } from "@/api/guardrails";
-import { Drawer } from "@/components/ui/Overlay";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Button, Checkbox, Input, Select } from "tdesign-react";
+
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
@@ -321,10 +323,10 @@ export function GuardrailForm({ guardrail, onClose }: { guardrail: Guardrail | n
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || error !== null}>
+          <Button onClick={() => save.mutate()} disabled={save.isPending || error !== null} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -332,47 +334,41 @@ export function GuardrailForm({ guardrail, onClose }: { guardrail: Guardrail | n
     >
       <div className="space-y-3">
         <Field label={t("guardrail.name")}>
-          <Input value={state.name} onChange={(e) => patch({ name: e.target.value })} />
+          <Input value={state.name} onChange={(value) => patch({ name: value })} />
         </Field>
         <Field label={t("guardrail.kind")}>
           <Select
             value={state.kind}
-            aria-label={t("guardrail.kind")}
-            onChange={(e) => {
+            popupProps={{ destroyOnClose: true }}
+            options={capabilities.map((item) => ({ value: item.name, label: item.name }))}
+            onChange={(value) => {
               setConfigDirty(true);
-              setState((current) => sanitizeForKind(current, e.target.value, capabilities));
+              setState((current) => sanitizeForKind(current, String(value), capabilities));
             }}
-          >
-            {capabilities.map((item) => (
-              <option key={item.name} value={item.name}>
-                {item.name}
-              </option>
-            ))}
-          </Select>
+          />
         </Field>
         <div>
           <div className="mb-1 text-sm font-medium text-slate-700">{t("guardrail.events")}</div>
           {EVENT_HOOKS.map((event) => (
-            <label key={event} className="mr-4 inline-flex items-center gap-1 text-sm">
-              <input
-                type="checkbox"
-                checked={state.event_hooks.includes(event)}
-                onChange={(e) =>
-                  patch({
-                    event_hooks: e.target.checked
-                      ? [...state.event_hooks, event]
-                      : state.event_hooks.filter((item) => item !== event),
-                  })
-                }
-              />
-              {event}
-            </label>
+            <Checkbox
+              key={event}
+              checked={state.event_hooks.includes(event)}
+              onChange={(checked) =>
+                patch({
+                  event_hooks: checked
+                    ? [...state.event_hooks, event]
+                    : state.event_hooks.filter((item) => item !== event),
+                })
+              }
+              label={event}
+            />
           ))}
         </div>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={state.enabled} onChange={(e) => patch({ enabled: e.target.checked })} />
-          {t("common.enabled")}
-        </label>
+        <Checkbox
+          checked={state.enabled}
+          onChange={(checked) => patch({ enabled: checked })}
+          label={t("common.enabled")}
+        />
         <p className="text-xs text-slate-500">{t("guardrail.enabledNote")}</p>
 
         {actions.length > 0 ? (
@@ -382,15 +378,10 @@ export function GuardrailForm({ guardrail, onClose }: { guardrail: Guardrail | n
           >
             <Select
               value={state.action}
-              aria-label={t("guardrail.action")}
-              onChange={(e) => patch({ action: e.target.value })}
-            >
-              {actions.map((action) => (
-                <option key={action} value={action}>
-                  {action}
-                </option>
-              ))}
-            </Select>
+              popupProps={{ destroyOnClose: true }}
+              options={actions.map((action) => ({ value: action, label: action }))}
+              onChange={(value) => patch({ action: String(value) })}
+            />
           </Field>
         ) : (
           <p className="rounded-md bg-surface-muted p-2 text-xs text-slate-600">{t("guardrail.actionHttpHint")}</p>
@@ -400,15 +391,10 @@ export function GuardrailForm({ guardrail, onClose }: { guardrail: Guardrail | n
           <Field label={t("guardrail.failureMode")}>
             <Select
               value={state.failure_mode}
-              aria-label={t("guardrail.failureMode")}
-              onChange={(e) => patch({ failure_mode: e.target.value })}
-            >
-              {capability.failure_modes.map((mode) => (
-                <option key={mode} value={mode}>
-                  {mode}
-                </option>
-              ))}
-            </Select>
+              popupProps={{ destroyOnClose: true }}
+              options={capability.failure_modes.map((mode) => ({ value: mode, label: mode }))}
+              onChange={(value) => patch({ failure_mode: String(value) })}
+            />
           </Field>
         ) : (
           <p className="text-xs text-slate-500">{t("guardrail.failureModeJudgeHint")}</p>
@@ -417,23 +403,16 @@ export function GuardrailForm({ guardrail, onClose }: { guardrail: Guardrail | n
         <Field label={t("guardrail.streamMode")} hint={state.stream_mode === "buffer" ? t("guardrail.streamModeHint") : undefined}>
           <Select
             value={state.stream_mode}
-            aria-label={t("guardrail.streamMode")}
-            onChange={(e) => patch({ stream_mode: e.target.value })}
-          >
-            {STREAM_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode}
-              </option>
-            ))}
-          </Select>
+            popupProps={{ destroyOnClose: true }}
+            options={STREAM_MODES.map((mode) => ({ value: mode, label: mode }))}
+            onChange={(value) => patch({ stream_mode: String(value) })}
+          />
         </Field>
         <Field label={t("guardrail.timeoutMs")}>
           <Input
             type="number"
-            min={100}
-            max={60000}
             value={String(state.timeout_ms)}
-            onChange={(e) => patch({ timeout_ms: Number(e.target.value) })}
+            onChange={(value) => patch({ timeout_ms: Number(value) })}
           />
         </Field>
 

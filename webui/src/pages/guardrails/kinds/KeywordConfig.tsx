@@ -1,5 +1,7 @@
+import { Button, Checkbox, Input, Select } from "tdesign-react";
+
 import type { GuardrailConfig, GuardrailPreset } from "@/api/guardrails";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 // keyword 的 config 对齐 internal/guardrail/keyword/keyword.go 的 config 结构。
@@ -64,13 +66,14 @@ export function KeywordConfig({
   // UI 必须回显并落到 pattern.action，否则「显示 block、实际执行 mask」。
   function presetAction(name: string): string {
     const preset = presets.find((item) => item.name === name);
-    // 预置自带动作执行期优先于配置动作，即使 actions 未包含也必须原样回显，不能回落到 block。
+    // 预置自带 action 优先于配置动作，即使 actions 未包含也必须原样回显，不能回落到 block。
     return (preset?.default_action ?? "").trim().toLowerCase();
   }
 
-  /** 回显值不在 actions 时补一个同名 option：否则浏览器显示首项而 config 仍是原值。 */
-  function extraActionOption(value: string) {
-    return value && !actions.includes(value) ? <option value={value}>{value}</option> : null;
+  /** 回显值不在 actions 时补一个同名 option：否则 Select 显示首项而 config 仍是原值。 */
+  function actionOptions(value: string) {
+    const base = actions.map((action) => ({ value: action, label: action }));
+    return value && !actions.includes(value) ? [{ value, label: value }, ...base] : base;
   }
 
   function patchWord(index: number, patch: Partial<WordRule>) {
@@ -89,18 +92,15 @@ export function KeywordConfig({
 
   return (
     <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={config.case_sensitive === true}
-          onChange={(e) => onChange({ ...config, case_sensitive: e.target.checked })}
-        />
-        {t("keyword.caseSensitive")}
-      </label>
+      <Checkbox
+        checked={config.case_sensitive === true}
+        onChange={(checked) => onChange({ ...config, case_sensitive: checked })}
+        label={t("keyword.caseSensitive")}
+      />
       <Field label={t("keyword.maskTag")}>
         <Input
           value={String(config.mask_tag ?? "")}
-          onChange={(e) => onChange({ ...config, mask_tag: e.target.value })}
+          onChange={(value) => onChange({ ...config, mask_tag: value })}
           placeholder="[{pattern_name}_REDACTED]"
         />
       </Field>
@@ -110,32 +110,29 @@ export function KeywordConfig({
         {words.map((word, index) => (
           <div key={index} className="mb-2 rounded-md border border-line p-2">
             <Field label={t("keyword.ruleValue")}>
-              <Input value={word.value ?? ""} onChange={(e) => patchWord(index, { value: e.target.value })} />
+              <Input value={word.value ?? ""} onChange={(value) => patchWord(index, { value })} />
             </Field>
             <div className="mt-2 grid grid-cols-2 gap-2">
               <Field label={t("keyword.ruleAction")}>
-                <Select
-                  value={word.action ?? ""}
-                  onChange={(e) => patchWord(index, { action: e.target.value })}
-                  data-testid={"keyword-word-action-" + index}
-                >
-                  {extraActionOption(word.action ?? "")}
-                  {actions.map((action) => (
-                    <option key={action} value={action}>
-                      {action}
-                    </option>
-                  ))}
-                </Select>
+                <div data-testid={"keyword-word-action-" + index}>
+                  <Select
+                    value={word.action ?? ""}
+                    popupProps={{ destroyOnClose: true }}
+                    options={actionOptions(word.action ?? "")}
+                    onChange={(value) => patchWord(index, { action: String(value) })}
+                  />
+                </div>
               </Field>
               <Field label={t("keyword.ruleDescription")}>
                 <Input
                   value={word.description ?? ""}
-                  onChange={(e) => patchWord(index, { description: e.target.value })}
+                  onChange={(value) => patchWord(index, { description: value })}
                 />
               </Field>
             </div>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
               className="mt-1"
               onClick={() => onChange({ ...config, words: words.filter((_, i) => i !== index) })}
             >
@@ -144,7 +141,8 @@ export function KeywordConfig({
           </div>
         ))}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() =>
             onChange({ ...config, words: [...words, { value: "", action: fallbackAction, description: "" }] })
           }
@@ -165,22 +163,17 @@ export function KeywordConfig({
                   <Input
                     value={pattern.name ?? ""}
                     disabled={Boolean(pattern.preset)}
-                    onChange={(e) => patchPattern(index, { name: e.target.value, preset: "" })}
+                    onChange={(value) => patchPattern(index, { name: value, preset: "" })}
                   />
                 </Field>
                 <Field label={t("keyword.ruleAction")}>
                   <Select
                     value={shownAction}
                     disabled={Boolean(pattern.preset)}
-                    onChange={(e) => patchPattern(index, { action: e.target.value })}
-                  >
-                    {extraActionOption(shownAction)}
-                    {actions.map((action) => (
-                      <option key={action} value={action}>
-                        {action}
-                      </option>
-                    ))}
-                  </Select>
+                    popupProps={{ destroyOnClose: true }}
+                    options={actionOptions(shownAction)}
+                    onChange={(value) => patchPattern(index, { action: String(value) })}
+                  />
                 </Field>
               </div>
               <div className="mt-2">
@@ -188,7 +181,7 @@ export function KeywordConfig({
                   <Input
                     value={pattern.regex ?? ""}
                     disabled={Boolean(pattern.preset)}
-                    onChange={(e) => patchPattern(index, { regex: e.target.value, preset: "" })}
+                    onChange={(value) => patchPattern(index, { regex: value, preset: "" })}
                   />
                 </Field>
               </div>
@@ -205,8 +198,20 @@ export function KeywordConfig({
                 >
                   <Select
                     value={pattern.preset ?? ""}
-                    onChange={(e) => {
-                      const name = e.target.value;
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "", label: "—" },
+                      ...presets.map((preset) => ({
+                        value: preset.name,
+                        label:
+                          preset.name + " · " + preset.category +
+                          (preset.default_action ? " · " + preset.default_action : "") +
+                          (preset.embedded ? " · " + t("keyword.presetEmbedded") : "") +
+                          (preset.contextual ? " · " + t("keyword.presetContextual") : ""),
+                      })),
+                    ]}
+                    onChange={(value) => {
+                      const name = String(value);
                       // preset 与 name/regex 互斥；预置自带动作优先，回显并落到规则动作。
                       // 取消预置只解除引用，保留 name/regex/action，避免把已有规则清成空壳。
                       if (!name) {
@@ -221,21 +226,12 @@ export function KeywordConfig({
                         ...(builtin ? { action: builtin } : {}),
                       });
                     }}
-                  >
-                    <option value="">—</option>
-                    {presets.map((preset) => (
-                      <option key={preset.name} value={preset.name}>
-                        {preset.name} · {preset.category}
-                        {preset.default_action ? " · " + preset.default_action : ""}
-                        {preset.embedded ? " · " + t("keyword.presetEmbedded") : ""}
-                        {preset.contextual ? " · " + t("keyword.presetContextual") : ""}
-                      </option>
-                    ))}
-                  </Select>
+                  />
                 </Field>
               </div>
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
                 className="mt-1"
                 onClick={() => onChange({ ...config, patterns: patterns.filter((_, i) => i !== index) })}
               >
@@ -245,7 +241,8 @@ export function KeywordConfig({
           );
         })}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={() =>
             onChange({
               ...config,
@@ -261,14 +258,14 @@ export function KeywordConfig({
         <Field label={t("keyword.tokenizeSessionTtl")} hint={t("keyword.tokenizeTtlHint")}>
           <Input
             value={tokenize.session_ttl ?? ""}
-            onChange={(e) => patchTokenize({ session_ttl: e.target.value })}
+            onChange={(value) => patchTokenize({ session_ttl: value })}
             placeholder="30m"
           />
         </Field>
         <Field label={t("keyword.tokenizeRequestTtl")}>
           <Input
             value={tokenize.request_ttl ?? ""}
-            onChange={(e) => patchTokenize({ request_ttl: e.target.value })}
+            onChange={(value) => patchTokenize({ request_ttl: value })}
             placeholder="5m"
           />
         </Field>

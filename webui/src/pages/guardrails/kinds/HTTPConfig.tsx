@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import { useCredentials, type GuardrailConfig } from "@/api/guardrails";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 // http 的 config 对齐 internal/guardrail/httpguard/httpguard.go：
@@ -64,34 +65,34 @@ export function HTTPConfig({
       <Field label={t("http.url")} hint={t("http.urlHint")}>
         <Input
           value={String(config.url ?? "")}
-          aria-label={t("http.url")}
-          onChange={(e) => change({ url: e.target.value })}
+          onChange={(value) => change({ url: value })}
         />
       </Field>
       <div className="grid grid-cols-2 gap-2">
         <Field label={t("http.credential")}>
           <Select
             value={String(config.credential_id ?? 0)}
-            onChange={(e) => change({ credential_id: Number(e.target.value) })}
-          >
-            <option value="0">{t("http.credentialNone")}</option>
-            {(credentials.data?.credentials ?? []).map((credential) => (
-              <option key={credential.id} value={credential.id}>
-                {credential.name} (#{credential.id})
-              </option>
-            ))}
-          </Select>
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "0", label: t("http.credentialNone") },
+              ...(credentials.data?.credentials ?? []).map((credential) => ({
+                value: String(credential.id),
+                label: credential.name + " (#" + credential.id + ")",
+              })),
+            ]}
+            onChange={(value) => change({ credential_id: Number(value) })}
+          />
         </Field>
         <Field label={t("http.maxConcurrency")}>
           <Input
             type="number"
             value={String(config.max_concurrency ?? 0)}
-            onChange={(e) => change({ max_concurrency: Number(e.target.value) })}
+            onChange={(value) => change({ max_concurrency: Number(value) })}
           />
         </Field>
       </div>
       <Field label={t("http.timeout")} hint={"10s"}>
-        <Input value={String(config.timeout ?? "")} onChange={(e) => change({ timeout: e.target.value })} />
+        <Input value={String(config.timeout ?? "")} onChange={(value) => change({ timeout: value })} />
       </Field>
 
       <div>
@@ -102,30 +103,30 @@ export function HTTPConfig({
               <Field label={t("http.headerName")}>
                 <Input
                   value={row.header}
-                  onChange={(e) =>
-                    emitSecrets(rows.map((item, i) => (i === index ? { ...item, header: e.target.value } : item)))
+                  onChange={(value) =>
+                    emitSecrets(rows.map((item, i) => (i === index ? { ...item, header: value } : item)))
                   }
                 />
               </Field>
               <Field label={t("http.secretKey")}>
-                <Select
-                  value={row.key}
-                  data-testid={"http-secret-key-" + index}
-                  onChange={(e) =>
-                    emitSecrets(rows.map((item, i) => (i === index ? { ...item, key: e.target.value } : item)))
-                  }
-                >
-                  <option value="">{t("http.secretKeyMasked")}</option>
-                  {secretKeys.map((key) => (
-                    <option key={key} value={key}>
-                      {key}
-                    </option>
-                  ))}
-                </Select>
+                <div data-testid={"http-secret-key-" + index}>
+                  <Select
+                    value={row.key}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "", label: t("http.secretKeyMasked") },
+                      ...secretKeys.map((key) => ({ value: key, label: key })),
+                    ]}
+                    onChange={(value) =>
+                      emitSecrets(rows.map((item, i) => (i === index ? { ...item, key: String(value) } : item)))
+                    }
+                  />
+                </div>
               </Field>
             </div>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
               className="mt-1"
               onClick={() => emitSecrets(rows.filter((_, i) => i !== index))}
             >
@@ -133,7 +134,7 @@ export function HTTPConfig({
             </Button>
           </div>
         ))}
-        <Button variant="secondary" onClick={() => emitSecrets([...rows, { header: "", key: "" }])}>
+        <Button theme="default" variant="outline" onClick={() => emitSecrets([...rows, { header: "", key: "" }])}>
           {t("http.addHeaderSecret")}
         </Button>
         <p className="mt-1 text-xs text-slate-500">{t("http.headerSecretsHint")}</p>

@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { Button, Checkbox, Table, type TableProps } from "tdesign-react";
 
 import { guardrailApi, guardrailKeys, useGuardrails, type Guardrail } from "@/api/guardrails";
-import { ConfirmDialog } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 
@@ -66,39 +66,38 @@ export function GuardrailList({
     onSuccess: () => setDeleting(null),
   });
 
-  const columns: Column<Guardrail>[] = [
-    { key: "name", header: t("guardrail.name"), render: (g) => <span className="font-medium">{g.name}</span> },
-    { key: "kind", header: t("guardrail.kind"), render: (g) => g.kind },
-    { key: "events", header: t("guardrail.events"), render: (g) => (g.event_hooks ?? []).join(", ") },
-    { key: "action", header: t("guardrail.action"), render: (g) => g.action },
-    { key: "failure", header: t("guardrail.failureMode"), render: (g) => g.failure_mode },
+  const columns: TableProps<Guardrail>["columns"] = [
+    { colKey: "name", title: t("guardrail.name"), cell: ({ row: g }) => <span className="font-medium">{g.name}</span> },
+    { colKey: "kind", title: t("guardrail.kind"), cell: ({ row: g }) => g.kind },
+    { colKey: "events", title: t("guardrail.events"), cell: ({ row: g }) => (g.event_hooks ?? []).join(", ") },
+    { colKey: "action", title: t("guardrail.action"), cell: ({ row: g }) => g.action },
+    { colKey: "failure", title: t("guardrail.failureMode"), cell: ({ row: g }) => g.failure_mode },
     {
-      key: "enabled",
-      header: t("common.enabled"),
-      render: (g) => (
-        <label className="flex items-center gap-2 text-sm" title={t("guardrail.enabledNote")}>
-          <input
-            type="checkbox"
-            aria-label={t("common.enabled") + " · " + g.name}
+      colKey: "enabled",
+      title: t("common.enabled"),
+      cell: ({ row: g }) => (
+        <div className="flex items-center gap-2 text-sm" title={t("guardrail.enabledNote")}>
+          <Checkbox
             checked={g.enabled}
             disabled={toggle.isPending}
-            onChange={(e) => toggle.mutate({ id: g.id, enabled: e.target.checked })}
+            onChange={(checked) => toggle.mutate({ id: g.id, enabled: checked })}
+            label={<span className="sr-only">{t("common.enabled") + " · " + g.name}</span>}
           />
           {g.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
-        </label>
+        </div>
       ),
     },
-    { key: "bindings", header: t("guardrail.bindingCount"), render: (g) => String((g.bindings ?? []).length) },
+    { colKey: "bindings", title: t("guardrail.bindingCount"), cell: ({ row: g }) => String((g.bindings ?? []).length) },
     {
-      key: "lastError",
-      header: t("guardrail.lastError"),
-      render: (g) =>
+      colKey: "lastError",
+      title: t("guardrail.lastError"),
+      cell: ({ row: g }) =>
         g.runtime?.last_error ? <span className="text-xs text-red-600 dark:text-red-400">{g.runtime.last_error}</span> : "—",
     },
     {
-      key: "effectiveStreamMode",
-      header: t("guardrail.effectiveStreamMode"),
-      render: (g) =>
+      colKey: "effectiveStreamMode",
+      title: t("guardrail.effectiveStreamMode"),
+      cell: ({ row: g }) =>
         isDowngraded(g) ? (
           <span className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-700" data-testid="runtime-downgrade">
             <Badge tone="amber">{g.runtime.effective_stream_mode}</Badge>
@@ -109,20 +108,22 @@ export function GuardrailList({
         ),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (g) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row: g }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => onEdit(g)}>
+          <Button theme="default" variant="text" size="small" onClick={() => onEdit(g)}>
             {t("common.edit")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(g)}>
+          <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(g)}>
             {t("common.delete")}
           </Button>
         </div>
       ),
     },
   ];
+
+  const rows = list.data?.items ?? [];
 
   return (
     <div className="space-y-3">
@@ -135,13 +136,12 @@ export function GuardrailList({
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t("guardrail.emptyTitle")} />
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.items ?? []}
-          rowKey={(g) => g.id}
-          empty={<EmptyState title={t("guardrail.emptyTitle")} />}
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
       <ConfirmDialog
         open={deleting !== null}

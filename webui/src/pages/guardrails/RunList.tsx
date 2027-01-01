@@ -1,11 +1,13 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Input, Select, Table, type TableProps } from "tdesign-react";
 
 import { useGuardrails, useRun, useRuns, type GuardrailRun, type GuardrailRunFilter } from "@/api/guardrails";
-import { Drawer } from "@/components/ui/Overlay";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, Field, Input, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { formatDateTime, formatLatency, formatNumber } from "@/lib/format";
 
@@ -61,23 +63,35 @@ export function RunList() {
   const rows = runs.data?.runs ?? [];
   const total = runs.data?.total ?? 0;
 
-  const columns: Column<GuardrailRun>[] = [
-    { key: "time", header: t("guardrail.runs.time"), render: (r) => formatDateTime(r.created_at) },
-    { key: "request", header: t("guardrail.runs.requestId"), render: (r) => <span className="font-mono text-xs">{r.request_id || "—"}</span> },
-    { key: "guardrail", header: t("guardrail.runs.guardrail"), render: (r) => r.guardrail_name || String(r.guardrail_id) },
-    { key: "kind", header: t("guardrail.kind"), render: (r) => r.kind },
-    { key: "stage", header: t("guardrail.runs.stage"), render: (r) => r.stage },
+  const columns: TableProps<GuardrailRun>["columns"] = [
+    { colKey: "time", title: t("guardrail.runs.time"), cell: ({ row: r }) => formatDateTime(r.created_at) },
     {
-      key: "action",
-      header: t("guardrail.runs.action"),
-      render: (r) => <Badge tone={r.action === "block" ? "red" : r.action === "mask" || r.action === "flag" ? "amber" : "slate"}>{r.action}</Badge>,
+      colKey: "request",
+      title: t("guardrail.runs.requestId"),
+      cell: ({ row: r }) => <span className="font-mono text-xs">{r.request_id || "—"}</span>,
     },
-    { key: "latency", header: t("guardrail.runs.latency"), render: (r) => formatLatency(r.latency_ms) },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (r) => (
-        <Button variant="ghost" onClick={() => setExpanded(r.id)}>
+      colKey: "guardrail",
+      title: t("guardrail.runs.guardrail"),
+      cell: ({ row: r }) => r.guardrail_name || String(r.guardrail_id),
+    },
+    { colKey: "kind", title: t("guardrail.kind"), cell: ({ row: r }) => r.kind },
+    { colKey: "stage", title: t("guardrail.runs.stage"), cell: ({ row: r }) => r.stage },
+    {
+      colKey: "action",
+      title: t("guardrail.runs.action"),
+      cell: ({ row: r }) => (
+        <Badge tone={r.action === "block" ? "red" : r.action === "mask" || r.action === "flag" ? "amber" : "slate"}>
+          {r.action}
+        </Badge>
+      ),
+    },
+    { colKey: "latency", title: t("guardrail.runs.latency"), cell: ({ row: r }) => formatLatency(r.latency_ms) },
+    {
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row: r }) => (
+        <Button theme="default" variant="text" size="small" onClick={() => setExpanded(r.id)}>
           {t("requestLogs.details")}
         </Button>
       ),
@@ -88,33 +102,51 @@ export function RunList() {
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-3 rounded-2xl border border-line bg-surface p-5 shadow-card md:grid-cols-3">
         <Field label={t("guardrail.runs.requestId")}>
-          <Input value={filter.request_id} onChange={(e) => setFilter("request_id", e.target.value)} />
+          <Input value={filter.request_id} onChange={(value) => setFilter("request_id", value)} />
         </Field>
         <Field label={t("guardrail.runs.guardrail")}>
-          <Select value={filter.guardrail_id} onChange={(e) => setFilter("guardrail_id", e.target.value)}>
-            <option value="">{t("guardrail.runs.allGuardrails")}</option>
-            {(guardrails.data?.items ?? []).map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name} (#{g.id})
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={filter.guardrail_id}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "", label: t("guardrail.runs.allGuardrails") },
+              ...(guardrails.data?.items ?? []).map((g) => ({ value: String(g.id), label: g.name + " (#" + g.id + ")" })),
+            ]}
+            onChange={(value) => setFilter("guardrail_id", String(value))}
+          />
         </Field>
         <Field label={t("guardrail.runs.action")}>
-          <Select value={filter.action} onChange={(e) => setFilter("action", e.target.value)}>
-            <option value="">{t("guardrail.runs.allActions")}</option>
-            {ACTIONS.map((action) => (
-              <option key={action} value={action}>
-                {action}
-              </option>
-            ))}
-          </Select>
+          <Select
+            value={filter.action}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "", label: t("guardrail.runs.allActions") },
+              ...ACTIONS.map((action) => ({ value: action, label: action })),
+            ]}
+            onChange={(value) => setFilter("action", String(value))}
+          />
         </Field>
         <Field label={t("guardrail.runs.start")}>
-          <Input type="datetime-local" value={filter.start} onChange={(e) => setFilter("start", e.target.value)} />
+          <DatePicker
+            enableTimePicker
+            allowInput
+            needConfirm={false}
+            clearable
+            format="YYYY-MM-DD HH:mm"
+            value={toPickerText("datetime-local", filter.start)}
+            onChange={(value) => setFilter("start", fromPickerValue("datetime-local", value))}
+          />
         </Field>
         <Field label={t("guardrail.runs.end")}>
-          <Input type="datetime-local" value={filter.end} onChange={(e) => setFilter("end", e.target.value)} />
+          <DatePicker
+            enableTimePicker
+            allowInput
+            needConfirm={false}
+            clearable
+            format="YYYY-MM-DD HH:mm"
+            value={toPickerText("datetime-local", filter.end)}
+            onChange={(value) => setFilter("end", fromPickerValue("datetime-local", value))}
+          />
         </Field>
       </div>
 
@@ -124,23 +156,32 @@ export function RunList() {
         <Spinner label={t("common.loading")} />
       ) : (
         <>
-          <Table
-            columns={columns}
-            rows={rows}
-            rowKey={(r) => r.id}
-            empty={<EmptyState title={t("guardrail.runs.emptyTitle")} />}
-          />
+          {rows.length === 0 ? (
+            <EmptyState title={t("guardrail.runs.emptyTitle")} />
+          ) : (
+            <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+              <Table columns={columns} data={rows} rowKey="id" />
+            </div>
+          )}
           <div className="flex items-center justify-between text-sm text-slate-600">
             <span>
               {formatNumber(total)} · {page}/{Math.max(1, Math.ceil(total / PAGE_SIZE))}
             </span>
             <div className="flex gap-2">
-              <Button variant="secondary" disabled={page <= 1} onClick={() => patch({ page: String(page - 1) })}>
+              <Button
+                theme="default"
+                variant="outline"
+                disabled={page <= 1}
+                tag="button"
+                onClick={() => patch({ page: String(page - 1) })}
+              >
                 {t("usage.prev")}
               </Button>
               <Button
-                variant="secondary"
+                theme="default"
+                variant="outline"
                 disabled={page * PAGE_SIZE >= total}
+                tag="button"
                 onClick={() => patch({ page: String(page + 1) })}
               >
                 {t("usage.next")}

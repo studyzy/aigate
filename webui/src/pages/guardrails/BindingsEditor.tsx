@@ -1,5 +1,7 @@
+import { Button, Checkbox, Select } from "tdesign-react";
+
 import { useKeys, useServiceModels, type GuardrailBindingInput } from "@/api/guardrails";
-import { Button, Field, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 
@@ -34,7 +36,7 @@ export function BindingsEditor({
 }) {
   const { t } = useI18n();
   // scope=model 的 target_id 指**下游** service model（裁决 37）：
-  // 护栏治理的是对下游名的访问，绑下游名不随路由候选漂移。
+  // 护栏治理的是对下游名的访问，绑定下游名不随路由候选漂移。
   const serviceModels = useServiceModels();
   const keys = useKeys();
   const error = validateBindings(value);
@@ -56,58 +58,53 @@ export function BindingsEditor({
         <div key={index} className="mb-2 rounded-md border border-line p-2">
           <div className="grid grid-cols-2 gap-2">
             <Field label={t("scope.label")}>
-              <Select
-                value={binding.scope}
-                aria-label={t("scope.label")}
-                data-testid={"binding-scope-" + index}
-                onChange={(e) => patch(index, { scope: e.target.value })}
-              >
-                {BINDING_SCOPES.map((scope) => (
-                  <option key={scope} value={scope}>
-                    {t(("guardrail.binding." + scope) as MessageKey)}
-                  </option>
-                ))}
-              </Select>
+              <div data-testid={"binding-scope-" + index}>
+                <Select
+                  value={binding.scope}
+                  popupProps={{ destroyOnClose: true }}
+                  options={BINDING_SCOPES.map((scope) => ({
+                    value: scope,
+                    label: t(("guardrail.binding." + scope) as MessageKey),
+                  }))}
+                  onChange={(next) => patch(index, { scope: String(next) })}
+                />
+              </div>
             </Field>
             <Field label={t("guardrail.binding.target")} hint={binding.scope === "site" ? t("guardrail.binding.siteTargetHint") : undefined}>
               {binding.scope === "site" ? (
-                <Select value="0" disabled aria-label={t("guardrail.binding.target")}>
-                  <option value="0">0</option>
-                </Select>
+                <Select value="0" disabled popupProps={{ destroyOnClose: true }} options={[{ value: "0", label: "0" }]} />
               ) : (
-                <Select
-                  value={String(binding.target_id)}
-                  aria-label={t("guardrail.binding.target")}
-                  data-testid={"binding-target-" + index}
-                  onChange={(e) => patch(index, { target_id: Number(e.target.value) })}
-                >
-                  <option value="0">—</option>
-                  {binding.scope === "model"
-                    ? (serviceModels.data?.service_models ?? []).map((model) => (
-                        <option key={model.id} value={model.id}>
-                          {model.name} (#{model.id})
-                        </option>
-                      ))
-                    : (keys.data?.keys ?? []).map((key) => (
-                        <option key={key.id} value={key.id}>
-                          {key.name} (#{key.id})
-                        </option>
-                      ))}
-                </Select>
+                <div data-testid={"binding-target-" + index}>
+                  <Select
+                    value={String(binding.target_id)}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "0", label: "—" },
+                      ...(binding.scope === "model"
+                        ? (serviceModels.data?.service_models ?? []).map((model) => ({
+                            value: String(model.id),
+                            label: model.name + " (#" + model.id + ")",
+                          }))
+                        : (keys.data?.keys ?? []).map((key) => ({
+                            value: String(key.id),
+                            label: key.name + " (#" + key.id + ")",
+                          }))),
+                    ]}
+                    onChange={(next) => patch(index, { target_id: Number(next) })}
+                  />
+                </div>
               )}
             </Field>
           </div>
           <div className="mt-1 flex items-center justify-between">
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={binding.enabled}
-                onChange={(e) => patch(index, { enabled: e.target.checked })}
-              />
-              {t("common.enabled")}
-            </label>
+            <Checkbox
+              checked={binding.enabled}
+              onChange={(checked) => patch(index, { enabled: checked })}
+              label={t("common.enabled")}
+            />
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
               onClick={() => onChange(value.filter((_, i) => i !== index))}
             >
               {t("guardrail.binding.remove")}
@@ -117,7 +114,8 @@ export function BindingsEditor({
       ))}
       {error ? <p className="mb-2 text-xs text-red-600 dark:text-red-400">{t(error)}</p> : null}
       <Button
-        variant="secondary"
+        theme="default"
+        variant="outline"
         onClick={() => onChange([...value, { scope: "site", target_id: 0, enabled: true }])}
       >
         {t("guardrail.binding.add")}

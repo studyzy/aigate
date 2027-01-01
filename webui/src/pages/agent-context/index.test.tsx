@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { AgentContextPage } from "./index";
 
@@ -105,13 +106,9 @@ describe("AgentContextPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New policy" }));
     const drawer = await screen.findByRole("dialog", { name: "New policy" });
-    fireEvent.change(within(drawer).getByLabelText("System prompt mode"), { target: { value: "append" } });
-    fireEvent.change(within(drawer).getByLabelText(/^System prompt text/), {
-      target: { value: "You are helpful." },
-    });
-    fireEvent.change(within(drawer).getByLabelText("User message suffix"), {
-      target: { value: "Thanks." },
-    });
+    await selectOptionIn(within(drawer).getByLabelText("System prompt mode") as HTMLElement, "Append");
+    await changeInput(within(drawer).getByLabelText(/^System prompt text/) as HTMLElement, "You are helpful.");
+    await changeInput(within(drawer).getByLabelText("User message suffix") as HTMLElement, "Thanks.");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -143,20 +140,20 @@ describe("AgentContextPage", () => {
       ),
     ).toBeTruthy();
 
-    const mode = within(drawer).getByLabelText("System prompt mode");
-    fireEvent.change(mode, { target: { value: "replace" } });
+    const mode = within(drawer).getByLabelText("System prompt mode") as HTMLElement;
+    await selectOptionIn(mode, "Replace");
     expect(
       within(drawer).getByText("Replace overrides the Agent's own system prompt with the text below."),
     ).toBeTruthy();
     expect(within(drawer).queryByText("Clear removes the Agent's own system prompt.")).toBeNull();
 
-    fireEvent.change(mode, { target: { value: "clear" } });
+    await selectOptionIn(mode, "Clear");
     expect(within(drawer).getByText("Clear removes the Agent's own system prompt.")).toBeTruthy();
     expect(
       within(drawer).queryByText("Replace overrides the Agent's own system prompt with the text below."),
     ).toBeNull();
 
-    fireEvent.change(mode, { target: { value: "keep" } });
+    await selectOptionIn(mode, "Keep");
     expect(within(drawer).queryByText(/own system prompt/)).toBeNull();
   });
 
@@ -165,13 +162,9 @@ describe("AgentContextPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New policy" }));
     const drawer = await screen.findByRole("dialog", { name: "New policy" });
-    fireEvent.change(within(drawer).getByLabelText("System prompt mode"), { target: { value: "append" } });
-    fireEvent.change(within(drawer).getByLabelText(/^System prompt text/), {
-      target: { value: "  Keep leading and trailing spaces.  " },
-    });
-    fireEvent.change(within(drawer).getByLabelText("User message suffix"), {
-      target: { value: "  suffix tail  " },
-    });
+    await selectOptionIn(within(drawer).getByLabelText("System prompt mode") as HTMLElement, "Append");
+    await changeInput(within(drawer).getByLabelText(/^System prompt text/) as HTMLElement, "  Keep leading and trailing spaces.  ");
+    await changeInput(within(drawer).getByLabelText("User message suffix") as HTMLElement, "  suffix tail  ");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -200,9 +193,7 @@ describe("AgentContextPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit policy" });
     const agentInput = within(drawer).getByLabelText(/^Agent/) as HTMLInputElement;
     expect(agentInput.value).toBe("weather");
-    fireEvent.change(within(drawer).getByLabelText(/^System prompt text/), {
-      target: { value: "Updated prompt." },
-    });
+    await changeInput(within(drawer).getByLabelText(/^System prompt text/) as HTMLElement, "Updated prompt.");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -223,10 +214,10 @@ describe("AgentContextPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New policy" }));
     const drawer = await screen.findByRole("dialog", { name: "New policy" });
-    fireEvent.change(within(drawer).getByLabelText("System prompt mode"), { target: { value: "append" } });
+    await selectOptionIn(within(drawer).getByLabelText("System prompt mode") as HTMLElement, "Append");
     const prompt = within(drawer).getByLabelText(/^System prompt text/) as HTMLTextAreaElement;
     expect(prompt.tagName).toBe("TEXTAREA");
-    fireEvent.change(prompt, { target: { value: "First line.\nSecond line.\nThird line." } });
+    await changeInput(prompt, "First line.\nSecond line.\nThird line.");
     expect(prompt.value).toBe("First line.\nSecond line.\nThird line.");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -264,15 +255,9 @@ describe("AgentContextPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New policy" }));
     const drawer = await screen.findByRole("dialog", { name: "New policy" });
-    fireEvent.change(within(drawer).getByLabelText("Disabled tools"), {
-      target: { value: "exec\n\n  docsearch  \n" },
-    });
-    fireEvent.change(within(drawer).getByLabelText("Disabled MCP servers"), {
-      target: { value: "workchart\n" },
-    });
-    fireEvent.change(within(drawer).getByLabelText("Disabled skills"), {
-      target: { value: "\n alpha \n\n beta " },
-    });
+    await changeInput(within(drawer).getByLabelText("Disabled tools") as HTMLElement, "exec\n\n  docsearch  \n");
+    await changeInput(within(drawer).getByLabelText("Disabled MCP servers") as HTMLElement, "workchart\n");
+    await changeInput(within(drawer).getByLabelText("Disabled skills") as HTMLElement, "\n alpha \n\n beta ");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -299,9 +284,9 @@ describe("AgentContextPage", () => {
     const filtersRow = await rowOf("filters");
     fireEvent.click(within(filtersRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit policy" });
-    fireEvent.change(within(drawer).getByLabelText("Disabled tools"), { target: { value: "" } });
-    fireEvent.change(within(drawer).getByLabelText("Disabled MCP servers"), { target: { value: " \n " } });
-    fireEvent.change(within(drawer).getByLabelText("Disabled skills"), { target: { value: "" } });
+    await changeInput(within(drawer).getByLabelText("Disabled tools") as HTMLElement, "");
+    await changeInput(within(drawer).getByLabelText("Disabled MCP servers") as HTMLElement, " \n ");
+    await changeInput(within(drawer).getByLabelText("Disabled skills") as HTMLElement, "");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

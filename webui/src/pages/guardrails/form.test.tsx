@@ -15,6 +15,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Guardrail, GuardrailBindingInput, GuardrailConfig, GuardrailPreset, KindCapability } from "@/api/guardrails";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { BindingsEditor, validateBindings } from "./BindingsEditor";
 import {
@@ -217,10 +218,6 @@ const HTTP_GUARDRAIL: Guardrail = {
   updated_at: "",
 };
 
-function options(element: HTMLElement): (string | null)[] {
-  return Array.from(element.querySelectorAll("option")).map((option) => option.textContent);
-}
-
 function putBody(): Record<string, unknown> {
   const call = vi
     .mocked(api)
@@ -278,7 +275,7 @@ describe("guardrail form helpers", () => {
     renderPage(<GuardrailForm guardrail={HTTP_GUARDRAIL} onClose={() => {}} />);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/admin/guardrails/kinds"));
 
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "renamed" } });
+    await changeInput(screen.getByLabelText("Name") as HTMLElement, "renamed");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() =>
@@ -294,15 +291,13 @@ describe("guardrail form helpers", () => {
     renderPage(<GuardrailForm guardrail={HTTP_GUARDRAIL} onClose={() => {}} />);
     await waitFor(() => expect(api).toHaveBeenCalledWith("/admin/guardrails/kinds"));
 
-    fireEvent.change(screen.getByLabelText("Remote endpoint URL"), {
-      target: { value: "http://127.0.0.1:9901/guard" },
-    });
+    await changeInput(screen.getByLabelText(/^Remote endpoint URL/) as HTMLElement, "http://127.0.0.1:9901/guard");
     expect(screen.getByText(/Re-select the credential keys/)).toBeTruthy();
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
 
     const secretSelect = await screen.findByTestId("http-secret-key-0");
-    await waitFor(() => expect(secretSelect.querySelector('option[value="api_key"]')).not.toBeNull());
-    fireEvent.change(secretSelect, { target: { value: "api_key" } });
+    await waitFor(async () => expect(await selectOptionTexts(secretSelect)).toContain("api_key"));
+    await selectOptionIn(secretSelect, "api_key");
     expect(screen.queryByText(/Re-select the credential keys/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -324,7 +319,7 @@ describe("guardrail form helpers", () => {
     await waitFor(() => expect(api).toHaveBeenCalledWith("/admin/guardrails/kinds"));
 
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.change(screen.getByTestId("binding-scope-0"), { target: { value: "model" } });
+    await selectOptionIn(await screen.findByTestId("binding-scope-0"), "Model");
 
     await waitFor(() =>
       expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true),
@@ -340,13 +335,14 @@ describe("guardrail form helpers", () => {
     ).toEqual(["block", "log"]);
 
     renderPage(<GuardrailForm guardrail={null} onClose={() => {}} />);
-    expect(options(await screen.findByTestId("keyword-word-action-0"))).toEqual(["block", "mask", "log", "tokenize"]);
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "decision_model" } });
+    expect(await selectOptionTexts(await screen.findByTestId("keyword-word-action-0"))).toEqual(["block", "mask", "log", "tokenize"]);
+    await selectOptionIn(screen.getByLabelText("Kind") as HTMLElement, "decision_model");
+    await waitFor(() => expect(document.querySelectorAll(".t-popup.t-select__dropdown").length).toBe(0));
     fireEvent.click(screen.getByRole("button", { name: "Add check" }));
-    expect(options(await screen.findByTestId("decision-check-action-0"))).toEqual(["block", "log"]);
+    expect(await selectOptionTexts(await screen.findByTestId("decision-check-action-0"))).toEqual(["block", "log"]);
   });
 
-  it("applies a preset's default_action to the rule and clears the pattern name", () => {
+  it("applies a preset's default_action to the rule and clears the pattern name", async () => {
     const onChange = vi.fn();
     const presets = [
       { name: "secret", category: "pii", description: "", embedded: true, contextual: false, default_action: "MASK" },
@@ -360,12 +356,12 @@ describe("guardrail form helpers", () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "secret" } });
+    await selectOptionIn(screen.getByLabelText("Preset") as HTMLElement, /^secret ·/);
     const next = onChange.mock.calls.at(-1)?.[0] as { patterns: Record<string, string>[] };
     expect(next.patterns[0]).toMatchObject({ name: "", regex: "", preset: "secret", action: "mask" });
   });
 
-  it("ignores non-object words/patterns and non-object tokenize without crashing", () => {
+  it("ignores non-object words/patterns and non-object tokenize without crashing", async () => {
     const onChange = vi.fn();
     renderPage(
       <KeywordConfig
@@ -380,11 +376,11 @@ describe("guardrail form helpers", () => {
     expect(screen.queryByLabelText("Pattern name")).toBeNull();
     expect((screen.getByLabelText(/Tokenize session TTL/) as HTMLInputElement).value).toBe("");
 
-    fireEvent.change(screen.getByLabelText(/Tokenize session TTL/), { target: { value: "30m" } });
+    await changeInput(screen.getByLabelText(/Tokenize session TTL/) as HTMLElement, "30m");
     expect(onChange.mock.calls.at(-1)?.[0].tokenize).toEqual({ session_ttl: "30m" });
   });
 
-  it("shows a persisted action that is missing from the options instead of the first option", () => {
+  it("shows a persisted action that is missing from the options instead of the first option", async () => {
     renderPage(
       <KeywordHarness
         initial={{ words: [{ value: "x", action: "mask" }], patterns: [{ name: "p", regex: "x", action: "mask" }] }}
@@ -392,15 +388,15 @@ describe("guardrail form helpers", () => {
         presets={[]}
       />,
     );
-    const wordAction = screen.getByTestId("keyword-word-action-0") as HTMLSelectElement;
-    expect(wordAction.value).toBe("mask");
-    expect(wordAction.querySelector('option[value="mask"]')).not.toBeNull();
-    const patternAction = screen.getAllByLabelText("Rule action")[1] as HTMLSelectElement;
+    const wordAction = screen.getByTestId("keyword-word-action-0");
+    expect((wordAction.querySelector("input") as HTMLInputElement).value).toBe("mask");
+    expect(await selectOptionTexts(wordAction)).toContain("mask");
+    const patternAction = screen.getAllByLabelText("Rule action")[1] as HTMLInputElement;
     expect(patternAction.value).toBe("mask");
-    expect(patternAction.querySelector('option[value="mask"]')).not.toBeNull();
+    expect(await selectOptionTexts(patternAction)).toContain("mask");
   });
 
-  it("reflects a gated-off preset built-in action read-only instead of falling back to block", () => {
+  it("reflects a gated-off preset built-in action read-only instead of falling back to block", async () => {
     const presets: GuardrailPreset[] = [
       { name: "secret", category: "pii", description: "", embedded: true, contextual: false, default_action: "MASK" },
       { name: "plain", category: "pii", description: "", embedded: true, contextual: false, default_action: "" },
@@ -412,7 +408,7 @@ describe("guardrail form helpers", () => {
         presets={presets}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "secret" } });
+    await selectOptionIn(screen.getByLabelText("Preset") as HTMLElement, /^secret ·/);
     const config = keywordConfig();
     expect((config.patterns as Record<string, string>[])[0]).toMatchObject({
       preset: "secret",
@@ -420,14 +416,14 @@ describe("guardrail form helpers", () => {
       regex: "",
       action: "mask",
     });
-    const action = screen.getAllByLabelText("Rule action")[0] as HTMLSelectElement;
+    const action = screen.getAllByLabelText("Rule action")[0] as HTMLInputElement;
     expect(action.value).toBe("mask");
     expect(action.disabled).toBe(true);
     expect((screen.getByLabelText("Pattern name") as HTMLInputElement).disabled).toBe(true);
     expect((screen.getByLabelText("Regex (RE2)") as HTMLInputElement).disabled).toBe(true);
   });
 
-  it("detaching a preset keeps name/regex/action and clearing a name detaches the preset", () => {
+  it("detaching a preset keeps name/regex/action and clearing a name detaches the preset", async () => {
     const presets: GuardrailPreset[] = [
       { name: "secret", category: "pii", description: "", embedded: true, contextual: false, default_action: "MASK" },
     ];
@@ -439,20 +435,20 @@ describe("guardrail form helpers", () => {
       />,
     );
     // 选预置会清空 name/regex，但动作取预置自带值。
-    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "secret" } });
+    await selectOptionIn(screen.getByLabelText(/^Preset/) as HTMLElement, /^secret ·/);
     expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ preset: "secret", action: "mask" });
     // 取消预置只解除引用：name/regex/action 不丢，不能产生 {regex:"", preset:""} 空壳。
-    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "" } });
+    await selectOptionIn(screen.getByLabelText(/^Preset/) as HTMLElement, "—");
     expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ preset: "", action: "mask" });
     expect((screen.getByLabelText("Pattern name") as HTMLInputElement).disabled).toBe(false);
 
-    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "secret" } });
-    fireEvent.change(screen.getByLabelText(/^Preset/), { target: { value: "" } });
-    fireEvent.change(screen.getByLabelText("Pattern name"), { target: { value: "renamed" } });
+    await selectOptionIn(screen.getByLabelText(/^Preset/) as HTMLElement, /^secret ·/);
+    await selectOptionIn(screen.getByLabelText(/^Preset/) as HTMLElement, "—");
+    await changeInput(screen.getByLabelText("Pattern name") as HTMLElement, "renamed");
     expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({ name: "renamed", preset: "" });
   });
 
-  it("selecting a preset without a built-in action keeps the current rule action", () => {
+  it("selecting a preset without a built-in action keeps the current rule action", async () => {
     const presets: GuardrailPreset[] = [
       { name: "plain", category: "pii", description: "", embedded: true, contextual: false, default_action: "" },
     ];
@@ -463,7 +459,7 @@ describe("guardrail form helpers", () => {
         presets={presets}
       />,
     );
-    fireEvent.change(screen.getByLabelText("Preset"), { target: { value: "plain" } });
+    await selectOptionIn(screen.getByLabelText("Preset") as HTMLElement, /^plain ·/);
     expect((keywordConfig().patterns as Record<string, string>[])[0]).toMatchObject({
       preset: "plain",
       action: "log",
@@ -486,7 +482,7 @@ describe("guardrail form helpers", () => {
     renderPage(<GuardrailForm guardrail={null} onClose={() => {}} />);
     expect(screen.getByText("Words")).toBeTruthy();
 
-    const kind = screen.getByLabelText("Kind");
+    const kind = screen.getByLabelText("Kind") as HTMLElement;
     const expectations: [string, string][] = [
       ["llm_judge", "Criteria"],
       ["decision_model", "Checks"],
@@ -494,7 +490,7 @@ describe("guardrail form helpers", () => {
       ["keyword", "Words"],
     ];
     for (const [nextKind, label] of expectations) {
-      fireEvent.change(kind, { target: { value: nextKind } });
+      await selectOptionIn(kind, nextKind);
       expect(await screen.findByText(label)).toBeTruthy();
     }
   });
@@ -505,12 +501,11 @@ describe("guardrail form helpers", () => {
 
     // keyword 的规则级动作里有 mask；顶层动作里没有。
     const ruleAction = await screen.findByTestId("keyword-word-action-0");
-    expect(Array.from(ruleAction.querySelectorAll("option")).map((o) => o.textContent)).toContain("mask");
-    const topLevel = screen.getByLabelText("Default action");
-    expect(Array.from(topLevel.querySelectorAll("option")).map((o) => o.textContent)).not.toContain("mask");
+    expect(await selectOptionTexts(ruleAction)).toContain("mask");
+    expect(await selectOptionTexts(screen.getByLabelText("Default action") as HTMLElement)).not.toContain("mask");
     expect(screen.getByLabelText("Failure policy")).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "llm_judge" } });
+    await selectOptionIn(screen.getByLabelText("Kind") as HTMLElement, "llm_judge");
 
     await waitFor(() => expect(screen.queryByTestId("keyword-word-action-0")).toBeNull());
     expect(screen.queryByLabelText("Failure policy")).toBeNull();
@@ -527,18 +522,24 @@ describe("guardrail form helpers", () => {
   it("offers downstream service models for model-scope bindings", async () => {
     // 裁决 37：scope=model 的 target_id 指下游 service_models.id，不是上游 provider model。
     // 选错维度会被后端以 400「service model N not found」拒绝，所以下拉必须来自 /admin/service-models。
-    renderPage(<BindingsEditor value={[{ scope: "model", target_id: 0, enabled: true }]} onChange={() => {}} />);
+    renderPage(<BindingHarness initial={{ scope: "model", target_id: 0, enabled: true }} />);
 
-    const select = (await screen.findByTestId("binding-target-0")) as HTMLSelectElement;
-    await waitFor(() => expect(select.querySelector('option[value="11"]')).not.toBeNull());
-    expect(options(select)).toContain("guard-model (#11)");
+    const select = await screen.findByTestId("binding-target-0");
+    await waitFor(async () => expect(await selectOptionTexts(select)).toContain("guard-model (#11)"));
+    await selectOptionIn(select, "guard-model (#11)");
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("binding-json").textContent ?? "[]")[0]).toMatchObject({
+        scope: "model",
+        target_id: 11,
+      }),
+    );
     expect(vi.mocked(api).mock.calls.some(([path]) => path === "/admin/service-models")).toBe(true);
   });
 
   it("clears target_id when switching a key binding to model scope", async () => {
     // 无论切到哪个作用域，旧 target_id 都来自另一套 ID 空间，必须清空强制重选。
     renderPage(<BindingHarness initial={{ scope: "key", target_id: 5, enabled: true }} />);
-    fireEvent.change(screen.getByTestId("binding-scope-0"), { target: { value: "model" } });
+    await selectOptionIn(await screen.findByTestId("binding-scope-0"), "Model");
     await waitFor(() =>
       expect(JSON.parse(screen.getByTestId("binding-json").textContent ?? "[]")[0]).toMatchObject({
         scope: "model",
@@ -549,7 +550,7 @@ describe("guardrail form helpers", () => {
 
   it("clears target_id when switching a model binding to key scope", async () => {
     renderPage(<BindingHarness initial={{ scope: "model", target_id: 11, enabled: true }} />);
-    fireEvent.change(screen.getByTestId("binding-scope-0"), { target: { value: "key" } });
+    await selectOptionIn(await screen.findByTestId("binding-scope-0"), "Key");
     await waitFor(() =>
       expect(JSON.parse(screen.getByTestId("binding-json").textContent ?? "[]")[0]).toMatchObject({
         scope: "key",

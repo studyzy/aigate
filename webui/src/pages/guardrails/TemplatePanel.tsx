@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import {
   guardrailApi,
@@ -13,8 +14,9 @@ import {
   type GuardrailInstantiateResult,
   type GuardrailTemplate,
 } from "@/api/guardrails";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, ErrorText, Field, Input, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, ErrorText, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 
@@ -73,8 +75,10 @@ function PendingRow({ name, guardrail }: { name: string; guardrail: Guardrail | 
       <div className="flex items-center gap-2">
         {guardrail?.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           disabled={!guardrail || toggle.isPending || bind.isPending}
+          tag="button"
           onClick={() => void review()}
         >
           {failedStep ? t("common.retry") : t("guardrail.template.enableBind")}
@@ -171,7 +175,11 @@ export function TemplatePanel() {
                   </Badge>
                 </div>
               </div>
-              <Button variant={selectedId === item.id ? "primary" : "secondary"} onClick={() => select(item)}>
+              <Button
+                theme={selectedId === item.id ? "primary" : "default"}
+                variant={selectedId === item.id ? "base" : "outline"}
+                onClick={() => select(item)}
+              >
                 {t("guardrail.template.select")}
               </Button>
             </li>
@@ -187,31 +195,32 @@ export function TemplatePanel() {
               {parameters.map((p) => (
                 <Field key={p.name} label={p.label || p.name} hint={p.placeholder}>
                   <Input
-                    aria-label={p.label || p.name}
                     value={params[p.name] ?? ""}
-                    onChange={(e) => setParams({ ...params, [p.name]: e.target.value })}
+                    onChange={(value) => setParams({ ...params, [p.name]: value })}
                   />
                 </Field>
               ))}
             </div>
           ) : null}
           <Field label={t("guardrail.template.model")}>
-            <Select aria-label={t("guardrail.template.model")} value={modelId} onChange={(e) => setModelId(e.target.value)}>
-              <option value="">{t("guardrail.template.modelPlaceholder")}</option>
-              {(models.data?.models ?? []).map((m) => (
-                <option key={m.id} value={String(m.id)}>{m.model_name || m.model_id}</option>
-              ))}
-            </Select>
-          </Field>
-          <Field label={t("guardrail.template.namePrefix")}>
-            <Input
-              aria-label={t("guardrail.template.namePrefix")}
-              value={namePrefix}
-              onChange={(e) => setNamePrefix(e.target.value)}
+            <Select
+              value={modelId}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "", label: t("guardrail.template.modelPlaceholder") },
+                ...(models.data?.models ?? []).map((m) => ({
+                  value: String(m.id),
+                  label: m.model_name || m.model_id,
+                })),
+              ]}
+              onChange={(value) => setModelId(String(value))}
             />
           </Field>
+          <Field label={t("guardrail.template.namePrefix")}>
+            <Input value={namePrefix} onChange={(value) => setNamePrefix(value)} />
+          </Field>
           <div className="flex items-center gap-2">
-            <Button disabled={!canInstantiate || instantiate.isPending} onClick={submit}>
+            <Button disabled={!canInstantiate || instantiate.isPending} onClick={submit} tag="button">
               {t("guardrail.template.instantiate")}
             </Button>
             {instantiate.isError ? <ErrorText>{instantiate.error.message}</ErrorText> : null}

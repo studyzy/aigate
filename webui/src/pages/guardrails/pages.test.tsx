@@ -230,7 +230,7 @@ describe("guardrail pages", () => {
     expect(card.textContent).toContain("航空");
 
     fireEvent.click(within(card).getByRole("button", { name: "选择" }));
-    expect(screen.getByLabelText("你的航空公司/品牌名称")).toBeTruthy();
+    expect(screen.getByLabelText(/^你的航空公司\/品牌名称/)).toBeTruthy();
     expect(screen.getByText("例如：Acme Airlines")).toBeTruthy();
   });
 });
