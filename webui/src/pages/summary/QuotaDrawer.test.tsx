@@ -11,7 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuotaRule } from "@/api/types";
 import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
-import { selectOptionDisabled, selectOptionIn } from "@/test/tdesign";
+import { changeInput, selectOptionDisabled, selectOptionIn } from "@/test/tdesign";
 import type { QuotaSource } from "@/lib/quotaRules";
 
 import { QuotaDrawer } from "./QuotaDrawer";
@@ -102,7 +102,7 @@ describe("QuotaDrawer", () => {
   it("blocks saving when the soft limit is not below the hard limit", async () => {
     renderDrawer(makeEntity('[{"mode":"day","limit":100,"soft_limit":50}]'));
 
-    fireEvent.change(screen.getByLabelText(/Soft limit/), { target: { value: "100" } });
+    await changeInput(screen.getByLabelText(/Soft limit/), "100");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("Soft limit must be less than the limit");
@@ -127,7 +127,7 @@ describe("QuotaDrawer", () => {
   it("keeps edited custom rules when toggling through unlimited", async () => {
     renderDrawer(makeEntity('[{"mode":"day","limit":100}]'));
 
-    fireEvent.change(screen.getByLabelText(/^Limit/), { target: { value: "200" } });
+    await changeInput(screen.getByLabelText(/^Limit/), "200");
     await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Explicitly unlimited");
     await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Custom rules");
 
@@ -137,9 +137,9 @@ describe("QuotaDrawer", () => {
   it("saves edited rate limits", async () => {
     renderDrawer(makeEntity(""));
 
-    fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "60" } });
-    fireEvent.change(screen.getByLabelText("TPM"), { target: { value: "6000" } });
-    fireEvent.change(screen.getByLabelText("Concurrency"), { target: { value: "8" } });
+    await changeInput(screen.getByLabelText("RPM"), "60");
+    await changeInput(screen.getByLabelText("TPM"), "6000");
+    await changeInput(screen.getByLabelText("Concurrency"), "8");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
@@ -154,13 +154,13 @@ describe("QuotaDrawer", () => {
   it("rejects an empty rate limit instead of silently making it unlimited", async () => {
     renderDrawer(makeEntity(""));
 
-    fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "" } });
+    await changeInput(screen.getByLabelText("RPM"), "");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect((await screen.findByRole("alert")).textContent).toContain("Rate limits must be non-negative integers");
     expect(saveQuota).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText("RPM"), { target: { value: "0" } });
+    await changeInput(screen.getByLabelText("RPM"), "0");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
     expect((saveQuota.mock.calls[0]?.[0] as { rpm_limit: number }).rpm_limit).toBe(0);
@@ -179,7 +179,7 @@ describe("QuotaDrawer", () => {
   it("saves all edited rules parsed from the raw editor text", async () => {
     renderDrawer(makeEntity('[{"mode":"day","limit":100},{"mode":"month","limit":500}]'));
 
-    fireEvent.change(screen.getAllByLabelText(/^Limit/)[0], { target: { value: "200" } });
+    await changeInput(screen.getAllByLabelText(/^Limit/)[0] as HTMLElement, "200");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));

@@ -852,11 +852,9 @@ function TopPanel({
             const share = sharePercent(row.cost_platform_nanos ?? "0", totalCost);
             return (
               <li key={[labels[index], row.provider_model_id ?? "", row.service_model_id ?? "", row.api_key_id ?? "", index].join(":")}>
-                <Button
-                  theme="default"
-                  variant="text"
-                  block
-                  className="h-auto w-full justify-start rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-hover"
+                <button
+                  type="button"
+                  className="w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover"
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -874,7 +872,7 @@ function TopPanel({
                     </div>
                     <span className="w-12 text-right text-xs tabular-nums text-slate-500">{share}%</span>
                   </div>
-                </Button>
+                </button>
               </li>
             );
           })}
