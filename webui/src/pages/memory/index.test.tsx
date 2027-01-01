@@ -256,8 +256,9 @@ describe("MemoryPage", () => {
     expect(repo.getAttribute("target")).toBe("_blank");
     expect(repo.getAttribute("rel")).toContain("noopener");
     expect(within(guide).getByText("TDAI_GATEWAY_API_KEY")).toBeTruthy();
-    expect(within(guide).getByText(/"credential_id": 7/)).toBeTruthy();
-    expect(within(guide).getAllByText(/-memory=core/).length).toBeGreaterThan(0);
+    expect(within(guide).getByText(/credential_id: 7/)).toBeTruthy();
+    expect(within(guide).getAllByText(/-config/).length).toBeGreaterThan(0);
+    expect(within(guide).getByText(/type: core/)).toBeTruthy();
   });
 
   it("shows list error and retries on retry", async () => {

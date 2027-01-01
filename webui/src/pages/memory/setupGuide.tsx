@@ -5,18 +5,20 @@ import type { MessageKey } from "@/i18n/en";
 
 const REPO_URL = "https://github.com/TencentCloud/TencentDB-Agent-Memory";
 
-const MEMORY_CONFIG_EXAMPLE = `{
-  "endpoint": "http://127.0.0.1:8420",
-  "credential_id": 7,
-  "service_id": "aigate",
-  "cache_ttl_seconds": 300,
-  "timeout_ms": 800,
-  "char_budget": 6000,
-  "inject": true,
-  "extract": true
-}`;
+const MEMORY_CONFIG_EXAMPLE = `integrations:
+  memory:
+    type: core
+    config:
+      endpoint: http://127.0.0.1:8420
+      credential_id: 7
+      service_id: aigate
+      cache_ttl_seconds: 300
+      timeout_ms: 800
+      char_budget: 6000
+      inject: true
+      extract: true`;
 
-const START_FLAGS_EXAMPLE = "-memory=core -memory-config-file /etc/aigate/memory.json";
+const START_FLAGS_EXAMPLE = "aigate -config /etc/aigate/aigate.yaml";
 
 type GuideItem = { label: string; descriptionKey: MessageKey };
 
