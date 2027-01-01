@@ -132,7 +132,7 @@ access are defaults, not add-ons. The full story is in
 
 ## Features
 
-- **Admin console (Web UI)** — a React SPA embedded in the same binary under
+- **Admin console (Web UI)** — a React SPA built with Tencent's TDesign UI components, embedded in the same binary under
   `/ui/`, with operator pages for providers and service models, credentials, keys,
   users, groups, projects, usage, request logs, audit logs, guardrails, MCP servers,
   agents, FinOps cost reports, settings, webhooks and import, plus a personal

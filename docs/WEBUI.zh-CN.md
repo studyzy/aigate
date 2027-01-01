@@ -241,12 +241,12 @@ RPM/TPM 对应上游模型行（`model_type='up'`）的 `ai_model.rpm_limit` / `
   前端把后端稳定 `code` 映射为文案，仅对可重试的模型错误显示「重试上一条」，写操作失败不提供自动重试。
 - **渲染与无障碍安全**：消息区使用 `role="log" aria-live="polite"`，新审批以 `aria-live="assertive"` 仅播报
   一次；倒计时不实时播报；流式期间标记 `aria-busy`；按钮 ≥44px；状态用图标+文字不只靠颜色；复用现有
-  `useModalA11y`/`ConfirmDialog`/`Drawer`/`Toast` 与主题 token；尊重 `prefers-reduced-motion`；紧凑窗口与
+  TDesign 弹层适配器与 Toast/主题 token；尊重 `prefers-reduced-motion`；紧凑窗口与
   窄屏下会话列表变为抽屉、输入框固定底部。页面绝不渲染未脱敏的审批参数/秘密或原始内部字段。
 
 ## 构建
 
-前端源码在 `webui/`（React + TypeScript + Vite + Tailwind）。
+前端源码在 `webui/`（React + TypeScript + Vite + Tailwind + TDesign）。
 
 ```bash
 make build          # 先 pnpm build 生成 internal/webui/dist，再 go build
