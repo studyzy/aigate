@@ -56,6 +56,7 @@ export function SessionIdentifyRulesEditor({
                 <AutoComplete
                   value={rule.agent ?? ""}
                   options={suggestedAgents}
+                  popupProps={{ destroyOnClose: true }}
                   onChange={(value) => updateRule(index, { ...rule, agent: value })}
                 />
               </div>

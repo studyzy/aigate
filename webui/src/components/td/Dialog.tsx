@@ -5,6 +5,7 @@ import { CloseIcon } from "tdesign-icons-react";
 import { useI18n } from "@/i18n";
 import { useRestoreFocus } from "./useRestoreFocus";
 import { useTdOverlayRegistration } from "./overlayStack";
+import { hasOpenOverlayPopup } from "./overlayPopups";
 import { useOverlayEscFallback } from "./useOverlayEscFallback";
 
 export interface DialogProps {
@@ -38,9 +39,9 @@ export function Dialog({
 }: DialogProps) {
   const { t } = useI18n();
   const innerRef = useRef<HTMLDivElement>(null);
-  // 不能等冒泡到 guardEscape 时再判断 Select 面板是否打开：TDesign Select 在目标事件里已把面板设为关闭，
+  // 不能等冒泡到 guardEscape 时再判断浮层面板是否打开：TDesign Select 在目标事件里已把面板设为关闭，
   // 冒泡到祖先时再查会误判为「面板未打开」而放行给弹层根。必须在捕获阶段记录按键前的打开态。
-  const selectPopupOpenAtKeyDown = useRef(false);
+  const popupOpenAtKeyDown = useRef(false);
 
   useRestoreFocus(open, () =>
     innerRef.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? null,
@@ -50,19 +51,14 @@ export function Dialog({
 
   function captureEscape(e: KeyboardEvent<HTMLDivElement>): void {
     if (e.key !== "Escape") return;
-    selectPopupOpenAtKeyDown.current = Array.from(
-      document.querySelectorAll<HTMLElement>(".t-popup.t-select__dropdown"),
-    ).some((node) => {
-      const style = window.getComputedStyle(node);
-      return style.display !== "none" && style.visibility !== "hidden";
-    });
+    popupOpenAtKeyDown.current = hasOpenOverlayPopup();
   }
 
   function guardEscape(e: KeyboardEvent<HTMLDivElement>): void {
     if (e.key !== "Escape") return;
-    const wasOpen = selectPopupOpenAtKeyDown.current;
-    selectPopupOpenAtKeyDown.current = false;
-    if (wasOpen) e.stopPropagation(); // 让 TDesign Select 先关自己的面板，不把 Esc 冒泡到弹层根
+    const wasOpen = popupOpenAtKeyDown.current;
+    popupOpenAtKeyDown.current = false;
+    if (wasOpen) e.stopPropagation(); // 让 TDesign 浮层先处理自己的面板，不把 Esc 冒泡到弹层根
   }
 
   const hasHeader = (title !== undefined && title !== null && title !== "") || closeBtn;

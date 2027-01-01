@@ -120,6 +120,7 @@ export function CurrencyRatePage() {
               <AutoComplete
                 value={from}
                 options={CURRENCIES}
+                popupProps={{ destroyOnClose: true }}
                 onChange={(value) => setFrom(String(value).trim().toUpperCase())}
               />
             </div>
@@ -132,6 +133,7 @@ export function CurrencyRatePage() {
               <AutoComplete
                 value={to}
                 options={CURRENCIES}
+                popupProps={{ destroyOnClose: true }}
                 onChange={(value) => setTo(String(value).trim().toUpperCase())}
               />
             </div>

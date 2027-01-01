@@ -6,7 +6,7 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { Select } from "tdesign-react";
+import { DatePicker, Select } from "tdesign-react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { pressEscape } from "@/test/tdesign";
 import { useFullscreenEsc } from "@/components/useFullscreenEsc";
@@ -163,6 +163,26 @@ describe("ConfirmDialog and Drawer adapter contract", () => {
     );
     const menu = await screen.findByRole("dialog", { name: "Mobile menu" });
     expect(menu).toContainElement(screen.getByRole("button", { name: "Menu item" }));
+  });
+
+  it("Esc closes no Drawer while a DatePicker panel inside it is open", async () => {
+    const onClose = vi.fn();
+    render(
+      <Drawer open title="Date drawer" onClose={onClose}>
+        <label>
+          <span>Start date</span>
+          <DatePicker mode="date" allowInput needConfirm={false} clearable format="YYYY-MM-DD" value="2026-12-31" popupProps={{ destroyOnClose: true }} />
+        </label>
+      </Drawer>,
+    );
+    await screen.findByRole("dialog", { name: "Date drawer" });
+    const input = screen.getByLabelText("Start date");
+    // 真实交互：DatePicker 的弹层 trigger 是 mousedown（已核实 useSingle.js），打开后渲染 .t-date-picker__panel。
+    fireEvent.mouseDown(input);
+    await waitFor(() => expect(document.querySelector(".t-date-picker__panel")).not.toBeNull());
+    fireEvent.keyDown(input, { key: "Escape", code: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Date drawer" })).toBeInTheDocument();
   });
 
   it("Esc closes an open Select panel inside Drawer without closing Drawer", async () => {

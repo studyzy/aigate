@@ -5,6 +5,7 @@ import { CloseIcon } from "tdesign-icons-react";
 import { useI18n } from "@/i18n";
 import { useRestoreFocus } from "./useRestoreFocus";
 import { useTdOverlayRegistration } from "./overlayStack";
+import { hasOpenOverlayPopup } from "./overlayPopups";
 import { useOverlayEscFallback } from "./useOverlayEscFallback";
 
 export interface DrawerProps {
@@ -42,24 +43,19 @@ export function Drawer({
     panelRef.current = el;
     setPanelEl((prev) => (prev === el ? prev : el));
   }, []);
-  // 同 Dialog：必须在捕获阶段记录按键前 Select 面板是否打开，否则 Select 关闭面板后冒泡阶段会误判。
-  const selectPopupOpenAtKeyDown = useRef(false);
+  // 同 Dialog：必须在捕获阶段记录按键前浮层面板是否打开，否则 Select 关闭面板后冒泡阶段会误判。
+  const popupOpenAtKeyDown = useRef(false);
 
   function captureEscape(e: KeyboardEvent<HTMLElement>): void {
     if (e.key !== "Escape") return;
-    selectPopupOpenAtKeyDown.current = Array.from(
-      document.querySelectorAll<HTMLElement>(".t-popup.t-select__dropdown"),
-    ).some((node) => {
-      const style = window.getComputedStyle(node);
-      return style.display !== "none" && style.visibility !== "hidden";
-    });
+    popupOpenAtKeyDown.current = hasOpenOverlayPopup();
   }
 
   function guardEscape(e: KeyboardEvent<HTMLElement>): void {
     if (e.key !== "Escape") return;
-    const wasOpen = selectPopupOpenAtKeyDown.current;
-    selectPopupOpenAtKeyDown.current = false;
-    if (wasOpen) e.stopPropagation(); // 让 Select 先关面板，不把 Esc 冒泡到 Drawer 根
+    const wasOpen = popupOpenAtKeyDown.current;
+    popupOpenAtKeyDown.current = false;
+    if (wasOpen) e.stopPropagation(); // 让 TDesign 浮层先处理自己的面板，不把 Esc 冒泡到 Drawer 根
   }
 
   useRestoreFocus(open, () => panelRef.current);

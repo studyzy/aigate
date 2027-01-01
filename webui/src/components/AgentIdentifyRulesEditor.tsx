@@ -121,6 +121,7 @@ export function AgentIdentifyRulesEditor({
                     <AutoComplete
                       value={rule.header ?? ""}
                       options={COMMON_HEADERS}
+                      popupProps={{ destroyOnClose: true }}
                       onChange={(value) => setHeader(index, value)}
                     />
                   </div>

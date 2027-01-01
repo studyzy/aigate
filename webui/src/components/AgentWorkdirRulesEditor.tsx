@@ -48,6 +48,7 @@ export function AgentWorkdirRulesEditor({
                 <AutoComplete
                   value={rule.agent}
                   options={suggestedAgents}
+                  popupProps={{ destroyOnClose: true }}
                   onChange={(value) => updateRule(index, { ...rule, agent: value })}
                 />
               </div>
