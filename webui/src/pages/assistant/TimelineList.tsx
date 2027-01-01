@@ -2,6 +2,7 @@ import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState } from "
 import clsx from "clsx";
 
 import { Button } from "tdesign-react";
+import { ChatMessage } from "@tdesign-react/chat";
 
 import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -63,10 +64,15 @@ function secretKeyFor(runId: string | undefined, toolCallId: string | undefined)
 /** UserBubble 以 memo 隔离普通用户气泡，流式更新时历史消息不重复渲染。 */
 const UserBubble = memo(function UserBubble({ content }: { content: string }) {
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm leading-relaxed text-[rgb(var(--c-on-accent))] shadow-sm">
-        {content}
-      </div>
+    <div className="assistant-msg-user">
+      <ChatMessage
+        id="user-bubble"
+        role="user"
+        placement="right"
+        variant="base"
+        actions={false}
+        content={[{ type: "text", data: content }]}
+      />
     </div>
   );
 });
@@ -74,8 +80,18 @@ const UserBubble = memo(function UserBubble({ content }: { content: string }) {
 /** AssistantBubble 以 memo 隔离助手 Markdown 气泡，历史条目内容不变时不重建 Markdown。 */
 const AssistantBubble = memo(function AssistantBubble({ content }: { content: string }) {
   return (
-    <div className="max-w-[min(100%,46rem)] rounded-2xl rounded-bl-md border border-line bg-surface px-3.5 py-2.5 text-slate-800 shadow-sm">
-      <AssistantMarkdown text={content} />
+    <div className="assistant-msg-assistant">
+      <ChatMessage
+        id="assistant-bubble"
+        role="assistant"
+        variant="base"
+        actions={false}
+        content={[{ type: "markdown", data: content }]}
+      >
+        <div slot="markdown-0">
+          <AssistantMarkdown text={content} />
+        </div>
+      </ChatMessage>
     </div>
   );
 });

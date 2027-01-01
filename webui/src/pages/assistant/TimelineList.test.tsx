@@ -165,6 +165,24 @@ describe("TimelineList", () => {
     expect(document.querySelectorAll('[data-testid="secret-once-card"]')).toHaveLength(0);
   });
 
+  it("renders user and assistant bubbles through ChatMessage with markdown via AssistantMarkdown", () => {
+    render(renderList([user("hello"), assistantText("**answer**")]));
+    const userBubble = document.querySelector('[data-chat-message="user"]');
+    expect(userBubble?.textContent).toContain("hello");
+    const assistantBubble = document.querySelector('[data-chat-message="assistant"]');
+    expect(assistantBubble?.innerHTML).toContain("<strong>answer</strong>");
+    expect(document.querySelector(".assistant-msg-user")).toBeTruthy();
+    expect(document.querySelector(".assistant-msg-assistant")).toBeTruthy();
+  });
+
+  it("keeps existing bubble DOM nodes stable when a new item is appended", () => {
+    const first = assistantText("first");
+    const { rerender } = render(renderList([first]));
+    const node = screen.getByText("first");
+    rerender(renderList([first, assistantText("second", { id: "text-2" })]));
+    expect(screen.getByText("first")).toBe(node);
+  });
+
   it("follows streaming output only while the user is near the bottom", () => {
     const { rerender } = render(renderList([assistantText("a")]));
     const log = screen.getByRole("log");
