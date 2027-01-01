@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Button, Textarea } from "tdesign-react";
+import { Button } from "tdesign-react";
+import { ChatSender } from "@tdesign-react/chat";
 
 import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { Drawer } from "@/components/td/Drawer";
@@ -41,7 +42,7 @@ export function AssistantPage({
   compact?: boolean;
 } = {}) {
   const { t, lang } = useI18n();
-  const composerRef = useRef<ComponentRef<typeof Textarea>>(null);
+  const composerRef = useRef<ComponentRef<typeof ChatSender>>(null);
   const modeNoticeClearRef = useRef<() => void>(() => {});
   const [pageError, setPageError] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -67,7 +68,7 @@ export function AssistantPage({
   const draftState = useAssistantDraft({
     selectedId,
     createSession,
-    onFocusComposer: () => composerRef.current?.textareaElement?.focus(),
+    onFocusComposer: () => composerRef.current?.focus(),
   });
   const { composerValue, clearDraft, setDraft, pickSample } = draftState;
 
@@ -77,7 +78,7 @@ export function AssistantPage({
     draft: composerValue,
     clearDraft,
     onError: setPageError,
-    onFocusComposer: () => composerRef.current?.textareaElement?.focus(),
+    onFocusComposer: () => composerRef.current?.focus(),
     onMessageSent: () => modeNoticeClearRef.current(),
   });
   const {

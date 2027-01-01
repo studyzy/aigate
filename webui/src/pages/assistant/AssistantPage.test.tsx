@@ -481,6 +481,53 @@ describe("AssistantPage", () => {
     expect(screen.getAllByText(/Running/).length).toBeGreaterThan(0);
   });
 
+  it("uses ChatSender for the composer", async () => {
+    renderPage();
+    await waitForReadyPage();
+    expect(document.querySelector("[data-chat-sender]")).toBeTruthy();
+  });
+
+  it("sends on Enter in the composer", async () => {
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    await changeInput(textarea, "hello enter");
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
+  });
+
+  it("does not stop the active run on Enter and keeps the draft", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = { s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }) };
+    renderPage();
+    await screen.findByRole("button", { name: "Stop" });
+    const textarea = await waitForTextarea();
+    await changeInput(textarea, "keep draft");
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter" });
+    expect(apiCall("/admin/assistant/sessions/s1/cancel", "POST")).toBeUndefined();
+    expect(textarea.value).toBe("keep draft");
+  });
+
+  it("keeps drafts per session and clears the draft after a successful send", async () => {
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    await changeInput(textarea, "draft one");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
+    await waitFor(() => expect(textarea.value).toBe(""));
+  });
+
+  it("ignores IME composing Enter (keyCode 229) and Shift+Enter", async () => {
+    renderPage();
+    await waitForReadyPage();
+    const textarea = await waitForTextarea();
+    await changeInput(textarea, "ime");
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter", keyCode: 229, which: 229 });
+    fireEvent.keyDown(textarea, { key: "Enter", code: "Enter", shiftKey: true });
+    expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeUndefined();
+  });
+
   it("stops an active run while preserving the generated text and marking it stopped", async () => {
     sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
     details = {
