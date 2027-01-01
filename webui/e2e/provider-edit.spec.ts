@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { createCredential, createCredentialInDialog, login } from "./helpers";
+import { clickCheckbox, createCredential, createCredentialInDialog, login } from "./helpers";
 
 /** createProvider 用 UI 建一家供应商，并手动登记 N 个模型，供编辑用例复用。 */
 async function createProvider(
@@ -14,12 +14,12 @@ async function createProvider(
   await createCredentialInDialog(page, provider + "-cred");
   await page.getByRole("button", { name: "Add model" }).click();
   for (const model of models) {
-    await page.getByTestId("manual-model-id").fill(model.id);
-    if (model.context) await page.getByTestId("model-context-window").fill(model.context);
-    if (model.output) await page.getByTestId("model-max-output-tokens").fill(model.output);
-    if (model.effort) await page.getByRole("checkbox", { name: model.effort, exact: true }).check();
+    await page.getByTestId("manual-model-id").locator("input").fill(model.id);
+    if (model.context) await page.getByTestId("model-context-window").locator("input").fill(model.context);
+    if (model.output) await page.getByTestId("model-max-output-tokens").locator("input").fill(model.output);
+    if (model.effort) await clickCheckbox(page, new RegExp("^" + model.effort + "$"));
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByTestId("manual-model-id").fill("");
+    await page.getByTestId("manual-model-id").locator("input").fill("");
   }
   await page.getByRole("button", { name: "Save" }).click();
 }
@@ -40,15 +40,15 @@ test("lists the provider's existing models and edits them in place", async ({ pa
   await expect(modelRow).toBeVisible();
   await modelRow.getByRole("button", { name: "Edit", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "Edit model" });
-  await expect(drawer.getByTestId("model-context-window")).toHaveValue("1000000");
-  await expect(drawer.getByTestId("model-max-output-tokens")).toHaveValue("8000");
+  await expect(drawer.getByTestId("model-context-window").locator("input")).toHaveValue("1000000");
+  await expect(drawer.getByTestId("model-max-output-tokens").locator("input")).toHaveValue("8000");
   await expect(drawer.getByRole("checkbox", { name: "high", exact: true })).toBeChecked();
 
   await drawer.getByLabel("Display name").fill("Edited A");
-  await drawer.getByTestId("model-context-window").fill("2M");
-  await drawer.getByTestId("model-max-output-tokens").fill("16K");
+  await drawer.getByTestId("model-context-window").locator("input").fill("2M");
+  await drawer.getByTestId("model-max-output-tokens").locator("input").fill("16K");
   await drawer.getByLabel("Daily token quota").fill("500");
-  await drawer.getByRole("checkbox", { name: "low", exact: true }).check();
+  await clickCheckbox(drawer, /^low$/);
   await drawer.getByRole("button", { name: "Save" }).click();
   await expect(drawer).toHaveCount(0);
 
@@ -56,19 +56,19 @@ test("lists the provider's existing models and edits them in place", async ({ pa
   await expect(modelRow).toContainText("Edited A");
   await modelRow.getByRole("button", { name: "Edit", exact: true }).click();
   const reopened = page.getByRole("dialog", { name: "Edit model" });
-  await expect(reopened.getByTestId("model-context-window")).toHaveValue("2000000");
-  await expect(reopened.getByTestId("model-max-output-tokens")).toHaveValue("16000");
+  await expect(reopened.getByTestId("model-context-window").locator("input")).toHaveValue("2000000");
+  await expect(reopened.getByTestId("model-max-output-tokens").locator("input")).toHaveValue("16000");
   await expect(reopened.getByLabel("Daily token quota")).toHaveValue("500");
   await expect(reopened.getByRole("checkbox", { name: "low", exact: true })).toBeChecked();
   await expect(reopened.getByRole("checkbox", { name: "high", exact: true })).toBeChecked();
 
   // 改了不保存：取消后草稿丢弃，重开仍是已保存的 2000000。
-  await reopened.getByTestId("model-context-window").fill("4M");
+  await reopened.getByTestId("model-context-window").locator("input").fill("4M");
   await reopened.getByRole("button", { name: "Cancel" }).click();
   await expect(reopened).toHaveCount(0);
   await modelRow.getByRole("button", { name: "Edit", exact: true }).click();
   const again = page.getByRole("dialog", { name: "Edit model" });
-  await expect(again.getByTestId("model-context-window")).toHaveValue("2000000");
+  await expect(again.getByTestId("model-context-window").locator("input")).toHaveValue("2000000");
   await again.getByRole("button", { name: "Cancel" }).click();
 });
 
@@ -84,7 +84,7 @@ test("blocks saving when an existing model's token value is invalid", async ({ p
   await expect(modelRow).toBeVisible();
   await modelRow.getByRole("button", { name: "Edit", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "Edit model" });
-  await drawer.getByTestId("model-context-window").fill("abc");
+  await drawer.getByTestId("model-context-window").locator("input").fill("abc");
   await drawer.getByRole("button", { name: "Save" }).click();
 
   await expect(page.getByText("Enter a non-negative integer — 128K / 1M shorthand is accepted")).toBeVisible();

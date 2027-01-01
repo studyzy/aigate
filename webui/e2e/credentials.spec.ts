@@ -9,8 +9,8 @@ test("manages credentials on the standalone page", async ({ page, request }) => 
   await page.getByRole("link", { name: "Credentials" }).click();
   await page.getByRole("button", { name: "New credential" }).click();
   const dialog = page.getByRole("dialog", { name: "New credential" });
-  await dialog.getByLabel("Name").fill("page-cred-" + suffix);
-  await dialog.getByLabel("API key").fill("sk-page-secret");
+  await dialog.getByTestId("credential-name").locator("input").fill("page-cred-" + suffix);
+  await dialog.getByTestId("credential-api-key").locator("input").fill("sk-page-secret");
   await dialog.getByRole("button", { name: "Create" }).click();
 
   const row = page.getByTestId("credential-row-page-cred-" + suffix);
@@ -19,8 +19,8 @@ test("manages credentials on the standalone page", async ({ page, request }) => 
 
   await row.getByRole("button", { name: "Edit", exact: true }).click();
   const editDialog = page.getByRole("dialog", { name: "Edit credential" });
-  await expect(editDialog.getByLabel("API key")).toHaveValue("sk**********et");
-  await editDialog.getByLabel("Name").fill("page-cred-renamed-" + suffix);
+  await expect(editDialog.getByTestId("credential-api-key").locator("input")).toHaveValue("sk**********et");
+  await editDialog.getByTestId("credential-name").locator("input").fill("page-cred-renamed-" + suffix);
   await editDialog.getByRole("button", { name: "Save" }).click();
   const renamedRow = page.getByTestId("credential-row-page-cred-renamed-" + suffix);
   await expect(renamedRow).toBeVisible();
@@ -32,7 +32,7 @@ test("manages credentials on the standalone page", async ({ page, request }) => 
   // 修改 API key 后掩码展示跟着变化。
   await renamedRow.getByRole("button", { name: "Edit", exact: true }).click();
   const rotateDialog = page.getByRole("dialog", { name: "Edit credential" });
-  await expect(rotateDialog.getByLabel("API key")).toHaveValue("sk**********et");
+  await expect(rotateDialog.getByTestId("credential-api-key").locator("input")).toHaveValue("sk**********et");
   const rotatedKey = "sk-rotated-9988";
   const maskedRotated = rotatedKey.slice(0, 2) + "*".repeat(rotatedKey.length - 4) + rotatedKey.slice(-2);
   await rotateDialog.getByLabel("API key").fill(rotatedKey);

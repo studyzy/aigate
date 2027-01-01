@@ -2,10 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { Credential } from "@/api/types";
-import { ConfirmDialog } from "@/components/ui/Overlay";
+import { Button, Input } from "tdesign-react";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -67,9 +68,9 @@ export function CredentialsPage() {
         actions={
           <>
             <span className="w-64">
-              <Input placeholder={t("credential.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Input placeholder={t("credential.search")} value={query} onChange={(value) => setQuery(value)} />
             </span>
-            <Button onClick={() => setCreating(true)}>{t("credential.new")}</Button>
+            <Button theme="primary" onClick={() => setCreating(true)}>{t("credential.new")}</Button>
           </>
         }
       />
@@ -81,7 +82,7 @@ export function CredentialsPage() {
         <EmptyState
           title={t("credential.emptyTitle")}
           description={t("credential.emptyHint")}
-          action={<Button onClick={() => setCreating(true)}>{t("credential.new")}</Button>}
+          action={<Button theme="primary" onClick={() => setCreating(true)}>{t("credential.new")}</Button>}
         />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
@@ -115,8 +116,8 @@ export function CredentialsPage() {
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" onClick={() => setEditing(c)}>{t("common.edit")}</Button>
-                        <Button variant="danger-ghost" onClick={() => setDeleting(c)}>
+                        <Button theme="default" variant="text" size="small" onClick={() => setEditing(c)}>{t("common.edit")}</Button>
+                        <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(c)}>
                           {t("common.delete")}
                         </Button>
                       </div>

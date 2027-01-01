@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { PeakWindow, ProviderCatalogModel } from "@/api/types";
 import { PriceTierSummary } from "@/components/PriceTierSummary";
 import { draftFromPrice } from "@/components/priceTiers";
-import { Input } from "@/components/ui/primitives";
+import { Checkbox, Input } from "tdesign-react";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 
@@ -131,38 +131,39 @@ export function BuiltinModels({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="text-sm font-medium text-slate-700">{t("provider.builtinModels")}</div>
         {priceImportAvailable ? (
-          <label className="flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
+          <div className="flex items-center gap-2 text-xs" data-testid="builtin-price-import">
+            <Checkbox
               checked={importPrices}
-              onChange={(e) => onImportPricesChange(e.target.checked)}
-              data-testid="builtin-price-import"
+              onChange={(checked) => onImportPricesChange(checked)}
+              label={priceImportLabel}
             />
-            {priceImportLabel}
-          </label>
+          </div>
         ) : null}
       </div>
-      <Input
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder={t("provider.builtinSearch")}
-        aria-label={t("provider.builtinSearch")}
-        data-testid="builtin-search"
-      />
+      <label>
+        <span className="sr-only">{t("provider.builtinSearch")}</span>
+        <div data-testid="builtin-search">
+          <Input
+            value={search}
+            onChange={(value) => setSearch(value)}
+            placeholder={t("provider.builtinSearch")}
+          />
+        </div>
+      </label>
       <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
         {visible.map((model) => {
           const disabled = disabledIDs.has(model.id);
           return (
-            <label key={model.id} className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5"
+            <div
+              key={model.id}
+              className="flex items-start gap-2 text-sm"
+              data-testid={"builtin-model-" + model.id}
+            >
+              <Checkbox
                 checked={disabled || selected.has(model.id)}
                 disabled={disabled}
                 onChange={() => toggle(model)}
-                data-testid={"builtin-model-" + model.id}
-              />
-              <span className="min-w-0 flex-1">
+                label={<span className="min-w-0 flex-1">
                 <span className="block truncate font-mono text-xs">{model.id}</span>
                 <span className="block truncate text-xs text-slate-500">
                   {t("provider.capabilitiesSummary", {
@@ -180,8 +181,9 @@ export function BuiltinModels({
                       })
                     : ""}
                 </span>
-              </span>
-            </label>
+                </span>}
+              />
+            </div>
           );
         })}
         {visible.length === 0 ? <p className="text-xs text-slate-500">{t("provider.builtinEmpty")}</p> : null}

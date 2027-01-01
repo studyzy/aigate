@@ -21,9 +21,21 @@ import type {
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
-import { changeInput } from "@/test/tdesign";
+import { changeInput, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { ProvidersPage } from "./index";
+
+function checkboxIn(root: HTMLElement): HTMLInputElement {
+  const input = root.matches('input[type="checkbox"]') ? root : root.querySelector('input[type="checkbox"]');
+  if (!input) throw new Error("checkbox not found");
+  return input as HTMLInputElement;
+}
+
+function textboxIn(root: HTMLElement): HTMLInputElement {
+  const input = root.matches("input") ? root : root.querySelector("input");
+  if (!input) throw new Error("textbox not found");
+  return input as HTMLInputElement;
+}
 
 vi.mock("@/lib/api", () => ({ api: vi.fn() }));
 
@@ -304,9 +316,9 @@ describe("ProvidersPage", () => {
 
     fireEvent.click(within(modelRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit model" });
-    const context = within(drawer).getByTestId("model-context-window") as HTMLInputElement;
+    const context = textboxIn(within(drawer).getByTestId("model-context-window"));
     expect(context.value).toBe("128000");
-    fireEvent.change(context, { target: { value: "256000" } });
+    await changeInput(context, "256000");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -335,10 +347,10 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(modelRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit model" });
 
-    expect((within(drawer).getByLabelText("Daily token quota") as HTMLInputElement).value).toBe("-1");
-    fireEvent.change(within(drawer).getByLabelText("Daily token quota"), { target: { value: "500" } });
-    fireEvent.change(within(drawer).getByLabelText("RPM limit"), { target: { value: "12" } });
-    fireEvent.change(within(drawer).getByLabelText("TPM limit"), { target: { value: "9000" } });
+    expect(textboxIn(within(drawer).getByLabelText("Daily token quota") as HTMLElement).value).toBe("-1");
+    await changeInput(within(drawer).getByLabelText("Daily token quota") as HTMLElement, "500");
+    await changeInput(within(drawer).getByLabelText("RPM limit") as HTMLElement, "12");
+    await changeInput(within(drawer).getByLabelText("TPM limit") as HTMLElement, "9000");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(1));
@@ -356,10 +368,10 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(modelRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit model" });
     const save = within(drawer).getByRole("button", { name: "Save" });
-    const rpm = within(drawer).getByLabelText("RPM limit") as HTMLInputElement;
+    const rpm = textboxIn(within(drawer).getByLabelText("RPM limit") as HTMLElement);
 
     for (const bad of ["", "1.5", "-3", "abc"]) {
-      fireEvent.change(rpm, { target: { value: bad } });
+      await changeInput(rpm, bad);
       fireEvent.click(save);
       expect(within(drawer).getByText(/Enter a non-negative integer/)).toBeTruthy();
       expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toEqual([]);
@@ -367,7 +379,7 @@ describe("ProvidersPage", () => {
     }
 
     // 修好后可以正常提交：空串不会静默变成 0（不限）。
-    fireEvent.change(rpm, { target: { value: "0" } });
+    await changeInput(rpm, "0");
     fireEvent.click(save);
     await waitFor(() => expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(1));
     expect(apiCalls("/admin/provider-model-groups/10", "PUT")[0]).toMatchObject({ rpm_limit: 0 });
@@ -503,10 +515,10 @@ describe("ProvidersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "new-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://new/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "new-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://new/v1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "new-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "new-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
 
     // 未选择任何凭据时保存被拦住。
@@ -515,8 +527,8 @@ describe("ProvidersPage", () => {
     expect(apiCalls("/admin/provider-model-groups", "POST")).toHaveLength(0);
 
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
-    fireEvent.click(within(drawer).getByTestId("provider-credential-2"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-2")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -543,13 +555,13 @@ describe("ProvidersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "new-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://new/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "new-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://new/v1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "new-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "new-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -568,8 +580,8 @@ describe("ProvidersPage", () => {
 
     // 移除 cred-two（删除对应行），新增 cred-three（给每个模型组加一条变体）。
     await within(drawer).findByTestId("provider-credential-2");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-2"));
-    fireEvent.click(within(drawer).getByTestId("provider-credential-3"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-2")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-3")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -590,27 +602,29 @@ describe("ProvidersPage", () => {
     expect(screen.getByTestId("variant-row-11")).toBeTruthy();
 
     // 下拉排除组内已用凭据，只留下 cred-three 与无凭据。
-    const addSelect = screen.getByTestId("add-variant-credential-10") as HTMLSelectElement;
-    expect(addSelect.getAttribute("aria-label")).toBe("Select credential");
-    const optionLabels = [...addSelect.options].map((o) => o.textContent);
-    expect(optionLabels).toEqual(["cred-three", "No credential (local, no auth)"]);
-    fireEvent.change(addSelect, { target: { value: "3" } });
+    const addSelect = screen.getByTestId("add-variant-credential-10") as HTMLElement;
+    expect(within(addSelect).getByLabelText("Select credential")).toBeTruthy();
+    expect(await selectOptionTexts(addSelect)).toEqual(["cred-three", "No credential (local, no auth)"]);
+    await selectOptionIn(addSelect, "cred-three");
     fireEvent.click(screen.getByRole("button", { name: "Add credential variant" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-model-groups/10/variants", "POST")).toEqual([{ credential_id: 3 }]);
+    });
+    await waitFor(() => {
+      expect(document.querySelectorAll(".t-popup.t-select__dropdown")).toHaveLength(0);
     });
 
     // 编辑单条变体只走行级 PUT；凭据下拉排除同组其他行已用的 cred-one，保留当前值。
     fireEvent.click(within(screen.getByTestId("variant-row-11")).getByRole("button", { name: "Edit" }));
     const variantDrawer = await screen.findByRole("dialog", { name: "Edit credential variant" });
-    const variantCredential = within(variantDrawer).getByTestId("variant-credential") as HTMLSelectElement;
-    expect([...variantCredential.options].map((o) => o.textContent)).toEqual([
+    const variantCredential = within(variantDrawer).getByTestId("variant-credential") as HTMLElement;
+    expect(await selectOptionTexts(variantCredential)).toEqual([
       "No credential (local, no auth)",
       "cred-two",
       "cred-three",
     ]);
-    expect(variantCredential.value).toBe("2");
-    fireEvent.change(within(variantDrawer).getByTestId("variant-url"), { target: { value: "http://changed/v1" } });
+    expect(textboxIn(variantCredential).value).toBe("cred-two");
+    await changeInput(within(variantDrawer).getByTestId("variant-url"), "http://changed/v1");
     fireEvent.click(within(variantDrawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-models/11", "PUT")).toEqual([
@@ -687,8 +701,8 @@ describe("ProvidersPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "new-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://new/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "new-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://new/v1");
 
     // 未选择凭据时拒绝拉取并显示必选错误。
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
@@ -699,7 +713,7 @@ describe("ProvidersPage", () => {
     expect(apiCalls("/admin/provider-models/discover", "POST")).toHaveLength(0);
 
     // 选择「无凭据」时显式发送 credential_id: 0。
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-models/discover", "POST")).toEqual([
@@ -712,7 +726,7 @@ describe("ProvidersPage", () => {
     });
 
     // 选择真实凭据时只传 credential_id，绝不携带明文 api_key。
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
     await waitFor(() => {
       const calls = apiCalls("/admin/provider-models/discover", "POST");
@@ -727,17 +741,17 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain("openai-embeddings");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain("OpenAI Embeddings");
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "embed-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://embed/v1" } });
-    fireEvent.change(select, { target: { value: "openai-embeddings" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "embed-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://embed/v1");
+    await selectOptionIn(select, "OpenAI Embeddings");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "text-embedding-3-small" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "text-embedding-3-small");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
@@ -756,17 +770,17 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain("openai-images");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain("OpenAI Images");
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "image-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://image/v1" } });
-    fireEvent.change(select, { target: { value: "openai-images" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "image-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://image/v1");
+    await selectOptionIn(select, "OpenAI Images");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "gpt-image-1" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "gpt-image-1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
@@ -785,17 +799,17 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain("cohere-rerank");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain("Cohere Rerank");
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "rerank-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://rerank/v1" } });
-    fireEvent.change(select, { target: { value: "cohere-rerank" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "rerank-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://rerank/v1");
+    await selectOptionIn(select, "Cohere Rerank");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "cohere/rerank-v3.5" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "cohere/rerank-v3.5");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
@@ -817,18 +831,17 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain(protocol);
-    expect([...select.options].map((o) => o.textContent)).toContain(label);
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain(label);
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: provider } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://realtime/v1" } });
-    fireEvent.change(select, { target: { value: protocol } });
+    await changeInput(within(drawer).getByTestId("provider-input"), provider);
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://realtime/v1");
+    await selectOptionIn(select, label);
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: modelId } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), modelId);
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       const calls = apiCalls("/admin/provider-model-groups", "POST");
@@ -841,7 +854,7 @@ describe("ProvidersPage", () => {
       });
     });
     // 非对话协议单值互斥：选中实时协议后对话协议复选框全部取消勾选。
-    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+    expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(false);
   });
 
   it("keeps a realtime protocol visible and writes the single protocol on edit", async () => {
@@ -863,9 +876,9 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect(select.value).toBe("openai-realtime");
-    fireEvent.change(select, { target: { value: "gemini-live" } });
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(textboxIn(select).value).toBe("OpenAI Realtime");
+    await selectOptionIn(select, "Gemini Live");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-model-groups/30", "PUT")).toEqual([{ protocol_types: ["gemini-live"] }]);
@@ -877,20 +890,19 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain("custom-passthrough");
-    expect([...select.options].map((o) => o.textContent)).toContain("Custom API passthrough");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain("Custom API passthrough");
     expect(within(drawer).queryByText(translate("en", "provider.customBaseUrlHint"))).toBeNull();
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "custom-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://custom/base" } });
-    fireEvent.change(select, { target: { value: "custom-passthrough" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "custom-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://custom/base");
+    await selectOptionIn(select, "Custom API passthrough");
     expect(within(drawer).getByText(translate("en", "provider.customBaseUrlHint"))).toBeTruthy();
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "custom-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "custom-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       expect(apiCalls("/admin/provider-model-groups", "POST")[0]).toMatchObject({
@@ -904,10 +916,10 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    const values = [...select.options].map((o) => o.value);
-    expect(values).toContain("openai-speech");
-    expect(values).toContain("openai-transcriptions");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    const values = await selectOptionTexts(select);
+    expect(values).toContain("OpenAI Speech");
+    expect(values).toContain("OpenAI Transcriptions");
   });
 
   it("maps discovered mode to protocol on create and offers systemone", async () => {
@@ -928,15 +940,15 @@ describe("ProvidersPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
 
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toContain("systemone");
-    expect([...select.options].map((o) => o.value)).toContain("openai-decisions");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(await selectOptionTexts(select)).toContain("System One");
+    expect(await selectOptionTexts(select)).toContain("OpenAI Decisions");
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "mixed-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://mixed/v1" } });
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
+    await changeInput(within(drawer).getByTestId("provider-input"), "mixed-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://mixed/v1");
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
 
     await within(drawer).findByTestId("fetch-meta-lay-decision");
@@ -965,9 +977,9 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
-    const select = within(drawer).getByLabelText("Other protocol") as HTMLSelectElement;
-    expect(select.value).toBe("systemone");
-    expect([...select.options].map((o) => o.value)).toContain("systemone");
+    const select = within(drawer).getByLabelText("Other protocol") as HTMLElement;
+    expect(textboxIn(select).value).toBe("System One");
+    expect(await selectOptionTexts(select)).toContain("System One");
   });
 
   it("creates a no-credential provider with credential_ids [0]", async () => {
@@ -975,13 +987,13 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "local-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://local/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "local-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://local/v1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "local-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "local-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -1008,10 +1020,10 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "renamed" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://renamed/v1" } });
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
+    await changeInput(within(drawer).getByTestId("provider-input"), "renamed");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://renamed/v1");
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -1037,9 +1049,9 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "gpt-new" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "gpt-new");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -1066,13 +1078,13 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "new-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://new/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "new-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://new/v1");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "new-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "new-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     const message = "1 of 1 operations failed: group create failed";
@@ -1089,9 +1101,9 @@ describe("ProvidersPage", () => {
     const providerRow = screen.getByTestId("provider-row-openai");
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "renamed" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "renamed");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "gpt-new" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "gpt-new");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -1114,9 +1126,9 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
     await within(drawer).findByTestId("provider-credential-none");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-none"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-none")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "gpt-new" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "gpt-new");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -1148,8 +1160,8 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
     await within(drawer).findByTestId("provider-credential-2");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-2"));
-    fireEvent.click(within(drawer).getByTestId("provider-credential-3"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-2")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-3")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     const message = "1 of 3 operations failed: variant conflict";
@@ -1161,9 +1173,9 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const reopened = await screen.findByRole("dialog", { name: "Edit provider" });
     await within(reopened).findByTestId("provider-credential-1");
-    expect((within(reopened).getByTestId("provider-credential-1") as HTMLInputElement).checked).toBe(true);
-    expect((within(reopened).getByTestId("provider-credential-2") as HTMLInputElement).checked).toBe(false);
-    expect((within(reopened).getByTestId("provider-credential-3") as HTMLInputElement).checked).toBe(true);
+    expect(checkboxIn(within(reopened).getByTestId("provider-credential-1")).checked).toBe(true);
+    expect(checkboxIn(within(reopened).getByTestId("provider-credential-2")).checked).toBe(false);
+    expect(checkboxIn(within(reopened).getByTestId("provider-credential-3")).checked).toBe(true);
     expect(within(reopened).getByTestId("existing-model-gpt-4o").textContent).toContain("1 variant(s)");
     expect(within(reopened).getByTestId("existing-model-gpt-mini").textContent).toContain("2 variant(s)");
   });
@@ -1201,10 +1213,10 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "probed" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://probed/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "probed");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://probed/v1");
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
 
     await waitFor(() => {
       expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toEqual([
@@ -1212,15 +1224,15 @@ describe("ProvidersPage", () => {
       ]);
     });
     await waitFor(() => {
-      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(false);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-responses")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(false);
     });
 
     // 取消勾选一项后，创建请求体应带最终勾选集合。
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-openai-completions"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "probed-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "probed-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -1245,7 +1257,7 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
 
     await waitFor(() => {
-      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(true);
     });
     expect(apiCalls("/admin/provider-model-groups/10", "PUT")).toHaveLength(0);
     expect(apiCalls("/admin/provider-model-groups/12", "PUT")).toHaveLength(0);
@@ -1275,15 +1287,15 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "probe-fail" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://fail/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "probe-fail");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://fail/v1");
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
     const probeError = await within(drawer).findByTestId("provider-probe-error");
     expect(probeError.textContent).toContain("upstream down");
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "manual-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "manual-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
@@ -1311,16 +1323,16 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
     await waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
     await waitFor(() =>
-      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true),
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(true),
     );
-    fireEvent.click(within(drawer).getByTestId("provider-protocol-anthropic-messages"));
-    expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")));
+    expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(true);
     fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
     await waitFor(() => expect(probe).toHaveBeenCalledTimes(2));
     await waitFor(() => {
-      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(false);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-responses")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(false);
     });
   });
 
@@ -1331,12 +1343,12 @@ describe("ProvidersPage", () => {
     await screen.findByTestId("provider-row-openai");
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "strict" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://strict/v1" } });
+    await changeInput(within(drawer).getByTestId("provider-input"), "strict");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://strict/v1");
     const cred = await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(cred);
+    fireEvent.click(checkboxIn(cred));
     await waitFor(() => {
-      expect((within(drawer).getByTestId("provider-protocol-openai-responses") as HTMLInputElement).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-responses")).checked).toBe(true);
     });
   });
 
@@ -1357,12 +1369,12 @@ describe("ProvidersPage", () => {
     vi.useFakeTimers();
     try {
       const endpoint = within(drawer).getByLabelText("Endpoint");
-      fireEvent.change(endpoint, { target: { value: "http://first/v1" } });
+      await changeInput(endpoint as HTMLElement, "http://first/v1");
       await act(async () => {
         vi.advanceTimersByTime(200);
       });
-      fireEvent.change(endpoint, { target: { value: "http://second/v1" } });
-      fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+      await changeInput(endpoint as HTMLElement, "http://second/v1");
+      fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
       await act(async () => {
         vi.advanceTimersByTime(399);
       });
@@ -1374,7 +1386,7 @@ describe("ProvidersPage", () => {
         { url: "http://second/v1", credential_id: 1 },
       ]);
 
-      fireEvent.change(endpoint, { target: { value: "http://third/v1" } });
+      await changeInput(endpoint as HTMLElement, "http://third/v1");
       await act(async () => {
         vi.advanceTimersByTime(400);
       });
@@ -1383,16 +1395,16 @@ describe("ProvidersPage", () => {
       await act(async () => {
         resolvers[1]({ protocols: ["anthropic-messages"], results: [] });
       });
-      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(false);
       await act(async () => {
         resolvers[0]({ protocols: ["openai-completions"], results: [] });
       });
-      expect((within(drawer).getByTestId("provider-protocol-anthropic-messages") as HTMLInputElement).checked).toBe(true);
-      expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(false);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-anthropic-messages")).checked).toBe(true);
+      expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(false);
 
       // 手动探测立即生效，并取消尚未触发的自动探测定时器。
-      fireEvent.change(endpoint, { target: { value: "http://manual/v1" } });
+      await changeInput(endpoint as HTMLElement, "http://manual/v1");
       fireEvent.click(within(drawer).getByRole("button", { name: "Re-probe" }));
       await act(async () => {});
       expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(3);
@@ -1406,7 +1418,7 @@ describe("ProvidersPage", () => {
       expect(apiCalls("/admin/provider-models/probe-protocols", "POST")).toHaveLength(3);
 
       // 卸载后清理定时器，不再发出探测请求。
-      fireEvent.change(endpoint, { target: { value: "http://late/v1" } });
+      await changeInput(endpoint as HTMLElement, "http://late/v1");
       unmount();
       await act(async () => {
         vi.advanceTimersByTime(1000);
@@ -1434,16 +1446,12 @@ describe("ProvidersPage", () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "New provider" }));
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
-    const select = (await within(drawer).findByTestId("provider-catalog-select")) as HTMLSelectElement;
-    await waitFor(() => {
-      const opts = Array.from(select.options);
-      const labels = opts.map((o) => o.textContent);
-      expect(labels).toContain("深度求索 · DeepSeek");
-      expect(labels).toContain("OpenAI");
-      expect(labels).not.toContain("深度求索 · OpenAI");
-      expect(labels).toContain("Custom");
-      expect(opts.find((o) => o.textContent === "深度求索 · DeepSeek")?.value).toBe("deepseek");
-    });
+    const select = (await within(drawer).findByTestId("provider-catalog-select")) as HTMLElement;
+    const labels = await selectOptionTexts(select);
+    expect(labels).toContain("深度求索 · DeepSeek");
+    expect(labels).toContain("OpenAI");
+    expect(labels).not.toContain("深度求索 · OpenAI");
+    expect(labels).toContain("Custom");
   });
 
   it("shows Chinese provider name on main line and matches it in search", async () => {
@@ -1473,11 +1481,11 @@ describe("ProvidersPage", () => {
     expect(within(providerRow).getByText("openai-completions")).toBeTruthy();
 
     const search = screen.getByPlaceholderText("Search providers or models");
-    fireEvent.change(search, { target: { value: "深度求索" } });
+    await changeInput(search as HTMLElement, "深度求索");
     expect(screen.getByTestId("provider-row-deepseek")).toBeTruthy();
     expect(screen.queryByTestId("provider-row-openai")).toBeNull();
     expect(screen.queryByTestId("provider-row-my-custom")).toBeNull();
-    fireEvent.change(search, { target: { value: "找不到的供应商" } });
+    await changeInput(search as HTMLElement, "找不到的供应商");
     expect(screen.queryByTestId("provider-row-deepseek")).toBeNull();
   });
 
@@ -1508,16 +1516,16 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
     await within(drawer).findByTestId("provider-catalog-select");
 
-    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
-    expect((within(drawer).getByTestId("provider-input") as HTMLInputElement).value).toBe("deepseek");
-    expect((within(drawer).getByLabelText("Endpoint") as HTMLInputElement).value).toBe(
+    await selectOptionIn(within(drawer).getByTestId("provider-catalog-select") as HTMLElement, /DeepSeek$/);
+    expect(textboxIn(within(drawer).getByTestId("provider-input")).value).toBe("deepseek");
+    expect(textboxIn(within(drawer).getByLabelText("Endpoint") as HTMLElement).value).toBe(
       "https://api.deepseek.com/v1",
     );
-    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+    expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(true);
 
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-chat")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-embed")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -1586,11 +1594,11 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
     await within(drawer).findByTestId("provider-catalog-select");
 
-    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
-    fireEvent.click(await within(drawer).findByTestId("builtin-price-import"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    await selectOptionIn(within(drawer).getByTestId("provider-catalog-select") as HTMLElement, /DeepSeek$/);
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-chat")));
+    fireEvent.click(checkboxIn(await within(drawer).findByTestId("builtin-price-import")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-embed")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -1667,12 +1675,12 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
     await within(drawer).findByTestId("provider-catalog-select");
 
-    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-v4-pro"));
+    await selectOptionIn(within(drawer).getByTestId("provider-catalog-select") as HTMLElement, /DeepSeek$/);
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-v4-pro")));
 
     const importCheckbox = await within(drawer).findByTestId("builtin-price-import");
-    expect(importCheckbox.closest("label")?.textContent).toContain("Also import pricing configuration (CNY)");
+    expect(importCheckbox.textContent).toContain("Also import pricing configuration (CNY)");
     const preview = within(drawer).getByTestId("builtin-price-preview");
     const previewText = preview.textContent ?? "";
     expect(previewText).toContain("Pricing preview (CNY per 1M tokens)");
@@ -1686,12 +1694,12 @@ describe("ProvidersPage", () => {
     expect(previewText).toContain("Workdays 09:00–12:00");
 
     // 最近勾选的模型变为无价模型时，预览切换为无官方价提示，已选中的 CNY 模型仍然导入。
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-embed"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-embed")));
     const latestPreview = within(drawer).getByTestId("builtin-price-preview");
     const latestPreviewText = latestPreview.textContent ?? "";
     expect(latestPreviewText).toContain("Pricing preview");
     expect(latestPreviewText).toContain("No official reference pricing for this model");
-    expect(within(drawer).getByTestId("builtin-price-import").closest("label")?.textContent).toContain("CNY");
+    expect(within(drawer).getByTestId("builtin-price-import").textContent).toContain("CNY");
 
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
@@ -1751,10 +1759,10 @@ describe("ProvidersPage", () => {
     fireEvent.click(within(providerRow).getByRole("button", { name: "Edit" }));
     const drawer = await screen.findByRole("dialog", { name: "Edit provider" });
 
-    const existing = (await within(drawer).findByTestId("builtin-model-deepseek-chat")) as HTMLInputElement;
+    const existing = checkboxIn(await within(drawer).findByTestId("builtin-model-deepseek-chat"));
     expect(existing.disabled).toBe(true);
     expect(existing.checked).toBe(true);
-    const embed = within(drawer).getByTestId("builtin-model-deepseek-embed") as HTMLInputElement;
+    const embed = checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-embed"));
     expect(embed.disabled).toBe(false);
     fireEvent.click(embed);
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
@@ -1781,14 +1789,14 @@ describe("ProvidersPage", () => {
     expect((await within(drawer).findByTestId("provider-catalog-error")).textContent).toBe(
       "Failed to load the built-in catalog",
     );
-    fireEvent.change(within(drawer).getByTestId("provider-input"), { target: { value: "manual-prov" } });
-    fireEvent.change(within(drawer).getByLabelText("Endpoint"), { target: { value: "http://manual/v1" } });
-    expect((within(drawer).getByTestId("provider-protocol-openai-completions") as HTMLInputElement).checked).toBe(true);
+    await changeInput(within(drawer).getByTestId("provider-input"), "manual-prov");
+    await changeInput(within(drawer).getByLabelText("Endpoint") as HTMLElement, "http://manual/v1");
+    expect(checkboxIn(within(drawer).getByTestId("provider-protocol-openai-completions")).checked).toBe(true);
     fireEvent.click(within(drawer).getByRole("button", { name: "Add model" }));
-    fireEvent.change(within(drawer).getByTestId("manual-model-id"), { target: { value: "manual-model" } });
+    await changeInput(within(drawer).getByTestId("manual-model-id"), "manual-model");
     fireEvent.click(within(drawer).getByRole("button", { name: "Add" }));
     await within(drawer).findByTestId("provider-credential-1");
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -1810,9 +1818,9 @@ describe("ProvidersPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New provider" });
     await within(drawer).findByTestId("provider-catalog-select");
 
-    fireEvent.change(within(drawer).getByTestId("provider-catalog-select"), { target: { value: "deepseek" } });
-    fireEvent.click(within(drawer).getByTestId("provider-credential-1"));
-    fireEvent.click(within(drawer).getByTestId("builtin-model-deepseek-chat"));
+    await selectOptionIn(within(drawer).getByTestId("provider-catalog-select") as HTMLElement, /DeepSeek$/);
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("provider-credential-1")));
+    fireEvent.click(checkboxIn(within(drawer).getByTestId("builtin-model-deepseek-chat")));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

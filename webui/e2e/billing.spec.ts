@@ -60,19 +60,19 @@ test("configures model currency, peak pricing, prices, adjustments and correctio
   await expect(drawer.getByTestId("model-current-price")).toHaveCount(0);
   // 币种以价目快照为准，模型币种为空时列表只提示「缺价目」。
   await expect(modelRow.getByTestId("model-price-status")).toContainText("No price");
-  await drawer.getByTestId("model-context-window").fill("128000");
-  await drawer.getByTestId("model-max-output-tokens").fill("8192");
-  await drawer.getByTestId("model-supports-image").check();
-  await drawer.getByTestId("model-effort-levels").getByRole("checkbox", { name: "high", exact: true }).check();
-  await drawer.getByTestId("model-effort-levels").getByRole("checkbox", { name: "low", exact: true }).check();
+  await drawer.getByTestId("model-context-window").locator("input").fill("128000");
+  await drawer.getByTestId("model-max-output-tokens").locator("input").fill("8192");
+  await clickCheckbox(drawer.getByTestId("model-supports-image"), "Accepts image input");
+  await clickCheckbox(drawer.getByTestId("model-effort-levels"), /^high$/);
+  await clickCheckbox(drawer.getByTestId("model-effort-levels"), /^low$/);
   await drawer.getByRole("button", { name: "Save" }).click();
   await expect(drawer).toHaveCount(0);
 
   // 保存后回显：能力字段持久化，且 effort 由服务端按阶梯升序归一化。
   await modelRow.getByRole("button", { name: "Edit" }).click();
-  await expect(drawer.getByTestId("model-context-window")).toHaveValue("128000");
-  await expect(drawer.getByTestId("model-max-output-tokens")).toHaveValue("8192");
-  await expect(drawer.getByTestId("model-supports-image")).toBeChecked();
+  await expect(drawer.getByTestId("model-context-window").locator("input")).toHaveValue("128000");
+  await expect(drawer.getByTestId("model-max-output-tokens").locator("input")).toHaveValue("8192");
+  await expect(drawer.getByTestId("model-supports-image").getByRole("checkbox", { name: "Accepts image input" })).toBeChecked();
   await expect(drawer.getByTestId("model-effort-levels").getByRole("checkbox", { name: "high", exact: true })).toBeChecked();
   await expect(drawer.getByTestId("model-effort-levels").getByRole("checkbox", { name: "low", exact: true })).toBeChecked();
   await expect(drawer.getByTestId("model-effort-levels").getByRole("checkbox", { name: "medium", exact: true })).not.toBeChecked();

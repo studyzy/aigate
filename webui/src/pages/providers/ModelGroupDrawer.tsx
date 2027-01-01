@@ -2,9 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type { ConnectivityResult, Credential, ProviderModel, ProviderModelGroupUpdate } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { Button, Input, Select } from "tdesign-react";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
+import { Badge, ErrorText } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseTokenCount } from "@/lib/tokens";
@@ -128,10 +131,10 @@ export function ModelVariants({ group, credentials }: { group: ModelGroup; crede
                   {row.url}
                 </div>
               </div>
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" onClick={() => void test(row.id)}>{t("model.test")}</Button>
-                <Button variant="ghost" onClick={() => setEditing(row)}>{t("common.edit")}</Button>
-                <Button variant="danger-ghost" onClick={() => setDeleting(row)}>
+                <div className="flex items-center gap-1">
+                <Button theme="default" variant="text" size="small" onClick={() => void test(row.id)}>{t("model.test")}</Button>
+                <Button theme="default" variant="text" size="small" onClick={() => setEditing(row)}>{t("common.edit")}</Button>
+                <Button theme="danger" variant="text" size="small" onClick={() => setDeleting(row)}>
                   {t("common.delete")}
                 </Button>
               </div>
@@ -141,23 +144,23 @@ export function ModelVariants({ group, credentials }: { group: ModelGroup; crede
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="ghost" onClick={() => void setAllEnabled(true)}>{t("provider.enableAll")}</Button>
-        <Button variant="ghost" onClick={() => void setAllEnabled(false)}>{t("provider.disableAll")}</Button>
-        <Select
-          aria-label={t("provider.selectCredential")}
-          value={selectedAdd === null ? "" : String(selectedAdd)}
-          onChange={(e) => setAddCred(Number(e.target.value))}
-          disabled={selectedAdd === null || adding}
-          data-testid={"add-variant-credential-" + group.rep.id}
-        >
-          {options.length === 0 ? <option value="">{t("common.empty")}</option> : null}
-          {options.map((o) => (
-            <option key={o.id} value={String(o.id)}>
-              {o.label}
-            </option>
-          ))}
-        </Select>
-        <Button onClick={() => void addVariant()} disabled={selectedAdd === null || adding}>
+        <Button theme="default" variant="text" size="small" onClick={() => void setAllEnabled(true)}>{t("provider.enableAll")}</Button>
+        <Button theme="default" variant="text" size="small" onClick={() => void setAllEnabled(false)}>{t("provider.disableAll")}</Button>
+        <label data-testid={"add-variant-credential-" + group.rep.id} className="block w-56">
+          <span className="sr-only">{t("provider.selectCredential")}</span>
+          <Select
+            value={selectedAdd === null ? "" : String(selectedAdd)}
+            popupProps={{ destroyOnClose: true }}
+            onChange={(value) => setAddCred(Number(value))}
+            disabled={selectedAdd === null || adding}
+            options={
+              options.length === 0
+                ? [{ value: "", label: t("common.empty") }]
+                : options.map((o) => ({ value: String(o.id), label: o.label }))
+            }
+          />
+        </label>
+        <Button theme="primary" onClick={() => void addVariant()} disabled={selectedAdd === null || adding} tag="button">
           {t("provider.addVariant")}
         </Button>
       </div>
@@ -260,27 +263,27 @@ export function ModelGroupDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy}>{t("common.save")}</Button>
+          <Button theme="default" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button theme="primary" onClick={() => void submit()} disabled={busy} tag="button">{t("common.save")}</Button>
         </>
       }
     >
       <div className="space-y-3">
         {inconsistent ? <Badge tone="amber">{t("model.inconsistent")}</Badge> : null}
         <Field label={t("model.modelId")}>
-          <Input value={group.modelId} disabled />
+          <Input value={group.modelId} disabled={true} />
         </Field>
         <Field label={t("model.name")}>
-          <Input value={modelName} onChange={(e) => setModelName(e.target.value)} />
+          <Input value={modelName} onChange={(value) => setModelName(value)} />
         </Field>
         <Field label={t("model.quotaDay")}>
-          <Input type="number" min={-1} step={1} value={quotaDay} onChange={(e) => setQuotaDay(e.target.value)} />
+          <Input type="number" value={quotaDay} onChange={(value) => setQuotaDay(value)} />
         </Field>
         <Field label={t("model.rpm")}>
-          <Input type="number" min={0} step={1} value={rpmLimit} onChange={(e) => setRpmLimit(e.target.value)} />
+          <Input type="number" value={rpmLimit} onChange={(value) => setRpmLimit(value)} />
         </Field>
         <Field label={t("model.tpm")}>
-          <Input type="number" min={0} step={1} value={tpmLimit} onChange={(e) => setTpmLimit(e.target.value)} />
+          <Input type="number" value={tpmLimit} onChange={(value) => setTpmLimit(value)} />
         </Field>
 
         <CapabilityFields value={capabilities} onChange={setCapabilities} />

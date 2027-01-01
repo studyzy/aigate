@@ -1,4 +1,5 @@
-import { Field, Input } from "@/components/ui/primitives";
+import { Checkbox, Input } from "tdesign-react";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 // EFFORT_OPTIONS 是 reasoning_effort 的可选等级（升序）；与后端 model.effortLevelLadder 同口径。
@@ -35,51 +36,47 @@ export function CapabilityFields({
       <div className="text-sm font-medium text-slate-700">{t("model.capabilities")}</div>
       <p className="text-xs text-slate-500">{t("model.capabilitiesHint")}</p>
       <Field label={t("model.contextWindow")} hint={t("model.contextWindowHint")}>
-        <Input
-          inputMode="numeric"
-          value={value.contextWindow}
-          onChange={(e) => onChange({ ...value, contextWindow: e.target.value })}
-          placeholder="128000 或 128K"
-          data-testid={testIdPrefix + "-context-window"}
-        />
+        <div data-testid={testIdPrefix + "-context-window"}>
+          <Input
+            value={value.contextWindow}
+            onChange={(next) => onChange({ ...value, contextWindow: next })}
+            placeholder="128000 或 128K"
+          />
+        </div>
       </Field>
       <Field label={t("model.maxOutputTokens")} hint={t("model.maxOutputTokensHint")}>
-        <Input
-          inputMode="numeric"
-          value={value.maxOutputTokens}
-          onChange={(e) => onChange({ ...value, maxOutputTokens: e.target.value })}
-          placeholder="8192 或 8K"
-          data-testid={testIdPrefix + "-max-output-tokens"}
-        />
+        <div data-testid={testIdPrefix + "-max-output-tokens"}>
+          <Input
+            value={value.maxOutputTokens}
+            onChange={(next) => onChange({ ...value, maxOutputTokens: next })}
+            placeholder="8192 或 8K"
+          />
+        </div>
       </Field>
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+      <div className="flex items-center gap-2 text-sm" data-testid={testIdPrefix + "-supports-image"}>
+        <Checkbox
           checked={value.supportsImage}
-          onChange={(e) => onChange({ ...value, supportsImage: e.target.checked })}
-          data-testid={testIdPrefix + "-supports-image"}
+          onChange={(checked) => onChange({ ...value, supportsImage: checked })}
+          label={t("model.supportsImage")}
         />
-        {t("model.supportsImage")}
-      </label>
+      </div>
       <p className="text-xs text-slate-500">{t("model.supportsImageHint")}</p>
       <div className="text-sm">{t("model.effortLevels")}</div>
       <div className="flex flex-wrap gap-3 text-sm" data-testid={testIdPrefix + "-effort-levels"}>
         {EFFORT_OPTIONS.map((level) => (
-          <label key={level} className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={value.effortLevels.includes(level)}
-              onChange={(e) =>
-                onChange({
-                  ...value,
-                  effortLevels: e.target.checked
-                    ? [...value.effortLevels, level]
-                    : value.effortLevels.filter((item) => item !== level),
-                })
-              }
-            />
-            {level}
-          </label>
+          <Checkbox
+            key={level}
+            checked={value.effortLevels.includes(level)}
+            onChange={(checked) =>
+              onChange({
+                ...value,
+                effortLevels: checked
+                  ? [...value.effortLevels, level]
+                  : value.effortLevels.filter((item) => item !== level),
+              })
+            }
+            label={level}
+          />
         ))}
       </div>
       <p className="text-xs text-slate-500">{t("model.effortLevelsHint")}</p>

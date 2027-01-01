@@ -3,10 +3,11 @@ import { useMemo, useState } from "react";
 
 import type { Credential, ProviderCatalogResponse, ProviderModel } from "@/api/types";
 import { PriceEditor } from "@/components/PriceEditor";
-import { ConfirmDialog } from "@/components/ui/Overlay";
+import { Button, Input } from "tdesign-react";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { resolveProviderIcon } from "@/lib/brandIcons";
@@ -152,9 +153,9 @@ export function ProvidersPage() {
         actions={
           <>
             <span className="w-64">
-              <Input placeholder={t("provider.search")} value={query} onChange={(e) => setQuery(e.target.value)} />
+              <Input placeholder={t("provider.search")} value={query} onChange={(value) => setQuery(value)} />
             </span>
-            <Button onClick={() => setCreating(true)}>{t("provider.new")}</Button>
+            <Button theme="primary" onClick={() => setCreating(true)}>{t("provider.new")}</Button>
           </>
         }
       />
@@ -173,7 +174,7 @@ export function ProvidersPage() {
         <EmptyState
           title={t("provider.empty")}
           description={t("provider.emptyHint")}
-          action={<Button onClick={() => setCreating(true)}>{t("provider.new")}</Button>}
+          action={<Button theme="primary" onClick={() => setCreating(true)}>{t("provider.new")}</Button>}
         />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
@@ -235,11 +236,11 @@ export function ProvidersPage() {
                     {endpoints.length > 1 ? " +" + (endpoints.length - 1) : ""}
                   </div>
                   <div className="flex items-center justify-end gap-1">
-                    <Button variant="ghost" onClick={() => void setEnabledAll(ids, !allEnabled)}>
+                    <Button theme="default" variant="text" size="small" onClick={() => void setEnabledAll(ids, !allEnabled)}>
                       {allEnabled ? t("provider.disableAll") : t("provider.enableAll")}
                     </Button>
-                    <Button variant="ghost" onClick={() => setEditingProviderKey(group.key)}>{t("common.edit")}</Button>
-                    <Button variant="danger-ghost" onClick={() => setDeletingProviderKey(group.key)}>
+                    <Button theme="default" variant="text" size="small" onClick={() => setEditingProviderKey(group.key)}>{t("common.edit")}</Button>
+                    <Button theme="danger" variant="text" size="small" onClick={() => setDeletingProviderKey(group.key)}>
                       {t("common.delete")}
                     </Button>
                   </div>
@@ -312,26 +313,32 @@ export function ProvidersPage() {
                               </div>
                               <div className="flex justify-end gap-1">
                                 <Button
-                                  variant="ghost"
+                                  theme="default"
+                                  variant="text"
+                                  size="small"
                                   onClick={() => void setEnabledAll(mg.rows.map((r) => r.id), !allEnabled)}
                                 >
                                   {allEnabled ? t("provider.disableAll") : t("provider.enableAll")}
                                 </Button>
                                 <Button
-                                  variant="ghost"
+                                  theme="default"
+                                  variant="text"
+                                  size="small"
                                   aria-expanded={variantsOpen}
                                   onClick={() => toggleVariants(mg.key)}
                                 >
                                   {variantsOpen ? t("common.collapse") : t("common.expand")}
                                 </Button>
-                                <Button variant="ghost" onClick={() => setEditingGroupKey(mg.key)}>
+                                <Button theme="default" variant="text" size="small" onClick={() => setEditingGroupKey(mg.key)}>
                                   {t("common.edit")}
                                 </Button>
-                                <Button variant="ghost" onClick={() => setPricingGroupKey(mg.key)}>
+                                <Button theme="default" variant="text" size="small" onClick={() => setPricingGroupKey(mg.key)}>
                                   {t("price.title")}
                                 </Button>
                                 <Button
-                                  variant="danger-ghost"
+                                  theme="danger"
+                                  variant="text"
+                                  size="small"
                                   onClick={() => setDeletingGroupKey(mg.key)}
                                 >
                                   {t("common.delete")}

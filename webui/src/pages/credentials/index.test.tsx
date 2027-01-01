@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { CredentialsPage } from "./index";
 
@@ -112,6 +113,12 @@ function renderPage() {
   );
 }
 
+function inputIn(root: HTMLElement): HTMLInputElement {
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found");
+  return input as HTMLInputElement;
+}
+
 describe("CredentialsPage", () => {
   afterAll(() => {
     process.env.NODE_ENV = ORIGINAL_NODE_ENV;
@@ -138,7 +145,7 @@ describe("CredentialsPage", () => {
     expect(within(secondary).getByText("—")).toBeTruthy();
     expect(within(secondary).getByText("Disabled")).toBeTruthy();
 
-    fireEvent.change(screen.getByPlaceholderText("Search credentials"), { target: { value: "sec" } });
+    await changeInput(screen.getByPlaceholderText("Search credentials"), "sec");
     await waitFor(() => {
       expect(screen.queryByTestId("credential-row-primary")).toBeNull();
     });
@@ -160,8 +167,8 @@ describe("CredentialsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New credential" }));
     const dialog = await screen.findByRole("dialog", { name: "New credential" });
-    fireEvent.change(within(dialog).getByTestId("credential-name"), { target: { value: "new-cred" } });
-    fireEvent.change(within(dialog).getByTestId("credential-api-key"), { target: { value: "sk-new" } });
+    await changeInput(within(dialog).getByTestId("credential-name"), "new-cred");
+    await changeInput(within(dialog).getByTestId("credential-api-key"), "sk-new");
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
 
     await waitFor(() => {
@@ -185,10 +192,10 @@ describe("CredentialsPage", () => {
 
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit credential" });
-    const apiKeyInput = within(dialog).getByTestId("credential-api-key") as HTMLInputElement;
+    const apiKeyInput = inputIn(within(dialog).getByTestId("credential-api-key"));
     expect(apiKeyInput.value).toBe("sk-***abcd");
 
-    fireEvent.change(within(dialog).getByTestId("credential-name"), { target: { value: "renamed" } });
+    await changeInput(within(dialog).getByTestId("credential-name"), "renamed");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -209,10 +216,10 @@ describe("CredentialsPage", () => {
 
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit credential" });
-    const apiKeyInput = within(dialog).getByTestId("credential-api-key") as HTMLInputElement;
+    const apiKeyInput = inputIn(within(dialog).getByTestId("credential-api-key"));
     expect(apiKeyInput.value).toBe("sk-***abcd");
 
-    fireEvent.change(apiKeyInput, { target: { value: "sk-rotated" } });
+    await changeInput(apiKeyInput, "sk-rotated");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

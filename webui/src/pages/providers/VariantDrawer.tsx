@@ -2,8 +2,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type { Credential, ProviderModel } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
-import { Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
+import { Button, Checkbox, Input, Select } from "tdesign-react";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { ErrorText } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -53,43 +55,42 @@ export function VariantDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy}>{t("common.save")}</Button>
+          <Button theme="default" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button theme="primary" onClick={() => void submit()} disabled={busy} tag="button">{t("common.save")}</Button>
         </>
       }
     >
       <div className="space-y-3">
         <Field label={t("model.credential")}>
-          <Select
-            value={String(credentialID)}
-            onChange={(e) => setCredentialID(Number(e.target.value))}
-            data-testid="variant-credential"
-          >
-            {model.credential_id === 0 || noCredentialAvailable ? (
-              <option value="0">{t("provider.noCredential")}</option>
-            ) : null}
-            {credentials.map((c) => (
-              <option key={c.id} value={String(c.id)}>
-                {c.name}
-              </option>
-            ))}
-            {model.credential_id > 0 && !currentInList ? (
-              <option value={String(model.credential_id)}>#{model.credential_id}</option>
-            ) : null}
-          </Select>
+          <div data-testid="variant-credential">
+            <Select
+              value={String(credentialID)}
+              popupProps={{ destroyOnClose: true }}
+              onChange={(value) => setCredentialID(Number(value))}
+              options={[
+                ...(model.credential_id === 0 || noCredentialAvailable
+                  ? [{ value: "0", label: t("provider.noCredential") }]
+                  : []),
+                ...credentials.map((c) => ({ value: String(c.id), label: c.name })),
+                ...(model.credential_id > 0 && !currentInList
+                  ? [{ value: String(model.credential_id), label: "#" + model.credential_id }]
+                  : []),
+              ]}
+            />
+          </div>
         </Field>
         <Field label={t("model.url")} hint={customPassthrough ? t("provider.customBaseUrlHint") : undefined}>
-          <Input value={url} onChange={(e) => setUrl(e.target.value)} data-testid="variant-url" />
+          <div data-testid="variant-url">
+            <Input value={url} onChange={(value) => setUrl(value)} />
+          </div>
         </Field>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
+        <div className="flex items-center gap-2 text-sm" data-testid="variant-enabled">
+          <Checkbox
             checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-            data-testid="variant-enabled"
+            onChange={(checked) => setEnabled(checked)}
+            label={t("common.enabled")}
           />
-          {t("common.enabled")}
-        </label>
+        </div>
         {error ? <ErrorText>{error}</ErrorText> : null}
       </div>
     </Drawer>

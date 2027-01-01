@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { createCredentialInDialog, login } from "./helpers";
+import { clickCheckbox, createCredentialInDialog, login } from "./helpers";
 
 test("fetched model capabilities are shown and saved", async ({ page }) => {
   await login(page);
@@ -23,17 +23,17 @@ test("fetched model capabilities are shown and saved", async ({ page }) => {
   await expect(page.getByTestId("fetch-meta-mock-model-e2e")).toHaveCount(0);
 
   // 只保存富能力模型，避免把无关模型写进共享库。
-  await page.getByRole("checkbox", { name: "mock-model-e2e" }).uncheck();
-  await page.getByRole("checkbox", { name: "mock-model-fallback" }).uncheck();
+  await clickCheckbox(page, "mock-model-e2e");
+  await clickCheckbox(page, "mock-model-fallback");
   await page.getByRole("button", { name: "Save" }).click();
 
   const providerRow = page.getByText("metadata-provider", { exact: true }).first();
   await expect(providerRow).toBeVisible();
   await providerRow.click();
   await page.getByTestId("model-row-mock-model-rich").getByRole("button", { name: "Edit" }).click();
-  await expect(page.getByTestId("model-context-window")).toHaveValue("200000");
-  await expect(page.getByTestId("model-max-output-tokens")).toHaveValue("64000");
-  await expect(page.getByLabel("Accepts image input")).toBeChecked();
+  await expect(page.getByTestId("model-context-window").locator("input")).toHaveValue("200000");
+  await expect(page.getByTestId("model-max-output-tokens").locator("input")).toHaveValue("64000");
+  await expect(page.getByRole("checkbox", { name: "Accepts image input" })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "low", exact: true })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "high", exact: true })).toBeChecked();
   await expect(page.getByRole("checkbox", { name: "none", exact: true })).not.toBeChecked();

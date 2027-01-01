@@ -2,9 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Credential, ProbeProtocolsResult, ProviderCatalogResponse } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
+import { Button, Checkbox, Input, Select } from "tdesign-react";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { useToast } from "@/components/ui/Toast";
-import { Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
+import { ErrorText } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
@@ -621,43 +623,49 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
         onClose={onClose}
         footer={
           <>
-            <Button variant="secondary" onClick={onClose}>{t("common.cancel")}</Button>
-            <Button onClick={() => void submit()} disabled={busy}>{t("common.save")}</Button>
+            <Button theme="default" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+            <Button theme="primary" onClick={() => void submit()} disabled={busy} tag="button">{t("common.save")}</Button>
           </>
         }
       >
         <div className="space-y-3">
           {!isEdit && catalogProviders.length > 0 ? (
             <Field label={t("provider.builtinProvider")}>
-              <Select
-                value={catalogKey}
-                onChange={(e) => selectCatalogProvider(e.target.value)}
-                data-testid="provider-catalog-select"
-              >
-                <option value="">{t("provider.builtinProviderCustom")}</option>
-                {catalogProviders.map((provider) => (
-                  <option key={provider.key} value={provider.key}>
-                    {catalogProviderLabel(provider)}
-                  </option>
-                ))}
-              </Select>
+              <div data-testid="provider-catalog-select">
+                <Select
+                  value={catalogKey}
+                  popupProps={{ destroyOnClose: true }}
+                  onChange={(value) => selectCatalogProvider(String(value))}
+                  options={[
+                    { value: "", label: t("provider.builtinProviderCustom") },
+                    ...catalogProviders.map((provider) => ({
+                      value: provider.key,
+                      label: catalogProviderLabel(provider),
+                    })),
+                  ]}
+                />
+              </div>
             </Field>
           ) : null}
           <Field label={t("provider.name")}>
-            <Input value={name} onChange={(e) => setName(e.target.value)} data-testid="provider-input" />
+            <div data-testid="provider-input">
+              <Input value={name} onChange={(value) => setName(value)} />
+            </div>
           </Field>
           <Field
             label={t("provider.endpoint")}
             hint={otherProtocol === "custom-passthrough" ? t("provider.customBaseUrlHint") : undefined}
           >
-            <Input
-              value={url}
-              onChange={(e) => {
-                setUrl(e.target.value);
-                setUrlDirty(true);
-              }}
-              placeholder="https://api.openai.com/v1"
-            />
+            <div>
+              <Input
+                value={url}
+                onChange={(value) => {
+                  setUrl(value);
+                  setUrlDirty(true);
+                }}
+                placeholder="https://api.openai.com/v1"
+              />
+            </div>
           </Field>
           {group && distinctURLCount > 1 && !urlDirty ? (
             <p className="-mt-1 text-xs text-amber-700">{t("provider.multiEndpoint", { count: distinctURLCount })}</p>
@@ -672,22 +680,26 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             <div className="space-y-2">
               <div className="flex flex-wrap gap-3">
                 {CHAT_PROTOCOLS.map((protocol) => (
-                  <label key={protocol} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
+                  <div
+                    key={protocol}
+                    className="flex items-center gap-2 text-sm"
+                    data-testid={"provider-protocol-" + protocol}
+                  >
+                    <Checkbox
                       checked={chatProtocols.has(protocol)}
                       onChange={() => toggleChatProtocol(protocol)}
-                      data-testid={"provider-protocol-" + protocol}
+                      label={protocol}
                     />
-                    <span>{protocol}</span>
-                  </label>
+                  </div>
                 ))}
               </div>
               <div className="flex items-center gap-2">
                 <Button
-                  variant="secondary"
+                  theme="default"
+                  variant="outline"
                   onClick={() => void runProbe(true)}
                   disabled={busy || probing || url.trim() === "" || selectedCreds.size === 0}
+                  tag="button"
                 >
                   {t("provider.probe")}
                 </Button>
@@ -705,48 +717,50 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
             </div>
           </div>
           <Field label={t("provider.otherProtocol")}>
-            <Select
-              value={otherProtocol}
-              onChange={(e) => chooseOtherProtocol(e.target.value)}
-              data-testid="provider-other-protocol"
-            >
-              <option value="">—</option>
-              {NON_CHAT_PROTOCOLS.map((protocol) => (
-                <option key={protocol} value={protocol}>
-                  {t(PROTOCOL_LABEL_KEYS[protocol])}
-                </option>
-              ))}
-            </Select>
+            <div data-testid="provider-other-protocol">
+              <Select
+                value={otherProtocol}
+                popupProps={{ destroyOnClose: true }}
+                onChange={(value) => chooseOtherProtocol(String(value))}
+                options={[
+                  { value: "", label: "—" },
+                  ...NON_CHAT_PROTOCOLS.map((protocol) => ({
+                    value: protocol,
+                    label: t(PROTOCOL_LABEL_KEYS[protocol]),
+                  })),
+                ]}
+              />
+            </div>
           </Field>
 
           <div className="rounded-lg border border-line p-3">
             <div className="mb-2 flex items-center justify-between">
               <div className="text-sm font-medium text-slate-700">{t("provider.credentialList")}</div>
-              <Button variant="secondary" onClick={() => setCredDialogOpen(true)}>
+              <Button theme="default" variant="outline" onClick={() => setCredDialogOpen(true)}>
                 {t("credential.new")}
               </Button>
             </div>
             <div className="space-y-2">
               {credList.map((c) => (
-                <label key={c.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
+                <div
+                  key={c.id}
+                  className="flex items-center gap-2 text-sm"
+                  data-testid={"provider-credential-" + c.id}
+                >
+                  <Checkbox
                     checked={selectedCreds.has(c.id)}
                     onChange={() => toggleCred(c.id)}
-                    data-testid={"provider-credential-" + c.id}
+                    label={c.name}
                   />
-                  <span>{c.name}</span>
-                </label>
+                </div>
               ))}
-              <label className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+              <div className="flex items-center gap-2 text-sm" data-testid="provider-credential-none">
+                <Checkbox
                   checked={selectedCreds.has(0)}
                   onChange={() => toggleCred(0)}
-                  data-testid="provider-credential-none"
+                  label={t("provider.noCredential")}
                 />
-                <span>{t("provider.noCredential")}</span>
-              </label>
+              </div>
             </div>
             {selectedCreds.size === 0 ? (
               <p className="mt-2 text-xs text-amber-700">{t("provider.selectCredentialRequired")}</p>
@@ -788,10 +802,10 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
           ) : null}
 
           <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={() => void fetchModels()} disabled={busy || url.trim() === ""}>
+            <Button theme="default" variant="outline" onClick={() => void fetchModels()} disabled={busy || url.trim() === ""} tag="button">
               {t("provider.fetch")}
             </Button>
-            <Button variant="secondary" onClick={() => setManualOpen((open) => !open)} disabled={busy}>
+            <Button theme="default" variant="outline" onClick={() => setManualOpen((open) => !open)} disabled={busy} tag="button">
               {t("provider.addModel")}
             </Button>
             {fetched ? <span className="text-xs text-slate-500">{t("provider.fetched", { count: fetched.length })}</span> : null}
@@ -800,20 +814,23 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
           {manualOpen ? (
             <div className="space-y-2 rounded-lg border border-line p-3">
               <Field label={t("model.modelId")}>
-                <Input
-                  value={manualId}
-                  onChange={(e) => setManualId(e.target.value)}
-                  placeholder="gpt-4o"
-                  data-testid="manual-model-id"
-                />
+                <div data-testid="manual-model-id">
+                  <Input
+                    value={manualId}
+                    onChange={(value) => setManualId(value)}
+                    placeholder="gpt-4o"
+                  />
+                </div>
               </Field>
               <Field label={t("model.name")} hint={t("provider.nameHint")}>
-                <Input value={manualName} onChange={(e) => setManualName(e.target.value)} data-testid="manual-model-name" />
+                <div data-testid="manual-model-name">
+                  <Input value={manualName} onChange={(value) => setManualName(value)} />
+                </div>
               </Field>
               <p className="text-xs text-slate-500">{t("provider.tokenHint")}</p>
               <CapabilityFields value={manualCaps} onChange={setManualCaps} />
               <div className="flex justify-end">
-                <Button onClick={addPending}>{t("provider.addToPending")}</Button>
+                <Button theme="primary" onClick={addPending}>{t("provider.addToPending")}</Button>
               </div>
             </div>
           ) : null}
@@ -840,7 +857,8 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                       </div>
                     </div>
                     <Button
-                      variant="danger-ghost"
+                      theme="danger"
+                      variant="text"
                       onClick={() => setPending(pending.filter((p) => p.modelId !== item.modelId))}
                     >
                       {t("common.delete")}
@@ -866,15 +884,13 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                     meta !== undefined &&
                     Boolean(meta.name || meta.context_window || meta.max_output_tokens || meta.supports_image || meta.effort_levels?.length || modeLabelKey(meta.mode));
                   return (
-                    <label key={id} className="flex items-center gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        aria-label={id}
+                    <div key={id} className="flex items-center gap-2 text-sm">
+                      <Checkbox
                         checked={exists || selected.has(id)}
                         disabled={exists}
                         onChange={() => toggle(id)}
+                        label={<span className="font-mono text-xs">{id}</span>}
                       />
-                      <span className="font-mono text-xs">{id}</span>
                       {meta && hasCapabilities ? (
                         <span className="truncate text-xs text-slate-500" data-testid={"fetch-meta-" + id}>
                           {meta.name ? meta.name + " · " : ""}
@@ -888,7 +904,7 @@ export function ProviderDrawer({ group, onClose }: { group: ProviderGroup | null
                         </span>
                       ) : null}
                       {exists ? <span className="text-xs text-slate-500">{t("provider.existing")}</span> : null}
-                    </label>
+                    </div>
                   );
                 })}
                 {fetched.length === 0 ? <p className="text-xs text-slate-500">{t("common.empty")}</p> : null}

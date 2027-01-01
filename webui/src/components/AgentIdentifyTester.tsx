@@ -58,7 +58,7 @@ export function AgentIdentifyTester({ draftRules }: { draftRules: AgentIdentifyR
       <Field label={t("agentIdentify.testHeaders")}>
         <Textarea
           rows={4}
-          className="[&_.t-textarea__inner]:font-mono"
+          className="[&_textarea]:font-mono"
           value={headersText}
           onChange={(value) => setHeadersText(String(value))}
           placeholder={"User-Agent: OpenClaw/1.0"}
@@ -69,7 +69,7 @@ export function AgentIdentifyTester({ draftRules }: { draftRules: AgentIdentifyR
       <Field label={t("agentIdentify.testPrompt")}>
         <Textarea
           rows={3}
-          className="[&_.t-textarea__inner]:font-mono"
+          className="[&_textarea]:font-mono"
           value={promptText}
           onChange={(value) => setPromptText(String(value))}
           data-testid="agent-identify-test-prompt"

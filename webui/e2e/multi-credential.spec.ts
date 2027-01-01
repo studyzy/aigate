@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { ADMIN_TOKEN, chooseSelect, createCredential, login } from "./helpers";
+import { ADMIN_TOKEN, chooseSelect, clickCheckbox, createCredential, login } from "./helpers";
 
 test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price", async ({ page, request }) => {
   const headers = { Authorization: "Bearer " + ADMIN_TOKEN };
@@ -16,12 +16,12 @@ test("aggregates 2 credentials × 2 models as 2 model rows and syncs one price",
   const provider = "multi-cred-" + suffix;
   await page.getByLabel("Provider", { exact: true }).fill(provider);
   await page.getByLabel("Endpoint").fill("http://127.0.0.1:19090/v1");
-  await page.getByRole("checkbox", { name: credA }).check();
-  await page.getByRole("checkbox", { name: credB }).check();
+  await clickCheckbox(page, credA);
+  await clickCheckbox(page, credB);
 
   await page.getByRole("button", { name: "Add model" }).click();
   for (const id of ["mc-model-a", "mc-model-b"]) {
-    await page.getByTestId("manual-model-id").fill(id);
+    await page.getByTestId("manual-model-id").locator("input").fill(id);
     await page.getByRole("button", { name: "Add", exact: true }).click();
   }
   await page.getByRole("button", { name: "Save" }).click();
