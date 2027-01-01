@@ -66,6 +66,8 @@ const VALID_ICON_NAMES: NavIconName[] = [
   "billingCalendar",
   "currencyRates",
   "budgetUsage",
+  "quotaRequests",
+  "finops",
   "notifications",
   "settings",
   "webhooks",
@@ -89,10 +91,10 @@ describe("sidebarNav", () => {
     expect([...routes].sort()).toEqual([...EXPECTED_ROUTES].sort());
     const quotaItem = items.find((item) => item.to === "/quota-requests");
     expect(quotaItem?.key).toBe("nav.quotaRequests");
-    expect(quotaItem?.icon).toBe("budgetUsage");
+    expect(quotaItem?.icon).toBe("quotaRequests");
     const finopsItem = items.find((item) => item.to === "/finops");
     expect(finopsItem?.key).toBe("nav.finops");
-    expect(finopsItem?.icon).toBe("budgetUsage");
+    expect(finopsItem?.icon).toBe("finops");
     const security = buildSidebarGroups({ requestLogs: true }, "admin").find(
       (group) => group.title === "nav.security",
     );

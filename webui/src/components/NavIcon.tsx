@@ -2,6 +2,7 @@ import {
   ApiIcon,
   BookOpenIcon,
   CalendarIcon,
+  ChartBarIcon,
   ChartLineIcon,
   ChatIcon,
   DashboardIcon,
@@ -19,6 +20,7 @@ import {
   SecuredIcon,
   ServerIcon,
   SettingIcon,
+  TaskCheckedIcon,
   UploadIcon,
   UserIcon,
   UsergroupIcon,
@@ -47,6 +49,8 @@ export type NavIconName =
   | "billingCalendar"
   | "currencyRates"
   | "budgetUsage"
+  | "quotaRequests"
+  | "finops"
   | "notifications"
   | "settings"
   | "webhooks"
@@ -73,6 +77,8 @@ const NAV_ICONS: Record<NavIconName, ComponentType<{ size?: string | number; cla
   billingCalendar: CalendarIcon,
   currencyRates: MoneyIcon,
   budgetUsage: WalletIcon,
+  quotaRequests: TaskCheckedIcon,
+  finops: ChartBarIcon,
   notifications: NotificationIcon,
   settings: SettingIcon,
   webhooks: LinkIcon,

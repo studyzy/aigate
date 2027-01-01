@@ -78,7 +78,7 @@ export function buildSidebarGroups(
         { key: "nav.users", to: "/users", icon: "users" },
         { key: "nav.projects", to: "/projects", icon: "projects" },
         { key: "nav.groups", to: "/groups", icon: "groups" },
-        { key: "nav.quotaRequests", to: "/quota-requests", icon: "budgetUsage" },
+        { key: "nav.quotaRequests", to: "/quota-requests", icon: "quotaRequests" },
       ],
     },
     {
@@ -95,7 +95,7 @@ export function buildSidebarGroups(
         { key: "nav.billingCalendar", to: "/billing-calendar", icon: "billingCalendar" },
         { key: "nav.currencyRates", to: "/currency-rates", icon: "currencyRates" },
         { key: "nav.budgetUsage", to: "/budget-usage", icon: "budgetUsage" },
-        { key: "nav.finops", to: "/finops", icon: "budgetUsage" },
+        { key: "nav.finops", to: "/finops", icon: "finops" },
       ],
     },
     {
