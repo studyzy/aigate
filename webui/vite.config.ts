@@ -63,6 +63,8 @@ export default defineConfig({
     globals: true,
     css: false,
     setupFiles: ["./src/test/setup.ts"],
+    // @tdesign-react/chat 无 main/exports 且 Omi 样式表在 jsdom 下不可用，单测统一走轻量替身。
+    alias: { "@tdesign-react/chat": fileURLToPath(new URL("./src/test/chatStub.tsx", import.meta.url)) },
     // e2e 目录是 Playwright 用例，不归 Vitest 收集。
     exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
   },

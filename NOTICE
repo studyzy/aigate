@@ -35,6 +35,12 @@ The following third-party component is included under the Apache License, Versio
     making tRPC-Agent-Go available under the Apache License, Version 2.0.
 
 The following third-party npm components are bundled in the WebUI static assets under
+the Apache License, Version 2.0:
+
+  - cherry-markdown — Copyright (c) Tencent. Licensed under the Apache License, Version 2.0.
+  - @json-render/core — Copyright 2025 Vercel Inc. Licensed under the Apache License, Version 2.0.
+
+The following third-party npm components are bundled in the WebUI static assets under
 the MIT License:
 
   - tdesign-react — Copyright (c) 2021-present TDesign. Licensed under the MIT License.
@@ -52,6 +58,13 @@ the MIT License:
   - react-fast-compare — Copyright (c) 2018 Formidable Labs; Copyright (c) 2017 Evgeny Poberezkin. Licensed under the MIT License.
   - react-is — Copyright (c) Facebook, Inc. and its affiliates. Licensed under the MIT License.
   - sortablejs — Copyright (c) 2019 All contributors to Sortable. Licensed under the MIT License.
+  - @tdesign-react/chat — Copyright (c) 2025-present TDesign. Licensed under the MIT License.
+  - @tdesign/web-components-chat — Copyright (c) 2024 TDesign. Licensed under the MIT License.
+  - @tdesign/web-components — Copyright (c) 2024 TDesign. Licensed under the MIT License.
+  - @tdesign/ai-chat-engine — Copyright (c) 2021-present TDesign. Licensed under the MIT License.
+  - tdesign-icons-web-components — Copyright (c) 2021-present TDesign. Licensed under the MIT License.
+  - omi — Copyright (c) Tencent. Licensed under the MIT License.
+  - zod — Copyright (c) 2025 Colin McDonnell. Licensed under the MIT License.
 
 MIT License text for the components above:
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software

@@ -484,3 +484,23 @@ html:root.dark .t-button--variant-dashed.t-button--theme-primary.t-button--ghost
 button.aigate-notification-bell .t-button__text {
   position: static;
 }
+
+/* ===== 管理助手 TDesign Chat 变量覆盖 ===== */
+html:root {
+  --td-chat-font-size: 14px;
+  --td-chat-item-content-radius: 16px;
+}
+.assistant-msg-user {
+  --td-chat-item-primary-bg: rgb(var(--blue-600));
+  --td-chat-item-user-text-color: rgb(var(--c-on-accent));
+}
+.assistant-msg-assistant {
+  --td-chat-item-primary-bg: rgb(var(--surface));
+  --td-chat-item-content-base-border-color: rgb(var(--border));
+}
+html:root.dark {
+  --td-chat-item-think-pending-border-bg-color: rgb(var(--blue-500) / 0.2);
+  --td-chat-loading-circle-border: 2px solid rgb(var(--blue-500) / 0.2);
+  --td-chat-md-code-button-bg: rgb(var(--surface-muted));
+  --td-chat-item-system-color: rgb(var(--slate-500));
+}
