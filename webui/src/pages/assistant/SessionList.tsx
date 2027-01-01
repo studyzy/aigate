@@ -88,7 +88,7 @@ export function SessionList({
         {hideTitle ? null : (
           <h2 className="text-sm font-semibold text-slate-900">{t("assistant.sessions")}</h2>
         )}
-        <Button size="small" theme="primary" className="ml-auto min-h-10 px-3" onClick={() => void onCreate()} disabled={creating} tag="button">
+        <Button size="small" theme="primary" className="ml-auto min-h-10" onClick={() => void onCreate()} disabled={creating} tag="button">
           <PlusIcon className="h-4 w-4 shrink-0" />
           {t("assistant.newSession")}
         </Button>

@@ -90,6 +90,7 @@ function ToolbarIconButton({
     <Button
       theme={primary ? "primary" : "default"}
       variant={primary ? "base" : "text"}
+      shape="square"
       aria-label={label}
       title={label}
       aria-controls={controls}
@@ -1316,7 +1317,7 @@ export function AssistantPage({
                         theme="default"
                         variant="outline"
                         size="small"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg font-medium"
                         onClick={() => void stopRun()}
                         disabled={stopping}
                         tag="button"
@@ -1328,7 +1329,7 @@ export function AssistantPage({
                     <Button
                       theme="primary"
                       size="small"
-                      className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg font-medium"
                       onClick={() => void sendMessage()}
                       disabled={!selectedId || isActiveRun || sending || !ready || composerValue.trim() === ""}
                       tag="button"

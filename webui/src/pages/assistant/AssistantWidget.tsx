@@ -73,6 +73,7 @@ export function AssistantWidget() {
             <Button
               theme="default"
               variant="text"
+              shape="square"
               aria-label={t("assistant.widget.minimize")}
               title={t("assistant.widget.minimize")}
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-hover hover:text-slate-900"
@@ -83,6 +84,7 @@ export function AssistantWidget() {
             <Button
               theme="default"
               variant="text"
+              shape="square"
               aria-label={
                 fullscreen
                   ? t("assistant.widget.exitFullscreen")
