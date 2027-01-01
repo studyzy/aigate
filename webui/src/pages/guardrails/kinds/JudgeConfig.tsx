@@ -93,6 +93,7 @@ export function JudgeConfig({
             <Button
               theme="danger"
               variant="text"
+              size="small"
               className="mt-1"
               onClick={() => onChange({ ...config, criteria: criteria.filter((_, i) => i !== index) })}
             >

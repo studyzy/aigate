@@ -133,6 +133,7 @@ export function KeywordConfig({
             <Button
               theme="danger"
               variant="text"
+              size="small"
               className="mt-1"
               onClick={() => onChange({ ...config, words: words.filter((_, i) => i !== index) })}
             >
@@ -232,6 +233,7 @@ export function KeywordConfig({
               <Button
                 theme="danger"
                 variant="text"
+                size="small"
                 className="mt-1"
                 onClick={() => onChange({ ...config, patterns: patterns.filter((_, i) => i !== index) })}
               >

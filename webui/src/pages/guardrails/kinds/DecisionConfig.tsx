@@ -103,6 +103,7 @@ export function DecisionConfig({
             <Button
               theme="danger"
               variant="text"
+              size="small"
               className="mt-1"
               onClick={() => onChange({ ...config, checks: checks.filter((_, i) => i !== index) })}
             >

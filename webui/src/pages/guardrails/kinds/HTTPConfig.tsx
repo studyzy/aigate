@@ -127,6 +127,7 @@ export function HTTPConfig({
             <Button
               theme="danger"
               variant="text"
+              size="small"
               className="mt-1"
               onClick={() => emitSecrets(rows.filter((_, i) => i !== index))}
             >

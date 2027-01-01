@@ -105,6 +105,7 @@ export function BindingsEditor({
             <Button
               theme="danger"
               variant="text"
+              size="small"
               onClick={() => onChange(value.filter((_, i) => i !== index))}
             >
               {t("guardrail.binding.remove")}
