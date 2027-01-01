@@ -291,7 +291,7 @@ func TestIntegration_NoneIsZeroOverhead(t *testing.T) {
 		t.Errorf("Names() 未按字典序返回：%v", names)
 	}
 
-	raw, err := requestlog.LoadRawConfig("", "")
+	raw, err := requestlog.LoadRawConfig("")
 	if err != nil {
 		t.Fatalf("LoadRawConfig 失败：%v", err)
 	}

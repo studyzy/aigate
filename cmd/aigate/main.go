@@ -407,7 +407,7 @@ func run() error {
 
 	// 请求日志插件：装载原始配置（可能含 ES 凭据，绝不打印）、按名选择实现、启动异步写入器。
 	// none 与其它实现走同一条 Open 路径；未知实现名由 Open 附上可用实现清单后拒绝启动。
-	raw, err := requestlog.LoadRawConfig(cfg.RequestLogConfig, cfg.RequestLogConfigFile)
+	raw, err := requestlog.LoadRawConfig(cfg.RequestLogConfig)
 	if err != nil {
 		return err
 	}
@@ -445,7 +445,7 @@ func run() error {
 	}
 
 	// 日志回调：装载原始配置（可能含 Langfuse 凭据，绝不打印）、按名选择实现、启动异步投递器。
-	callbackRaw, err := callback.LoadRawConfig(cfg.CallbackConfig, cfg.CallbackConfigFile)
+	callbackRaw, err := callback.LoadRawConfig(cfg.CallbackConfig)
 	if err != nil {
 		return err
 	}
@@ -480,7 +480,7 @@ func run() error {
 	mux := http.NewServeMux()
 	// Prometheus 指标端点：与 /healthz、/version 同级，默认要求 admin token。
 	metricsCollector := metrics.NewCollector()
-	rules, err := metrics.LoadRules(cfg.AlertConfig, cfg.AlertConfigFile)
+	rules, err := metrics.LoadRules(cfg.AlertConfig)
 	if err != nil {
 		return fmt.Errorf("load alert rules: %w", err)
 	}
@@ -979,7 +979,7 @@ func loadMemoryConfig(cfg *config.Config) (memory.Config, error) {
 	if cfg == nil || cfg.Memory != "core" {
 		return memory.Config{}, nil
 	}
-	raw, err := callback.LoadRawConfig(cfg.MemoryConfig, cfg.MemoryConfigFile)
+	raw, err := callback.LoadRawConfig(cfg.MemoryConfig)
 	if err != nil {
 		return memory.Config{}, fmt.Errorf("load memory config: %w", err)
 	}

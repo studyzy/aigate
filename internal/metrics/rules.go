@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 )
@@ -75,29 +74,17 @@ func DefaultRules() []Rule {
 	}
 }
 
-// LoadRules 装载规则：file > inline > DefaultRules()，与 requestlog.LoadRawConfig 同口径。
-// 两者都为空时启用默认规则；显式 {"rules":[]} 返回空切片以关闭内置告警评估。
-func LoadRules(inline, file string) ([]Rule, error) {
-	switch {
-	case file != "":
-		b, err := os.ReadFile(file)
-		if err != nil {
-			return nil, fmt.Errorf("read alert rules config file %q: %w", file, err)
-		}
-		rules, err := ParseRules(string(b))
-		if err != nil {
-			return nil, fmt.Errorf("parse alert rules config file %q: %w", file, err)
-		}
-		return rules, nil
-	case inline != "":
-		rules, err := ParseRules(inline)
-		if err != nil {
-			return nil, fmt.Errorf("parse inline alert rules: %w", err)
-		}
-		return rules, nil
-	default:
+// LoadRules 装载规则：inline > DefaultRules()，与 requestlog.LoadRawConfig 同口径。
+// inline 为空时启用默认规则；显式 {"rules":[]} 返回空切片以关闭内置告警评估。
+func LoadRules(inline string) ([]Rule, error) {
+	if inline == "" {
 		return DefaultRules(), nil
 	}
+	rules, err := ParseRules(inline)
+	if err != nil {
+		return nil, fmt.Errorf("parse inline alert rules: %w", err)
+	}
+	return rules, nil
 }
 
 // ParseRules 解析并校验 {"rules":[...]} 配置对象；非法字段一律返回 error。

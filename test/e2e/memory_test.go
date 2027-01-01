@@ -654,22 +654,14 @@ func TestE2E_MemoryCoreIntegration(t *testing.T) {
 	})
 	defaultGW.stop()
 
-	// 步骤 2：用配置文件启动 -memory=core（配置只引用 credential_id，不含明文 token）。
-	configPath := filepath.Join(t.TempDir(), "memory-config.json")
-	config := map[string]any{
-		"endpoint":          core.url(),
-		"credential_id":     credID,
-		"service_id":        memoryServiceID,
-		"timeout_ms":        2000,
-		"cache_ttl_seconds": 0,
-		"inject":            true,
-		"extract":           true,
-	}
-	if err := os.WriteFile(configPath, mustJSON(t, config), 0o600); err != nil {
+	// 步骤 2：用 YAML 总配置文件启动 -memory=core（配置只引用 credential_id，不含明文 token）。
+	configPath := filepath.Join(t.TempDir(), "aigate-memory.yaml")
+	config := fmt.Sprintf("integrations:\n  memory:\n    type: core\n    config:\n      endpoint: %q\n      credential_id: %d\n      service_id: %s\n      timeout_ms: 2000\n      cache_ttl_seconds: 0\n      inject: true\n      extract: true\n",
+		core.url(), credID, memoryServiceID)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("failed to write the memory config file: %v", err)
 	}
-	gateway := startGatewayAt(t, bin, dsn, gatewayPort(t),
-		"-memory=core", "-memory-config-file", configPath)
+	gateway := startGatewayAt(t, bin, dsn, gatewayPort(t), "-config", configPath)
 
 	// 步骤 3：最终答复 → 上游 system 含 <aigate_memory_context>，Core 收到 L0 与 Skill 写。
 	t.Run("2. injects memory context and writes back final turns", func(t *testing.T) {
@@ -912,25 +904,14 @@ func TestE2E_MemoryAutoProvisionAndInternalKey(t *testing.T) {
 	}
 	defaultGW.stop()
 
-	// 步骤 2：以 -memory=core + 自动开通配置启动网关。
-	configPath := filepath.Join(t.TempDir(), "memory-auto-config.json")
-	config := map[string]any{
-		"endpoint":                     core.url(),
-		"credential_id":                credID,
-		"service_id":                   memoryServiceID,
-		"timeout_ms":                   2000,
-		"cache_ttl_seconds":            0,
-		"inject":                       true,
-		"extract":                      true,
-		"admin_user_key_credential_id": adminUserKeyCred.ID,
-		"auto_provision":               true,
-		"meta_timeout_ms":              2000,
-	}
-	if err := os.WriteFile(configPath, mustJSON(t, config), 0o600); err != nil {
+	// 步骤 2：以 YAML 总配置文件 + 自动开通配置启动网关。
+	configPath := filepath.Join(t.TempDir(), "aigate-memory-auto.yaml")
+	config := fmt.Sprintf("integrations:\n  memory:\n    type: core\n    config:\n      endpoint: %q\n      credential_id: %d\n      service_id: %s\n      timeout_ms: 2000\n      cache_ttl_seconds: 0\n      inject: true\n      extract: true\n      admin_user_key_credential_id: %d\n      auto_provision: true\n      meta_timeout_ms: 2000\n",
+		core.url(), credID, memoryServiceID, adminUserKeyCred.ID)
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("failed to write the memory auto config file: %v", err)
 	}
-	gateway := startGatewayAt(t, bin, dsn, gatewayPort(t),
-		"-memory=core", "-memory-config-file", configPath)
+	gateway := startGatewayAt(t, bin, dsn, gatewayPort(t), "-config", configPath)
 
 	// 步骤 3：启动存量扫描开通用户 B（user/team/agent 创建 + 映射落库 active）。
 	externalIDB := fmt.Sprintf("aigate:%d", userB.ID)

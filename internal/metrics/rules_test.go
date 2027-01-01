@@ -14,12 +14,15 @@
 package metrics_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/tencentcloud/aigate/internal/metrics"
 )
@@ -41,15 +44,44 @@ func TestDefaultRules(t *testing.T) {
 		t.Fatalf("DefaultRules() = %+v, want %+v", got, want)
 	}
 	// 每次调用返回独立副本，评估器改动不应污染后续加载。
+	got[0].Threshold = 0.05
+	if got[0].Threshold != 0.05 {
+		t.Fatal("DefaultRules 返回值无法修改")
+	}
 	got[0].Threshold = 0.9
 	if metrics.DefaultRules()[0].Threshold != 0.05 {
 		t.Fatal("DefaultRules 返回了共享底层数组")
 	}
 }
 
-// TestAlertRulesExampleMatchesDefaults 保证可直接照抄的示例文件能加载为 4 条默认规则。
+// TestAlertRulesExampleMatchesDefaults 保证可直接照抄的 etc/aigate.example.yaml 告警段能加载为 4 条默认规则。
 func TestAlertRulesExampleMatchesDefaults(t *testing.T) {
-	got, err := metrics.LoadRules("", filepath.Join("..", "..", "docs", "alert-rules.example.json"))
+	path := filepath.Join("..", "..", "etc", "aigate.example.yaml")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("读取示例配置失败: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("解析示例配置失败: %v", err)
+	}
+	cluster, ok := doc["cluster"].(map[string]any)
+	if !ok {
+		t.Fatalf("示例配置缺少 cluster 映射")
+	}
+	alerts, ok := cluster["alerts"].(map[string]any)
+	if !ok {
+		t.Fatalf("示例配置缺少 cluster.alerts 映射")
+	}
+	config, ok := alerts["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("示例配置缺少 cluster.alerts.config 映射")
+	}
+	b, err := json.Marshal(config)
+	if err != nil {
+		t.Fatalf("序列化示例告警配置失败: %v", err)
+	}
+	got, err := metrics.LoadRules(string(b))
 	if err != nil {
 		t.Fatalf("加载示例配置失败: %v", err)
 	}
@@ -60,37 +92,24 @@ func TestAlertRulesExampleMatchesDefaults(t *testing.T) {
 
 func TestLoadRulesPrecedence(t *testing.T) {
 	inline := rulesJSON(`{"name":"inline","kind":"error_rate","threshold":0.2,"window":"5m","cooldown":"1m"}`)
-	fileBody := rulesJSON(`{"name":"file","kind":"latency","threshold":7,"window":"5m","cooldown":"2m"}`)
-	path := filepath.Join(t.TempDir(), "rules.json")
-	if err := os.WriteFile(path, []byte(fileBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	got, err := metrics.LoadRules(inline, path)
+	got, err := metrics.LoadRules(inline)
 	if err != nil {
-		t.Fatalf("LoadRules(inline, file) 失败：%v", err)
-	}
-	if len(got) != 1 || got[0].Name != "file" || got[0].Kind != metrics.KindLatency || got[0].Window != 5*time.Minute {
-		t.Fatalf("文件未优先于内联配置：%+v", got)
-	}
-
-	got, err = metrics.LoadRules(inline, "")
-	if err != nil {
-		t.Fatalf("LoadRules(inline, \"\") 失败：%v", err)
+		t.Fatalf("LoadRules(inline) 失败：%v", err)
 	}
 	if len(got) != 1 || got[0].Name != "inline" || got[0].MinSamples != 0 || got[0].Cooldown != time.Minute {
 		t.Fatalf("内联配置未被采用：%+v", got)
 	}
 
-	got, err = metrics.LoadRules("", "")
+	got, err = metrics.LoadRules("")
 	if err != nil {
-		t.Fatalf("LoadRules(\"\", \"\") 失败：%v", err)
+		t.Fatalf("LoadRules(\"\") 失败：%v", err)
 	}
 	if !reflect.DeepEqual(got, metrics.DefaultRules()) {
 		t.Fatalf("空配置未返回默认规则：%+v", got)
 	}
 
-	got, err = metrics.LoadRules(`{"rules":[]}`, "")
+	got, err = metrics.LoadRules(`{"rules":[]}`)
 	if err != nil {
 		t.Fatalf("显式空规则集失败：%v", err)
 	}
@@ -98,9 +117,6 @@ func TestLoadRulesPrecedence(t *testing.T) {
 		t.Fatalf("显式空规则集应返回空切片，得到 %+v", got)
 	}
 
-	if _, err := metrics.LoadRules("", filepath.Join(t.TempDir(), "missing.json")); err == nil {
-		t.Fatal("文件不存在时应返回 error")
-	}
 	if _, err := metrics.ParseRules("[]"); err == nil {
 		t.Fatal("ParseRules 非 JSON 对象时应返回 error")
 	}
@@ -119,7 +135,7 @@ func TestLoadRulesRequiresFixedWindow(t *testing.T) {
 	}
 	for _, short := range []string{"30s", "1m", "299s", "301s", "6m"} {
 		inline := rulesJSON(`{"name":"a","kind":"error_rate","threshold":0.1,"window":"` + short + `","cooldown":"1m"}`)
-		_, err := metrics.LoadRules(inline, "")
+		_, err := metrics.LoadRules(inline)
 		if err == nil || !strings.Contains(err.Error(), "window must be 5m") {
 			t.Errorf("窗口 %s 应拒绝且文案含 \"window must be 5m\"，得到 %v", short, err)
 		}
@@ -151,7 +167,7 @@ func TestLoadRulesRejectsInvalid(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := metrics.LoadRules(tc.inline, "")
+			got, err := metrics.LoadRules(tc.inline)
 			if err == nil {
 				t.Fatalf("非法配置被接受：%+v", got)
 			}
@@ -159,14 +175,5 @@ func TestLoadRulesRejectsInvalid(t *testing.T) {
 				t.Errorf("错误文案 %q 未包含 %q", err.Error(), tc.keyword)
 			}
 		})
-	}
-
-	// 文件模式下的非法规则同样拒绝启动。
-	path := filepath.Join(t.TempDir(), "bad.json")
-	if err := os.WriteFile(path, []byte(rulesJSON(`{"name":"a","kind":"unknown","threshold":1,"window":"5m","cooldown":"1m"}`)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := metrics.LoadRules("", path); err == nil {
-		t.Fatal("文件中的非法规则被接受")
 	}
 }

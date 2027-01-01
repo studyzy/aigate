@@ -21,8 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -541,15 +539,8 @@ func TestEvaluatorModelFilterRejectsConfig(t *testing.T) {
 		if _, err := ParseRules(raw); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
 			t.Errorf("ParseRules(%s) error = %v, want model filter is not supported", field, err)
 		}
-		if _, err := LoadRules(raw, ""); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
+		if _, err := LoadRules(raw); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
 			t.Errorf("LoadRules(%s) error = %v, want model filter is not supported", field, err)
-		}
-		file := filepath.Join(t.TempDir(), "rules.json")
-		if err := os.WriteFile(file, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := LoadRules("", file); err == nil || !strings.Contains(err.Error(), "model filter is not supported") {
-			t.Errorf("LoadRules(file) error = %v, want model filter is not supported", err)
 		}
 	}
 	if rules, err := ParseRules(`{"rules":[{"name":"r","kind":"error_rate","threshold":0.05,"window":"5m","cooldown":"10m"}]}`); err != nil || len(rules) != 1 {

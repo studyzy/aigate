@@ -928,7 +928,7 @@ func TestCombineCallbackSinks(t *testing.T) {
 // TestLoadMemoryConfig：-memory=none 不读取/解析记忆配置；core 模式拒绝空 endpoint 与非法配置，
 // 合法配置返回解析结果（含 extract=false）。
 func TestLoadMemoryConfig(t *testing.T) {
-	cfg, err := loadMemoryConfig(&config.Config{Memory: "none", MemoryConfig: "not-json", MemoryConfigFile: "/missing"})
+	cfg, err := loadMemoryConfig(&config.Config{Memory: "none", MemoryConfig: "not-json"})
 	if err != nil {
 		t.Fatalf("none 模式不应读取记忆配置：%v", err)
 	}
