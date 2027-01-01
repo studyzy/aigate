@@ -23,7 +23,14 @@ import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { AgentIconsContext } from "@/lib/agentIcons";
 import { resolveAgentIcon } from "@/lib/brandIcons";
-import { formatDateTime, formatLatency, formatNanos, formatNumber, toLocalInput } from "@/lib/format";
+import {
+  formatLatency,
+  formatNanos,
+  formatNumber,
+  formatShortDate,
+  formatShortTime,
+  toLocalInput,
+} from "@/lib/format";
 import { extractResponseText, formatResponseJson } from "@/lib/responseText";
 
 const PAGE_SIZE = 20;
@@ -339,9 +346,17 @@ function ResponsePane({ body, headers }: { body: string; headers: string }) {
   );
 }
 
-function MetaCell({ label, value }: { label: string; value: ReactNode }) {
+function MetaCell({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: ReactNode;
+  className?: string;
+}) {
   return (
-    <div className="min-w-0">
+    <div className={"min-w-0 " + className}>
       <div className="text-[11px] font-medium text-slate-500">{label}</div>
       <div
         className="mt-0.5 truncate font-mono text-xs font-medium text-slate-700"
@@ -412,7 +427,10 @@ function LogDetail({
       </div>
       {info ? (
         <div className="grid grid-cols-2 gap-3 border-b border-line px-3 py-3 sm:grid-cols-3 xl:grid-cols-6">
-          <MetaCell label={t("requestLogs.time")} value={formatDateTime(info.created_at)} />
+          <MetaCell
+            label={t("requestLogs.time")}
+            value={formatShortDate(info.created_at) + " " + formatShortTime(info.created_at)}
+          />
           <MetaCell label={t("requestLogs.latency")} value={formatLatency(info.latency_ms)} />
           <MetaCell
             label={t("requestLogs.ttft")}
@@ -420,10 +438,11 @@ function LogDetail({
           />
           <MetaCell label={t("requestLogs.model")} value={info.model || "—"} />
           <MetaCell label={t("requestLogs.upstreamModel")} value={providerModelLabel} />
-          <MetaCell label={t("requestLogs.username")} value={info.username || "—"} />
-          <MetaCell label={t("requestLogs.keyName")} value={info.key_name || "—"} />
+          <MetaCell label={t("requestLogs.username")} value={info.username || row?.username || "—"} />
+          <MetaCell label={t("requestLogs.keyName")} value={info.key_name || row?.key_name || "—"} />
           <MetaCell
             label={t("requestLogs.tokens")}
+            className="col-span-2"
             value={
               info.provider
                 ? `↑ ${formatNumber(info.prompt_tokens)}  ↓ ${formatNumber(info.completion_tokens)}  ↺ ${formatNumber(info.prompt_cache_read_tokens)}`
@@ -590,17 +609,25 @@ export function RequestLogsPage() {
     {
       colKey: "time",
       title: t("requestLogs.time"),
+      width: 128,
       className: "whitespace-nowrap",
       cell: ({ row }) => (
-        <span className="flex items-center gap-1.5 font-mono text-xs text-slate-600">
-          <span className="text-slate-500">{expanded === row.id ? "▾" : "▸"}</span>
-          {formatDateTime(row.created_at)}
+        <span
+          className="flex items-start gap-1 font-mono text-xs leading-4 text-slate-600"
+          title={formatShortDate(row.created_at) + " " + formatShortTime(row.created_at)}
+        >
+          <span className="w-2 shrink-0 text-slate-500">{expanded === row.id ? "▾" : "▸"}</span>
+          <span className="flex flex-col">
+            <span>{formatShortDate(row.created_at)}</span>
+            <span className="text-slate-500">{formatShortTime(row.created_at)}</span>
+          </span>
         </span>
       ),
     },
     {
       colKey: "agent",
       title: t("requestLogs.agent"),
+      width: 56,
       className: "whitespace-nowrap",
       cell: ({ row }) =>
         row.agent ? (
@@ -612,45 +639,63 @@ export function RequestLogsPage() {
         ),
     },
     {
+      // 不设 width：吃掉其余定宽列分配后的剩余空间，长模型名靠 truncate + title 展示。
       colKey: "model",
       title: t("requestLogs.model"),
       className: "whitespace-nowrap",
       cell: ({ row }) => (
-        <span className="block max-w-[200px] truncate font-medium">{row.model || "—"}</span>
+        <span className="block truncate font-medium" title={row.model || undefined}>
+          {row.model || "—"}
+        </span>
       ),
     },
     {
       colKey: "upstreamModel",
       title: t("requestLogs.upstreamModel"),
+      width: 180,
       className: "whitespace-nowrap",
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col">
-          <span className="max-w-[200px] truncate">{upstreamProviderLabel(row) || "—"}</span>
-          <span className="text-xs text-slate-500">{upstreamModelLabel(row)}</span>
+          <span className="truncate" title={upstreamProviderLabel(row) || undefined}>
+            {upstreamProviderLabel(row) || "—"}
+          </span>
+          <span className="truncate text-xs text-slate-500" title={upstreamModelLabel(row)}>
+            {upstreamModelLabel(row)}
+          </span>
         </div>
       ),
     },
     {
       colKey: "username",
       title: t("requestLogs.username"),
+      width: 96,
       className: "whitespace-nowrap",
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col">
-          <span className="truncate">{row.username || "—"}</span>
-          {row.key_name ? <span className="text-xs text-slate-500">{row.key_name}</span> : null}
+          <span className="truncate" title={row.username || undefined}>
+            {row.username || "—"}
+          </span>
+          {row.key_name ? (
+            <span className="truncate text-xs text-slate-500" title={row.key_name}>
+              {row.key_name}
+            </span>
+          ) : null}
         </div>
       ),
     },
     {
       colKey: "tokens",
       title: t("requestLogs.tokens"),
+      width: 150,
       className: "whitespace-nowrap tabular-nums",
       cell: ({ row }) =>
         row.provider ? (
-          <div className="flex items-center gap-2 text-xs">
-            <span title={t("requestLogs.promptTokens")}>↑{formatNumber(row.prompt_tokens)}</span>
-            <span title={t("requestLogs.completionTokens")}>↓{formatNumber(row.completion_tokens)}</span>
-            <span className="text-slate-500" title={t("requestLogs.cacheReadTokens")}>
+          <div className="flex min-w-0 flex-col text-xs leading-4">
+            <div className="flex items-center gap-2">
+              <span title={t("requestLogs.promptTokens")}>↑{formatNumber(row.prompt_tokens)}</span>
+              <span title={t("requestLogs.completionTokens")}>↓{formatNumber(row.completion_tokens)}</span>
+            </div>
+            <span className="truncate text-slate-500" title={t("requestLogs.cacheReadTokens")}>
               ↺{formatNumber(row.prompt_cache_read_tokens)}
               {cacheHitRatioText(row) ? ` (${cacheHitRatioText(row)})` : null}
             </span>
@@ -662,6 +707,7 @@ export function RequestLogsPage() {
     {
       colKey: "latency",
       title: t("requestLogs.totalLatency"),
+      width: 112,
       className: "whitespace-nowrap tabular-nums",
       cell: ({ row }) => (
         <div className="flex flex-col text-xs">
@@ -675,12 +721,14 @@ export function RequestLogsPage() {
     {
       colKey: "cost",
       title: t("requestLogs.cost"),
+      width: 120,
       className: "whitespace-nowrap tabular-nums",
       cell: ({ row }) => (row.provider ? formatNanos(row.cost_platform_nanos, platformCurrency) : "—"),
     },
     {
       colKey: "status",
       title: t("requestLogs.status"),
+      width: 110,
       className: "whitespace-nowrap",
       cell: ({ row }) => {
         const ok = row.status_code >= 200 && row.status_code < 300;

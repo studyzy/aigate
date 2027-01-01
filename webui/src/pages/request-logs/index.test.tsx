@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RequestLogDetail, RequestLogRow } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { formatShortDate, formatShortTime } from "@/lib/format";
 import { changeDateTime, changeInput } from "@/test/tdesign";
 
 import { redactHeaders, RequestLogsPage } from "./index";
@@ -192,6 +193,8 @@ describe("RequestLogsPage", () => {
 
     const modelCell = (await screen.findByText("gpt-4")).closest("td");
     expect(modelCell?.textContent).toBe("gpt-4");
+    // 长模型名被截断时，悬停 title 仍给出全名。
+    expect(screen.getByTitle("gpt-4")).toBeTruthy();
     // 供应商只出现在上游模型列。
     expect(screen.getByText("openai")).toBeTruthy();
   });
@@ -211,6 +214,15 @@ describe("RequestLogsPage", () => {
     const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
     expect(headers.indexOf("Agent")).toBe(headers.indexOf("Time") + 1);
     expect(headers.indexOf("Model")).toBe(headers.indexOf("Agent") + 1);
+  });
+
+  it("renders time as compact date/time lines with the full timestamp on hover", async () => {
+    const iso = "2026-12-22T10:00:00Z";
+    apiState.logs = [logRow({ id: "row-time", created_at: iso })];
+    renderPage();
+
+    const full = await screen.findByTitle(formatShortDate(iso) + " " + formatShortTime(iso));
+    expect(full.textContent).toBe("▸" + formatShortDate(iso) + formatShortTime(iso));
   });
 
   it("renders a dash when the upstream model id field is absent", async () => {
@@ -286,6 +298,38 @@ describe("RequestLogsPage", () => {
     expect(screen.getByTestId("search").textContent).toBe("request_log_id=row-shared");
     expect(await screen.findByText("Request")).toBeTruthy();
     expect(await screen.findByText('"model"')).toBeTruthy();
+  });
+
+  it("shows detail meta with seconds, user/key fallback and full tokens", async () => {
+    const iso = "2026-12-22T10:00:05Z";
+    const row = logRow({
+      id: "row-meta",
+      created_at: iso,
+      username: "alice",
+      key_name: "default",
+      prompt_tokens: 333341,
+      completion_tokens: 7179,
+      prompt_cache_read_tokens: 27648,
+      provider: "hai",
+    });
+    apiState.logs = [row];
+    apiState.detail = {
+      ...row,
+      username: "",
+      key_name: "",
+      request_body: "{}",
+      response_body: "{}",
+      request_headers: "{}",
+      response_headers: "{}",
+    };
+    renderPage(["/request-logs?request_log_id=row-meta"]);
+
+    const timeNodes = await screen.findAllByTitle(formatShortDate(iso) + " " + formatShortTime(iso));
+    expect(timeNodes).toHaveLength(2);
+    // 列表行与展开详情各有一处，详情未返回时回退列表行的值。
+    expect(screen.getAllByTitle("alice")).toHaveLength(2);
+    expect(screen.getAllByTitle("default")).toHaveLength(2);
+    expect(screen.getByTitle(/↑\s*333,341\s+↓\s*7,179\s+↺\s*27,648/)).toBeTruthy();
   });
 
   it("redacts sensitive header values in JSON and plain-text header payloads", () => {

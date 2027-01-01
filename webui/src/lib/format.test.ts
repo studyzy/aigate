@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCompactCurrency, formatNanos, formatNanosCompact, isValidDateLabel } from "./format";
+import {
+  formatCompactCurrency,
+  formatNanos,
+  formatNanosCompact,
+  formatShortDate,
+  formatShortTime,
+  isValidDateLabel,
+  setLocale,
+  setTimeZone,
+} from "./format";
 
 describe("isValidDateLabel", () => {
   it("accepts real calendar dates in YYYY-MM-DD", () => {
@@ -13,6 +22,23 @@ describe("isValidDateLabel", () => {
     expect(isValidDateLabel("2026-02-30")).toBe(false);
     expect(isValidDateLabel("2025-02-29")).toBe(false);
     expect(isValidDateLabel("")).toBe(false);
+  });
+});
+
+describe("formatShortDate / formatShortTime", () => {
+  it("splits timestamps into compact date and time parts and restores defaults", () => {
+    setLocale("zh-CN");
+    setTimeZone("UTC");
+    try {
+      expect(formatShortDate("2026-12-22T10:00:00Z")).toBe("2026/12/22");
+      expect(formatShortTime("2026-12-22T10:00:00Z")).toBe("10:00:00");
+      expect(formatShortDate("")).toBe("—");
+      expect(formatShortTime(null)).toBe("—");
+      expect(formatShortDate("not-a-date")).toBe("—");
+    } finally {
+      setLocale("en");
+      setTimeZone(undefined);
+    }
   });
 });
 
