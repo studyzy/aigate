@@ -186,12 +186,11 @@ func (h *Handler) handleSpeech(w http.ResponseWriter, r *http.Request) {
 	fields := extractSpeechRequestFields(reqBody)
 
 	// 5. 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindSpeech)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindSpeech)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 7. 尾帧门：SSE 扣住最后一个完整事件直到记账成功；二进制音频直通。
 	w, r = withTerminalGate(w, r)

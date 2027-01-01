@@ -22,7 +22,6 @@ package proxy
 import (
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,16 +33,10 @@ import (
 	"github.com/tencentcloud/aigate/internal/logger"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
-	"github.com/tencentcloud/aigate/internal/provider"
-	"github.com/tencentcloud/aigate/internal/quota"
 )
 
 // 自定义透传入口的对外错误文案（恒英文，不做 i18n）。
-const (
-	msgCustomPricingUnavailable      = "custom route pricing is not configured"
-	msgUpstreamCredentialUnavailable = "upstream credential unavailable"
-	msgCustomUpstreamRequestFailed   = "upstream request failed"
-)
+const msgCustomPricingUnavailable = "custom route pricing is not configured"
 
 // customRouteNamePattern 限定 /custom/ 后的首段路由名：小写字母/数字开头，只含小写字母、
 // 数字、点、下划线与连字符，最长 128 字符；避免把任意路径段当成配置键。
@@ -320,168 +313,47 @@ func (h *Handler) handleCustomPassthrough(w http.ResponseWriter, r *http.Request
 		RoutePath:        []uint{svc.ID},
 	}
 
-	// 配额与限流准入：句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
-	r, qs, rst, ok := h.admitAndBind(w, r, key, resolved, map[string]any{}, KindCustom)
-	if !ok {
-		return
-	}
-	defer qs.refundUnsettled(r.Context())
-	defer rst.refundUnsettled(r.Context())
-
-	price, ok, err := h.customPricingSnapshot(r.Context(), up.ID)
-	if err != nil {
-		logger.Error("custom passthrough load pricing failed",
-			"error", err, "provider_model_id", up.ID, "key_id", key.ID)
-		h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
-		return
-	}
-	if !ok || price.PricingMode == "" {
-		h.writeIngressError(w, r, http.StatusServiceUnavailable, msgCustomPricingUnavailable)
-		return
-	}
-
-	credHeaders, ok := h.customCredentialHeaders(r.Context(), up.CredentialID)
-	if !ok {
-		logger.Warn("custom passthrough upstream credential unavailable",
-			"provider_model_id", up.ID, "credential_id", up.CredentialID)
-		h.writeIngressError(w, r, http.StatusBadGateway, msgUpstreamCredentialUnavailable)
-		return
-	}
-
-	target, err := buildCustomTargetURL(up.URL, rest, r.URL.RawQuery)
-	if err != nil {
-		logger.Error("custom passthrough build target url failed",
-			"error", err, "provider_model_id", up.ID)
-		// 上游 base URL 无法解析属于上游配置错误，按错误契约映射 502 而非 500。
-		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
-		return
-	}
-	// 请求体直接流式使用 r.Body：不读取、不套 max-request-body-mb 限制；ContentLength 原样透传
-	// （-1 保持 chunked）。
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target, r.Body)
-	if err != nil {
-		logger.Error("custom passthrough build upstream request failed",
-			"error", err, "provider_model_id", up.ID)
-		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
-		return
-	}
-	req.ContentLength = r.ContentLength
-	copyCustomRequestHeaders(req.Header, r.Header)
-	for k, v := range credHeaders {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := provider.DoSSRFProtectedRequestNoRedirect(req, 0)
-	if err != nil {
-		logger.Error("custom passthrough upstream request failed",
-			"error", err, "provider_model_id", up.ID, "method", r.Method)
-		// 尚未写出任何响应字节：502 返回固定错误体。
-		h.writeIngressError(w, r, http.StatusBadGateway, msgCustomUpstreamRequestFailed)
-		return
-	}
-	defer resp.Body.Close()
-
-	var usageParser *customusage.Parser
-	if price.PricingMode == model.PricingModeField && isSuccessStatus(resp.StatusCode) {
-		usageParser = customusage.NewParser(resp.Header.Get("Content-Type"), price.UsageField, price.UsageAggregate)
-	}
-
-	copyCustomResponseHeaders(w.Header(), resp.Header)
-	w.WriteHeader(resp.StatusCode)
-	flusher, _ := w.(http.Flusher)
-	buf := make([]byte, 32*1024)
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			// 先投递解析器再写客户端：写客户端失败或中断时，已读到的数量仍能入账。
-			if usageParser != nil {
-				usageParser.Feed(buf[:n])
+	// 价目快照在准入后读取（与既有数据面顺序一致），供记账与计量构造使用。
+	var price model.AIModelPrice
+	spec := passthroughSpec{
+		kind:         KindCustom,
+		logName:      "custom passthrough",
+		endpoint:     "/custom",
+		method:       r.Method,
+		credentialID: up.CredentialID,
+		afterAdmission: func(w http.ResponseWriter, r *http.Request, key *model.APIKey, resolved *model.Resolved) bool {
+			p, ok, err := h.customPricingSnapshot(r.Context(), up.ID)
+			if err != nil {
+				logger.Error("custom passthrough load pricing failed",
+					"error", err, "provider_model_id", up.ID, "key_id", key.ID)
+				h.writeIngressError(w, r, http.StatusInternalServerError, msgInternalError)
+				return false
 			}
-			if _, writeErr := w.Write(buf[:n]); writeErr != nil {
-				logger.Warn("custom passthrough response write failed",
-					"error", writeErr, "provider_model_id", up.ID, "status", resp.StatusCode)
-				break
+			if !ok || p.PricingMode == "" {
+				h.writeIngressError(w, r, http.StatusServiceUnavailable, msgCustomPricingUnavailable)
+				return false
 			}
-			if flusher != nil {
-				flusher.Flush()
+			price = p
+			return true
+		},
+		buildTarget: func(r *http.Request) (string, error) {
+			return buildCustomTargetURL(up.URL, rest, r.URL.RawQuery)
+		},
+		newMeter: func(resp *http.Response) passthroughMeter {
+			if !isSuccessStatus(resp.StatusCode) {
+				return nil
 			}
-		}
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
-				logger.Warn("custom passthrough upstream response read failed",
-					"error", readErr, "provider_model_id", up.ID, "status", resp.StatusCode)
+			switch price.PricingMode {
+			case model.PricingModePerCall:
+				return perCallMeter{}
+			case model.PricingModeField:
+				return &customFieldMeter{
+					parser: customusage.NewParser(resp.Header.Get("Content-Type"), price.UsageField, price.UsageAggregate),
+					route:  name, contentType: resp.Header.Get("Content-Type"),
+				}
 			}
-			break
-		}
+			return nil
+		},
 	}
-
-	var usageQuantity int64
-	if isSuccessStatus(resp.StatusCode) {
-		switch price.PricingMode {
-		case model.PricingModePerCall:
-			usageQuantity = 1
-		case model.PricingModeField:
-			qty, found := usageParser.Finish()
-			if found {
-				usageQuantity = qty
-			} else {
-				logger.Warn("custom usage field not found",
-					"route", name, "status", resp.StatusCode,
-					"content_type", resp.Header.Get("Content-Type"))
-			}
-		}
-	}
-
-	h.recordCustomPassthroughUsage(r.Context(), key, resolved, resp.StatusCode, usageQuantity, start)
-}
-
-// recordCustomPassthroughUsage 记录自定义透传用量：quantity 由调用方按快照计价模式算出
-// （仅上游 2xx：per_call 为 1、field 为提取数量，其余为 0）；结算限流租约并把配额预占
-// 交给同步记账入口（脱离请求取消，独立超时）。
-func (h *Handler) recordCustomPassthroughUsage(
-	ctx context.Context,
-	key *model.APIKey,
-	resolved *model.Resolved,
-	statusCode int,
-	quantity int64,
-	start time.Time,
-) {
-	if st := rateLimitStateFromContext(ctx); st != nil {
-		st.settle(ctx, resolved.ProviderModelID, 0)
-	}
-	if h.usage == nil {
-		return
-	}
-	entry := model.LLMUsageLog{
-		APIKeyID:        key.ID,
-		UserID:          key.UserID,
-		GroupID:         key.GroupID,
-		ProviderModelID: resolved.ProviderModelID,
-		ServiceModelID:  resolved.ServiceModelID,
-		Model:           resolved.ModelID,
-		Provider:        resolved.Provider,
-		Endpoint:        "/custom",
-		StatusCode:      statusCode,
-		Latency:         int(time.Since(start).Milliseconds()),
-		CreatedAt:       start.UTC(),
-		UsageQuantity:   quantity,
-	}
-	entry.SetCountTowardQuota(true)
-	qs := quotaStateFromContext(ctx)
-	var reservations []*quota.Reservation
-	if qs != nil {
-		reservations = qs.allReservations()
-	}
-	recordCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), usageRecordTimeout)
-	err := h.usage.Record(recordCtx, &entry, reservations)
-	cancelRecord()
-	if err != nil {
-		logger.Error("custom passthrough record usage failed",
-			"error", err, "provider_model_id", resolved.ProviderModelID,
-			"api_key_id", key.ID, "status", statusCode)
-		return
-	}
-	if qs != nil {
-		qs.markSettled()
-	}
+	h.runPassthrough(w, r, key, resolved, spec, start)
 }

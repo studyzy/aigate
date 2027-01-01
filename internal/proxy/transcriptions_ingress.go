@@ -192,12 +192,11 @@ func (h *Handler) handleTranscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 6. 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindTranscription)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindTranscription)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 8. 尾帧门：SSE 扣住最后一个完整事件直到记账成功；缓冲响应直通。
 	w, r = withTerminalGate(w, r)

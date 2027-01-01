@@ -492,12 +492,11 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	isStreaming, _ := reqBody["stream"].(bool)
 
 	// 配额与限流准入：配额预占与密钥限流依次执行，句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 4. 护栏 pre_call（设计 §数据面调用顺序 第 4 步）：引擎为 nil 时原样返回，
 	//    后续路径与未接入护栏时完全一致。

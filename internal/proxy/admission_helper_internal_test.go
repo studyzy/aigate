@@ -70,9 +70,9 @@ func TestAdmitAndBind_RateLimitRejectRefundsQuotaImmediately(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	outReq, qst, st, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
-	if ok || qst != nil || st != nil || outReq != nil {
-		t.Fatalf("admitAndBind = (%v, %+v, %+v, %v), want (nil, nil, nil, false)", outReq, qst, st, ok)
+	outReq, adm, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
+	if ok || adm != nil || outReq != nil {
+		t.Fatalf("admitAndBind = (%v, %+v, %v), want (nil, nil, false)", outReq, adm, ok)
 	}
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, want 429 (body=%s)", rec.Code, rec.Body.String())
@@ -97,7 +97,7 @@ func TestAdmitAndBind_QuotaRejectSkipsRateLimit(t *testing.T) {
 	t.Parallel()
 
 	h, key, resolved, reqBody := newAdmitHelperFixture(t)
-	// 收紧日配额到 1 且已有用量，配额准入直接拒绝。
+	// 配额收紧日配额到 1 且已有用量，配额准入直接拒绝。
 	key.TokenQuotaRules = `[{"mode":"day","limit":1}]`
 	if err := h.store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
 		APIKeyID: key.ID, TotalTokens: 5,
@@ -107,17 +107,17 @@ func TestAdmitAndBind_QuotaRejectSkipsRateLimit(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	outReq, qst, st, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
-	if ok || qst != nil || st != nil || outReq != nil {
-		t.Fatalf("admitAndBind = (%v, %+v, %+v, %v), want (nil, nil, nil, false)", outReq, qst, st, ok)
+	outReq, adm, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
+	if ok || adm != nil || outReq != nil {
+		t.Fatalf("admitAndBind = (%v, %+v, %v), want (nil, nil, false)", outReq, adm, ok)
 	}
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, want quotaExceededStatus 429", rec.Code)
 	}
 }
 
-// TestAdmitAndBind_SuccessAttachesContextHandles 验证成功路径返回非 nil 句柄并挂载到新 request ctx，
-// 调用方 defer 兜底后预占正常释放。
+// TestAdmitAndBind_SuccessAttachesContextHandles 验证成功路径返回一个 admission 句柄并挂载到
+// 新 request ctx；调用方 defer adm.release 兜底后预占正常释放。
 func TestAdmitAndBind_SuccessAttachesContextHandles(t *testing.T) {
 	t.Parallel()
 
@@ -125,32 +125,34 @@ func TestAdmitAndBind_SuccessAttachesContextHandles(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 
-	r, qst, st, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
-	if !ok || r == nil || qst == nil || st == nil {
-		t.Fatalf("admitAndBind = (%v, %+v, %+v, %v), want non-nil handles and true", r, qst, st, ok)
+	r, adm, ok := h.admitAndBind(rec, req, key, resolved, reqBody, KindChat)
+	if !ok || r == nil || adm == nil {
+		t.Fatalf("admitAndBind = (%v, %+v, %v), want non-nil handle and true", r, adm, ok)
 	}
-	if quotaStateFromContext(r.Context()) != qst {
-		t.Fatal("quotaStateFromContext(r.Context()) != qst")
+	if quotaStateFromContext(r.Context()) != adm.quota {
+		t.Fatal("quotaStateFromContext(r.Context()) != adm.quota")
 	}
-	if rateLimitStateFromContext(r.Context()) != st {
-		t.Fatal("rateLimitStateFromContext(r.Context()) != st")
+	if rateLimitStateFromContext(r.Context()) != adm.rate {
+		t.Fatal("rateLimitStateFromContext(r.Context()) != adm.rate")
 	}
 	if quotaStateFromContext(req.Context()) != nil {
 		t.Fatal("original request context must remain unmodified")
 	}
 
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
-	qst.refundUnsettled(r.Context())
+	adm.release(r.Context())
 	for _, row := range listAdmissionReservations(t, h.store) {
 		if row.Status != model.QuotaReservationReleased {
-			t.Fatalf("reservation %d status after refund = %q, want released", row.ID, row.Status)
+			t.Fatalf("reservation %d status after release = %q, want released", row.ID, row.Status)
 		}
 	}
 }
 
-// TestRateLimitState_NilRefundSafe 验证 nil 限流句柄调用兜底退回不 panic。
-func TestRateLimitState_NilRefundSafe(t *testing.T) {
+// TestAdmissionHandle_NilReleaseSafe 验证 nil 句柄与 nil state 的 release 不 panic。
+func TestAdmissionHandle_NilReleaseSafe(t *testing.T) {
+	var adm *admission
+	adm.release(context.Background())
+	(&admission{}).release(context.Background())
+
 	var st *rateLimitState
 	st.refundUnsettled(context.Background())
 	st.refundUnsettledForce(context.Background())
