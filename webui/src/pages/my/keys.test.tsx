@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { MyKeysPage } from "./keys";
 
@@ -110,8 +111,8 @@ describe("MyKeysPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh-key" } });
-    fireEvent.change(within(drawer).getByLabelText("Max tokens"), { target: { value: "2000" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "fresh-key");
+    await changeInput(within(drawer).getByLabelText("Max tokens") as HTMLElement, "2000");
     fireEvent.click(await within(drawer).findByLabelText("chat-model"));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
@@ -164,7 +165,7 @@ describe("MyKeysPage", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "all-models-key" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "all-models-key");
     fireEvent.click(within(drawer).getByLabelText("chat-model"));
     fireEvent.click(within(drawer).getByLabelText("All models"));
     const chat = within(drawer).getByLabelText("chat-model") as HTMLInputElement;
@@ -271,7 +272,7 @@ describe("MyKeysPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh-key" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "fresh-key");
     fireEvent.click(await within(drawer).findByLabelText("chat-model"));
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 

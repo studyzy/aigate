@@ -63,10 +63,8 @@ function SortableHeader({
 }) {
   const active = sort === field;
   return (
-    <Button
-      theme="default"
-      variant="text"
-      size="small"
+    <button
+      type="button"
       className={
         "inline-flex items-center gap-1 font-medium " +
         (active ? "text-slate-800" : "text-slate-500")
@@ -75,7 +73,7 @@ function SortableHeader({
     >
       {label}
       <span aria-hidden="true">{active ? (order === "asc" ? "▲" : "▼") : "↕"}</span>
-    </Button>
+    </button>
   );
 }
 

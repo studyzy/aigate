@@ -10,6 +10,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { MyQuotaPage } from "./quota";
 
@@ -184,8 +185,8 @@ describe("MyQuotaPage", () => {
   it("submits an increase request for the project context", async () => {
     renderPage(7);
     fireEvent.click(await screen.findByRole("button", { name: "Request increase" }));
-    fireEvent.change(screen.getByLabelText("Additional quota"), { target: { value: "50" } });
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Launch week traffic" } });
+    await changeInput(screen.getByLabelText("Additional quota") as HTMLElement, "50");
+    await changeInput(screen.getByLabelText("Reason") as HTMLElement, "Launch week traffic");
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
 
     await waitFor(() =>
@@ -198,7 +199,7 @@ describe("MyQuotaPage", () => {
   it("requires a reason before submitting", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Request increase" }));
-    fireEvent.change(screen.getByLabelText("Additional quota"), { target: { value: "50" } });
+    await changeInput(screen.getByLabelText("Additional quota") as HTMLElement, "50");
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
 
     expect(await screen.findByText("Required")).toBeTruthy();
@@ -208,8 +209,8 @@ describe("MyQuotaPage", () => {
   it("rejects a non-positive amount", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Request increase" }));
-    fireEvent.change(screen.getByLabelText("Additional quota"), { target: { value: "0" } });
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Launch week traffic" } });
+    await changeInput(screen.getByLabelText("Additional quota") as HTMLElement, "0");
+    await changeInput(screen.getByLabelText("Reason") as HTMLElement, "Launch week traffic");
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
 
     expect(await screen.findByText("Enter a positive whole number")).toBeTruthy();
@@ -220,8 +221,8 @@ describe("MyQuotaPage", () => {
     quotaState.submitError = "a pending quota request already exists for this target this month";
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Request increase" }));
-    fireEvent.change(screen.getByLabelText("Additional quota"), { target: { value: "50" } });
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Launch week traffic" } });
+    await changeInput(screen.getByLabelText("Additional quota") as HTMLElement, "50");
+    await changeInput(screen.getByLabelText("Reason") as HTMLElement, "Launch week traffic");
     fireEvent.click(screen.getByRole("button", { name: "Submit request" }));
 
     expect(

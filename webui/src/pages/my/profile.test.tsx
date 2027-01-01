@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { MyProfilePage } from "./profile";
 
@@ -75,8 +76,8 @@ describe("MyProfilePage", () => {
     renderPage();
 
     expect(await screen.findByText("alice@example.com")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Current password"), { target: { value: "old-password" } });
-    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "new-password" } });
+    await changeInput(screen.getByLabelText("Current password") as HTMLElement, "old-password");
+    await changeInput(screen.getByLabelText(/^New password/) as HTMLElement, "new-password");
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
 
     await waitFor(() => expect(apiCalls("/api/user/password", "PUT")).toHaveLength(1));
@@ -93,8 +94,8 @@ describe("MyProfilePage", () => {
     tokenState.passwordError = "invalid current password";
     renderPage();
 
-    fireEvent.change(await screen.findByLabelText("Current password"), { target: { value: "wrong-password" } });
-    fireEvent.change(screen.getByLabelText(/^New password/), { target: { value: "new-password" } });
+    await changeInput((await screen.findByLabelText("Current password")) as HTMLElement, "wrong-password");
+    await changeInput(screen.getByLabelText(/^New password/) as HTMLElement, "new-password");
     fireEvent.click(screen.getByRole("button", { name: "Change password" }));
 
     expect(await screen.findByText("invalid current password")).toBeTruthy();

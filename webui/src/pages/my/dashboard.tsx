@@ -223,15 +223,13 @@ export function MyDashboardPage() {
   const sortDir = (key: SortKey): "ascending" | "descending" | "none" =>
     sort.key !== key ? "none" : sort.dir === "asc" ? "ascending" : "descending";
   const sortHeader = (label: string, key: SortKey) => (
-    <Button
-      theme="default"
-      variant="text"
-      size="small"
-      className={
-        "inline-flex items-center gap-1 font-medium px-0 " +
-        (sort.key === key ? "text-slate-900" : "text-slate-500")
-      }
+    <button
+      type="button"
       onClick={() => toggleSort(key)}
+      className={
+        "inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide hover:text-slate-900 " +
+        (sort.key === key ? "text-slate-900" : "")
+      }
     >
       {label}
       {sort.key === key ? (
@@ -243,7 +241,7 @@ export function MyDashboardPage() {
           />
         </svg>
       ) : null}
-    </Button>
+    </button>
   );
   const dimensionHeader =
     tab === "agent"

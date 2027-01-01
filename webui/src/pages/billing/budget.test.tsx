@@ -16,6 +16,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { BudgetUsagePage } from "./budget";
 
@@ -204,7 +205,7 @@ describe("BudgetUsagePage", () => {
     renderPage();
 
     const rpm = await screen.findByLabelText("RPM");
-    fireEvent.change(rpm, { target: { value: "15" } });
+    await changeInput(rpm as HTMLElement, "15");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -231,7 +232,7 @@ describe("BudgetUsagePage", () => {
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
 
     const drawer = await screen.findByRole("dialog", { name: "Edit budget" });
-    fireEvent.change(within(drawer).getByLabelText("Concurrency"), { target: { value: "9" } });
+    await changeInput(within(drawer).getByLabelText("Concurrency") as HTMLElement, "9");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -257,7 +258,7 @@ describe("BudgetUsagePage", () => {
     fireEvent.click(within(userRow).getByRole("button", { name: "Edit" }));
 
     let drawer = await screen.findByRole("dialog", { name: "Edit budget" });
-    fireEvent.change(within(drawer).getByLabelText("Concurrency"), { target: { value: "6" } });
+    await changeInput(within(drawer).getByLabelText("Concurrency") as HTMLElement, "6");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -276,7 +277,7 @@ describe("BudgetUsagePage", () => {
     fireEvent.click(within(keyRow).getByRole("button", { name: "Edit" }));
 
     drawer = await screen.findByRole("dialog", { name: "Edit budget" });
-    fireEvent.change(within(drawer).getByLabelText("RPM"), { target: { value: "11" } });
+    await changeInput(within(drawer).getByLabelText("RPM") as HTMLElement, "11");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

@@ -16,6 +16,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput } from "@/test/tdesign";
 
 import { BillingCalendarPage, parseImport } from "./calendar";
 
@@ -85,9 +86,7 @@ describe("BillingCalendarPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Bulk import" }));
     const drawer = await screen.findByRole("dialog", { name: "Bulk import" });
-    fireEvent.change(within(drawer).getByTestId("calendar-import-text"), {
-      target: { value: "2026-10-01,0,国庆" },
-    });
+    await changeInput(within(drawer).getByTestId("calendar-import-text"), "2026-10-01,0,国庆");
     fireEvent.click(within(drawer).getByRole("button", { name: "Import" }));
 
     expect(await within(drawer).findByText("backend rejected the calendar")).toBeInTheDocument();
