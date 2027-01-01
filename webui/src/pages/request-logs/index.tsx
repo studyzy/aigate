@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import Markdown from "react-markdown";
 import { useSearchParams } from "react-router-dom";
@@ -14,10 +14,13 @@ import type {
   RequestLogsResponse,
 } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
+import { EntityIcon } from "@/components/EntityIcon";
 import { CopyIconButton, JsonViewer } from "@/components/ui/JsonViewer";
 import { Badge, Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
+import { resolveAgentIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatLatency, formatNanos, formatNumber, toLocalInput } from "@/lib/format";
 import { extractResponseText, formatResponseJson } from "@/lib/responseText";
 
@@ -449,6 +452,7 @@ function LogDetail({
 
 export function RequestLogsPage() {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   const [params, setParams] = useSearchParams();
   const rawPage = Number(params.get("page") ?? "1");
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
@@ -516,6 +520,10 @@ export function RequestLogsPage() {
   (providerModels.data?.models ?? []).forEach((m) =>
     providerModelNames.set(m.id, m.model_name || m.model_id),
   );
+  const providerModelProviders = new Map<number, string>();
+  (providerModels.data?.models ?? []).forEach((m) =>
+    providerModelProviders.set(m.id, m.provider || ""),
+  );
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<{ platform_currency: string }>("/admin/settings"),
@@ -558,6 +566,14 @@ export function RequestLogsPage() {
     const name = providerModelNames.get(r.provider_model_id);
     return name ? `${name} (#${r.provider_model_id})` : `#${r.provider_model_id}`;
   };
+  const upstreamProviderLabel = (r: RequestLogRow) =>
+    providerModelProviders.get(r.provider_model_id) || r.provider || "";
+  // 缓存利用率 = 缓存命中 token / 输入 token；与用量页 cacheReadRatio 同口径。
+  const cacheHitRatioText = (r: RequestLogRow): string | null => {
+    if (r.prompt_tokens <= 0) return null;
+    const ratio = (r.prompt_cache_read_tokens * 100) / r.prompt_tokens;
+    return `${Number.isInteger(ratio) ? ratio.toFixed(0) : ratio.toFixed(1)}%`;
+  };
 
   const columns: {
     key: string;
@@ -576,19 +592,33 @@ export function RequestLogsPage() {
       ),
     },
     {
+      key: "agent",
+      header: t("requestLogs.agent"),
+      render: (r) =>
+        r.agent ? (
+          <span title={r.agent} className="inline-flex items-center">
+            <EntityIcon icon={resolveAgentIcon(r.agent, customIcons)} />
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
       key: "model",
       header: t("requestLogs.model"),
       render: (r) => (
-        <div className="flex min-w-0 flex-col">
-          <span className="max-w-[200px] truncate font-medium">{r.model || "—"}</span>
-          {r.provider ? <span className="text-xs text-slate-500">{r.provider}</span> : null}
-        </div>
+        <span className="block max-w-[200px] truncate font-medium">{r.model || "—"}</span>
       ),
     },
     {
       key: "upstreamModel",
       header: t("requestLogs.upstreamModel"),
-      render: (r) => upstreamModelLabel(r),
+      render: (r) => (
+        <div className="flex min-w-0 flex-col">
+          <span className="max-w-[200px] truncate">{upstreamProviderLabel(r) || "—"}</span>
+          <span className="text-xs text-slate-500">{upstreamModelLabel(r)}</span>
+        </div>
+      ),
     },
     {
       key: "username",
@@ -611,6 +641,7 @@ export function RequestLogsPage() {
             <span title={t("requestLogs.completionTokens")}>↓{formatNumber(r.completion_tokens)}</span>
             <span className="text-slate-500" title={t("requestLogs.cacheReadTokens")}>
               ↺{formatNumber(r.prompt_cache_read_tokens)}
+              {cacheHitRatioText(r) ? ` (${cacheHitRatioText(r)})` : null}
             </span>
           </div>
         ) : (

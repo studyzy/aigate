@@ -30,6 +30,7 @@ const detail = {
   api_key_hash: "hash",
   username: "alice",
   key_name: "default",
+  agent: "",
   prompt_tokens: 10,
   completion_tokens: 5,
   prompt_cache_read_tokens: 0,

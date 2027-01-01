@@ -29,7 +29,7 @@ vi.mock("@/lib/api", () => ({
     if (path === "/admin/settings") return Promise.resolve({ platform_currency: "CNY", quota_unit: "token" });
     if (path === "/admin/provider-models") {
       return Promise.resolve({
-        models: [{ id: 42, model_id: "gpt-4", model_name: "GPT-4" }],
+        models: [{ id: 42, model_id: "gpt-4", model_name: "GPT-4", provider: "openai" }],
       });
     }
     if (path.startsWith("/admin/request-logs/") && apiState.detail) {
@@ -54,6 +54,7 @@ function logRow(overrides: Partial<RequestLogRow> = {}): RequestLogRow {
     api_key_hash: "hash",
     username: "alice",
     key_name: "default",
+    agent: "",
     prompt_tokens: 10,
     completion_tokens: 5,
     prompt_cache_read_tokens: 0,
@@ -179,7 +180,36 @@ describe("RequestLogsPage", () => {
     renderPage();
 
     expect(await screen.findByText("GPT-4 (#42)")).toBeTruthy();
-    expect(screen.getByText("—")).toBeTruthy();
+    // 第三列同时展示供应商；供应商来自 upstream 模型对应的 provider，回退日志行 provider。
+    expect(screen.getAllByText("openai").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("renders the downstream model column without any provider", async () => {
+    apiState.logs = [logRow({ id: "row-down", model: "gpt-4", provider: "hai", provider_model_id: 42 })];
+    renderPage();
+
+    const modelCell = (await screen.findByText("gpt-4")).closest("td");
+    expect(modelCell?.textContent).toBe("gpt-4");
+    // 供应商只出现在上游模型列。
+    expect(screen.getByText("openai")).toBeTruthy();
+  });
+
+  it("renders the cache utilization percentage after the cached token count", async () => {
+    apiState.logs = [logRow({ prompt_tokens: 200, prompt_cache_read_tokens: 50, provider: "openai" })];
+    renderPage();
+
+    expect(await screen.findByText("↺50 (25%)")).toBeTruthy();
+  });
+
+  it("shows the agent icon after the time column with the agent name as hover title", async () => {
+    apiState.logs = [logRow({ id: "row-agent", agent: "dsh" })];
+    renderPage();
+
+    expect(await screen.findByTitle("dsh")).toBeTruthy();
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers.indexOf("Agent")).toBe(headers.indexOf("Time") + 1);
+    expect(headers.indexOf("Model")).toBe(headers.indexOf("Agent") + 1);
   });
 
   it("renders a dash when the upstream model id field is absent", async () => {
@@ -188,7 +218,7 @@ describe("RequestLogsPage", () => {
     apiState.logs = [row];
     renderPage();
 
-    expect(await screen.findByText("—")).toBeTruthy();
+    expect((await screen.findAllByText("—")).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/#undefined/)).toBeNull();
   });
 

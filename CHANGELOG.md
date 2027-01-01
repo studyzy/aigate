@@ -464,6 +464,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rebuilds in four adapters. Admission handles for quota and key rate limiting are unified behind one
   `admission` lease (`admitAndBind` / `admitQuotaBind`) so every ingress releases with one defer. No
   route, request/response contract, status code or error-body change.
+- **Request-log page shows the Agent column and cache-hit ratio.** The WebUI request-log list
+  gains an Agent column right after the time column (brand icon via the shared agent-icon resolver,
+  agent name on hover, `—` when empty), the provider label moves from the downstream Model column
+  to the Upstream model column (falling back to the row's `provider`), and the Token column appends
+  the cache-hit percentage (`prompt_cache_read_tokens / prompt_tokens`) after the cached count.
+  `RequestLogRow` gains `agent`, i18n adds `requestLogs.agent` (「智能体」 / "Agent"), and
+  `docs/WEBUI.zh-CN.md` is updated.
 - **Memory bindings are now exceptions to default per-user mapping.** A key without a `memory_bindings` row resolves through its owner user's active `memory_user_mappings` triple instead of being unbound; `enabled=true` still overrides, `enabled=false` still turns memory off, and **deleting a binding now restores the default per-user mapping rather than disabling memory** (use `enabled=false` to disable). `MemoryCore` deployment docs updated: `memory-core-llm` dedicated key spec (`max_tokens: 0`, no rate limits, bound to the extraction model), Core LLM env is `MEMORY_LLM_*` (not `TDAI_LLM_*`), `llm.timeoutMs` `240000`, `max_teams_per_instance` / `max_users_per_instance` raising via `POST /v3/meta/config/instance/set`, member manual sync no longer needed; WebUI memory hint and API docs (`API*.md`) describe the resolution order and delete semantics.
 - **Missing Redis fallback logs at INFO, not WARN.** When Redis is not configured, rate limiting and reversible tokenization falling back to per-instance in-memory storage are expected single-instance modes; their startup log lines moved from WARN to INFO (`ratelimit.New("")` and startup wiring).
 - **Breaking: YAML master configuration is grouped into topic sections.** All 49 YAML keys
