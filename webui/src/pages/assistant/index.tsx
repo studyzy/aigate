@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Button, Select, Textarea } from "tdesign-react";
@@ -13,18 +13,12 @@ import { downloadFile } from "@/lib/api";
 import {
   ASSISTANT_MODES,
   classifyAssistantError,
-  createAssistantSession,
   decideAssistantApproval,
-  deleteAssistantSession,
-  getAssistantConfig,
-  getAssistantSession,
-  listAssistantSessions,
   startAssistantMessage,
   cancelAssistantRun,
   updateAssistantSession,
   type AssistantEvent,
   type AssistantMode,
-  type AssistantSession,
   type AssistantSessionDetail,
   type ApprovalDecisionInput,
   type ApprovalResolvedEvent,
@@ -52,6 +46,8 @@ import {
 } from "./icons";
 import { SettingsDrawer } from "./SettingsDrawer";
 import { SessionList } from "./SessionList";
+import { useAssistantDraft } from "./useAssistantDraft";
+import { useAssistantSessions } from "./useAssistantSessions";
 
 const MODE_KEYS: Record<AssistantMode, MessageKey> = {
   manual: "assistant.mode.manual",
@@ -119,15 +115,6 @@ const NO_SECRETS: SecretCardData[] = [];
 const NO_DISMISSED: Set<string> = new Set();
 const NO_TIMELINE: TimelineItem[] = [];
 
-function previewFor(detail: AssistantSessionDetail | undefined): string | undefined {
-  if (!detail) return undefined;
-  for (let i = detail.messages.length - 1; i >= 0; i--) {
-    const content = detail.messages[i].content;
-    if (content && content.trim()) return content.trim().slice(0, 80);
-  }
-  return undefined;
-}
-
 /** approvalRunIdFromItems 查找审批条目所属 run，用于给合成 approval_resolved 事件补 run_id。 */
 function approvalRunIdFromItems(items: TimelineItem[], approvalId: string): string | undefined {
   for (const item of items) {
@@ -158,7 +145,6 @@ export function AssistantPage({
   const tRef = useRef(t);
   tRef.current = t;
   const composerRef = useRef<ComponentRef<typeof Textarea>>(null);
-  const autoSelectedRef = useRef(false);
   const sendingRef = useRef(false);
   const cursorRef = useRef(0);
   const lastAppliedSeqRef = useRef(0);
@@ -172,25 +158,16 @@ export function AssistantPage({
     items: NO_TIMELINE,
   });
 
-  const configQuery = useQuery({
-    queryKey: ["assistant-config"],
-    queryFn: getAssistantConfig,
-  });
-  const sessionsQuery = useInfiniteQuery({
-    queryKey: ["assistant-sessions"],
-    queryFn: ({ pageParam }) => listAssistantSessions(pageParam, 50),
-    initialPageParam: 1,
-    getNextPageParam: (lastPage) =>
-      lastPage.page * lastPage.page_size < lastPage.total ? lastPage.page + 1 : undefined,
-  });
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const detailQuery = useQuery({
-    queryKey: ["assistant-session", selectedId],
-    queryFn: () => getAssistantSession(selectedId as string),
-    enabled: Boolean(selectedId),
-  });
-
-  const [draftBySession, setDraftBySession] = useState<Record<string, string>>({});
+  const [pageError, setPageError] = useState("");
+  const [modeNotice, setModeNotice] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [pendingMode, setPendingMode] = useState<AssistantMode | null>(null);
+  const [updatingMode, setUpdatingMode] = useState(false);
   const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticUserMessage>>({});
   const [submittedRun, setSubmittedRun] = useState<{ sessionId: string; runId: string } | null>(null);
   const [overlayBySession, setOverlayBySession] = useState<Record<string, AssistantEvent[]>>({});
@@ -202,36 +179,34 @@ export function AssistantPage({
   const [streaming, setStreaming] = useState(false);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [pendingBySession, setPendingBySession] = useState<Record<string, number>>({});
-  const [pageError, setPageError] = useState("");
-  const [modeNotice, setModeNotice] = useState("");
-  const [announcement, setAnnouncement] = useState("");
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
-  const [helpOpen, setHelpOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [pendingMode, setPendingMode] = useState<AssistantMode | null>(null);
-  const [updatingMode, setUpdatingMode] = useState(false);
+
+  const sessionsState = useAssistantSessions({ onError: setPageError });
+  const {
+    config,
+    configQuery,
+    ready,
+    sessions,
+    sessionsQuery,
+    selectedId,
+    setSelectedId,
+    detail,
+    detailQuery,
+    creating,
+    previewBySession,
+    createSession,
+    renameSession,
+  } = sessionsState;
+
+  const draftState = useAssistantDraft({
+    selectedId,
+    createSession,
+    onFocusComposer: () => composerRef.current?.textareaElement?.focus(),
+  });
+  const { composerValue, clearDraft, setDraft, pickSample } = draftState;
 
   overlayBySessionRef.current = overlayBySession;
   submittedRunRef.current = submittedRun;
 
-  const config = configQuery.data;
-  const sessions = useMemo(() => {
-    const seen = new Set<string>();
-    const rows: AssistantSession[] = [];
-    for (const page of sessionsQuery.data?.pages ?? []) {
-      for (const session of page.sessions) {
-        if (seen.has(session.id)) continue;
-        seen.add(session.id);
-        rows.push(session);
-      }
-    }
-    return rows;
-  }, [sessionsQuery.data]);
-  const detail = detailQuery.data;
-  const ready = Boolean(config?.enabled && config?.ready);
   const submittedRunId = submittedRun?.sessionId === selectedId ? submittedRun.runId : null;
   const detailActiveRunId = detail?.active_run?.id ?? null;
   const currentRunId = submittedRunId ?? detailActiveRunId;
@@ -242,21 +217,12 @@ export function AssistantPage({
   const activeRunCursor = detail?.active_run?.last_event_seq ?? 0;
   const isActiveRun = Boolean(currentRunId) || streaming;
   const currentMode: AssistantMode = detail?.session.mode ?? "manual";
-  const composerValue = selectedId ? draftBySession[selectedId] ?? "" : "";
   const selectedSession = sessions.find((session) => session.id === selectedId);
 
   function errorTextFor(err: unknown): string {
     const info = classifyAssistantError(err);
     return t(info.key, info.detail ? { detail: info.detail } : undefined);
   }
-
-  useEffect(() => {
-    if (autoSelectedRef.current || selectedId) return;
-    if (sessions.length > 0) {
-      autoSelectedRef.current = true;
-      setSelectedId(sessions[0].id);
-    }
-  }, [sessions, selectedId]);
 
   // 切换会话只重置当前页面的提示状态，不取消后台运行；切回时由详情游标与事件回放恢复。
   useEffect(() => {
@@ -532,12 +498,6 @@ export function AssistantPage({
     // t 随 lang 变化，用 lang 触发标题刷新。
   }, [embedded, pendingCount, lang]);
 
-  const previewBySession = useMemo(() => {
-    if (!selectedId) return {};
-    const preview = previewFor(detail);
-    return preview ? { [selectedId]: preview } : {};
-  }, [selectedId, detail]);
-
   const currentSecrets = selectedId ? secretsBySession[selectedId] ?? NO_SECRETS : NO_SECRETS;
   const currentDismissed = selectedId ? dismissedBySession[selectedId] ?? NO_DISMISSED : NO_DISMISSED;
   const lastUserMessage = (() => {
@@ -549,104 +509,62 @@ export function AssistantPage({
   })();
   const runningIds = selectedId && isActiveRun ? [selectedId] : [];
 
-  async function createSession(): Promise<string | null> {
-    setCreating(true);
-    setPageError("");
-    try {
-      const created = await createAssistantSession({ mode: "manual" });
-      queryClient.setQueryData<AssistantSessionDetail>(["assistant-session", created.id], {
-        session: created,
-        messages: [],
-        approvals: [],
-        cards: [],
-        timeline: [],
-      });
-      setSelectedId(created.id);
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-      return created.id;
-    } catch (err) {
-      setPageError(errorTextFor(err));
-      return null;
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function renameSession(id: string, title: string) {
-    setPageError("");
-    try {
-      const updated = await updateAssistantSession(id, { title });
-      queryClient.setQueryData<AssistantSessionDetail>(["assistant-session", id], (old) =>
-        old ? { ...old, session: { ...old.session, title: updated.title, updated_at: updated.updated_at } } : old,
-      );
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-    } catch (err) {
-      setPageError(errorTextFor(err));
-    }
-  }
-
   async function removeSession(id: string) {
-    setPageError("");
     try {
-      await deleteAssistantSession(id);
-      setSubmittedRun((prev) => (prev?.sessionId === id ? null : prev));
-      setOverlayBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setSecretsBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setDismissedBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setStoppedBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setStoppedSnapshotBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setPendingBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      setOptimisticBySession((prev) => {
-        if (!(id in prev)) return prev;
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      });
-      delete lastActiveRunBySessionRef.current[id];
-      if (selectedId === id) {
-        const next = sessions.find((session) => session.id !== id)?.id ?? null;
-        setSelectedId(next);
-      }
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-    } catch (err) {
-      setPageError(errorTextFor(err));
+      await sessionsState.removeSession(id);
+    } catch {
+      return;
     }
+    setSubmittedRun((prev) => (prev?.sessionId === id ? null : prev));
+    setOverlayBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setSecretsBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setDismissedBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setStoppedBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setStoppedSnapshotBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setPendingBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    setOptimisticBySession((prev) => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    delete lastActiveRunBySessionRef.current[id];
   }
 
   async function sendMessage(contentOverride?: string) {
     if (!selectedId) return;
     if (sendingRef.current) return;
-    const content = contentOverride ?? draftBySession[selectedId] ?? "";
+    const content = contentOverride ?? composerValue;
     if (!content.trim()) return;
     const baselineUserMessages = detail
       ? detail.timeline.filter((item) => item.kind === "user_message").length
@@ -656,7 +574,7 @@ export function AssistantPage({
     setPageError("");
     try {
       const started = await startAssistantMessage(selectedId, content);
-      setDraftBySession((prev) => ({ ...prev, [selectedId]: "" }));
+      clearDraft(selectedId);
       setOptimisticBySession((prev) => ({
         ...prev,
         [selectedId]: { content, baselineUserMessages },
@@ -821,14 +739,6 @@ export function AssistantPage({
       return;
     }
     void applyMode(next);
-  }
-
-  async function pickSample(sample: string) {
-    let sessionId = selectedId;
-    if (!sessionId) sessionId = await createSession();
-    if (!sessionId) return;
-    setDraftBySession((prev) => ({ ...prev, [sessionId as string]: sample }));
-    composerRef.current?.textareaElement?.focus();
   }
 
   function download(file: FileCardData) {
@@ -1273,7 +1183,7 @@ export function AssistantPage({
                   disabled={!selectedId}
                   onChange={(value) => {
                     if (!selectedId) return;
-                    setDraftBySession((prev) => ({ ...prev, [selectedId]: String(value) }));
+                    setDraft(selectedId, String(value));
                   }}
                   onKeydown={(_value, context) => {
                     const event = context.e;
