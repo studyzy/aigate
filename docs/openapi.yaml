@@ -15704,6 +15704,8 @@ components:
       description: |
         列表行：只含元数据，绝不含请求/响应正文与头；完整字段由详情接口返回。
         所有内置实现返回同一套字段与同一套筛选/分页语义。
+        管理面会按用量日志补齐 key_name、username、agent、prompt_tokens、completion_tokens、
+        prompt_cache_read_tokens、cost_platform_nanos 与 provider，无法匹配时为空串或 0。
       properties:
         id:
           type: string
@@ -15733,6 +15735,9 @@ components:
         key_name:
           type: string
           description: 密钥名称；由管理面按 api_key_hash 关联当前密钥补齐，无法匹配时为空串
+        agent:
+          type: string
+          description: 从请求识别出的客户端 Agent 名；由使用量日志补齐，无法匹配时为空串
         prompt_tokens:
           type: integer
           format: int64
@@ -15767,7 +15772,7 @@ components:
         truncated:
           type: boolean
           description: 正文被采集上限截断（请求体上限跟随 `-max-request-body-mb`，响应体上限 1 MiB）
-      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, agent, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated]
 
     RequestLogDetail:
       type: object
@@ -15793,6 +15798,8 @@ components:
         username:
           type: string
         key_name:
+          type: string
+        agent:
           type: string
         prompt_tokens:
           type: integer
@@ -15831,7 +15838,7 @@ components:
         response_headers:
           type: string
           description: 黑名单外全部响应头的 JSON 对象字符串（凭据类与传输/框架头不记录）
-      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
+      required: [id, created_at, method, path, model, provider_model_id, api_key_hash, username, key_name, agent, prompt_tokens, completion_tokens, prompt_cache_read_tokens, cost_platform_nanos, provider, ttft_ms, status_code, latency_ms, stream, error, truncated, request_body, response_body, request_headers, response_headers]
 
     RequestLogs:
       type: object

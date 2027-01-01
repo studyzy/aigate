@@ -96,6 +96,7 @@ type requestLogRowResp struct {
 	APIKeyHash            string `json:"api_key_hash"`
 	Username              string `json:"username"`
 	KeyName               string `json:"key_name"`
+	Agent                 string `json:"agent"`
 	PromptTokens          int64  `json:"prompt_tokens"`
 	CompletionTokens      int64  `json:"completion_tokens"`
 	PromptCacheReadTokens int64  `json:"prompt_cache_read_tokens"`
@@ -345,7 +346,7 @@ func TestRequestLogs_Detail(t *testing.T) {
 		t.Fatalf("decode detail keys: %v", err)
 	}
 	for _, k := range []string{
-		"id", "created_at", "method", "path", "model", "provider_model_id", "api_key_hash", "username", "key_name", "status_code",
+		"id", "created_at", "method", "path", "model", "provider_model_id", "api_key_hash", "username", "key_name", "agent", "status_code",
 		"latency_ms", "ttft_ms", "prompt_tokens", "completion_tokens", "prompt_cache_read_tokens",
 		"cost_platform_nanos", "provider", "stream", "error", "truncated",
 		"request_body", "response_body", "request_headers", "response_headers",
@@ -503,6 +504,7 @@ func TestRequestLogs_ListMatchesUsageByRequestID(t *testing.T) {
 	if err := store.InsertUsageLog(context.Background(), &model.LLMUsageLog{
 		APIKeyID: 1, UserID: 1, ProviderModelID: 12, ServiceModelID: 1,
 		Model: "glm-5.3-flash", Provider: "haichat", RequestID: "req-exact",
+		Agent:        "dsh",
 		PromptTokens: 53652, CompletionTokens: 139, PromptCacheReadTokens: 20608,
 		StatusCode: 200, Latency: 7239, CostPlatformNanos: 999, CreatedAt: start,
 	}); err != nil {
@@ -520,7 +522,7 @@ func TestRequestLogs_ListMatchesUsageByRequestID(t *testing.T) {
 	}
 	matched := resp.Logs[0]
 	if matched.PromptTokens != 53652 || matched.CompletionTokens != 139 || matched.PromptCacheReadTokens != 20608 ||
-		matched.CostPlatformNanos != "999" || matched.Provider != "haichat" {
+		matched.CostPlatformNanos != "999" || matched.Provider != "haichat" || matched.Agent != "dsh" {
 		t.Fatalf("matched row = %+v, want usage fields by request_id", matched)
 	}
 }

@@ -5648,6 +5648,7 @@ keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
+      "agent": "dsh",
       "prompt_tokens": 128,
       "completion_tokens": 64,
       "prompt_cache_read_tokens": 0,
@@ -5673,7 +5674,7 @@ keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自
 语义。`created_at` 为 UTC；`error` 仅在 `status_code >= 400` 时填状态归类；
 `truncated` 表示正文被采集上限截断：请求体上限跟随 `-max-request-body-mb`
 （默认 200 MiB），响应体上限 1 MiB。`username` / `key_name` 由管理面按
-`api_key_hash` 关联当前密钥与用户补齐；`prompt_tokens` / `completion_tokens` /
+`api_key_hash` 关联当前密钥与用户补齐；`agent` / `prompt_tokens` / `completion_tokens` /
 `prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` 由管理面按完成时间与耗时
 关联对应的用量日志补齐，无法匹配时为空串或 0；`ttft_ms` 是流式请求的首字耗时（毫秒），
 非流式或历史行为 0。
@@ -5702,6 +5703,7 @@ keyword 护栏命中的片段在入库前替换为掩码。启用时还会为自
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",
+      "agent": "",
       "prompt_tokens": 0,
       "completion_tokens": 0,
       "prompt_cache_read_tokens": 0,

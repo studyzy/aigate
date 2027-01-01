@@ -6216,6 +6216,7 @@ All 14 filter parameters are optional and may be combined; `0` / empty means "no
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "alice",
       "key_name": "prod-key",
+      "agent": "dsh",
       "prompt_tokens": 128,
       "completion_tokens": 64,
       "prompt_cache_read_tokens": 0,
@@ -6243,7 +6244,7 @@ field set and the same filter/pagination semantics. `created_at` is UTC; `error`
 status classification only when `status_code >= 400`; `truncated` marks a body cut at the
 capture limit: the request body follows `-max-request-body-mb` (default 200 MiB) and the
 response body is capped at 1 MiB. `username` / `key_name` are resolved by the admin plane from
-`api_key_hash` against the current key and user; `prompt_tokens` / `completion_tokens` /
+`api_key_hash` against the current key and user; `agent` / `prompt_tokens` / `completion_tokens` /
 `prompt_cache_read_tokens` / `cost_platform_nanos` / `provider` are enriched from the
 matching usage log by completion time and latency (empty or `0` when unmatched);
 `ttft_ms` is the streaming first-byte latency in milliseconds and is `0` for
@@ -6276,6 +6277,7 @@ Path parameter `id` — the 32-character hex request ID from `X-AIGate-Request-I
       "api_key_hash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
       "username": "",
       "key_name": "",
+      "agent": "",
       "prompt_tokens": 0,
       "completion_tokens": 0,
       "prompt_cache_read_tokens": 0,

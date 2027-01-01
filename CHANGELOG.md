@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Memory per-owner-user auto mapping.** New `memory_user_mappings` table (per-user Core identity + lease-based provisioning state, incremental DDL `sql/20261231-memory-user-mappings*.sql`) plus an idempotent background provisioner: for every enabled AIGate user/project (startup scan, admin/userapi create hooks, OIDC user creation, and the data plane's unmapped-owner hook) the gateway creates a same-name Core meta user (`auth_provider: "aigate"`, `external_id: "aigate:<users.id>"`), personal team and default agent, persists the triple and encrypted `default_user_key` (reused on resume; one-off temp `aigate-provision-tmp` user keys only as a fallback and revoked afterwards), and enqueues periodic retry scans for pending/failed rows. New `memory.json` fields: `admin_user_key_credential_id` (first header secret item holding the Core `system_admin` `user_key`, validated at startup via `/v3/meta/auth/verify`), `auto_provision` (defaults to on when the admin credential is set), `internal_api_key_ids`, `meta_timeout_ms` (`500`–`30000`, default `5000`), served by an isolated `MetaClient` that sends `x-tdai-user-key` and never injects identity into meta bodies. The binding engine now resolves `internal keys > enabled=false > enabled=true > owner-user mapping`, with the unmapped case failing open and enqueuing provisioning; keys owned by `admin` named `memory-core-llm` are auto-discovered on every reload and never inject or write back memory (prevents a Core LLM self-loop).
+- **Request-log `agent` field.** `GET /admin/request-logs` rows and the `GET /admin/request-logs/{id}`
+  detail gain `agent` — the client Agent resolved for the request, enriched from the matching usage log
+  by `request_id` (empty when unmatched) and marked required in the OpenAPI schema
+  (`docs/openapi.yaml` + embedded snapshot). `docs/API*.md`, `docs/request-log*.md` updated; no schema
+  change or new route.
 - **Quota window SUM covering indexes on `llm_usage_logs`.** Adds four composite covering indexes
   `idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model` on
   `(<scope_id>, count_toward_quota, created_at, total_tokens)` so quota token-sum window queries

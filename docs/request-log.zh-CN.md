@@ -223,7 +223,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 注册**，都挂在既有管理面鉴权子树下（仅 admin 角色）。列表返回
 `{"logs":[...],"total":N,"page":P,"page_size":S}`：插件 `Row`（只含元数据——不含正文与头列）
 之外，管理面再补齐 `username` / `key_name`（按 `api_key_hash` 关联当前密钥与用户）与
-`prompt_tokens` / `completion_tokens` / `prompt_cache_read_tokens` / `cost_platform_nanos` /
+`agent` / `prompt_tokens` / `completion_tokens` / `prompt_cache_read_tokens` / `cost_platform_nanos` /
 `provider`（按完成时间与耗时匹配用量日志补齐，无法匹配时为空串或 0）。详情返回完整 `Entry`
 （列表行字段之外补出 `request_body`、`response_body`、`request_headers`、
 `response_headers`）；它不补上述派生字段，因此详情里这些字段为空串或 0。
