@@ -55,7 +55,7 @@ export function AssistantBanners({
           <Alert
             theme="info"
             className="text-xs"
-            title={t("assistant.top.helpTitle")}
+            title={<h2 className="text-sm font-semibold">{t("assistant.top.helpTitle")}</h2>}
             message={
               <>
                 <p>{t("assistant.top.helpText")}</p>

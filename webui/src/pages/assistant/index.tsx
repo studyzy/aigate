@@ -260,13 +260,13 @@ export function AssistantPage({
           )}
         >
           {configQuery.isError ? (
-            <div className="mx-3 mt-3 shrink-0" role="alert">
+            <div className="mx-3 mt-3 shrink-0">
               <Alert
                 theme="error"
                 className="text-xs"
                 message={
                   <>
-                    <p>{t("assistant.settings.loadFailed")}</p>
+                    <p role="alert">{t("assistant.settings.loadFailed")}</p>
                     <Button
                       theme="default"
                       variant="text"
@@ -282,11 +282,11 @@ export function AssistantPage({
           ) : null}
 
           {config && !config.ready ? (
-            <div className="mx-3 mt-3 shrink-0" role="status">
+            <div className="mx-3 mt-3 shrink-0">
               <Alert
                 theme="warning"
                 className="text-xs"
-                title={t("assistant.guide.title")}
+                title={<h2 className="text-sm font-semibold">{t("assistant.guide.title")}</h2>}
                 message={
                   <>
                     <p>{t("assistant.guide.intro")}</p>
@@ -323,13 +323,13 @@ export function AssistantPage({
           ) : detailQuery.isLoading && !detail ? (
             <p className="flex-1 py-10 text-center text-sm text-slate-500">{t("common.loading")}</p>
           ) : detailQuery.isError && !detail ? (
-            <div className="flex-1 p-4" role="alert">
+            <div className="flex-1 p-4">
               <Alert
                 theme="error"
                 className="text-sm"
                 message={
                   <>
-                    <p>{t("assistant.err.notFound")}</p>
+                    <p role="alert">{t("assistant.err.notFound")}</p>
                     <Button
                       theme="default"
                       variant="text"
