@@ -1175,9 +1175,11 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     const dialog = await openRouting();
     await within(dialog).findByTestId("tier-target-21");
-    expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe(
-      "GPT-4o snapshot · cred-one (#9)",
-    );
+    await waitFor(() => {
+      expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe(
+        "GPT-4o snapshot · cred-one (#9)",
+      );
+    });
 
     fireEvent.click(within(dialog).getByTestId("tier-target-remove-21"));
     await waitFor(() => {
@@ -1215,8 +1217,12 @@ describe("service model page", () => {
     expect(await within(dialog).findByTestId("tier-card-simple")).toBeTruthy();
     expect(within(dialog).getByTestId("tier-card-medium")).toBeTruthy();
     expect(within(dialog).getByTestId("tier-card-complex")).toBeTruthy();
-    expect(inputOf(within(dialog).getByTestId("tier-fallback")).value).toBe("MEDIUM");
-    expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe("Not set");
+    await waitFor(() => {
+      expect(inputOf(within(dialog).getByTestId("tier-fallback")).value).toBe("MEDIUM");
+    });
+    await waitFor(() => {
+      expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe("Not set");
+    });
     expect(within(dialog).getByTestId("tier-unassigned").textContent).toContain("#9");
   });
 

@@ -131,7 +131,7 @@ test("creates a model service from the strategy form, adds a target and previews
     targets.getByTestId("tier-card-complex").getByTestId("tier-target-" + targetID),
   ).toBeVisible();
   // 抽屉的 × 与底部按钮都叫 Close，用 Escape 关闭避免 strict mode 冲突。
-  await page.keyboard.press("Escape");
+  await targets.press("Escape");
   await expect(targets).toHaveCount(0);
 
   const targetsResp = await request.get("/admin/service-models/" + svc!.id + "/targets", { headers: HEADERS });
@@ -195,7 +195,7 @@ test("creates llm and keyword model services from the auto routing tab", async (
   await chooseSelect(page, { testId: "service-model-strategy" }, "LLM routing");
   const llmModel = llmDialog.getByTestId("strategy-field-llm_model_id");
   await expect(llmModel).toBeVisible();
-  await chooseSelect(page, { testId: "strategy-field-llm_model_id" }, new RegExp("\\(#" + upstreamID + "\\)$"));
+  await chooseSelect(page, { testId: "strategy-field-llm_model_id" }, new RegExp("^#" + upstreamID + " ·"));
   await llmDialog.getByRole("button", { name: "Save" }).click();
   await expect(llmDialog).toHaveCount(0);
 

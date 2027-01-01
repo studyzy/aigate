@@ -1956,12 +1956,14 @@ function StrategyFieldInput({
     // 其余 json 字段保存策略的复合配置，用文本域承接原始 JSON（未知字段不丢编辑能力）。
     return (
       <Field label={title} hint={description}>
-        <Textarea
-          className="h-28 w-full font-mono text-xs"
-          value={String(value ?? "")}
-          onChange={(value) => onChange(String(value))}
-          data-testid={"strategy-field-" + field.key}
-        />
+        {/* TDesign Textarea 把 className 同时挂在 wrapper 与内层 textarea 上，布局与字体用后代变体提高优先级。 */}
+        <div className="[&_textarea]:h-28 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+          <Textarea
+            value={String(value ?? "")}
+            onChange={(value) => onChange(String(value))}
+            data-testid={"strategy-field-" + field.key}
+          />
+        </div>
       </Field>
     );
   }

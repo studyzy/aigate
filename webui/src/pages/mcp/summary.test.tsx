@@ -15,7 +15,7 @@ import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatLatency, formatNumber, todayISO } from "@/lib/format";
 import { MeContext } from "@/components/MeContext";
-import { changeDateTime } from "@/test/tdesign";
+import { changeDateTime, changeInput } from "@/test/tdesign";
 
 import { MCPSummaryPage } from "./summary";
 import { MCPPage } from "./index";
@@ -385,7 +385,7 @@ describe("MCPSummaryPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
     expect(within(drawer).queryByLabelText("Spec path")).toBeNull();
     expect(within(drawer).queryByLabelText("Base URL")).toBeNull();
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
+    await changeInput(within(drawer).getByLabelText("Name"), "draft");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

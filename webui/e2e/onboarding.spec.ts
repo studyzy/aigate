@@ -52,10 +52,12 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   // 新建默认策略按 Tab 分类决定：这个用例要走 decision（自动路由），先切到自动 Tab。
   await openModelServices(page);
   const serviceDialog = await openAutoNewService(page);
-  await serviceDialog.getByTestId("service-model-name").fill("e2e-chat");
-  await serviceDialog.getByTestId("service-model-display-name").fill("E2E chat");
-  await expect(serviceDialog.getByTestId("service-model-strategy")).toHaveValue("decision");
-  await serviceDialog.getByTestId("strategy-field-decision_model_id").selectOption(String(decisionModelID));
+  await serviceDialog.getByTestId("service-model-name").locator("input").fill("e2e-chat");
+  await serviceDialog.getByTestId("service-model-display-name").locator("input").fill("E2E chat");
+  await expect(serviceDialog.getByTestId("service-model-strategy").locator("input")).toHaveValue(
+    "Decision model routing",
+  );
+  await chooseSelect(page, { testId: "strategy-field-decision_model_id" }, new RegExp("^#" + decisionModelID + " ·"));
   await serviceDialog.getByRole("button", { name: "Save" }).click();
   await expect(serviceDialog).toHaveCount(0);
 
@@ -67,13 +69,10 @@ test("guides an empty install to a working key", async ({ page, request }) => {
   await serviceRow.getByRole("button", { name: "Routing settings" }).click();
   const targetsDialog = page.getByRole("dialog", { name: /Routing settings/ });
   await expect(targetsDialog.getByTestId("tier-card-simple")).toBeVisible();
-  await expect(
-    targetsDialog.getByTestId("tier-add-model-simple").locator(`option[value="${upstreamID}"]`),
-  ).toHaveCount(1);
-  await targetsDialog.getByTestId("tier-add-model-simple").selectOption(String(upstreamID));
+  await chooseSelect(page, { testId: "tier-add-model-simple" }, new RegExp("\\(#" + upstreamID + "\\)$"));
   await expect(targetsDialog.getByTestId(/^tier-target-\d+$/).first()).toBeVisible();
   // 抽屉的 × 与底部按钮都叫 Close，用 Escape 关闭避免 strict mode 冲突。
-  await page.keyboard.press("Escape");
+  await targetsDialog.press("Escape");
   await expect(targetsDialog).toHaveCount(0);
 
   await page.getByRole("link", { name: "Users" }).click();
