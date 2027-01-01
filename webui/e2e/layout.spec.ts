@@ -97,3 +97,18 @@ test("opens a drawer as a dialog and closes it with Escape", async ({ page }) =>
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
+
+test("closes an open drawer with Escape after focus falls to document.body", async ({ page }) => {
+  await login(page);
+  await page.getByRole("link", { name: "Providers", exact: true }).click();
+  await page.getByRole("button", { name: "New provider" }).first().click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  // 复现 Task 26 评审所记缺口：焦点不在弹层根（落到 body）时 Esc 仍需关闭弹层。
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+});

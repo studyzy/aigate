@@ -1,27 +1,34 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 
-// 模块级计数：跟踪当前打开态的本重构 TDesign 弹层（Drawer/Dialog 适配器）。
-// 旧 useModalA11y 的 Esc 处理据此让位给视觉层级更高的新弹层，避免一次 Esc 关两层。
-let openCount = 0;
+// 模块级栈：跟踪当前打开态的本重构 TDesign 弹层（Drawer/Dialog 适配器）。
+// hasOpenTdOverlay 供 useFullscreenEsc 让位；isTopTdOverlay 供焦点落出弹层时的 Esc 兜底只关最上层。
+const overlayStack: symbol[] = [];
 
-export function acquireTdOverlay(): () => void {
-  openCount += 1;
+export function acquireTdOverlay(token: symbol = Symbol("td-overlay")): () => void {
+  overlayStack.push(token);
   let released = false;
   return () => {
     if (!released) {
       released = true;
-      openCount = Math.max(0, openCount - 1);
+      const index = overlayStack.indexOf(token);
+      if (index !== -1) overlayStack.splice(index, 1);
     }
   };
 }
 
 export function hasOpenTdOverlay(): boolean {
-  return openCount > 0;
+  return overlayStack.length > 0;
 }
 
-export function useTdOverlayRegistration(open: boolean): void {
+export function isTopTdOverlay(token: symbol): boolean {
+  return overlayStack[overlayStack.length - 1] === token;
+}
+
+export function useTdOverlayRegistration(open: boolean): symbol | null {
+  const token = useMemo(() => Symbol("td-overlay"), []);
   useEffect(() => {
     if (!open) return;
-    return acquireTdOverlay();
-  }, [open]);
+    return acquireTdOverlay(token);
+  }, [open, token]);
+  return open ? token : null;
 }

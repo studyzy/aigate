@@ -5,6 +5,7 @@ import { CloseIcon } from "tdesign-icons-react";
 import { useI18n } from "@/i18n";
 import { useRestoreFocus } from "./useRestoreFocus";
 import { useTdOverlayRegistration } from "./overlayStack";
+import { useOverlayEscFallback } from "./useOverlayEscFallback";
 
 export interface DialogProps {
   open: boolean;
@@ -44,7 +45,8 @@ export function Dialog({
   useRestoreFocus(open, () =>
     innerRef.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? null,
   );
-  useTdOverlayRegistration(open);
+  const overlayToken = useTdOverlayRegistration(open);
+  useOverlayEscFallback(open, overlayToken, onClose);
 
   function captureEscape(e: KeyboardEvent<HTMLDivElement>): void {
     if (e.key !== "Escape") return;

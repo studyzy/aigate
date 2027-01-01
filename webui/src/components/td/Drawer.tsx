@@ -5,6 +5,7 @@ import { CloseIcon } from "tdesign-icons-react";
 import { useI18n } from "@/i18n";
 import { useRestoreFocus } from "./useRestoreFocus";
 import { useTdOverlayRegistration } from "./overlayStack";
+import { useOverlayEscFallback } from "./useOverlayEscFallback";
 
 export interface DrawerProps {
   open: boolean;
@@ -62,7 +63,8 @@ export function Drawer({
   }
 
   useRestoreFocus(open, () => panelRef.current);
-  useTdOverlayRegistration(open);
+  const overlayToken = useTdOverlayRegistration(open);
+  useOverlayEscFallback(open, overlayToken, onClose);
 
   // TDesign Portal 在自己的 effect 后才渲染 children，且 Drawer 以 open=true 初始挂载时 CSSTransition 不触发 onEntered，
   // 因此 useRestoreFocus 首次 effect 时 panelRef 仍为 null；面板挂载后补一次聚焦，保证初始打开也能聚焦并响应 Esc（Esc 监听在 .t-drawer 根）。

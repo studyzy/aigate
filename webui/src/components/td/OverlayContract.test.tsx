@@ -4,17 +4,17 @@ const ORIGINAL_NODE_ENV = vi.hoisted(() => {
   return original;
 });
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect, useState } from "react";
 import { Select } from "tdesign-react";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { pressEscape } from "@/test/tdesign";
 import { useFullscreenEsc } from "@/components/useFullscreenEsc";
 import { ToastProvider, useToast } from "@/components/ui/Toast";
-import { useModalA11y } from "@/components/ui/useModalA11y";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Dialog } from "./Dialog";
 import { Drawer } from "./Drawer";
+import { hasOpenTdOverlay } from "./overlayStack";
 
 afterAll(() => { process.env.NODE_ENV = ORIGINAL_NODE_ENV; });
 afterEach(() => cleanup());
@@ -219,6 +219,40 @@ describe("Toast layer contract", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Failed inside dialog");
     expect(alert.closest(".fixed")).toBe(layer);
+    // 视觉由 TDesign Message 渲染（主题类），role/aria-live 由外层 wrapper 保留。
+    expect(status.querySelector(".t-message.t-is-success")).not.toBeNull();
+    expect(alert.querySelector(".t-message.t-is-error")).not.toBeNull();
+    expect(layer).toHaveAttribute("aria-live", "polite");
+  });
+
+  it("auto-dismisses a toast after 4s via outer state while TDesign Message duration is disabled", async () => {
+    vi.useFakeTimers();
+    try {
+      function Trigger() {
+        const toast = useToast();
+        return <button type="button" onClick={() => toast("Saved briefly", "success")}>Trigger</button>;
+      }
+      render(
+        <ToastProvider>
+          <Trigger />
+        </ToastProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Trigger" }));
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent("Saved briefly");
+      expect(status.querySelector(".t-message.t-is-success")).not.toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(3999);
+      });
+      expect(screen.getByRole("status")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.queryByRole("status")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -318,16 +352,24 @@ describe("Overlay keyboard and cross-stack contract", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
-  it("one Escape closes only the new Dialog while an old useModalA11y modal stays open", async () => {
+  it("one Escape closes only the new Dialog while a legacy window-level modal stays open", async () => {
     const legacyOnClose = vi.fn();
     const dialogOnClose = vi.fn();
-    function LegacyModal() {
-      const ref = useModalA11y<HTMLDivElement>(true, legacyOnClose);
-      return <div ref={ref} role="dialog" aria-label="legacy-modal" tabIndex={-1}>legacy</div>;
+    // 旧窗口级弹层的让位行为：有打开态 TDesign 弹层时忽略 Escape（与旧 useModalA11y 契约一致）。
+    function LegacyWindowModal() {
+      useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+          if (e.key !== "Escape" || hasOpenTdOverlay()) return;
+          legacyOnClose();
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+      }, []);
+      return <div role="dialog" aria-label="legacy-modal" tabIndex={-1}>legacy</div>;
     }
     render(
       <>
-        <LegacyModal />
+        <LegacyWindowModal />
         <Dialog open title="New dialog" ariaLabel="New dialog" onClose={dialogOnClose}>
           <p>new body</p>
         </Dialog>
@@ -342,28 +384,101 @@ describe("Overlay keyboard and cross-stack contract", () => {
     expect(screen.getByRole("dialog", { name: "legacy-modal" })).toBeInTheDocument();
   });
 
-  it("Escape dispatched on the legacy modal is yielded to the open new Dialog", async () => {
-    const legacyOnClose = vi.fn();
-    const dialogOnClose = vi.fn();
-    function LegacyModal() {
-      const ref = useModalA11y<HTMLDivElement>(true, legacyOnClose);
-      return <div ref={ref} role="dialog" aria-label="legacy-modal" tabIndex={-1}>legacy</div>;
+  it("useFullscreenEsc yields Escape while a TDesign Dialog is open and exits fullscreen after it closes", async () => {
+    const onExit = vi.fn();
+    function Harness() {
+      const [fullscreen, setFullscreen] = useState(false);
+      const [dialogOpen, setDialogOpen] = useState(false);
+      useFullscreenEsc(fullscreen, () => {
+        onExit();
+        setFullscreen(false);
+      });
+      return (
+        <>
+          <button type="button" onClick={() => setFullscreen(true)}>Enter fullscreen</button>
+          <button type="button" onClick={() => setDialogOpen(true)}>Open dialog</button>
+          {fullscreen ? <div data-testid="fullscreen-active">fullscreen</div> : null}
+          <Dialog open={dialogOpen} title="Nested dialog" ariaLabel="Nested dialog" onClose={() => setDialogOpen(false)}>
+            <p>dialog body</p>
+          </Dialog>
+        </>
+      );
     }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Enter fullscreen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open dialog" }));
+    const dialog = await screen.findByRole("dialog", { name: "Nested dialog" });
+    await waitFocusInOverlay(dialog);
+
+    await pressEscape();
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Nested dialog" })).toBeNull(), { timeout: 3000 });
+    expect(onExit).not.toHaveBeenCalled();
+    expect(screen.getByTestId("fullscreen-active")).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("fullscreen-active")).toBeNull();
+  });
+
+  it("window-level Escape fallback closes a Dialog when focus falls to document.body", async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open title="Fallback dialog" ariaLabel="Fallback dialog" onClose={onClose}>
+        <p>fallback body</p>
+      </Dialog>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Fallback dialog" });
+    await waitFocusInOverlay(dialog);
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("window-level Escape fallback closes a Drawer when focus is on an element outside the overlay", async () => {
+    const onClose = vi.fn();
     render(
       <>
-        <LegacyModal />
-        <Dialog open title="New dialog" ariaLabel="New dialog" onClose={dialogOnClose}>
-          <p>new body</p>
-        </Dialog>
+        <button type="button">external trigger</button>
+        <Drawer open title="Fallback drawer" onClose={onClose}>
+          <p>drawer body</p>
+        </Drawer>
       </>,
     );
-    const dialog = await screen.findByRole("dialog", { name: "New dialog" });
+    const drawer = await screen.findByRole("dialog", { name: "Fallback drawer" });
+    await waitFocusInOverlay(drawer);
+    const external = screen.getByRole("button", { name: "external trigger" });
+    external.focus();
+    expect(document.activeElement).toBe(external);
+
+    fireEvent.keyDown(external, { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("window-level fallback does not double-fire onClose when Escape is pressed inside an open Dialog", async () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open title="Single fire" ariaLabel="Single fire" onClose={onClose}>
+        <button type="button">inside</button>
+      </Dialog>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Single fire" });
     await waitFocusInOverlay(dialog);
-    const legacy = screen.getByRole("dialog", { name: "legacy-modal" });
-    legacy.focus();
-    fireEvent.keyDown(legacy, { key: "Escape", code: "Escape" });
-    expect(legacyOnClose).not.toHaveBeenCalled();
-    expect(dialogOnClose).not.toHaveBeenCalled();
+    screen.getByRole("button", { name: "inside" }).focus();
+    fireEvent.keyDown(screen.getByRole("button", { name: "inside" }), { key: "Escape", code: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("window-level fallback does not double-fire onCancel on ConfirmDialog when Escape is pressed inside", async () => {
+    const onCancel = vi.fn();
+    const onConfirm = vi.fn();
+    render(<ConfirmDialog open title="Single cancel" onConfirm={onConfirm} onCancel={onCancel} />);
+    const dlg = await screen.findByRole("alertdialog", { name: "Single cancel" });
+    await waitFocusInOverlay(dlg);
+    await pressEscape();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it("Escape closes an open Drawer without exiting fullscreen", async () => {
