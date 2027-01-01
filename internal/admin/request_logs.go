@@ -38,6 +38,7 @@ type requestLogRow struct {
 	APIKeyHash            string    `json:"api_key_hash"`
 	Username              string    `json:"username"`
 	KeyName               string    `json:"key_name"`
+	Agent                 string    `json:"agent"`
 	PromptTokens          int64     `json:"prompt_tokens"`
 	CompletionTokens      int64     `json:"completion_tokens"`
 	PromptCacheReadTokens int64     `json:"prompt_cache_read_tokens"`
@@ -53,7 +54,7 @@ type requestLogRow struct {
 
 // requestLogDetail 在列表行之上补出两个正文列与两个头列，供详情接口返回完整 Entry。
 // 嵌入的 requestLogRow 让详情与列表的字段口径永远一致；username / key_name 由
-// enrichRequestLogRows 补齐，token / 费用 / provider 由 enrichUsageRows 补齐。
+// enrichRequestLogRows 补齐，agent / token / 费用 / provider 由 enrichUsageRows 补齐。
 type requestLogDetail struct {
 	requestLogRow
 	RequestBody     string `json:"request_body"`
@@ -136,13 +137,14 @@ func enrichRequestLogRows(rows []requestLogRow, keys []model.APIKey, users []mod
 	}
 }
 
-// applyUsageLog 把用量行的 token、费用与服务商写入请求日志行。
+// applyUsageLog 把用量行的 token、费用、服务商与 agent 写入请求日志行。
 func applyUsageLog(row *requestLogRow, u *model.LLMUsageLog) {
 	row.PromptTokens = int64(u.PromptTokens)
 	row.CompletionTokens = int64(u.CompletionTokens)
 	row.PromptCacheReadTokens = int64(u.PromptCacheReadTokens)
 	row.CostPlatformNanos = strconv.FormatInt(u.CostPlatformNanos, 10)
 	row.Provider = u.Provider
+	row.Agent = u.Agent
 }
 
 // matchUsageLogsByTime 按请求日志的完成时间与耗时做最近匹配（仅用于无 request_id 的历史行回退），

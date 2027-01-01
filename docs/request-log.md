@@ -258,7 +258,7 @@ registered **only when a plugin is enabled**; both sit behind the existing admin
 subtree (admin role required). The list returns `{"logs":[...],"total":N,"page":P,"page_size":S}`:
 each plugin `Row` (metadata only — no bodies or headers) plus admin-plane derived fields:
 `username` / `key_name` resolved from `api_key_hash` against current keys/users, and
-`prompt_tokens` / `completion_tokens` / `prompt_cache_read_tokens` / `cost_platform_nanos` /
+`agent` / `prompt_tokens` / `completion_tokens` / `prompt_cache_read_tokens` / `cost_platform_nanos` /
 `provider` enriched from the matching usage log by completion time and latency (empty or
 `0` when unmatched). The detail returns the full `Entry` (the Row plus `request_body`,
 `response_body`, `request_headers`, `response_headers`); it does not add the derived

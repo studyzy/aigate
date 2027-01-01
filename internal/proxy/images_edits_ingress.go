@@ -169,12 +169,11 @@ func (h *Handler) handleImageEdits(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindImage)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindImage)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
 	h.forwardImageEdits(w, r, key, resolved, reqBody, body, contentType, start, model.ModelTypeImages)

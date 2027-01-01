@@ -106,7 +106,7 @@ func realtimeDesiredProtocol(kind IngressKind) string {
 
 // admitRealtime 复用配额与密钥限流准入 core：配额估算对实时 kind 为 0，
 // 限流侧 TPM 预留仍至少为 1，配额超限事件与软告警语义与 HTTP 入口一致。
-// 调用方成功后必须把两个 state 挂到会话 ctx 并在会话结束时退款/结算；
+// 调用方成功后必须把句柄挂到会话 ctx 并在会话结束时退款/结算；
 // 上游桶占用另由 reserveRealtimeUpstream 在同一 ctx 上完成。
 func (h *Handler) admitRealtime(
 	ctx context.Context,
@@ -114,20 +114,20 @@ func (h *Handler) admitRealtime(
 	resolved *model.Resolved,
 	reqBody map[string]any,
 	kind IngressKind,
-) (*quotaState, *rateLimitState, *admissionFailure) {
+) (*admission, *admissionFailure) {
 	qst, status, failure := h.admitQuotaCore(ctx, key, resolved, reqBody, kind)
 	if failure != nil {
 		if status != nil {
 			emitQuotaExceeded(key, resolved, *status)
 		}
-		return nil, nil, failure
+		return nil, failure
 	}
 	st, failure := h.admitKeyRateLimitCore(ctx, key, resolved, reqBody, kind)
 	if failure != nil {
 		qst.refundUnsettled(ctx)
-		return nil, nil, failure
+		return nil, failure
 	}
-	return qst, st, nil
+	return &admission{quota: qst, rate: st}, nil
 }
 
 // reserveRealtimeUpstream 为选中的上游占一次请求（复用 nextAttemptTarget 的等价 helper），

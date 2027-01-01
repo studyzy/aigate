@@ -83,12 +83,11 @@ func (h *Handler) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindEmbedding)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindEmbedding)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
 	h.forwardEmbeddings(w, r, key, resolved, reqBody, modifiedBody, start, model.ModelTypeEmbeddings)

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import Markdown from "react-markdown";
 import { useSearchParams } from "react-router-dom";
@@ -16,10 +16,13 @@ import type {
 } from "@/api/types";
 import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
+import { EntityIcon } from "@/components/EntityIcon";
 import { CopyIconButton, JsonViewer } from "@/components/ui/JsonViewer";
 import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
+import { AgentIconsContext } from "@/lib/agentIcons";
+import { resolveAgentIcon } from "@/lib/brandIcons";
 import { formatDateTime, formatLatency, formatNanos, formatNumber, toLocalInput } from "@/lib/format";
 import { extractResponseText, formatResponseJson } from "@/lib/responseText";
 
@@ -449,6 +452,7 @@ function LogDetail({
 
 export function RequestLogsPage() {
   const { t } = useI18n();
+  const customIcons = useContext(AgentIconsContext);
   const [params, setParams] = useSearchParams();
   const rawPage = Number(params.get("page") ?? "1");
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
@@ -516,6 +520,10 @@ export function RequestLogsPage() {
   (providerModels.data?.models ?? []).forEach((m) =>
     providerModelNames.set(m.id, m.model_name || m.model_id),
   );
+  const providerModelProviders = new Map<number, string>();
+  (providerModels.data?.models ?? []).forEach((m) =>
+    providerModelProviders.set(m.id, m.provider || ""),
+  );
   const settings = useQuery({
     queryKey: ["settings"],
     queryFn: () => api<{ platform_currency: string }>("/admin/settings"),
@@ -569,6 +577,14 @@ export function RequestLogsPage() {
     const name = providerModelNames.get(r.provider_model_id);
     return name ? `${name} (#${r.provider_model_id})` : `#${r.provider_model_id}`;
   };
+  const upstreamProviderLabel = (r: RequestLogRow) =>
+    providerModelProviders.get(r.provider_model_id) || r.provider || "";
+  // 缓存利用率 = 缓存命中 token / 输入 token；与用量页 cacheReadRatio 同口径。
+  const cacheHitRatioText = (r: RequestLogRow): string | null => {
+    if (r.prompt_tokens <= 0) return null;
+    const ratio = (r.prompt_cache_read_tokens * 100) / r.prompt_tokens;
+    return `${Number.isInteger(ratio) ? ratio.toFixed(0) : ratio.toFixed(1)}%`;
+  };
 
   const columns: TableProps<RequestLogRow>["columns"] = [
     {
@@ -583,21 +599,36 @@ export function RequestLogsPage() {
       ),
     },
     {
+      colKey: "agent",
+      title: t("requestLogs.agent"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) =>
+        row.agent ? (
+          <span title={row.agent} className="inline-flex items-center">
+            <EntityIcon icon={resolveAgentIcon(row.agent, customIcons)} />
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
       colKey: "model",
       title: t("requestLogs.model"),
       className: "whitespace-nowrap",
       cell: ({ row }) => (
-        <div className="flex min-w-0 flex-col">
-          <span className="max-w-[200px] truncate font-medium">{row.model || "—"}</span>
-          {row.provider ? <span className="text-xs text-slate-500">{row.provider}</span> : null}
-        </div>
+        <span className="block max-w-[200px] truncate font-medium">{row.model || "—"}</span>
       ),
     },
     {
       colKey: "upstreamModel",
       title: t("requestLogs.upstreamModel"),
       className: "whitespace-nowrap",
-      cell: ({ row }) => upstreamModelLabel(row),
+      cell: ({ row }) => (
+        <div className="flex min-w-0 flex-col">
+          <span className="max-w-[200px] truncate">{upstreamProviderLabel(row) || "—"}</span>
+          <span className="text-xs text-slate-500">{upstreamModelLabel(row)}</span>
+        </div>
+      ),
     },
     {
       colKey: "username",
@@ -621,6 +652,7 @@ export function RequestLogsPage() {
             <span title={t("requestLogs.completionTokens")}>↓{formatNumber(row.completion_tokens)}</span>
             <span className="text-slate-500" title={t("requestLogs.cacheReadTokens")}>
               ↺{formatNumber(row.prompt_cache_read_tokens)}
+              {cacheHitRatioText(row) ? ` (${cacheHitRatioText(row)})` : null}
             </span>
           </div>
         ) : (

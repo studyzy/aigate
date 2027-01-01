@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/tencentcloud/aigate/internal/callback"
-	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
 	"github.com/tencentcloud/aigate/internal/logger"
@@ -293,12 +292,11 @@ func (h *Handler) handleGeminiModels(w http.ResponseWriter, r *http.Request) {
 	resolvedOpenAIBody["stream"] = isStream
 
 	// 配额与限流准入：句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, resolvedOpenAIBody, KindChat)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, resolvedOpenAIBody, KindChat)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 12. 护栏 pre_call：mask 或控制键剥离后重建 rawBody 与桥接 openAIBody。
 	pre, ok := h.runGeminiPreCall(w, r, key, resolved, reqMap, rawBody, resolvedOpenAIBody, modelName, isStream)
@@ -422,6 +420,8 @@ type geminiPreCallResult struct {
 
 // runGeminiPreCall 在 prepareForward、配额与限流准入之后、forwardGeminiWithFallback 之前执行。
 // ok=false 表示已写出 Gemini 错误响应，调用方必须直接 return（不得调用 arrW.Finish）。
+// 共享流程在 precall.go 的 runPreCall；剥离只改 reqBody map，不改入站 rawBody 字节，
+// 必须与 mask 结果一起重建（重转失败绝不回退未脱敏的 resolvedOpenAIBody）。
 func (h *Handler) runGeminiPreCall(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -437,96 +437,13 @@ func (h *Handler) runGeminiPreCall(
 	if h.guardrails == nil {
 		return out, true
 	}
-
-	sessionID := sessionIDFrom(r, reqBody)
-	if s, ok := reqBody["sessionId"].(string); ok && s != "" {
-		sessionID = s
-	}
-	meta := guardrail.Meta{
-		RequestID:        guardrailRequestID(w),
-		Route:            "gemini.generate",
-		Event:            guardrail.EventPreCall,
-		InputType:        "request",
-		Stream:           isStream,
-		APIKeyID:         key.ID,
-		UserID:           key.UserID,
-		GroupID:          key.GroupID,
-		Model:            primary.ModelID,
-		ServiceModelName: primary.ServiceModelName,
-		ServiceModelID:   primary.ServiceModelID,
-		Guardrails:       namedGuardrailsFromBody(reqBody),
-		SessionID:        sessionID,
+	meta, dec, stripped, surface, ok := h.runPreCall(w, r, key, primary, reqBody, isStream, geminiPreCallAdapter())
+	if !ok {
+		return geminiPreCallResult{}, false
 	}
 	out.meta = meta
 
-	// 剥离控制键只改 reqBody map，不改入站 rawBody 字节；必须与 mask 结果一起重建。
-	stripped := guardrail.StripGuardrailMetadata(reqBody)
-	if guardrail.StripSessionIDMetadata(reqBody) {
-		stripped = true
-	}
-	surface := guardrail.NewGeminiRequestSurface(reqBody)
-	defer submitGuardrailRequestLogCopy(h.guardrails, meta, reqBody)
-
-	dec, err := h.guardrails.Before(r.Context(), surface, meta)
-	if err != nil {
-		status, _, message := guardrailErrorResponse(err)
-		logger.Warn("guardrail pre_call failed",
-			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
-		emitGuardrailEngineError(meta, err)
-		if !isStream {
-			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-		}
-		writeGeminiError(w, status, message)
-		return geminiPreCallResult{}, false
-	}
-
-	setGuardrailNamesHeader(w.Header(), dec)
-	emitGuardrailDecisionEvents(meta, dec)
-	if !isStream && dec != nil {
-		setGuardrailOutcomeHeader(w.Header(), dec.Action)
-	}
-
-	if dec != nil && dec.Action == guardrail.ActionBlock {
-		writeGeminiError(w, http.StatusBadRequest, guardrailBlockedMessage(dec))
-		return geminiPreCallResult{}, false
-	}
-	if dec != nil && dec.Action == guardrail.ActionError {
-		logger.Warn("guardrail pre_call unavailable, failing closed",
-			"request_id", meta.RequestID, "route", meta.Route,
-			"guardrail", firstGuardrailName(dec))
-		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-			requestID:     meta.RequestID,
-			guardrailName: firstGuardrailName(dec),
-			kind:          firstGuardrailKind(dec),
-			stage:         string(guardrail.EventPreCall),
-			model:         meta.Model,
-			errorType:     errorTypeEvaluateFailed,
-		})
-		if !isStream {
-			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-		}
-		writeGeminiError(w, http.StatusServiceUnavailable,
-			fmt.Sprintf("%s: %s", msgGuardrailUnavailable, firstGuardrailName(dec)))
-		return geminiPreCallResult{}, false
-	}
-
 	masked := dec != nil && dec.Action == guardrail.ActionMask
-	if masked {
-		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			logger.Error("guardrail pre_call rewrite rejected",
-				"error", err, "request_id", meta.RequestID)
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: meta.Model, errorType: errorTypeRewriteFailed,
-			})
-			if !isStream {
-				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-			}
-			writeGeminiError(w, http.StatusBadRequest, msgGuardrailRewriteError)
-			return geminiPreCallResult{}, false
-		}
-	}
-
 	if masked || stripped {
 		newRaw, err := surface.Bytes()
 		var rb map[string]any
@@ -540,10 +457,7 @@ func (h *Handler) runGeminiPreCall(
 			}
 			logger.Error("guardrail gemini body rebuild rejected",
 				"error", err, "request_id", meta.RequestID)
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: meta.Model, errorType: errorTypeRewriteFailed,
-			})
+			emitGuardrailRewriteFailedEvent(meta, meta.Model)
 			if !isStream {
 				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
 			}

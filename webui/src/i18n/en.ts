@@ -555,6 +555,7 @@ export const en = {
   "requestLogs.apiKey": "API key",
   "requestLogs.allKeys": "All keys",
   "requestLogs.model": "Model",
+  "requestLogs.agent": "Agent",
   "requestLogs.providerModelId": "Upstream model ID",
   "requestLogs.upstreamModel": "Upstream model",
   "requestLogs.path": "Path",

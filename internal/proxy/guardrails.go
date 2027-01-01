@@ -449,36 +449,10 @@ func sessionIDFrom(r *http.Request, body map[string]any) string {
 	return id
 }
 
-func guardrailMetaForChat(
-	w http.ResponseWriter,
-	key *model.APIKey,
-	resolved *model.Resolved,
-	isStreaming bool,
-	named []string,
-	sessionID string,
-) guardrail.Meta {
-	return guardrail.Meta{
-		RequestID:        guardrailRequestID(w),
-		Route:            chatRoute,
-		Event:            guardrail.EventPreCall,
-		InputType:        "request",
-		Stream:           isStreaming,
-		APIKeyID:         key.ID,
-		UserID:           key.UserID,
-		GroupID:          key.GroupID,
-		Model:            resolved.ModelID,
-		ServiceModelName: resolved.ServiceModelName,
-		ServiceModelID:   resolved.ServiceModelID,
-		Guardrails:       named,
-		SessionID:        sessionID,
-	}
-}
-
-// namedGuardrailsFromBody 读取 metadata.guardrails 点名的护栏名。
-//
 // 契约（设计 §5.1）：只点名启用，不提供任何关闭键。读取后必须剥离该键——
 // 剥离由 guardrail.StripGuardrailMetadata 在 reqBody 上完成，本函数只负责取值。
 // 非字符串元素忽略（JSON 已被解析成 any，脏数据不该变成 500）。
+// namedGuardrailsFromBody 读取 metadata.guardrails 点名的护栏名。
 func namedGuardrailsFromBody(body map[string]any) []string {
 	metadata, ok := body["metadata"].(map[string]any)
 	if !ok {
@@ -591,9 +565,9 @@ type chatPreCallResult struct {
 }
 
 // runChatPreCall 在 prepareForward 之后执行 chat 的 pre_call 护栏。
-//
-// 返回值 ok=false 表示已写出响应、调用方必须 return。引擎为 nil 时原样返回入参
-// （decided=false），调用方走原有路径，行为与未接入护栏完全一致。
+// 返回 ok=false 表示已写出响应、调用方必须 return；引擎为 nil 时原样返回入参，
+// 行为与未接入护栏完全一致。共享流程在 precall.go 的 runPreCall，本函数只提供
+// chat 入口的差异（strip 后重建 body、mask 后重建 body、流式 buffer 的 writeOutcome）。
 func (h *Handler) runChatPreCall(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -606,126 +580,33 @@ func (h *Handler) runChatPreCall(
 	if h.guardrails == nil {
 		return chatPreCallResult{body: modifiedBody}, true
 	}
-	ctx := r.Context()
 
-	// 1. 读取 metadata 点名的护栏（只点名启用，无关闭键）与会话标识。
-	named := namedGuardrailsFromBody(reqBody)
-	sessionID := sessionIDFrom(r, reqBody)
-	// 2. 剥离控制键：读完后必须从转发 body 删掉，否则严格上游会因未知 metadata 键 400。
-	//    剥离与 mask 回写共用同一次重新 marshal（下面的 rebuild 只在需要时执行一次）。
-	modified := false
-	if guardrail.StripGuardrailMetadata(reqBody) {
-		modified = true
-	}
-	if guardrail.StripSessionIDMetadata(reqBody) {
-		modified = true
-	}
-	if modified {
+	// strip 后重建：必须在 Before 之前把剥离了控制键的 reqBody 重新序列化，
+	// 否则严格上游会因未知 metadata 键 400。
+	afterStrip := func(w http.ResponseWriter, stripped bool) bool {
+		if !stripped {
+			return true
+		}
 		body := h.rebuildChatBody(reqBody, key, resolved)
 		if body == nil {
 			// marshal 失败返回 nil：把 nil 当 body 传给 provider 会得到无声的 400。
 			httpx.WriteError(w, http.StatusInternalServerError, msgInternalError)
-			return chatPreCallResult{}, false
+			return false
 		}
 		modifiedBody = body
+		return true
 	}
-
-	meta := guardrailMetaForChat(w, key, resolved, isStreaming, named, sessionID)
-	surface := guardrail.NewChatRequestSurface(reqBody)
-	// logging_only 的请求副本在 pre_call 之后投递（§5.5）：defer 覆盖 block/error 等
-	// 全部提前返回，被拒绝的请求也只跑请求侧；副本只含字符串，不持有 Surface 引用。
-	defer submitGuardrailRequestLogCopy(h.guardrails, meta, reqBody)
-	// 结论确定时（非流式，或流式 buffer 模式）才写 Outcome；判据是入口是否 buffer，
-	// 不是 Observe 返回的 Decision。流式 observe 下结论只在流结束后产生，不写。
-	writeOutcome := !isStreaming || h.guardrails.StreamModeFor(meta) == guardrail.StreamModeBuffer
-	dec, err := h.guardrails.Before(ctx, surface, meta)
-	if err != nil {
-		status, typ, message := guardrailErrorResponse(err)
-		logger.Warn("guardrail pre_call failed",
-			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
-		emitGuardrailEngineError(meta, err)
-		if writeOutcome {
-			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-		}
-		writeGuardrailError(w, status, guardrailErrorDetail{
-			Type: typ, Message: message, Stage: string(guardrail.EventPreCall),
-		})
-		// 被 pre_call 拦截的请求不记主请求用量（§5.7）：未产生上游调用。
-		return chatPreCallResult{}, false
-	}
-
-	// 4.4 X-AIGate-Guardrails：pre_call 执行过的护栏名（按 ID 升序）。
-	setGuardrailNamesHeader(w.Header(), dec)
-	emitGuardrailDecisionEvents(meta, dec)
-	if writeOutcome && dec != nil {
-		setGuardrailOutcomeHeader(w.Header(), dec.Action)
-	}
-
-	if dec != nil && dec.Action == guardrail.ActionBlock {
-		writeGuardrailError(w, http.StatusBadRequest, guardrailErrorDetail{
-			Type:          guardrailViolationType,
-			Message:       guardrailBlockedMessage(dec),
-			GuardrailName: firstGuardrailName(dec),
-			GuardrailKind: firstGuardrailKind(dec),
-			Stage:         string(guardrail.EventPreCall),
-			Categories:    decisionCategories(dec),
-		})
-		// 被 pre_call 拦截的请求不记主请求用量（§5.7）：未产生上游调用。
-		return chatPreCallResult{}, false
-	}
-
-	// 护栏自身失败且 fail_closed：引擎把它聚合成 ActionError（不是 error 返回，
-	// 因为那是「契约违约」的通道）。必须按 §5.6 回 503 guardrail_unavailable，
-	// 绝不能落到末尾按 allow 放行——否则 fail_closed 退化成 fail_open，
-	// 未脱敏内容会被直送上游。这一支与 post_call 侧（guardrail_sink.go 的
-	// ActionError 分支）必须对称。
-	if dec != nil && dec.Action == guardrail.ActionError {
-		logger.Warn("guardrail pre_call unavailable, failing closed",
-			"request_id", meta.RequestID, "route", meta.Route,
-			"guardrail", firstGuardrailName(dec))
-		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-			requestID:     meta.RequestID,
-			guardrailName: firstGuardrailName(dec),
-			kind:          firstGuardrailKind(dec),
-			stage:         string(guardrail.EventPreCall),
-			model:         guardrailEventModel(meta),
-			errorType:     errorTypeEvaluateFailed,
-		})
-		writeGuardrailError(w, http.StatusServiceUnavailable, guardrailErrorDetail{
-			Type:          guardrailUnavailableType,
-			Message:       msgGuardrailUnavailable,
-			GuardrailName: firstGuardrailName(dec),
-			GuardrailKind: firstGuardrailKind(dec),
-			Stage:         string(guardrail.EventPreCall),
-		})
-		// 被 pre_call 拦截的请求不记主请求用量（§5.7）：未产生上游调用。
+	meta, dec, _, _, ok := h.runPreCall(w, r, key, resolved, reqBody, isStreaming, chatPreCallAdapter(afterStrip))
+	if !ok {
 		return chatPreCallResult{}, false
 	}
 
 	if dec != nil && dec.Action == guardrail.ActionMask {
-		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			logger.Error("guardrail pre_call rewrite rejected",
-				"error", err, "request_id", meta.RequestID)
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: guardrailEventModel(meta), errorType: errorTypeRewriteFailed,
-			})
-			if writeOutcome {
-				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-			}
-			writeGuardrailError(w, http.StatusInternalServerError, guardrailErrorDetail{
-				Type: "error", Message: msgGuardrailRewriteError, Stage: string(guardrail.EventPreCall),
-			})
-			return chatPreCallResult{}, false
-		}
 		body := h.rebuildChatBody(reqBody, key, resolved)
 		if body == nil {
-			// 同上：绝不能把 nil 当 body 转发（provider 会发出空 body，得到一个无声的 400）。
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: guardrailEventModel(meta), errorType: errorTypeRewriteFailed,
-			})
-			if writeOutcome {
+			// 绝不能把 nil 当 body 转发（provider 会发出空 body，得到一个无声的 400）。
+			emitGuardrailRewriteFailedEvent(meta, guardrailEventModel(meta))
+			if !isStreaming || h.guardrails.StreamModeFor(meta) == guardrail.StreamModeBuffer {
 				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
 			}
 			writeGuardrailError(w, http.StatusInternalServerError, guardrailErrorDetail{
@@ -735,11 +616,8 @@ func (h *Handler) runChatPreCall(
 		}
 		modifiedBody = body
 	}
-
 	return chatPreCallResult{body: modifiedBody, meta: meta, producedTokens: decisionProducedTokens(dec)}, true
 }
-
-// decisionProducedTokens 取聚合裁决里的令牌数；dec 为 nil（无命中/allow）时为 0。
 func decisionProducedTokens(dec *guardrail.Decision) int {
 	if dec == nil {
 		return 0

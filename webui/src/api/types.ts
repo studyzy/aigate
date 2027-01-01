@@ -1278,6 +1278,7 @@ export interface RequestLogRow {
   api_key_hash: string;
   username: string;
   key_name: string;
+  agent: string;
   prompt_tokens: number;
   completion_tokens: number;
   prompt_cache_read_tokens: number;

@@ -192,16 +192,15 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		writeRealtimeHTTPError(w, r, f)
 		return
 	}
-	qst, rst, f := h.admitRealtime(r.Context(), key, resolved, reqBody, KindRealtime)
+	adm, f := h.admitRealtime(r.Context(), key, resolved, reqBody, KindRealtime)
 	if f != nil {
 		writeRealtimeHTTPError(w, r, f)
 		return
 	}
 	// 会话 ctx 脱离 r.Context() 的取消（Upgrade 后 handler 返回即取消），但保留全部请求级值。
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
-	ctx := withQuotaState(withRateLimitState(context.WithoutCancel(r.Context()), rst), qst)
-	defer qst.refundUnsettled(r.Context())
-	defer rst.refundUnsettled(r.Context())
+	ctx := adm.bindContext(context.WithoutCancel(r.Context()))
+	defer adm.release(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindRealtime); f != nil {
 		writeRealtimeHTTPError(w, r, f)
 		return
@@ -225,14 +224,14 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 		Start:    time.Now(),
 		UsageID:  newSingleTurnKey(),
 		Ctx:      sessionCtx,
-		Quota:    qst,
-		Rate:     rst,
+		Quota:    adm.quota,
+		Rate:     adm.rate,
 		// 用量口径暂按连接内累计假设注入（仍是可注入策略，非定稿默认口径）：
 		// 真实凭据多轮会话验收挂起，验收后固定默认值并同步 §7 用例（§10.2 决议 3）。
 		Usage:  provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),
 		Cancel: cancel,
 	}
-	// 兜底：任何提前返回仍写唯一一行用量；正常退出由共享会话循环先按归类状态码结算。
+	// 兜底：任何提前返回仍写唯一一行用量；上游正常退出由共享会话循环先按归类状态码结算。
 	defer h.settleRealtimeSession(sess, http.StatusOK)
 	upstream, err := provider.DialRealtime(sessionCtx, &provider.Target{URL: resolved.URL, ModelID: resolved.ModelID, APIKey: resolved.APIKey, CustomHTTPHeaders: resolved.CustomHTTPHeaders}, resolved.ModelType)
 	if err != nil {
@@ -403,15 +402,14 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		geminiLiveReject(conn, f)
 		return
 	}
-	qst, rst, f := h.admitRealtime(baseCtx, key, resolved, reqBody, KindGeminiLive)
+	adm, f := h.admitRealtime(baseCtx, key, resolved, reqBody, KindGeminiLive)
 	if f != nil {
 		geminiLiveReject(conn, f)
 		return
 	}
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
-	ctx := withQuotaState(withRateLimitState(baseCtx, rst), qst)
-	defer qst.refundUnsettled(r.Context())
-	defer rst.refundUnsettled(r.Context())
+	ctx := adm.bindContext(baseCtx)
+	defer adm.release(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindGeminiLive); f != nil {
 		geminiLiveReject(conn, f)
 		return
@@ -428,8 +426,8 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		Start:    time.Now(),
 		UsageID:  newSingleTurnKey(),
 		Ctx:      sessionCtx,
-		Quota:    qst,
-		Rate:     rst,
+		Quota:    adm.quota,
+		Rate:     adm.rate,
 		// 用量口径暂按连接内累计假设注入（仍是可注入策略，非定稿默认口径）：
 		// 真实凭据多轮会话验收挂起，验收后固定默认值并同步 §7 用例（§10.2 决议 3）。
 		Usage:  provider.NewRealtimeUsageAccumulator(provider.RealtimeUsageCumulative),

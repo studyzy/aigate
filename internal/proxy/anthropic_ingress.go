@@ -38,7 +38,6 @@ import (
 	"github.com/tencentcloud/aigate/internal/agentcontext"
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/callback"
-	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/httpx"
 	"github.com/tencentcloud/aigate/internal/logger"
@@ -362,12 +361,11 @@ func (h *Handler) handleAnthropicMessages(w http.ResponseWriter, r *http.Request
 	isStream, _ := reqBody["stream"].(bool)
 
 	// 配额与限流准入：用定型后的 OpenAI 形状 body 估算，排在护栏 pre_call 之前；句柄挂 ctx 供记账结算
-	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, openAIBody, KindChat)
+	r, adm, ok := h.admitAndBind(w, r, key, resolved, openAIBody, KindChat)
 	if !ok {
 		return
 	}
-	defer qst.refundUnsettled(r.Context())
-	defer st.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 7. 护栏 pre_call（设计 §5.2）：引擎为 nil 时原样返回，后续路径与接入前一致。
 	pre, ok := h.runAnthropicPreCall(w, r, key, resolved, reqBody,
@@ -410,9 +408,9 @@ type anthropicPreCallResult struct {
 }
 
 // runAnthropicPreCall 在 prepareForward 之后、forwardAnthropicWithFallback 之前执行。
-//
-// 返回值 ok=false 表示已写出响应、调用方必须 return。引擎为 nil 时原样返回入参，
-// 调用方走原有路径，行为与未接入护栏完全一致。
+// 返回 ok=false 表示已写出响应、调用方必须 return；引擎为 nil 时原样返回入参，
+// 行为与未接入护栏完全一致。共享流程在 precall.go 的 runPreCall，本函数只做
+// Anthropic 的三个 body 重派生（mask 回写与 metadata 剥离都会改 reqBody）。
 func (h *Handler) runAnthropicPreCall(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -427,96 +425,13 @@ func (h *Handler) runAnthropicPreCall(
 	if h.guardrails == nil {
 		return out, true
 	}
-	meta := guardrail.Meta{
-		RequestID:        guardrailRequestID(w),
-		Route:            guardrailAnthropicRoute,
-		Event:            guardrail.EventPreCall,
-		InputType:        "request",
-		Stream:           isStream,
-		APIKeyID:         key.ID,
-		UserID:           key.UserID,
-		GroupID:          key.GroupID,
-		Model:            primary.ModelID,
-		ServiceModelName: primary.ServiceModelName,
-		ServiceModelID:   primary.ServiceModelID,
-		Guardrails:       namedGuardrailsFromBody(reqBody),
-		SessionID:        sessionIDFrom(r, reqBody),
+	meta, dec, stripped, surface, ok := h.runPreCall(w, r, key, primary, reqBody, isStream, anthropicPreCallAdapter())
+	if !ok {
+		return anthropicPreCallResult{}, false
 	}
 	out.meta = meta
 
-	// 读取点名（只点名启用，无关闭键）后剥离控制键：直通路径原样转发 rawBody，
-	// 不剥离就会把 metadata.guardrails 发给只接受 user_id 的 Anthropic 上游。
-	// session_id 只从 metadata 内剥离（不动顶层）。
-	stripped := guardrail.StripGuardrailMetadata(reqBody)
-	if guardrail.StripSessionIDMetadata(reqBody) {
-		stripped = true
-	}
-	surface := guardrail.NewAnthropicRequestSurface(reqBody)
-	// logging_only 的请求副本在 pre_call 之后投递（§5.5）：defer 覆盖 block/error
-	// 等全部提前返回，被拒绝的请求也只跑请求侧；副本只含字符串。
-	defer submitGuardrailRequestLogCopy(h.guardrails, meta, reqBody)
-	dec, err := h.guardrails.Before(r.Context(), surface, meta)
-	if err != nil {
-		status, _, message := guardrailErrorResponse(err)
-		logger.Warn("guardrail pre_call failed",
-			"error", err, "request_id", meta.RequestID, "route", meta.Route, "status", status)
-		emitGuardrailEngineError(meta, err)
-		if !isStream {
-			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-		}
-		writeAnthropicError(w, status, anthropicErrorKindForStatus(status), message)
-		return anthropicPreCallResult{}, false
-	}
-
-	setGuardrailNamesHeader(w.Header(), dec)
-	emitGuardrailDecisionEvents(meta, dec)
-	if !isStream && dec != nil {
-		setGuardrailOutcomeHeader(w.Header(), dec.Action)
-	}
-
-	if dec != nil && dec.Action == guardrail.ActionBlock {
-		writeAnthropicError(w, http.StatusBadRequest, kindInvalidRequestError, guardrailBlockedMessage(dec))
-		return anthropicPreCallResult{}, false
-	}
-	// 护栏自身失败且 fail_closed：不能落到末尾按 allow 放行，否则未脱敏内容直送上游。
-	if dec != nil && dec.Action == guardrail.ActionError {
-		logger.Warn("guardrail pre_call unavailable, failing closed",
-			"request_id", meta.RequestID, "route", meta.Route,
-			"guardrail", firstGuardrailName(dec))
-		emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-			requestID:     meta.RequestID,
-			guardrailName: firstGuardrailName(dec),
-			kind:          firstGuardrailKind(dec),
-			stage:         string(guardrail.EventPreCall),
-			model:         meta.Model,
-			errorType:     errorTypeEvaluateFailed,
-		})
-		if !isStream {
-			setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-		}
-		writeAnthropicError(w, http.StatusServiceUnavailable,
-			anthropicErrorKindForStatus(http.StatusServiceUnavailable),
-			fmt.Sprintf("%s: %s", msgGuardrailUnavailable, firstGuardrailName(dec)))
-		return anthropicPreCallResult{}, false
-	}
-
 	masked := dec != nil && dec.Action == guardrail.ActionMask
-	if masked {
-		if err := guardrail.ApplyDecision(surface, dec); err != nil {
-			logger.Error("guardrail pre_call rewrite rejected",
-				"error", err, "request_id", meta.RequestID)
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: meta.Model, errorType: errorTypeRewriteFailed,
-			})
-			if !isStream {
-				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
-			}
-			writeAnthropicError(w, http.StatusBadRequest, kindInvalidRequestError, msgGuardrailRewriteError)
-			return anthropicPreCallResult{}, false
-		}
-	}
-
 	// mask 回写与 metadata 剥离都会改 reqBody：三个 body 必须由新 rawBody 依次重派生，
 	// 否则直通路径发原文、转换路径发的还是 prepareForward 预生成的旧字节。
 	if masked || stripped {
@@ -525,10 +440,7 @@ func (h *Handler) runAnthropicPreCall(
 			// 转换失败按 fail_closed 返回 400，不允许带着未脱敏内容继续转发。
 			logger.Error("guardrail anthropic body rebuild rejected",
 				"error", err, "request_id", meta.RequestID)
-			emitGuardrailEvent(event.TypeGuardrailError, guardrailEventFields{
-				requestID: meta.RequestID, stage: string(guardrail.EventPreCall),
-				model: meta.Model, errorType: errorTypeRewriteFailed,
-			})
+			emitGuardrailRewriteFailedEvent(meta, meta.Model)
 			if !isStream {
 				setGuardrailOutcomeHeader(w.Header(), guardrail.ActionError)
 			}

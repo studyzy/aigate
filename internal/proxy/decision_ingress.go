@@ -120,12 +120,11 @@ func (h *Handler) handleDecision(w http.ResponseWriter, r *http.Request, kind in
 	}
 
 	// 配额准入（预占）：body 定型之后、发送与记账之前；请求 ctx 替换后后续记账可见预占。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindDecision)
+	r, adm, ok := h.admitQuotaBind(w, r, key, resolved, reqBody, KindDecision)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled(r.Context())
+	defer adm.release(r.Context())
 
 	// 5. 发送。实际发起上游请求时才记录上游模型（未启用请求日志时为空操作）。
 	requestlog.RecordProviderModel(r.Context(), resolved.ProviderModelID)
