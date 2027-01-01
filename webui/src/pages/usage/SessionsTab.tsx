@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Fragment, useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Button, Table, type TableProps } from "tdesign-react";
 
 import type { UsageSession, UsageSessionsResponse, UsageTurn, UsageTurnsResponse } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { AgentIconsContext } from "@/lib/agentIcons";
 import { api } from "@/lib/api";
@@ -15,7 +16,6 @@ import { TurnTable, idText } from "./TurnTable";
 import { UsageListFrame } from "./UsageListFrame";
 
 const PAGE_SIZE = 20;
-const SESSION_COLUMN_COUNT = 11;
 // 展开会话只透传调用级模型筛选；会话归属已在会话列表命中。
 const CALL_FILTER_KEYS: readonly string[] = ["provider_model_id", "service_model_id"];
 
@@ -182,7 +182,7 @@ function EmptySessions({ onViewTurns }: { onViewTurns: () => void }) {
       title={t("usage.sessionsEmpty")}
       description={t("usage.sessionsEmptyHint")}
       action={
-        <Button type="button" variant="secondary" onClick={onViewTurns}>
+        <Button theme="default" variant="outline" onClick={onViewTurns}>
           {t("usage.viewTurns")}
         </Button>
       }
@@ -205,130 +205,155 @@ function SessionTable({
 }) {
   const { t } = useI18n();
   const customIcons = useContext(AgentIconsContext);
+  type SessionRow = UsageSession & { __rowKey: string };
+  const keyedRows = useMemo<SessionRow[]>(
+    () => rows.map((row) => ({ ...row, __rowKey: row.key })),
+    [rows],
+  );
+  const columns: TableProps<SessionRow>["columns"] = [
+    {
+      colKey: "recent",
+      title: t("usage.session.recent"),
+      className: "h-10 whitespace-nowrap",
+      cell: ({ row }) => {
+        const expanded = expandedKey === row.key;
+        return (
+          <>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? t("usage.collapse") : t("usage.expand")}
+              className="mr-2 rounded px-1 text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-800"
+              onClick={(event) => {
+                event.stopPropagation();
+                onToggle(row.key);
+              }}
+            >
+              <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+            </button>
+            {formatDateTime(row.ended_at)}
+          </>
+        );
+      },
+    },
+    {
+      colKey: "sessionId",
+      title: t("usage.session.id"),
+      className: "h-10 whitespace-nowrap",
+      cell: ({ row }) =>
+        row.session_id ? (
+          <span className="block max-w-64 truncate" title={row.session_id}>
+            {row.session_id}
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      colKey: "agent",
+      title: t("usage.agent"),
+      className: "h-10 whitespace-nowrap",
+      cell: ({ row }) =>
+        row.agents.length ? (
+          <span className="inline-flex items-center gap-2">
+            {row.agents.map((agent) => (
+              <span key={agent} className="inline-flex items-center gap-1">
+                <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
+                <span>{agent}</span>
+              </span>
+            ))}
+          </span>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      colKey: "turnCount",
+      title: t("usage.session.turnCount"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.turn_count),
+    },
+    {
+      colKey: "calls",
+      title: t("usage.turn.calls"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.call_count),
+    },
+    {
+      colKey: "model",
+      title: t("usage.model"),
+      className: "h-10 whitespace-nowrap",
+      cell: ({ row }) =>
+        row.models.length === 0 ? (
+          "—"
+        ) : row.models.length > 1 ? (
+          t("usage.turn.models", { count: row.models.length })
+        ) : (
+          <span className="inline-flex items-center gap-2">
+            <EntityIcon
+              icon={resolveModelIcon({
+                provider: row.models[0].provider,
+                modelId: row.models[0].model,
+                modelName: row.models[0].model,
+              })}
+            />
+            <span>{row.models[0].model}</span>
+          </span>
+        ),
+    },
+    {
+      colKey: "status",
+      title: t("usage.status"),
+      className: "h-10 whitespace-nowrap",
+      cell: ({ row }) =>
+        row.failure_count === 0 ? (
+          <Badge tone="green">{t("usage.turn.allSucceeded", { count: row.success_count })}</Badge>
+        ) : (
+          <Badge tone="red">
+            {t("usage.turn.partialFailed", { success: row.success_count, failure: row.failure_count })}
+          </Badge>
+        ),
+    },
+    {
+      colKey: "prompt",
+      title: t("usage.prompt"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.prompt_tokens),
+    },
+    {
+      colKey: "completion",
+      title: t("usage.completion"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.completion_tokens),
+    },
+    {
+      colKey: "total",
+      title: t("usage.total"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.total_tokens),
+    },
+    {
+      colKey: "costSettlement",
+      title: t("usage.costSettlement"),
+      className: "h-10 whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNanos(row.cost_platform_nanos, currency),
+    },
+  ];
   return (
-    <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
-      <table className="min-w-full divide-y divide-line text-sm">
-        <thead className="bg-surface-muted text-left text-xs text-slate-500">
-          <tr>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.session.recent")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.session.id")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.agent")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.session.turnCount")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.turn.calls")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.model")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.status")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.prompt")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.completion")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.total")}</th>
-            <th scope="col" className="whitespace-nowrap px-4 py-2.5">{t("usage.costSettlement")}</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-line">
-          {rows.map((row) => {
-            const expanded = expandedKey === row.key;
-            return (
-              <Fragment key={row.key}>
-                <tr onClick={() => onToggle(row.key)}>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle">
-                    <button
-                      type="button"
-                      aria-expanded={expanded}
-                      aria-label={expanded ? t("usage.collapse") : t("usage.expand")}
-                      className="mr-2 rounded px-1 text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-800"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onToggle(row.key);
-                      }}
-                    >
-                      <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-                    </button>
-                    {formatDateTime(row.ended_at)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle">
-                    {row.session_id ? (
-                      <span className="block max-w-64 truncate" title={row.session_id}>
-                        {row.session_id}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle">
-                    {row.agents.length ? (
-                      <span className="inline-flex items-center gap-2">
-                        {row.agents.map((agent) => (
-                          <span key={agent} className="inline-flex items-center gap-1">
-                            <EntityIcon icon={resolveAgentIcon(agent, customIcons)} />
-                            <span>{agent}</span>
-                          </span>
-                        ))}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNumber(row.turn_count)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNumber(row.call_count)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle">
-                    {row.models.length === 0 ? (
-                      "—"
-                    ) : row.models.length > 1 ? (
-                      t("usage.turn.models", { count: row.models.length })
-                    ) : (
-                      <span className="inline-flex items-center gap-2">
-                        <EntityIcon
-                          icon={resolveModelIcon({
-                            provider: row.models[0].provider,
-                            modelId: row.models[0].model,
-                            modelName: row.models[0].model,
-                          })}
-                        />
-                        <span>{row.models[0].model}</span>
-                      </span>
-                    )}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle">
-                    {row.failure_count === 0 ? (
-                      <Badge tone="green">{t("usage.turn.allSucceeded", { count: row.success_count })}</Badge>
-                    ) : (
-                      <Badge tone="red">
-                        {t("usage.turn.partialFailed", { success: row.success_count, failure: row.failure_count })}
-                      </Badge>
-                    )}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNumber(row.prompt_tokens)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNumber(row.completion_tokens)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNumber(row.total_tokens)}
-                  </td>
-                  <td className="h-10 whitespace-nowrap px-4 py-2.5 align-middle tabular-nums">
-                    {formatNanos(row.cost_platform_nanos, currency)}
-                  </td>
-                </tr>
-                {expanded ? (
-                  <tr>
-                    <td
-                      colSpan={SESSION_COLUMN_COUNT}
-                      data-testid="session-expanded"
-                      className="bg-surface-muted px-4 py-3"
-                    >
-                      {renderExpanded(row)}
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            );
-          })}
-        </tbody>
-      </table>
+    <div className="aigate-table overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
+      <Table
+        columns={columns}
+        data={keyedRows}
+        rowKey="__rowKey"
+        expandedRowKeys={expandedKey ? [expandedKey] : []}
+        expandedRow={({ row }) => (
+          <div data-testid="session-expanded" className="bg-surface-muted px-4 py-3">
+            {renderExpanded(row)}
+          </div>
+        )}
+        expandIcon={false}
+        onRowClick={({ row }) => onToggle(row.__rowKey)}
+      />
     </div>
   );
 }
@@ -426,13 +451,14 @@ function SessionExpanded({
                 {formatNumber(total)} · {page}/{Math.max(1, Math.ceil(total / pageSize))}
               </span>
               <div className="flex gap-2">
-                <Button type="button" variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+                <Button theme="default" variant="outline" disabled={page <= 1} tag="button" onClick={() => onPage(page - 1)}>
                   {t("usage.prev")}
                 </Button>
                 <Button
-                  type="button"
-                  variant="secondary"
+                  theme="default"
+                  variant="outline"
                   disabled={page * pageSize >= total}
+                  tag="button"
                   onClick={() => onPage(page + 1)}
                 >
                   {t("usage.next")}

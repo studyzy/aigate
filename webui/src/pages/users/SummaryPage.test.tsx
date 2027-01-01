@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/i18n";
 import { MeContext } from "@/components/MeContext";
 import { todayISO } from "@/lib/format";
+import { changeDateTime, selectOptionDisabled } from "@/test/tdesign";
 import { SummaryPage } from "./SummaryPage";
 
 vi.mock("recharts", () => ({
@@ -289,7 +290,7 @@ describe("SummaryPage", () => {
     await screen.findByTestId("summary-cost");
     const callsBefore = apiMock.call.mock.calls.length;
 
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-08" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-12-08");
 
     expect(screen.getByRole("alert").textContent).toContain("Start date must not be after the end date");
     expect(apiMock.call.mock.calls.length).toBe(callsBefore);
@@ -315,7 +316,7 @@ describe("SummaryPage", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit quota" }));
 
     expect(await screen.findByText(/inherited quota source is unavailable/)).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Custom rules" }).hasAttribute("disabled")).toBe(true);
+    expect(await selectOptionDisabled(screen.getByLabelText("Policy") as HTMLElement, "Custom rules")).toBe(true);
   });
 
   it("refetches the user and quota after saving", async () => {

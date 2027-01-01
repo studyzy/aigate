@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import { Button } from "tdesign-react";
 
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Spinner } from "@/components/ui/primitives";
+import { Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { formatNumber } from "@/lib/format";
 
@@ -46,7 +47,7 @@ export function UsageListFrame({
       {filtered ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-surface-raised px-3 py-2 text-xs text-slate-600">
           <span>{filteredText}</span>
-          <Button type="button" variant="secondary" onClick={onClearFilters}>
+          <Button theme="default" variant="outline" onClick={onClearFilters}>
             {t("usage.clearFilters")}
           </Button>
         </div>
@@ -64,13 +65,14 @@ export function UsageListFrame({
                 {formatNumber(total)} · {page}/{Math.max(1, Math.ceil(total / pageSize))}
               </span>
               <div className="flex gap-2">
-                <Button type="button" variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+                <Button theme="default" variant="outline" disabled={page <= 1} tag="button" onClick={() => onPage(page - 1)}>
                   {t("usage.prev")}
                 </Button>
                 <Button
-                  type="button"
-                  variant="secondary"
+                  theme="default"
+                  variant="outline"
                   disabled={page * pageSize >= total}
+                  tag="button"
                   onClick={() => onPage(page + 1)}
                 >
                   {t("usage.next")}

@@ -1,10 +1,11 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import type { QuotaRule } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { Drawer } from "@/components/ui/Overlay";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
 import {
@@ -122,10 +123,10 @@ export function QuotaDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={submit} disabled={save.isPending}>
+          <Button theme="primary" onClick={submit} disabled={save.isPending} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -133,13 +134,16 @@ export function QuotaDrawer({
     >
       <div className="space-y-4">
         <Field label={t("user.summary.quotaPolicy")}>
-          <Select value={policy} onChange={(e) => changePolicy(e.target.value as QuotaPolicy)}>
-            <option value="inherit">{t("user.summary.policy.inherit")}</option>
-            <option value="custom" disabled={source === "unknown"}>
-              {t("user.summary.policy.custom")}
-            </option>
-            <option value="unlimited">{t("user.summary.policy.unlimited")}</option>
-          </Select>
+          <Select
+            value={policy}
+            onChange={(value) => changePolicy(value as QuotaPolicy)}
+            options={[
+              { value: "inherit", label: t("user.summary.policy.inherit") },
+              { value: "custom", label: t("user.summary.policy.custom"), disabled: source === "unknown" },
+              { value: "unlimited", label: t("user.summary.policy.unlimited") },
+            ]}
+            popupProps={{ destroyOnClose: true }}
+          />
         </Field>
         {source === "unknown" ? (
           <p role="status" className="text-xs text-amber-700">
@@ -169,18 +173,16 @@ export function QuotaDrawer({
         ) : null}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={t("user.summary.rpm")}>
-            <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(e.target.value)} />
+            <Input type="number" value={rpm} onChange={(value) => setRpm(value)} />
           </Field>
           <Field label={t("user.summary.tpm")}>
-            <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(e.target.value)} />
+            <Input type="number" value={tpm} onChange={(value) => setTpm(value)} />
           </Field>
           <Field label={t("user.summary.maxParallel")}>
             <Input
               type="number"
-              min={0}
-              step={1}
               value={maxParallel}
-              onChange={(e) => setMaxParallel(e.target.value)}
+              onChange={(value) => setMaxParallel(value)}
             />
           </Field>
         </div>

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, DatePicker, Table, type TableProps } from "tdesign-react";
 
 import type {
   ShowbackGroupReport,
@@ -8,8 +9,8 @@ import type {
   ShowbackProjectRow,
 } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Input, PageHeader, Spinner } from "@/components/ui/primitives";
-import { Table, type Column } from "@/components/ui/Table";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
+import { PageHeader, Spinner } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
@@ -54,19 +55,25 @@ export function FinopsPage() {
         title={t("finops.title")}
         actions={
           <>
-            <span className="w-40">
-              <Input
-                type="month"
-                data-testid="finops-period"
-                aria-label={t("finops.period")}
-                value={period}
-                onChange={(event) => setPeriod(event.target.value)}
-              />
-            </span>
+            <div data-testid="finops-period" className="w-40">
+              <label>
+                <span className="sr-only">{t("finops.period")}</span>
+                <DatePicker
+                  mode="month"
+                  allowInput
+                  needConfirm={false}
+                  clearable
+                  format="YYYY-MM"
+                  value={toPickerText("month", period)}
+                  onChange={(value) => setPeriod(fromPickerValue("month", value))}
+                />
+              </label>
+            </div>
             <Button
-              type="button"
-              variant="secondary"
+              theme="default"
+              variant="outline"
               disabled={!project.data}
+              tag="button"
               onClick={() => {
                 if (project.data) void exportCsv("project", project.data.period);
               }}
@@ -74,9 +81,10 @@ export function FinopsPage() {
               {t("finops.exportProjects")}
             </Button>
             <Button
-              type="button"
-              variant="secondary"
+              theme="default"
+              variant="outline"
               disabled={!group.data}
+              tag="button"
               onClick={() => {
                 if (group.data) void exportCsv("group", group.data.period);
               }}
@@ -113,37 +121,37 @@ function ShowbackTables({
   group: ShowbackGroupReport;
 }) {
   const { t } = useI18n();
-  const projectColumns: Column<ShowbackProjectRow>[] = [
+  const projectColumns: TableProps<ShowbackProjectRow>["columns"] = [
     {
-      key: "name",
-      header: t("project.name"),
-      render: (row) => <span className="font-medium">{row.project_name}</span>,
+      colKey: "name",
+      title: t("project.name"),
+      cell: ({ row }) => <span className="font-medium">{row.project_name}</span>,
     },
     {
-      key: "cost",
-      header: t("finops.cost"),
+      colKey: "cost",
+      title: t("finops.cost"),
       className: "tabular-nums",
       // 金额直接显示后端字符串，不在前端做单位换算或重算。
-      render: (row) => row.cost,
+      cell: ({ row }) => row.cost,
     },
   ];
-  const groupColumns: Column<ShowbackGroupRow>[] = [
+  const groupColumns: TableProps<ShowbackGroupRow>["columns"] = [
     {
-      key: "name",
-      header: t("group.name"),
-      render: (row) => <span className="font-medium">{row.group_name}</span>,
+      colKey: "name",
+      title: t("group.name"),
+      cell: ({ row }) => <span className="font-medium">{row.group_name}</span>,
     },
     {
-      key: "direct",
-      header: t("finops.directCost"),
+      colKey: "direct",
+      title: t("finops.directCost"),
       className: "tabular-nums",
-      render: (row) => row.direct_cost,
+      cell: ({ row }) => row.direct_cost,
     },
     {
-      key: "subtree",
-      header: t("finops.subtreeCost"),
+      colKey: "subtree",
+      title: t("finops.subtreeCost"),
       className: "tabular-nums",
-      render: (row) => row.subtree_cost,
+      cell: ({ row }) => row.subtree_cost,
     },
   ];
   const empty = <p className="text-sm text-slate-500">{t("finops.empty")}</p>;
@@ -165,17 +173,24 @@ function ShowbackTables({
 
       <div>
         <h2 className="mb-3 text-sm font-medium text-slate-700">{t("finops.projectTable")}</h2>
-        <Table
-          columns={projectColumns}
-          rows={project.rows}
-          rowKey={(row) => row.project_id}
-          empty={empty}
-        />
+        {project.rows.length === 0 ? (
+          empty
+        ) : (
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={projectColumns} data={project.rows} rowKey="project_id" />
+          </div>
+        )}
       </div>
 
       <div>
         <h2 className="mb-3 text-sm font-medium text-slate-700">{t("finops.groupTable")}</h2>
-        <Table columns={groupColumns} rows={group.rows} rowKey={(row) => row.group_id} empty={empty} />
+        {group.rows.length === 0 ? (
+          empty
+        ) : (
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={groupColumns} data={group.rows} rowKey="group_id" />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -16,6 +16,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/ui/Toast";
 import { setLang } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
+import { changeDateTime } from "@/test/tdesign";
 
 import { FinopsPage } from "./index";
 
@@ -119,7 +120,7 @@ describe("FinopsPage", () => {
     renderPage();
     await screen.findByText("Alpha");
 
-    fireEvent.change(screen.getByTestId("finops-period"), { target: { value: "2026-11" } });
+    await changeDateTime(screen.getByTestId("finops-period") as HTMLElement, "2026-11");
 
     await waitFor(() => {
       const paths = vi.mocked(api).mock.calls.map(([path]) => String(path));

@@ -81,6 +81,21 @@ export async function selectOptionByLabel(
  * selectOptionTexts 打开 Select 面板并读取全部选项文本，随后关闭面板。
  * 用于断言选项集合（存在/不存在），不触发选中。
  */
+export async function selectOptionDisabled(container: HTMLElement, optionText: string | RegExp): Promise<boolean> {
+  const input = resolveInput(container);
+  openSelectTrigger(input);
+  let disabled = false;
+  await waitFor(() => {
+    const option = matchOption(findOpenOptions(), optionText);
+    disabled = option.classList.contains("t-is-disabled");
+  });
+  fireEvent.click(input);
+  await waitFor(() => {
+    if (findOpenOptions().length > 0) throw new Error("TDesign options did not close");
+  });
+  return disabled;
+}
+
 export async function selectOptionTexts(container: HTMLElement): Promise<string[]> {
   const input = resolveInput(container);
   openSelectTrigger(input);

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Select } from "tdesign-react";
 
 import type {
   ApiKey,
@@ -16,8 +17,7 @@ import type {
 import { EntityIcon } from "@/components/EntityIcon";
 import { MetricIcon } from "@/components/ui/MetricIcon";
 import { QueryError } from "@/components/ui/QueryError";
-import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
-import { Card, Select } from "@/components/ui/primitives";
+import { Card, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { AgentIconsContext } from "@/lib/agentIcons";
@@ -226,11 +226,16 @@ export function DashboardPage() {
         description={t("dashboard.subtitle")}
         actions={
           <span className="w-40">
-          <Select value={range} onChange={(e) => setRange(e.target.value as Range)}>
-            <option value="today">{t("dashboard.range.today")}</option>
-            <option value="7d">{t("dashboard.range.7d")}</option>
-            <option value="30d">{t("dashboard.range.30d")}</option>
-          </Select>
+          <Select
+            value={range}
+            onChange={(value) => setRange(value as Range)}
+            options={[
+              { value: "today", label: t("dashboard.range.today") },
+              { value: "7d", label: t("dashboard.range.7d") },
+              { value: "30d", label: t("dashboard.range.30d") },
+            ]}
+            popupProps={{ destroyOnClose: true }}
+          />
           </span>
         }
       />

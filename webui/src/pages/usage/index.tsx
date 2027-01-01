@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useContext, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Button, DatePicker } from "tdesign-react";
 
 import type {
   ApiKey,
@@ -17,7 +18,8 @@ import type {
 import { QueryError } from "@/components/ui/QueryError";
 import { EntityIcon } from "@/components/EntityIcon";
 import { MetricIcon } from "@/components/ui/MetricIcon";
-import { Button, Card, EmptyState, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Card, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { useToast } from "@/components/ui/Toast";
 import { useI18n } from "@/i18n";
 import { api, downloadFile } from "@/lib/api";
@@ -456,25 +458,33 @@ export function UsagePage() {
         description={t("usage.readOnlyRange")}
         actions={
           <>
-            <span className="w-36">
-              <Input
-                type="date"
-                aria-label={t("usage.start")}
-                value={start}
-                onChange={(e) => changeDate("start", e.target.value)}
+            <label className="w-36">
+              <span className="sr-only">{t("usage.start")}</span>
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", start)}
+                onChange={(value) => changeDate("start", fromPickerValue("date", value))}
               />
-            </span>
-            <span className="w-36">
-              <Input
-                type="date"
-                aria-label={t("usage.end")}
-                value={end}
-                onChange={(e) => changeDate("end", e.target.value)}
+            </label>
+            <label className="w-36">
+              <span className="sr-only">{t("usage.end")}</span>
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", end)}
+                onChange={(value) => changeDate("end", fromPickerValue("date", value))}
               />
-            </span>
+            </label>
             <Button
-              type="button"
-              variant="secondary"
+              theme="default"
+              variant="outline"
               onClick={() =>
                 void downloadFile(
                   "/admin/usage/export?format=csv&start=" + start + "&end=" + end,
@@ -743,20 +753,16 @@ function TrendPanel({ rows, currency }: { rows: UsageDashboardRow[]; currency: s
         <h2 className="text-base font-semibold tracking-tight text-slate-800">{t("usage.trend")}</h2>
         <div className="flex gap-1" role="group" aria-label={t("usage.trend")}>
           {TREND_OPTIONS.map((option) => (
-            <button
+            <Button
               key={option.key}
-              type="button"
+              theme={metric === option.key ? "primary" : "default"}
+              variant={metric === option.key ? "base" : "text"}
+              size="small"
               aria-pressed={metric === option.key}
-              className={
-                "rounded-lg px-2.5 py-1 text-xs font-medium transition-colors " +
-                (metric === option.key
-                  ? "bg-blue-600 text-[rgb(var(--c-on-accent))] shadow-sm"
-                  : "bg-surface-muted text-slate-600 hover:bg-surface-hover hover:text-slate-900")
-              }
               onClick={() => setMetric(option.key)}
             >
               {t(option.label)}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -846,9 +852,11 @@ function TopPanel({
             const share = sharePercent(row.cost_platform_nanos ?? "0", totalCost);
             return (
               <li key={[labels[index], row.provider_model_id ?? "", row.service_model_id ?? "", row.api_key_id ?? "", index].join(":")}>
-                <button
-                  type="button"
-                  className="w-full rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-surface-hover"
+                <Button
+                  theme="default"
+                  variant="text"
+                  block
+                  className="h-auto w-full justify-start rounded-md px-2 py-1.5 text-left text-sm hover:bg-surface-hover"
                   onClick={() => onSelect(row)}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -866,7 +874,7 @@ function TopPanel({
                     </div>
                     <span className="w-12 text-right text-xs tabular-nums text-slate-500">{share}%</span>
                   </div>
-                </button>
+                </Button>
               </li>
             );
           })}

@@ -1,7 +1,8 @@
 import { usePrefetchQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Table, type TableProps } from "tdesign-react";
 
 import type { ApiKey, ProviderModel, ServiceModel, UsageSummary, UsageSummaryRow } from "@/api/types";
 import { useMe } from "@/components/MeContext";
@@ -11,8 +12,9 @@ import { api } from "@/lib/api";
 import { formatNanosCompact, formatNumber, isValidDateLabel, todayISO } from "@/lib/format";
 import { uniqueLabels } from "@/lib/labels";
 import { QueryError } from "@/components/ui/QueryError";
-import { Card, Field, Input, Spinner } from "@/components/ui/primitives";
-import { Table, type Column } from "@/components/ui/Table";
+import { Card, Spinner } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 
 import { cacheReadRatio, compareNanos } from "../usage/aggregation";
 
@@ -218,20 +220,34 @@ export function UsageSection({
           ? `${row.date ?? ""}`
       : `model-${row.provider_model_id ?? 0}-${row.service_model_id ?? 0}`,
   );
-  const labelByRow = new Map<UsageSummaryRow, string>();
-  breakdownRows.forEach((row, index) => labelByRow.set(row, labels[index] ?? ""));
-  const columns: Column<UsageSummaryRow>[] = [
+  const tableRows = useMemo(
+    () =>
+      breakdownRows.map((row, index) => ({
+        ...row,
+        __rowKey:
+          (row.date ?? "") +
+          "-" +
+          (row.api_key_id ?? "") +
+          "-" +
+          (row.provider_model_id ?? "") +
+          "-" +
+          (row.service_model_id ?? ""),
+        __label: labels[index] ?? "",
+      })),
+    [breakdownRows, labels],
+  );
+  const columns: TableProps<UsageSummaryRow>["columns"] = [
     {
-      key: "name",
-      header: tab === "date" ? t("user.summary.col.date") : t("user.summary.col.name"),
-      render: (row) => labelByRow.get(row) ?? "",
+      colKey: "name",
+      title: tab === "date" ? t("user.summary.col.date") : t("user.summary.col.name"),
+      cell: ({ rowIndex }) => tableRows[rowIndex]?.__label ?? "",
     },
-    { key: "requests", header: t("user.summary.requests"), render: (row) => formatNumber(row.request_count) },
-    { key: "tokens", header: t("user.summary.tokens"), render: (row) => formatNumber(row.total_tokens) },
+    { colKey: "requests", title: t("user.summary.requests"), cell: ({ row }) => formatNumber(row.request_count) },
+    { colKey: "tokens", title: t("user.summary.tokens"), cell: ({ row }) => formatNumber(row.total_tokens) },
     {
-      key: "cost",
-      header: t("user.summary.spend"),
-      render: (row) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
+      colKey: "cost",
+      title: t("user.summary.spend"),
+      cell: ({ row }) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
     },
   ];
 
@@ -245,10 +261,26 @@ export function UsageSection({
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <Field label={t("usage.start")}>
-              <Input type="date" value={draftStart} onChange={(e) => changeDate(e.target.value, draftEnd)} />
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", draftStart)}
+                onChange={(value) => changeDate(fromPickerValue("date", value), draftEnd)}
+              />
             </Field>
             <Field label={t("usage.end")}>
-              <Input type="date" value={draftEnd} onChange={(e) => changeDate(draftStart, e.target.value)} />
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", draftEnd)}
+                onChange={(value) => changeDate(draftStart, fromPickerValue("date", value))}
+              />
             </Field>
           </div>
         </div>
@@ -282,14 +314,12 @@ export function UsageSection({
                 <h3 className="text-sm font-medium text-slate-700">{t("user.summary.trend")}</h3>
                 <div className="flex gap-1" role="group" aria-label={t("user.summary.trend")}>
                   {(["cost", "requests", "tokens"] as const).map((key) => (
-                    <button
+                    <Button
                       key={key}
-                      type="button"
+                      theme={metric === key ? "primary" : "default"}
+                      variant={metric === key ? "base" : "text"}
+                      size="small"
                       aria-pressed={metric === key}
-                      className={
-                        "rounded-md px-2 py-1 text-xs font-medium " +
-                        (metric === key ? "bg-blue-600 text-[rgb(var(--c-on-accent))]" : "bg-surface-raised text-slate-600")
-                      }
                       onClick={() => setMetric(key)}
                     >
                       {t(
@@ -299,7 +329,7 @@ export function UsageSection({
                             ? "user.summary.requests"
                             : "user.summary.tokens",
                       )}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -359,14 +389,13 @@ export function UsageSection({
           ) : (tab === "date" ? dateQuery.isLoading : breakdownQuery.isLoading) ? (
             <Spinner label={t("common.loading")} />
           ) : (
-            <Table
-              columns={columns}
-              rows={breakdownRows}
-              rowKey={(row) =>
-                `${row.date ?? ""}-${row.api_key_id ?? ""}-${row.provider_model_id ?? ""}-${row.service_model_id ?? ""}`
-              }
-              empty={<p className="text-sm text-slate-500">{t("user.summary.empty")}</p>}
-            />
+            breakdownRows.length === 0 ? (
+              <p className="text-sm text-slate-500">{t("user.summary.empty")}</p>
+            ) : (
+              <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                <Table columns={columns} data={tableRows} rowKey="__rowKey" />
+              </div>
+            )
           )}
         </div>
       </div>

@@ -11,6 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { QuotaRule } from "@/api/types";
 import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
+import { selectOptionDisabled, selectOptionIn } from "@/test/tdesign";
 import type { QuotaSource } from "@/lib/quotaRules";
 
 import { QuotaDrawer } from "./QuotaDrawer";
@@ -80,7 +81,7 @@ describe("QuotaDrawer", () => {
   it("saves explicitly unlimited policy as an empty array", async () => {
     renderDrawer(makeEntity(""));
 
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Explicitly unlimited");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(saveQuota).toHaveBeenCalledTimes(1));
@@ -91,7 +92,7 @@ describe("QuotaDrawer", () => {
     const inherited: QuotaRule[] = [{ mode: "month", limit: 100, unit: "cost", soft_limit: 80 }];
     renderDrawer(makeEntity(""), inherited);
 
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Custom rules");
 
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("100");
     expect(screen.getByTestId("quota-rule-unit").textContent).toBe("Amount");
@@ -108,27 +109,27 @@ describe("QuotaDrawer", () => {
     expect(saveQuota).not.toHaveBeenCalled();
   });
 
-  it("disables custom rules while the inherited quota source is unavailable", () => {
+  it("disables custom rules while the inherited quota source is unavailable", async () => {
     renderDrawer(makeEntity(""), [], "unknown");
 
     expect(screen.getByText("The inherited quota source is unavailable; custom rules are disabled.")).toBeTruthy();
-    expect(screen.getByRole("option", { name: "Custom rules" }).hasAttribute("disabled")).toBe(true);
+    expect(await selectOptionDisabled(screen.getByLabelText("Policy") as HTMLElement, "Custom rules")).toBe(true);
   });
 
-  it("starts a new custom rule from unlimited when no inherited rule exists", () => {
+  it("starts a new custom rule from unlimited when no inherited rule exists", async () => {
     renderDrawer(makeEntity(""), [], "none");
 
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Custom rules");
 
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("-1");
   });
 
-  it("keeps edited custom rules when toggling through unlimited", () => {
+  it("keeps edited custom rules when toggling through unlimited", async () => {
     renderDrawer(makeEntity('[{"mode":"day","limit":100}]'));
 
     fireEvent.change(screen.getByLabelText(/^Limit/), { target: { value: "200" } });
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Explicitly unlimited");
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Custom rules");
 
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("200");
   });

@@ -1,3 +1,5 @@
+import { Button } from "tdesign-react";
+
 import type { QuotaRule, QuotaRuleUsage } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
@@ -46,13 +48,13 @@ export function QuotaSummary({
             </p>
           ) : null}
         </div>
-        <button
-          type="button"
-          className="rounded-md border border-line-strong bg-surface px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-surface-hover"
+        <Button
+          theme="default"
+          variant="outline"
           onClick={onEdit}
         >
           {t("user.summary.editQuota")}
-        </button>
+        </Button>
       </div>
 
       {usages.length === 0 ? (

@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
+import { Button, Table, type TableProps } from "tdesign-react";
 
 import type { DashboardGroupBy, UsageDashboardResponse, UsageDashboardRow } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Spinner } from "@/components/ui/primitives";
+import { Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import type { BrandIcon } from "@/lib/brandIcons";
@@ -61,21 +62,20 @@ function SortableHeader({
   onSort: (field: RankingSort) => void;
 }) {
   const active = sort === field;
-  const ariaSort = active ? (order === "asc" ? "ascending" : "descending") : "none";
   return (
-    <th scope="col" aria-sort={ariaSort} className="px-4 py-2">
-      <button
-        type="button"
-        className={
-          "inline-flex items-center gap-1 font-medium " +
-          (active ? "text-slate-800" : "text-slate-500")
-        }
-        onClick={() => onSort(field)}
-      >
-        {label}
-        <span aria-hidden="true">{active ? (order === "asc" ? "▲" : "▼") : "↕"}</span>
-      </button>
-    </th>
+    <Button
+      theme="default"
+      variant="text"
+      size="small"
+      className={
+        "inline-flex items-center gap-1 font-medium " +
+        (active ? "text-slate-800" : "text-slate-500")
+      }
+      onClick={() => onSort(field)}
+    >
+      {label}
+      <span aria-hidden="true">{active ? (order === "asc" ? "▲" : "▼") : "↕"}</span>
+    </Button>
   );
 }
 
@@ -188,69 +188,146 @@ export function RankingTable({
   }[dimension];
 
   const maxPage = Math.max(1, Math.ceil(rowCount / pageSize));
-  const headerCount = 8;
+  type RankingRow = UsageDashboardRow & { __rowKey: string; __label: string };
+  const keyedRows = useMemo<RankingRow[]>(
+    () =>
+      rows.map((row, index) => ({
+        ...row,
+        __rowKey: rowKey(dimension, row),
+        __label: labels[index] ?? "",
+      })),
+    [rows, dimension, labels],
+  );
+  // aria-sort 只写在表头 <th> 上（TDesign 列 attrs 同时作用于 th 与 td，须按 type 区分）。
+  type RankingColumn = NonNullable<TableProps<RankingRow>["columns"]>[number];
+  const sortAttr = (field: RankingSort): RankingColumn["attrs"] => (params) => ({
+    ...(params.type === "th"
+      ? { "aria-sort": sort === field ? (order === "asc" ? "ascending" : "descending") : "none" }
+      : {}),
+  });
+  const columns: TableProps<RankingRow>["columns"] = [
+    {
+      colKey: "dimension",
+      title: <SortableHeader field="dimension" label={dimensionHeader} sort={sort} order={order} onSort={onSort} />,
+      attrs: sortAttr("dimension"),
+      className: "whitespace-nowrap",
+      cell: ({ row }) => {
+        const expanded = expandedKey === row.__rowKey;
+        const objectID = rowObjectID(dimension, row);
+        const canViewLogs = onViewLogs !== undefined && objectID !== null && objectID > 0;
+        const icon = rowIcon?.(row) ?? null;
+        return (
+          <>
+            <button
+              type="button"
+              aria-expanded={expanded}
+              aria-label={expanded ? t("usage.collapse") : t("usage.expand")}
+              className="mr-1 rounded px-1 text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-800"
+              onClick={() => setExpandedKey(expanded ? null : row.__rowKey)}
+            >
+              <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+            </button>
+            <span className="inline-flex items-center gap-2">
+              {icon ? <EntityIcon icon={icon} /> : null}
+              <span>{row.__label}</span>
+            </span>
+            {canViewLogs ? (
+              <Button
+                theme="primary"
+                variant="text"
+                size="small"
+                className="ml-2"
+                onClick={() => onViewLogs?.(row)}
+              >
+                {t("usage.viewLogs")}
+              </Button>
+            ) : null}
+          </>
+        );
+      },
+    },
+    {
+      colKey: "requests",
+      title: <SortableHeader field="requests" label={t("usage.requests")} sort={sort} order={order} onSort={onSort} />,
+      attrs: sortAttr("requests"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.request_count),
+    },
+    {
+      colKey: "failures",
+      title: t("usage.failures"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.failure_count ?? 0),
+    },
+    {
+      colKey: "success_rate",
+      title: (
+        <SortableHeader
+          field="success_rate"
+          label={t("usage.metric.successRate")}
+          sort={sort}
+          order={order}
+          onSort={onSort}
+        />
+      ),
+      attrs: sortAttr("success_rate"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => {
+        const success = row.success_count ?? 0;
+        const failure = row.failure_count ?? 0;
+        return formatRate(successRate(success, success + failure));
+      },
+    },
+    {
+      colKey: "tokens",
+      title: (
+        <SortableHeader field="tokens" label={t("usage.metric.totalTokens")} sort={sort} order={order} onSort={onSort} />
+      ),
+      attrs: sortAttr("tokens"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.total_tokens ?? 0),
+    },
+    {
+      colKey: "cacheRead",
+      title: t("usage.cacheRead"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNumber(row.prompt_cache_read_tokens ?? 0),
+    },
+    {
+      colKey: "avgLatency",
+      title: t("usage.metric.avgLatency"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => {
+        const latency = averageLatency(row);
+        return latency === null ? "—" : formatLatency(latency);
+      },
+    },
+    {
+      colKey: "cost",
+      title: (
+        <SortableHeader field="cost" label={t("usage.costSettlement")} sort={sort} order={order} onSort={onSort} />
+      ),
+      attrs: sortAttr("cost"),
+      className: "whitespace-nowrap tabular-nums",
+      cell: ({ row }) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
+    },
+  ];
 
   return (
     <div>
-      <div className="overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
-        <table className="min-w-full divide-y divide-line text-sm">
-          <thead className="bg-surface-muted/70 text-left text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            <tr>
-              <SortableHeader field="dimension" label={dimensionHeader} sort={sort} order={order} onSort={onSort} />
-              <SortableHeader field="requests" label={t("usage.requests")} sort={sort} order={order} onSort={onSort} />
-              <th scope="col" className="px-4 py-2">{t("usage.failures")}</th>
-              <SortableHeader
-                field="success_rate"
-                label={t("usage.metric.successRate")}
-                sort={sort}
-                order={order}
-                onSort={onSort}
-              />
-              <SortableHeader field="tokens" label={t("usage.metric.totalTokens")} sort={sort} order={order} onSort={onSort} />
-              <th scope="col" className="px-4 py-2">{t("usage.cacheRead")}</th>
-              <th scope="col" className="px-4 py-2">{t("usage.metric.avgLatency")}</th>
-              <SortableHeader
-                field="cost"
-                label={t("usage.costSettlement")}
-                sort={sort}
-                order={order}
-                onSort={onSort}
-              />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-line">
-            {rows.map((row, index) => {
-              const key = rowKey(dimension, row);
-              const expanded = expandedKey === key;
-              const success = row.success_count ?? 0;
-              const failure = row.failure_count ?? 0;
-              const latency = averageLatency(row);
-              const objectID = rowObjectID(dimension, row);
-              const canViewLogs = onViewLogs !== undefined && objectID !== null && objectID > 0;
-              return (
-                <FragmentRow
-                  key={key}
-                  row={row}
-                  label={labels[index]}
-                  expanded={expanded}
-                  onToggle={() => setExpandedKey(expanded ? null : key)}
-                  successRateText={formatRate(successRate(success, success + failure))}
-                  latencyText={latency === null ? "—" : formatLatency(latency)}
-                  costText={formatNanosCompact(row.cost_platform_nanos ?? "0", currency)}
-                  canViewLogs={canViewLogs}
-                  onViewLogs={() => onViewLogs?.(row)}
-                  dimension={dimension}
-                  currency={currency}
-                  start={start}
-                  end={end}
-                  colSpan={headerCount}
-                  icon={rowIcon?.(row) ?? null}
-                  viewLogsLabel={t("usage.viewLogs")}
-                />
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+        <Table
+          columns={columns}
+          data={keyedRows}
+          rowKey="__rowKey"
+          expandedRowKeys={expandedKey ? [expandedKey] : []}
+          expandedRow={({ row }) => (
+            <div className="bg-surface-muted px-4 py-3">
+              <RankingRowDetail row={row} dimension={dimension} currency={currency} start={start} end={end} />
+            </div>
+          )}
+          expandIcon={false}
+        />
       </div>
       {rowCount > 0 ? (
         <div className="mt-3 flex items-center justify-between text-sm text-slate-600">
@@ -258,98 +335,28 @@ export function RankingTable({
             {formatNumber(rowCount)} · {page}/{maxPage}
           </span>
           <div className="flex gap-2">
-            <Button type="button" variant="secondary" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+            <Button
+              theme="default"
+              variant="outline"
+              disabled={page <= 1}
+              tag="button"
+              onClick={() => onPage(page - 1)}
+            >
               {t("usage.prev")}
             </Button>
-            <Button type="button" variant="secondary" disabled={page * pageSize >= rowCount} onClick={() => onPage(page + 1)}>
+            <Button
+              theme="default"
+              variant="outline"
+              disabled={page * pageSize >= rowCount}
+              tag="button"
+              onClick={() => onPage(page + 1)}
+            >
               {t("usage.next")}
             </Button>
           </div>
         </div>
       ) : null}
     </div>
-  );
-}
-
-function FragmentRow({
-  row,
-  label,
-  expanded,
-  onToggle,
-  successRateText,
-  latencyText,
-  costText,
-  canViewLogs,
-  onViewLogs,
-  dimension,
-  currency,
-  start,
-  end,
-  colSpan,
-  viewLogsLabel,
-  icon,
-}: {
-  row: UsageDashboardRow;
-  label: string;
-  expanded: boolean;
-  onToggle: () => void;
-  successRateText: string;
-  latencyText: string;
-  costText: string;
-  canViewLogs: boolean;
-  onViewLogs: () => void;
-  dimension: RankingDimension;
-  currency: string;
-  start: string;
-  end: string;
-  colSpan: number;
-  viewLogsLabel: string;
-  icon?: BrandIcon | null;
-}) {
-  const { t } = useI18n();
-  return (
-    <>
-      <tr>
-        <td className="px-4 py-2 align-middle">
-          <button
-            type="button"
-            aria-expanded={expanded}
-            aria-label={expanded ? t("usage.collapse") : t("usage.expand")}
-            className="mr-1 rounded px-1 text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-800"
-            onClick={onToggle}
-          >
-            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-          </button>
-          <span className="inline-flex items-center gap-2">
-            {icon ? <EntityIcon icon={icon} /> : null}
-            <span>{label}</span>
-          </span>
-          {canViewLogs ? (
-            <button
-              type="button"
-              className="ml-2 text-xs font-medium text-blue-600 dark:text-blue-300 underline hover:text-blue-700"
-              onClick={onViewLogs}
-            >
-              {viewLogsLabel}
-            </button>
-          ) : null}
-        </td>
-        <td className="px-4 py-2 align-middle tabular-nums">{formatNumber(row.request_count)}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{formatNumber(row.failure_count ?? 0)}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{successRateText}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{formatNumber(row.total_tokens ?? 0)}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{formatNumber(row.prompt_cache_read_tokens ?? 0)}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{latencyText}</td>
-        <td className="px-4 py-2 align-middle tabular-nums">{costText}</td>
-      </tr>
-      {expanded ? (
-        <tr>
-          <td colSpan={colSpan} className="bg-surface-muted px-4 py-3">
-            <RankingRowDetail row={row} dimension={dimension} currency={currency} start={start} end={end} />
-          </td>
-        </tr>
-      ) : null}
-    </>
   );
 }
 
@@ -418,25 +425,31 @@ function RankingRowDetail({
         ) : detailRows.length === 0 ? (
           <p className="text-sm text-slate-500">{t("usage.emptyTitle")}</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="text-left text-xs text-slate-500">
-                <tr>
-                  <th scope="col" className="py-1 pr-4">{t("usage.group.date")}</th>
-                  <th scope="col" className="py-1 pr-4">{t("usage.requests")}</th>
-                  <th scope="col" className="py-1">{t("usage.costSettlement")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {detailRows.map((day) => (
-                  <tr key={day.date ?? ""}>
-                    <td className="py-1 pr-4">{day.date ?? "—"}</td>
-                    <td className="py-1 pr-4 tabular-nums">{formatNumber(day.request_count)}</td>
-                    <td className="py-1 tabular-nums">{formatNanosCompact(day.cost_platform_nanos ?? "0", currency)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="aigate-table overflow-x-auto">
+            <Table
+              columns={[
+                {
+                  colKey: "date",
+                  title: t("usage.group.date"),
+                  className: "whitespace-nowrap",
+                  cell: ({ row: day }) => day.date ?? "—",
+                },
+                {
+                  colKey: "requests",
+                  title: t("usage.requests"),
+                  className: "whitespace-nowrap tabular-nums",
+                  cell: ({ row: day }) => formatNumber(day.request_count),
+                },
+                {
+                  colKey: "cost",
+                  title: t("usage.costSettlement"),
+                  className: "whitespace-nowrap tabular-nums",
+                  cell: ({ row: day }) => formatNanosCompact(day.cost_platform_nanos ?? "0", currency),
+                },
+              ]}
+              data={detailRows.map((day) => ({ ...day, __rowKey: day.date ?? "" }))}
+              rowKey="__rowKey"
+            />
           </div>
         )}
       </div>

@@ -11,6 +11,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MeContext } from "@/components/MeContext";
 import { setLang } from "@/i18n";
+import { selectOptionIn } from "@/test/tdesign";
 
 // 只替身规则编辑器的输出：它按契约把 JSON 文本交给 QuotaDrawer，这里直接注入
 // "100 → -" 中间态会产出的不合法文本（limit: NaN 经 JSON.stringify 变成 null）。
@@ -86,8 +87,8 @@ describe("QuotaDrawer raw editor output", () => {
     expect(saveQuota).not.toHaveBeenCalled();
 
     // 切策略再切回来也不能把原始输出替换成默认规则。
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "unlimited" } });
-    fireEvent.change(screen.getByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Explicitly unlimited");
+    await selectOptionIn(screen.getByLabelText("Policy") as HTMLElement, "Custom rules");
     expect(screen.getByTestId("raw-rules").textContent).toBe('[{"mode":"day","limit":null}]');
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("alert").textContent).toContain("Enter a valid quota limit");

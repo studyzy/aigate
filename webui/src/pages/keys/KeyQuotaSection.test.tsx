@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiKey } from "@/api/types";
 import { setLang, translate } from "@/i18n";
 import { api } from "@/lib/api";
+import { selectOptionDisabled, selectOptionIn } from "@/test/tdesign";
 
 import { KeyQuotaSection } from "./KeyQuotaSection";
 
@@ -165,7 +166,7 @@ describe("KeyQuotaSection", () => {
     expect(screen.getByText(/400,000 \/ 900,000/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Edit quota" }));
-    expect((await screen.findByLabelText("Policy") as HTMLSelectElement).value).toBe("inherit");
+    expect((await screen.findByLabelText("Policy") as HTMLInputElement).value).toBe("Inherit default");
     expect(screen.queryByRole("alert")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -188,7 +189,7 @@ describe("KeyQuotaSection", () => {
     expect(await screen.findByText(/Personal rules/)).toBeTruthy();
     expect(screen.getByText(/400,000 \/ 900,000/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit quota" }));
-    fireEvent.change(await screen.findByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(await screen.findByLabelText("Policy") as HTMLElement, "Custom rules");
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("900000");
     fallback.unmount();
 
@@ -217,7 +218,7 @@ describe("KeyQuotaSection", () => {
     expect(screen.getByText(/Soft limit:/)).toBeTruthy();
     expect(screen.getByText(/600,000/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit quota" }));
-    fireEvent.change(await screen.findByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(await screen.findByLabelText("Policy") as HTMLElement, "Custom rules");
     expect((screen.getByLabelText(/^Limit/) as HTMLInputElement).value).toBe("700000");
   });
 
@@ -227,7 +228,7 @@ describe("KeyQuotaSection", () => {
     expect(budgetCalls()).toBe(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Edit quota" }));
-    fireEvent.change(await screen.findByLabelText("Policy"), { target: { value: "custom" } });
+    await selectOptionIn(await screen.findByLabelText("Policy") as HTMLElement, "Custom rules");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(putCall()).toBeTruthy());
@@ -251,6 +252,6 @@ describe("KeyQuotaSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit quota" }));
 
     expect(await screen.findByText(translate("en", "user.summary.inheritedUnavailable"))).toBeTruthy();
-    expect((screen.getByRole("option", { name: "Custom rules" }) as HTMLOptionElement).disabled).toBe(true);
+    expect(await selectOptionDisabled(screen.getByLabelText("Policy") as HTMLElement, "Custom rules")).toBe(true);
   });
 });
