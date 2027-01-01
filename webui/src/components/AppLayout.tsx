@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { LogoutIcon, MenuFoldIcon, MenuIcon, MenuUnfoldIcon } from "tdesign-icons-react";
-import { Button } from "tdesign-react";
+import { Button, Tooltip } from "tdesign-react";
 
 import type { NotificationList } from "@/api/types";
 import logoMark from "@/assets/logo-mark.svg";
@@ -73,12 +73,15 @@ export function SidebarNavLinks({
   onNavigate,
   collapsed = false,
   role,
+  touch = false,
 }: {
   onNavigate?: () => void;
   collapsed?: boolean;
   role?: "admin" | "group_admin" | "project_admin" | "user";
+  /** touch 为触屏抽屉放大菜单项点击区（≥44px）。 */
+  touch?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { features } = useSidebarFeatures();
   const isPersonal = role === "user" || role === "project_admin";
   const groups = isPersonal
@@ -86,36 +89,42 @@ export function SidebarNavLinks({
     : features
       ? buildSidebarGroups(features, role)
       : null;
+  // 分组标题比菜单项左对齐更靠左：中文用 12px 常规字距，英文保留 11px 大写宽字距。
+  const groupLabelClass =
+    "px-2 pb-1.5 pt-3 font-semibold text-slate-500 first:pt-1 " +
+    (lang === "zh-CN" ? "text-xs tracking-normal" : "text-[11px] uppercase tracking-[0.14em]");
+  const itemHeightClass = touch ? "min-h-[44px] py-2" : "py-2";
 
   // 窄栏只保留图标：链接为居中的 36×36 按钮，可访问名称仍为本地化菜单文字。
   if (collapsed) {
     return (
       <nav
         className={"flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2 " + SIDEBAR_SCROLL_CLASS}
+        aria-label={t("nav.menu")}
         aria-busy={groups === null}
       >
         {groups ? (
           groups.map((group, index) => (
-            <div key={group.title}>
+            <div key={group.title} role="group" aria-label={t(group.title)}>
               {index > 0 ? <div className="my-1 h-px bg-line" aria-hidden="true" /> : null}
               <div className="flex flex-col items-center gap-0.5">
                 {group.items.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    end={item.to === "/" || item.to === "/my"}
-                    onClick={onNavigate}
-                    title={t(item.key)}
-                    aria-label={t(item.key)}
-                    className={({ isActive }) =>
-                      "relative flex h-9 w-9 items-center justify-center rounded-lg " +
-                      (isActive
-                        ? "bg-blue-50 font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
-                        : "text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900")
-                    }
-                  >
-                    <NavIcon name={item.icon} />
-                  </NavLink>
+                  <Tooltip key={item.to} content={t(item.key)} placement="right" delay={[150, 0]}>
+                    <NavLink
+                      to={item.to}
+                      end={item.to === "/" || item.to === "/my"}
+                      onClick={onNavigate}
+                      aria-label={t(item.key)}
+                      className={({ isActive }) =>
+                        "relative flex h-9 w-9 items-center justify-center rounded-lg " +
+                        (isActive
+                          ? "bg-blue-50 font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                          : "text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900")
+                      }
+                    >
+                      <NavIcon name={item.icon} />
+                    </NavLink>
+                  </Tooltip>
                 ))}
               </div>
             </div>
@@ -129,12 +138,13 @@ export function SidebarNavLinks({
   return (
     <nav
       className={"min-h-0 flex-1 overflow-y-auto px-2 py-1.5 " + SIDEBAR_SCROLL_CLASS}
+      aria-label={t("nav.menu")}
       aria-busy={groups === null}
     >
       {groups ? (
         groups.map((group) => (
-          <div key={group.title} className="mb-1 last:mb-0">
-            <div className="px-3 pb-1.5 pt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 first:pt-1">
+          <div key={group.title} role="group" aria-label={t(group.title)} className="mb-1 last:mb-0">
+            <div className={groupLabelClass}>
               {t(group.title)}
             </div>
             {group.items.map((item) => (
@@ -144,7 +154,8 @@ export function SidebarNavLinks({
                 end={item.to === "/" || item.to === "/my"}
                 onClick={onNavigate}
                 className={({ isActive }) =>
-                  "relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors " +
+                  "relative flex items-center gap-2.5 rounded-lg pl-5 pr-3 text-sm transition-colors " +
+                  itemHeightClass + " " +
                   (isActive
                     ? "bg-blue-50 font-medium text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
                     : "text-slate-600 hover:bg-surface-hover hover:text-slate-900")
@@ -268,7 +279,7 @@ export function AppLayout() {
         title={t("nav.menu")}
         ariaLabel={t("nav.menu")}
         placement="left"
-        size="240px"
+        size="280px"
         padded={false}
         headerVisible={false}
         closeOnOverlayClick={true}
@@ -278,7 +289,7 @@ export function AppLayout() {
           <div className="flex h-16 shrink-0 items-center border-b border-line px-4">
             <Brand name={t("app.name")} subtitle={t("app.subtitle")} />
           </div>
-          <SidebarNavLinks onNavigate={closeMobile} role={role} />
+          <SidebarNavLinks onNavigate={closeMobile} role={role} touch />
           <div className="shrink-0">
             <BuildInfoBadge />
           </div>

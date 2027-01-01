@@ -130,6 +130,38 @@ describe("AppLayout", () => {
     expectClasses(badge?.parentElement ?? null, ["shrink-0"]);
   });
 
+  it("indents nav items relative to group labels and labels the nav landmark", async () => {
+    setLang("en");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch());
+
+    const { container } = renderLayout();
+    await waitFor(() => {
+      expect(container.querySelectorAll("aside nav a")).toHaveLength(24);
+    });
+    const nav = container.querySelector("aside nav");
+    expect(nav).toHaveAttribute("aria-label", translate("en", "nav.menu"));
+    const group = container.querySelector('aside nav [role="group"]');
+    expect(group).toHaveAttribute("aria-label", translate("en", "nav.monitor"));
+    const label = group?.querySelector("div") ?? null;
+    expectClasses(label, ["px-2"]);
+    const link = group?.querySelector("a") ?? null;
+    expectClasses(link, ["pl-5", "pr-3"]);
+  });
+
+  it("uses tighter Chinese group label typography", async () => {
+    setLang("zh-CN");
+    setToken("test-token");
+    vi.stubGlobal("fetch", mockFetch());
+
+    const { container } = renderLayout();
+    await waitFor(() => {
+      expect(container.querySelectorAll("aside nav a")).toHaveLength(24);
+    });
+    const label = container.querySelector('aside nav [role="group"] > div');
+    expectClasses(label, ["text-xs", "tracking-normal"]);
+  });
+
   it("keeps the collapsed icon rail scrollable without a footer", async () => {
     localStorage.setItem("aigate.ui.sidebar", "collapsed");
     setToken("test-token");

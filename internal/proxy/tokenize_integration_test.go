@@ -368,3 +368,55 @@ func TestTokenizeMetadataSessionID(t *testing.T) {
 		t.Fatalf("metadata.session_id 作用域未生效: %s", body2)
 	}
 }
+
+// TestTokenizeSessionIDFromHarnessHeaderAndCacheKey 覆盖 dsh 一类客户端：只带
+// Session-Id 头或 prompt_cache_key 时也应走会话级作用域，同会话内同一段原文
+// 必须复用同一令牌；否则每请求随机令牌会改写历史文本、打断上游前缀缓存。
+func TestTokenizeSessionIDFromHarnessHeaderAndCacheKey(t *testing.T) {
+	respond := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, chatReply("ok"))
+	}
+	e, _ := tokenizeFixture(t, respond)
+	_, _, key := bindMockModel(t, e, "mock-a")
+	// 与现有夹具同一张测试卡号，拼接避免把卡号样式字符串直接写进源码。
+	const pii = "4111" + "1111" + "1111" + "1111"
+
+	upstreamToken := func(body string, headers map[string]string) string {
+		t.Helper()
+		resp := e.postChat(t, key, body, headers)
+		assertStatus(t, resp, http.StatusOK)
+		_ = readBody(t, resp)
+		return extractToken(t, upstreamChatContent(t, e.rec.Body()))
+	}
+
+	header := map[string]string{"Session-Id": "sess-dsh"}
+	first := upstreamToken(chatReqBody("mail "+pii, false), header)
+	// 下一轮把历史原文原样回传并追加内容：令牌必须不变，上游前缀才稳定。
+	second := upstreamToken(chatReqBody("mail "+pii+" again", false), header)
+	if second != first {
+		t.Fatalf("同会话相同原文得到不同令牌: %q vs %q", first, second)
+	}
+	other := upstreamToken(chatReqBody("mail "+pii, false), map[string]string{"Session-Id": "sess-other"})
+	if other == first {
+		t.Fatalf("跨会话复用了同一令牌: %q", other)
+	}
+
+	cacheBody := func(text string) string {
+		b, _ := json.Marshal(map[string]any{
+			"model":            "mock-a",
+			"stream":           false,
+			"messages":         []any{map[string]any{"role": "user", "content": text}},
+			"prompt_cache_key": "cache-key-1",
+		})
+		return string(b)
+	}
+	byKey := upstreamToken(cacheBody("mail "+pii), nil)
+	byKeyAgain := upstreamToken(cacheBody("mail "+pii+" next"), nil)
+	if byKeyAgain != byKey {
+		t.Fatalf("prompt_cache_key 会话内令牌不稳定: %q vs %q", byKey, byKeyAgain)
+	}
+	if byKey == first {
+		t.Fatalf("不同会话标识复用了同一令牌: %q", byKey)
+	}
+}

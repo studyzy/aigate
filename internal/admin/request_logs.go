@@ -259,6 +259,21 @@ func enrichUsageRows(ctx context.Context, store *model.Store, rows []requestLogR
 	return nil
 }
 
+// enrichRowsWithStore 从 store 读取密钥与用户补齐 username / key_name，并补齐用量字段。
+// 列表与详情共用同一补齐顺序，保证两个接口的行字段口径一致。
+func enrichRowsWithStore(ctx context.Context, store *model.Store, rows []requestLogRow) error {
+	keys, err := store.ListAPIKeys(ctx)
+	if err != nil {
+		return err
+	}
+	users, err := store.ListUsers(ctx)
+	if err != nil {
+		return err
+	}
+	enrichRequestLogRows(rows, keys, users)
+	return enrichUsageRows(ctx, store, rows)
+}
+
 // handleRequestLogs 实现 `GET /admin/request-logs`：解析过滤参数 → 翻译 api_key_id → 查询 → 组装列表响应。
 func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -305,18 +320,7 @@ func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerF
 		for i := range page.Rows {
 			rows = append(rows, toRequestLogRow(&page.Rows[i]))
 		}
-		keys, err := store.ListAPIKeys(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		users, err := store.ListUsers(r.Context())
-		if err != nil {
-			writeInternalError(w, err)
-			return
-		}
-		enrichRequestLogRows(rows, keys, users)
-		if err := enrichUsageRows(r.Context(), store, rows); err != nil {
+		if err := enrichRowsWithStore(r.Context(), store, rows); err != nil {
 			writeInternalError(w, err)
 			return
 		}
@@ -331,7 +335,7 @@ func handleRequestLogs(store *model.Store, logs requestlog.Reader) http.HandlerF
 }
 
 // handleRequestLogDetail 实现 `GET /admin/request-logs/{id}`：返回完整 Entry（含正文与白名单头），
-// 与列表一样补齐 token、费用与服务商。
+// 与列表一样补齐密钥名、用户名、token、费用与服务商。
 func handleRequestLogDetail(store *model.Store, logs requestlog.Reader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -350,7 +354,7 @@ func handleRequestLogDetail(store *model.Store, logs requestlog.Reader) http.Han
 		}
 		detail := toRequestLogDetail(e)
 		rows := []requestLogRow{detail.requestLogRow}
-		if err := enrichUsageRows(r.Context(), store, rows); err != nil {
+		if err := enrichRowsWithStore(r.Context(), store, rows); err != nil {
 			writeInternalError(w, err)
 			return
 		}

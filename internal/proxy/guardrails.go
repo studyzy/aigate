@@ -413,40 +413,23 @@ func guardrailRequestID(w http.ResponseWriter) string {
 	return id
 }
 
-// guardrailMetaForChat 构造 chat 入口的 Meta（pre_call 请求侧）。
-// sessionIDHeader 是网关控制头：承载可逆令牌化的会话级作用域标识。
-const sessionIDHeader = "X-AIGate-Session-Id"
-
 // maxSessionIDLen 是 session_id 的最大字节数；超长忽略并告警，不拒绝请求。
 const maxSessionIDLen = 128
 
-// sessionIDFrom 提取会话标识：请求头优先，body metadata.session_id 次之。
-//
-// 规范化后为空或超长时返回空串（调用方回退到单请求作用域并告警），不拒绝请求。
+// sessionIDFrom 按完整候选链提取会话标识，供可逆令牌化的会话级作用域使用。
+// 口径与记忆读侧、回调统一（httpx.SessionID）：X-AIGate-Session-Id → metadata.session_id →
+// 其它常见会话头 → prompt_cache_key → X-Langfuse-Session-Id。
+// 同密钥下同一会话复用同一令牌，避免每请求随机令牌改写历史文本、打断上游前缀缓存。
+// 无有效候选（含超长）时返回空串，调用方回退到单请求作用域。
 // 注意 session_id 是 bearer 式标识：同密钥下知道该值即可共享映射，调用方须生成
 // 不可猜测的值且不得跨用户复用。
 func sessionIDFrom(r *http.Request, body map[string]any) string {
-	raw := ""
+	var h http.Header
 	if r != nil {
-		raw = strings.TrimSpace(r.Header.Get(sessionIDHeader))
+		h = r.Header
 	}
-	if raw == "" && body != nil {
-		if md, ok := body["metadata"].(map[string]any); ok {
-			if v, ok := md["session_id"].(string); ok {
-				raw = strings.TrimSpace(v)
-			}
-		}
-	}
-	if raw == "" {
-		return ""
-	}
-	// 规范化口径与 httpx.CleanSessionID 共用（仅保持头 → metadata 两段，不新增会话头兜底）。
-	id := httpx.CleanSessionID(raw)
-	if id == "" {
-		logger.Warn("guardrail session id too long, falling back to request scope", "length", len(raw))
-		return ""
-	}
-	return id
+	metadataSessionID, promptCacheKey := httpx.SessionIDFields(body)
+	return httpx.SessionID(h, metadataSessionID, promptCacheKey, true)
 }
 
 // 契约（设计 §5.1）：只点名启用，不提供任何关闭键。读取后必须剥离该键——
