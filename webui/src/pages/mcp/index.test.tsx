@@ -16,6 +16,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { MeContext } from "@/components/MeContext";
+import { changeInput, clickCheckbox, selectOptionIn } from "@/test/tdesign";
 
 import { MCPPage } from "./index";
 import { KeysPage } from "@/pages/keys";
@@ -296,7 +297,7 @@ describe("MCPPage", () => {
     const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
     expect(within(drawer).queryByLabelText("Spec path")).toBeNull();
     expect(within(drawer).queryByLabelText("Base URL")).toBeNull();
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "draft");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
     await waitFor(() => {
       const call = vi.mocked(api).mock.calls.find(([path, init]) => path === "/admin/mcp/servers" && init?.method === "POST");
@@ -447,8 +448,8 @@ describe("MCPPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New MCP server" }));
     const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "draft" } });
-    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://draft.example.com/mcp" } });
+    await changeInput(screen.getByLabelText("Name") as HTMLElement, "draft");
+    await changeInput(screen.getByLabelText("URL") as HTMLElement, "https://draft.example.com/mcp");
     fireEvent.click(within(drawer).getByRole("button", { name: "Test connection" }));
 
     await waitFor(() => {
@@ -465,11 +466,11 @@ describe("MCPPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New MCP server" }));
     const drawer = await screen.findByRole("dialog", { name: "New MCP server" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "github" } });
-    fireEvent.change(within(drawer).getByLabelText("URL"), { target: { value: "https://api.githubcopilot.com/mcp/" } });
-    fireEvent.change(within(drawer).getByLabelText("Auth mode"), { target: { value: "bearer" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "github");
+    await changeInput(within(drawer).getByLabelText("URL") as HTMLElement, "https://api.githubcopilot.com/mcp/");
+    await selectOptionIn(within(drawer).getByLabelText("Auth mode") as HTMLElement, "Bearer token");
     const credential = await within(drawer).findByLabelText("Credential");
-    fireEvent.change(credential, { target: { value: "7" } });
+    await selectOptionIn(credential as HTMLElement, "vault");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -545,11 +546,11 @@ describe("MCPPage", () => {
       let typed = "";
       for (const ch of text) {
         typed += ch;
-        fireEvent.change(input, { target: { value: typed } });
+        await changeInput(input, typed);
         expect(input.value).toBe(typed);
       }
     }
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "draft" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "draft");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -578,7 +579,7 @@ describe("KeysPage MCP grants", () => {
     expect((within(drawer).getByLabelText("list_repos") as HTMLInputElement).checked).toBe(true);
     expect(within(drawer).queryByLabelText("delete_repo")).toBeNull();
 
-    fireEvent.click(within(drawer).getByLabelText("create_issue"));
+    await clickCheckbox("create_issue");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -593,7 +594,7 @@ describe("KeysPage MCP grants", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "New key" }));
     const drawer = await screen.findByRole("dialog", { name: "New key" });
-    fireEvent.change(within(drawer).getByLabelText("Name"), { target: { value: "fresh" } });
+    await changeInput(within(drawer).getByLabelText("Name") as HTMLElement, "fresh");
     fireEvent.click(within(drawer).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

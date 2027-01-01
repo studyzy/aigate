@@ -15,6 +15,7 @@ import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, formatLatency, formatNumber, todayISO } from "@/lib/format";
 import { MeContext } from "@/components/MeContext";
+import { changeDateTime } from "@/test/tdesign";
 
 import { MCPSummaryPage } from "./summary";
 import { MCPPage } from "./index";
@@ -504,7 +505,7 @@ describe("MCPSummaryPage", () => {
     await screen.findByTestId("mcp-health-section");
     await waitFor(() => expect(summaryPaths()).toHaveLength(1));
 
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-08" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-12-08");
 
     expect(screen.getByRole("alert").textContent).toContain("Start date must not be after the end date");
     expect(summaryPaths()).toHaveLength(1);
@@ -516,7 +517,7 @@ describe("MCPSummaryPage", () => {
     await screen.findByTestId("mcp-health-section");
     await waitFor(() => expect(summaryPaths()).toHaveLength(1));
 
-    fireEvent.change(screen.getByLabelText("Start date"), { target: { value: "2026-12-02" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-12-02");
 
     await waitFor(() => {
       expect(screen.getByTestId("location-search").textContent).toContain("start=2026-12-02&end=2026-12-07");

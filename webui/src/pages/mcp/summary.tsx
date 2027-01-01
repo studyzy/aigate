@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Table, type TableProps } from "tdesign-react";
 
 import type {
   Credential,
@@ -15,10 +16,11 @@ import type {
   MCPToolCallStat,
 } from "@/api/types";
 import type { MessageKey } from "@/i18n/en";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, Card, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, Card, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -198,6 +200,28 @@ export function MCPSummaryPage(): JSX.Element {
     backLabel: t("mcp.summary.back"),
   };
 
+  const summary = summaryQuery.data;
+  const byToolRows = useMemo(
+    () => (summary?.calls.by_tool ?? []).map((row) => ({ ...row, __rowKey: row.tool_name || "(unknown)" })),
+    [summary],
+  );
+  const byErrorKindRows = useMemo(
+    () =>
+      (summary?.calls.by_error_kind ?? []).map((row) => ({
+        ...row,
+        __rowKey: row.error_kind || "(empty)",
+      })),
+    [summary],
+  );
+  const failureRows = useMemo(
+    () =>
+      (summary?.calls.recent_failures ?? []).map((row) => ({
+        ...row,
+        __rowKey: `${row.created_at}-${row.request_id}-${row.tool_name}-${row.api_key_id}`,
+      })),
+    [summary],
+  );
+
   if (id === null) {
     return <SummaryNotFound {...notFound} />;
   }
@@ -262,61 +286,59 @@ export function MCPSummaryPage(): JSX.Element {
   const authModeLabel = authModeKey ? t(authModeKey) : server.auth_mode || "—";
   const rangeInvalid = !isValidDateLabel(draftStart) || !isValidDateLabel(draftEnd) || draftStart > draftEnd;
 
-  const summary = summaryQuery.data;
-
-  const toolCallColumns: Column<MCPToolCallStat>[] = [
-    { key: "tool", header: t("mcp.summary.col.tool"), render: (row) => row.tool_name || "—" },
-    { key: "calls", header: t("mcp.summary.col.calls"), render: (row) => formatNumber(row.calls) },
-    { key: "errors", header: t("mcp.summary.col.errors"), render: (row) => formatNumber(row.errors) },
+  const toolCallColumns: TableProps<MCPToolCallStat>["columns"] = [
+    { colKey: "tool", title: t("mcp.summary.col.tool"), cell: ({ row }) => row.tool_name || "—" },
+    { colKey: "calls", title: t("mcp.summary.col.calls"), cell: ({ row }) => formatNumber(row.calls) },
+    { colKey: "errors", title: t("mcp.summary.col.errors"), cell: ({ row }) => formatNumber(row.errors) },
     {
-      key: "avgLatency",
-      header: t("mcp.summary.col.avgLatency"),
-      render: (row) => formatLatency(row.avg_latency_ms),
+      colKey: "avgLatency",
+      title: t("mcp.summary.col.avgLatency"),
+      cell: ({ row }) => formatLatency(row.avg_latency_ms),
     },
   ];
-  const errorKindColumns: Column<MCPErrorKindStat>[] = [
+  const errorKindColumns: TableProps<MCPErrorKindStat>["columns"] = [
     {
-      key: "errorType",
-      header: t("mcp.summary.col.errorType"),
-      render: (row) => callErrorLabel(row.error_kind),
+      colKey: "errorType",
+      title: t("mcp.summary.col.errorType"),
+      cell: ({ row }) => callErrorLabel(row.error_kind),
     },
-    { key: "calls", header: t("mcp.summary.col.count"), render: (row) => formatNumber(row.calls) },
+    { colKey: "calls", title: t("mcp.summary.col.count"), cell: ({ row }) => formatNumber(row.calls) },
   ];
-  const failureColumns: Column<MCPRecentFailure>[] = [
-    { key: "time", header: t("mcp.summary.col.time"), render: (row) => formatDateTime(row.created_at) },
+  const failureColumns: TableProps<MCPRecentFailure>["columns"] = [
+    { colKey: "time", title: t("mcp.summary.col.time"), cell: ({ row }) => formatDateTime(row.created_at) },
     {
-      key: "tool",
-      header: t("mcp.summary.col.tool"),
-      render: (row) => row.namespaced_tool_name || row.tool_name || "—",
+      colKey: "tool",
+      title: t("mcp.summary.col.tool"),
+      cell: ({ row }) => row.namespaced_tool_name || row.tool_name || "—",
     },
     {
-      key: "key",
-      header: t("mcp.summary.col.key"),
-      render: (row) => row.api_key_name || "#" + row.api_key_id,
+      colKey: "key",
+      title: t("mcp.summary.col.key"),
+      cell: ({ row }) => row.api_key_name || "#" + row.api_key_id,
     },
     {
-      key: "owner",
-      header: t("mcp.summary.col.owner"),
-      render: (row) => (
+      colKey: "owner",
+      title: t("mcp.summary.col.owner"),
+      cell: ({ row }) => (
         <OwnerCell name={row.user_name} id={row.user_id} type={row.user_type} projectLabel={t("project.tag")} />
       ),
     },
     {
-      key: "errorType",
-      header: t("mcp.summary.col.errorType"),
-      render: (row) => callErrorLabel(row.error_kind),
+      colKey: "errorType",
+      title: t("mcp.summary.col.errorType"),
+      cell: ({ row }) => callErrorLabel(row.error_kind),
     },
     {
-      key: "latency",
-      header: t("mcp.summary.col.latency"),
-      render: (row) => formatLatency(row.latency_ms),
+      colKey: "latency",
+      title: t("mcp.summary.col.latency"),
+      cell: ({ row }) => formatLatency(row.latency_ms),
     },
   ];
-  const authColumns: Column<MCPKeyAuthorization>[] = [
+  const authColumns: TableProps<MCPKeyAuthorization>["columns"] = [
     {
-      key: "key",
-      header: t("mcp.summary.col.key"),
-      render: (row) => (
+      colKey: "key",
+      title: t("mcp.summary.col.key"),
+      cell: ({ row }) => (
         <span className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium">{row.api_key_name || "#" + row.api_key_id}</span>
           {row.api_key_prefix ? (
@@ -326,16 +348,16 @@ export function MCPSummaryPage(): JSX.Element {
       ),
     },
     {
-      key: "owner",
-      header: t("mcp.summary.col.owner"),
-      render: (row) => (
+      colKey: "owner",
+      title: t("mcp.summary.col.owner"),
+      cell: ({ row }) => (
         <OwnerCell name={row.user_name} id={row.user_id} type={row.user_type} projectLabel={t("project.tag")} />
       ),
     },
     {
-      key: "status",
-      header: t("mcp.summary.col.keyStatus"),
-      render: (row) =>
+      colKey: "status",
+      title: t("mcp.summary.col.keyStatus"),
+      cell: ({ row }) =>
         row.api_key_enabled ? (
           <Badge tone="green">{t("common.enabled")}</Badge>
         ) : (
@@ -343,9 +365,9 @@ export function MCPSummaryPage(): JSX.Element {
         ),
     },
     {
-      key: "scope",
-      header: t("mcp.summary.col.scope"),
-      render: (row) => (row.allowed_tools.length === 0 ? t("mcp.summary.allTools") : row.allowed_tools.join(", ")),
+      colKey: "scope",
+      title: t("mcp.summary.col.scope"),
+      cell: ({ row }) => (row.allowed_tools.length === 0 ? t("mcp.summary.allTools") : row.allowed_tools.join(", ")),
     },
   ];
 
@@ -353,21 +375,34 @@ export function MCPSummaryPage(): JSX.Element {
   const skippedOperations = toolsQuery.data?.skipped_operations ?? 0;
   const isOpenAPI = server.transport === "openapi";
   const allowedToolCount = tools.filter((tool) => tool.allowed).length;
-  const toolCatalogColumns: Column<MCPTool>[] = [
+  const operationsColumn: NonNullable<TableProps<MCPTool>["columns"]>[number] = {
+    colKey: "operations",
+    title: t("mcp.groupOperations"),
+    cell: ({ row }) => (
+      <span className="flex flex-wrap gap-1">
+        {(row.operations ?? []).map((op) => (
+          <Badge key={op.name} tone={op.allowed ? "green" : undefined}>
+            {op.name}
+          </Badge>
+        ))}
+      </span>
+    ),
+  };
+  const toolCatalogColumns: TableProps<MCPTool>["columns"] = [
     {
-      key: "tool",
-      header: t("mcp.summary.col.tool"),
-      render: (row) => <span className="font-medium">{row.name}</span>,
+      colKey: "tool",
+      title: t("mcp.summary.col.tool"),
+      cell: ({ row }) => <span className="font-medium">{row.name}</span>,
     },
     {
-      key: "description",
-      header: t("mcp.summary.toolDescription"),
-      render: (row) => row.description || "—",
+      colKey: "description",
+      title: t("mcp.summary.toolDescription"),
+      cell: ({ row }) => row.description || "—",
     },
     {
-      key: "status",
-      header: t("mcp.summary.col.status"),
-      render: (row) =>
+      colKey: "status",
+      title: t("mcp.summary.col.status"),
+      cell: ({ row }) =>
         row.allowed ? (
           <Badge tone="green">{t("mcp.summary.toolAllowed")}</Badge>
         ) : (
@@ -375,23 +410,7 @@ export function MCPSummaryPage(): JSX.Element {
         ),
     },
     // 只有 openapi 型有按组 operation 清单；普通 MCP 工具目录不显示这一列。
-    ...(isOpenAPI
-      ? [
-          {
-            key: "operations",
-            header: t("mcp.groupOperations"),
-            render: (row: MCPTool) => (
-              <span className="flex flex-wrap gap-1">
-                {(row.operations ?? []).map((op) => (
-                  <Badge key={op.name} tone={op.allowed ? "green" : undefined}>
-                    {op.name}
-                  </Badge>
-                ))}
-              </span>
-            ),
-          } as Column<MCPTool>,
-        ]
-      : []),
+    ...(isOpenAPI ? [operationsColumn] : []),
   ];
 
   return (
@@ -443,7 +462,13 @@ export function MCPSummaryPage(): JSX.Element {
           <div data-testid="mcp-health-section" className="rounded-2xl border border-line bg-surface p-5 shadow-card">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-medium text-slate-700">{t("mcp.summary.healthTitle")}</h2>
-              <Button variant="secondary" onClick={() => probe.mutate(server.id)} disabled={probe.isPending}>
+              <Button
+                theme="default"
+                variant="outline"
+                onClick={() => probe.mutate(server.id)}
+                disabled={probe.isPending}
+                tag="button"
+              >
                 {t("mcp.summary.probeAgain")}
               </Button>
             </div>
@@ -485,17 +510,25 @@ export function MCPSummaryPage(): JSX.Element {
               <h2 className="text-sm font-medium text-slate-700">{t("mcp.summary.callsTitle")}</h2>
               <div className="flex flex-wrap items-end gap-2">
                 <Field label={t("usage.start")}>
-                  <Input
-                    type="date"
-                    value={draftStart}
-                    onChange={(event) => changeDate(event.target.value, draftEnd)}
+                  <DatePicker
+                    mode="date"
+                    allowInput
+                    needConfirm={false}
+                    clearable
+                    format="YYYY-MM-DD"
+                    value={toPickerText("date", draftStart)}
+                    onChange={(value) => changeDate(fromPickerValue("date", value), draftEnd)}
                   />
                 </Field>
                 <Field label={t("usage.end")}>
-                  <Input
-                    type="date"
-                    value={draftEnd}
-                    onChange={(event) => changeDate(draftStart, event.target.value)}
+                  <DatePicker
+                    mode="date"
+                    allowInput
+                    needConfirm={false}
+                    clearable
+                    format="YYYY-MM-DD"
+                    value={toPickerText("date", draftEnd)}
+                    onChange={(value) => changeDate(draftStart, fromPickerValue("date", value))}
                   />
                 </Field>
               </div>
@@ -553,28 +586,27 @@ export function MCPSummaryPage(): JSX.Element {
             </div>
             <div role="tabpanel" id="mcp-summary-tabpanel" aria-labelledby={`mcp-summary-tab-${tab}`}>
               {tab === "tool" ? (
-                <Table
-                  columns={toolCallColumns}
-                  rows={summary.calls.by_tool}
-                  rowKey={(row) => row.tool_name || "(unknown)"}
-                  empty={<p className="text-sm text-slate-500">{t("mcp.summary.emptyByTool")}</p>}
-                />
+                byToolRows.length === 0 ? (
+                  <p className="text-sm text-slate-500">{t("mcp.summary.emptyByTool")}</p>
+                ) : (
+                  <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                    <Table columns={toolCallColumns} data={byToolRows} rowKey="__rowKey" />
+                  </div>
+                )
               ) : tab === "error" ? (
-                <Table
-                  columns={errorKindColumns}
-                  rows={summary.calls.by_error_kind}
-                  rowKey={(row) => row.error_kind || "(empty)"}
-                  empty={<p className="text-sm text-slate-500">{t("mcp.summary.emptyByError")}</p>}
-                />
+                byErrorKindRows.length === 0 ? (
+                  <p className="text-sm text-slate-500">{t("mcp.summary.emptyByError")}</p>
+                ) : (
+                  <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                    <Table columns={errorKindColumns} data={byErrorKindRows} rowKey="__rowKey" />
+                  </div>
+                )
+              ) : failureRows.length === 0 ? (
+                <p className="text-sm text-slate-500">{t("mcp.summary.emptyFailures")}</p>
               ) : (
-                <Table
-                  columns={failureColumns}
-                  rows={summary.calls.recent_failures}
-                  rowKey={(row) =>
-                    `${row.created_at}-${row.request_id}-${row.tool_name}-${row.api_key_id}`
-                  }
-                  empty={<p className="text-sm text-slate-500">{t("mcp.summary.emptyFailures")}</p>}
-                />
+                <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                  <Table columns={failureColumns} data={failureRows} rowKey="__rowKey" />
+                </div>
               )}
             </div>
           </div>
@@ -586,11 +618,9 @@ export function MCPSummaryPage(): JSX.Element {
               <p className="mt-3 text-sm text-slate-500">{t("mcp.summary.authEmpty")}</p>
             ) : (
               <div className="mt-3">
-                <Table
-                  columns={authColumns}
-                  rows={summary.authorizations}
-                  rowKey={(row) => row.api_key_id}
-                />
+                <div className="aigate-table rounded-2xl border border-line bg-surface shadow-card overflow-hidden">
+                  <Table columns={authColumns} data={summary.authorizations} rowKey="api_key_id" />
+                </div>
               </div>
             )}
           </div>
@@ -617,12 +647,13 @@ export function MCPSummaryPage(): JSX.Element {
               <p className="mt-1 text-xs text-slate-600">{t("mcp.skippedOperations", { count: skippedOperations })}</p>
             ) : null}
             <div className="mt-3">
-              <Table
-                columns={toolCatalogColumns}
-                rows={tools}
-                rowKey={(row) => row.name}
-                empty={<p className="text-sm text-slate-500">{t("mcp.noTools")}</p>}
-              />
+              {tools.length === 0 ? (
+                <p className="text-sm text-slate-500">{t("mcp.noTools")}</p>
+              ) : (
+                <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                  <Table columns={toolCatalogColumns} data={tools} rowKey="name" />
+                </div>
+              )}
             </div>
           </>
         )}

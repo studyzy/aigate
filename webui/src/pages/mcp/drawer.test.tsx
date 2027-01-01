@@ -13,6 +13,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MCPServer } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, clickCheckbox } from "@/test/tdesign";
 
 import { MCPServerDrawer } from "./drawer";
 
@@ -112,8 +113,8 @@ describe("MCPServerDrawer", () => {
     expect((within(dialog).getByLabelText(/Tool allowlist/) as HTMLInputElement).value).toBe("a");
 
     // 编辑态下改动字段，再切到另一台服务器：旧值不能残留并被提交到新服务器。
-    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "stale-name" } });
-    fireEvent.change(within(dialog).getByLabelText(/Tool allowlist/), { target: { value: "b" } });
+    await changeInput(within(dialog).getByLabelText("Name") as HTMLElement, "stale-name");
+    await changeInput(within(dialog).getByLabelText(/Tool allowlist/) as HTMLElement, "b");
 
     rerender(view(server(2, "jira")));
     await waitFor(() => {
@@ -233,7 +234,7 @@ describe("MCPServerDrawer", () => {
     expect(within(dialog).getByText("2 / 3")).toBeTruthy();
     expect((within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
 
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:list_pets" }));
+    await clickCheckbox("pets:list_pets");
     expect(within(dialog).getByText("1 / 3")).toBeTruthy();
   });
 
@@ -263,8 +264,8 @@ describe("MCPServerDrawer", () => {
       ]);
     });
     await within(dialog).findByRole("checkbox", { name: "pets:list_pets" });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:create_pet" }));
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "invoices:pay_invoice" }));
+    await clickCheckbox("pets:create_pet");
+    await clickCheckbox("invoices:pay_invoice");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
@@ -323,8 +324,8 @@ describe("MCPServerDrawer", () => {
       ]);
     });
     await within(dialog).findByRole("checkbox", { name: "pets:list_pets" });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:list_pets" }));
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "pets:create_pet" }));
+    await clickCheckbox("pets:list_pets");
+    await clickCheckbox("pets:create_pet");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => {

@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Button, Checkbox, Input, Select, Table, Textarea, type TableProps } from "tdesign-react";
 
 import type {
   Credential,
@@ -12,11 +13,12 @@ import type {
   ServiceModelTargetInput,
   StrategyCategory,
 } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
 import { useToast } from "@/components/ui/Toast";
-import { Badge, Button, EmptyState, ErrorText, Field, Input, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, ErrorText, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
@@ -397,11 +399,11 @@ export function ServiceModelPage() {
     }
   }
 
-  const columns: Column<ServiceModel>[] = [
+  const columns: TableProps<ServiceModel>["columns"] = [
     {
-      key: "name",
-      header: t("serviceModels.name"),
-      render: (m) => (
+      colKey: "name",
+      title: t("serviceModels.name"),
+      cell: ({ row: m }) => (
         <div className="min-w-0">
           <div className="truncate font-medium text-slate-800">{m.display_name || m.name}</div>
           <div className="truncate font-mono text-xs text-slate-500" data-testid={"service-model-key-" + m.id}>
@@ -411,10 +413,10 @@ export function ServiceModelPage() {
       ),
     },
     {
-      key: "mode",
-      header: t("model.mode"),
+      colKey: "mode",
+      title: t("model.mode"),
       className: "whitespace-nowrap",
-      render: (m) => {
+      cell: ({ row: m }) => {
         const key = modeLabelKey(m.mode);
         return (
           <span data-testid={"service-model-mode-" + m.id}>
@@ -424,19 +426,19 @@ export function ServiceModelPage() {
       },
     },
     {
-      key: "strategy",
-      header: t("serviceModels.strategy"),
+      colKey: "strategy",
+      title: t("serviceModels.strategy"),
       className: "whitespace-nowrap",
-      render: (m) => (
+      cell: ({ row: m }) => (
         <span className="rounded bg-slate-100 px-2 py-0.5 text-xs text-slate-700">
           {strategyTitle(t, m.routing_strategy)}
         </span>
       ),
     },
     {
-      key: "capabilities",
-      header: t("serviceModels.capabilities"),
-      render: (m) => (
+      colKey: "capabilities",
+      title: t("serviceModels.capabilities"),
+      cell: ({ row: m }) => (
         <span className="text-xs text-slate-600">
           {t("provider.capabilitiesSummary", {
             context: m.context_window > 0 ? m.context_window : "—",
@@ -447,39 +449,59 @@ export function ServiceModelPage() {
       ),
     },
     {
-      key: "enabled",
-      header: t("serviceModels.enabled"),
-      render: (m) => (
-        <label className="inline-flex items-center gap-2">
-          <input
-            type="checkbox"
+      colKey: "enabled",
+      title: t("serviceModels.enabled"),
+      cell: ({ row: m }) => (
+        <div data-testid={"service-model-enabled-" + m.id} className="inline-flex items-center gap-2">
+          <Checkbox
             checked={m.enabled}
-            onChange={(e) => void toggle(m, e.target.checked)}
-            data-testid={"service-model-enabled-" + m.id}
+            onChange={(checked) => void toggle(m, checked)}
+            label={
+              <span className={m.enabled ? "text-emerald-700" : "text-slate-500"}>
+                {m.enabled ? t("common.on") : t("common.off")}
+              </span>
+            }
           />
-          <span className={m.enabled ? "text-emerald-700" : "text-slate-500"}>
-            {m.enabled ? t("common.on") : t("common.off")}
-          </span>
-        </label>
+        </div>
       ),
     },
     {
-      key: "actions",
-      header: "",
+      colKey: "actions",
+      title: "",
       className: "whitespace-nowrap text-right",
-      render: (m) => (
+      cell: ({ row: m }) => (
         <div className="flex justify-end gap-1">
-          <Button variant="ghost" onClick={() => setRouting(m)} data-testid={"service-model-routing-" + m.id}>
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => setRouting(m)}
+            data-testid={"service-model-routing-" + m.id}
+          >
             {t("serviceModels.targets")}
           </Button>
-          <Button variant="ghost" onClick={() => setPreviewing(m)} data-testid={"service-model-preview-" + m.id}>
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => setPreviewing(m)}
+            data-testid={"service-model-preview-" + m.id}
+          >
             {t("serviceModels.preview")}
           </Button>
-          <Button variant="ghost" onClick={() => setEditing(m)} data-testid={"service-model-edit-" + m.id}>
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => setEditing(m)}
+            data-testid={"service-model-edit-" + m.id}
+          >
             {t("common.edit")}
           </Button>
           <Button
-            variant="danger-ghost"
+            theme="danger"
+            variant="text"
+            size="small"
             onClick={() => setDeleting(m)}
             data-testid={"service-model-delete-" + m.id}
           >
@@ -508,8 +530,10 @@ export function ServiceModelPage() {
         title={t("serviceModels.title")}
         actions={
           <Button
+            theme="primary"
             onClick={() => setCreating(true)}
             disabled={tabStrategies.length === 0}
+            tag="button"
             data-testid="service-model-new"
           >
             {t("serviceModels.new")}
@@ -555,26 +579,27 @@ export function ServiceModelPage() {
             {t(TAB_HINT_LABEL[tab])}
           </p>
 
-          <Table
-            columns={columns}
-            rows={tabModels}
-            rowKey={(m) => m.id}
-            empty={
-              <EmptyState
-                title={t(TAB_EMPTY_LABEL[tab].title)}
-                description={t(TAB_EMPTY_LABEL[tab].description)}
-                action={
-                  <Button
-                    onClick={() => setCreating(true)}
-                    disabled={tabStrategies.length === 0}
-                    data-testid="service-model-empty-new"
-                  >
-                    {t("serviceModels.new")}
-                  </Button>
-                }
-              />
-            }
-          />
+          {tabModels.length === 0 ? (
+            <EmptyState
+              title={t(TAB_EMPTY_LABEL[tab].title)}
+              description={t(TAB_EMPTY_LABEL[tab].description)}
+              action={
+                <Button
+                  theme="primary"
+                  onClick={() => setCreating(true)}
+                  disabled={tabStrategies.length === 0}
+                  tag="button"
+                  data-testid="service-model-empty-new"
+                >
+                  {t("serviceModels.new")}
+                </Button>
+              }
+            />
+          ) : (
+            <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+              <Table columns={columns} data={tabModels} rowKey="id" />
+            </div>
+          )}
         </>
       )}
 
@@ -707,43 +732,43 @@ function StrategyEditor({
             : undefined
         }
       >
-        <Select
-          value={strategyName}
-          data-testid="service-model-strategy"
-          onChange={(e) => onStrategyChange(e.target.value)}
-        >
-          {groups.map((group) => (
-            <optgroup key={group.category} label={group.label}>
-              {group.items.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {strategyTitle(t, s.name, s.title || s.name)}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-          {ungrouped.map((s) => (
-            <option key={s.name} value={s.name}>
-              {strategyTitle(t, s.name, s.title || s.name)}
-            </option>
-          ))}
-        </Select>
+        <div data-testid="service-model-strategy">
+          <Select
+            value={strategyName}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              ...groups.map((group) => ({
+                group: group.label,
+                children: group.items.map((s) => ({
+                  value: s.name,
+                  label: strategyTitle(t, s.name, s.title || s.name),
+                })),
+              })),
+              ...ungrouped.map((s) => ({
+                value: s.name,
+                label: strategyTitle(t, s.name, s.title || s.name),
+              })),
+            ]}
+            onChange={(value) => onStrategyChange(String(value ?? ""))}
+          />
+        </div>
       </Field>
 
       <Field
         label={t("serviceModels.classificationFrequency")}
         hint={t("serviceModels.classificationFrequencyHint")}
       >
-        <Select
-          value={frequency}
-          data-testid="service-model-classification-frequency"
-          onChange={(e) => onFrequencyChange(e.target.value)}
-        >
-          {CLASSIFICATION_FREQUENCIES.map((value) => (
-            <option key={value} value={value}>
-              {t(CLASSIFICATION_FREQUENCY_LABEL[value])}
-            </option>
-          ))}
-        </Select>
+        <div data-testid="service-model-classification-frequency">
+          <Select
+            value={frequency}
+            popupProps={{ destroyOnClose: true }}
+            options={CLASSIFICATION_FREQUENCIES.map((value) => ({
+              value,
+              label: t(CLASSIFICATION_FREQUENCY_LABEL[value]),
+            }))}
+            onChange={(value) => onFrequencyChange(String(value ?? ""))}
+          />
+        </div>
       </Field>
 
       <div className="border-t border-line pt-4">
@@ -823,14 +848,15 @@ function AliasField({ aliases, onChange }: { aliases: string[]; onChange: (next:
   const [draft, setDraft] = useState(() => aliases.join(", "));
   return (
     <Field label={t("serviceModels.aliases")} hint={t("serviceModels.aliasesHint")}>
-      <Input
-        value={draft}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          onChange(parseAliases(e.target.value));
-        }}
-        data-testid="service-model-aliases"
-      />
+      <div data-testid="service-model-aliases">
+        <Input
+          value={draft}
+          onChange={(value) => {
+            setDraft(value);
+            onChange(parseAliases(value));
+          }}
+        />
+      </div>
     </Field>
   );
 }
@@ -895,10 +921,16 @@ function EditDrawer({
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+          <Button theme="default" variant="outline" onClick={onClose} disabled={saving} tag="button">
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => void save()} disabled={saving || !canSave} data-testid="service-model-save">
+          <Button
+            theme="primary"
+            onClick={() => void save()}
+            disabled={saving || !canSave}
+            tag="button"
+            data-testid="service-model-save"
+          >
             {t("common.save")}
           </Button>
         </div>
@@ -908,39 +940,33 @@ function EditDrawer({
         {error ? <div className="rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div> : null}
 
         <Field label={t("serviceModels.name")} hint={t("serviceModels.nameHint")}>
-          <Input
-            value={form.name}
-            onChange={(e) => set("name", e.target.value)}
-            data-testid="service-model-name"
-          />
+          <div data-testid="service-model-name">
+            <Input value={form.name} onChange={(value) => set("name", value)} />
+          </div>
         </Field>
         <p className="-mt-2 text-xs text-slate-500">
           {t("serviceModels.nameKey")}: <span className="font-mono">{model.name_key}</span>
         </p>
 
         <Field label={t("serviceModels.displayName")} hint={t("serviceModels.displayNameHint")}>
-          <Input
-            value={form.display_name ?? ""}
-            onChange={(e) => set("display_name", e.target.value)}
-            data-testid="service-model-display-name"
-          />
+          <div data-testid="service-model-display-name">
+            <Input value={form.display_name ?? ""} onChange={(value) => set("display_name", value)} />
+          </div>
         </Field>
 
         <Field label={t("serviceModels.description")}>
-          <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
+          <Input value={form.description ?? ""} onChange={(value) => set("description", value)} />
         </Field>
 
         <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
 
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
+        <div data-testid="service-model-form-enabled" className="flex items-center gap-2 text-sm text-slate-700">
+          <Checkbox
             checked={form.enabled ?? true}
-            onChange={(e) => set("enabled", e.target.checked)}
-            data-testid="service-model-form-enabled"
+            onChange={(checked) => set("enabled", checked)}
+            label={t("serviceModels.enabled")}
           />
-          {t("serviceModels.enabled")}
-        </label>
+        </div>
 
         <div className="border-t border-line pt-4" data-testid="service-model-capabilities">
           <div className="mb-2 text-sm font-medium text-slate-700">{t("serviceModels.capabilities")}</div>
@@ -1060,26 +1086,25 @@ function TargetDraftEditor({
                   draft.priority}
               </span>
               {tiers ? (
-                <Select
-                  value={draft.tier ?? fallbackTier ?? ""}
-                  data-testid={"new-target-tier-" + index}
-                  onChange={(e) =>
-                    onChange(
-                      drafts.map((item, i) =>
-                        i === index ? { ...item, tier: e.target.value } : item,
-                      ),
-                    )
-                  }
-                >
-                  {tiers.map((tier) => (
-                    <option key={tier.id} value={tier.id}>
-                      {tier.name.trim() || tier.id}
-                    </option>
-                  ))}
-                </Select>
+                <div data-testid={"new-target-tier-" + index}>
+                  <Select
+                    value={draft.tier ?? fallbackTier ?? ""}
+                    popupProps={{ destroyOnClose: true }}
+                    options={tiers.map((tier) => ({ value: tier.id, label: tier.name.trim() || tier.id }))}
+                    onChange={(value) =>
+                      onChange(
+                        drafts.map((item, i) =>
+                          i === index ? { ...item, tier: String(value ?? "") } : item,
+                        ),
+                      )
+                    }
+                  />
+                </div>
               ) : null}
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
+                size="small"
                 onClick={() => onChange(drafts.filter((_, i) => i !== index))}
                 data-testid={"new-target-remove-" + index}
               >
@@ -1093,29 +1118,29 @@ function TargetDraftEditor({
       <div className="space-y-2 rounded-lg border border-line p-3">
         <div className="text-sm font-medium text-slate-700">{t("serviceModels.addTarget")}</div>
         <Field label={t("serviceModels.target")}>
-          <Select
-            value={adding.provider_model_id}
-            data-testid="new-target-provider"
-            onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
-          >
-            <option value={0}>{t("common.select")}</option>
-            {catalog.choices.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
-            ))}
-          </Select>
+          <div data-testid="new-target-provider">
+            <Select
+              value={adding.provider_model_id}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("common.select") },
+                ...catalog.choices.map((c) => ({ value: c.id, label: c.label })),
+              ]}
+              onChange={(value) => setAdding({ ...adding, provider_model_id: Number(value) })}
+            />
+          </div>
         </Field>
         <Field label={t("serviceModels.priority")}>
-          <Input
-            type="number"
-            value={adding.priority}
-            data-testid="new-target-priority"
-            onChange={(e) => setAdding({ ...adding, priority: e.target.value })}
-          />
+          <div data-testid="new-target-priority">
+            <Input
+              type="number"
+              value={adding.priority}
+              onChange={(value) => setAdding({ ...adding, priority: value })}
+            />
+          </div>
         </Field>
         {error ? <ErrorText>{error}</ErrorText> : null}
-        <Button onClick={add} data-testid="new-target-add">
+        <Button theme="primary" onClick={add} data-testid="new-target-add">
           {t("serviceModels.addTarget")}
         </Button>
       </div>
@@ -1231,10 +1256,16 @@ function NewServiceDrawer({
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+          <Button theme="default" variant="outline" onClick={onClose} disabled={saving} tag="button">
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => void save()} disabled={saving || !canSave} data-testid="service-model-save">
+          <Button
+            theme="primary"
+            onClick={() => void save()}
+            disabled={saving || !canSave}
+            tag="button"
+            data-testid="service-model-save"
+          >
             {t("common.save")}
           </Button>
         </div>
@@ -1245,36 +1276,30 @@ function NewServiceDrawer({
         <RequiredStrategyHint strategy={activeStrategy} missing={missingRequired} />
 
         <Field label={t("serviceModels.name")} hint={t("serviceModels.nameHint")}>
-          <Input
-            value={form.name}
-            onChange={(e) => set("name", e.target.value)}
-            data-testid="service-model-name"
-          />
+          <div data-testid="service-model-name">
+            <Input value={form.name} onChange={(value) => set("name", value)} />
+          </div>
         </Field>
 
         <Field label={t("serviceModels.displayName")} hint={t("serviceModels.displayNameHint")}>
-          <Input
-            value={form.display_name ?? ""}
-            onChange={(e) => set("display_name", e.target.value)}
-            data-testid="service-model-display-name"
-          />
+          <div data-testid="service-model-display-name">
+            <Input value={form.display_name ?? ""} onChange={(value) => set("display_name", value)} />
+          </div>
         </Field>
 
         <Field label={t("serviceModels.description")}>
-          <Input value={form.description ?? ""} onChange={(e) => set("description", e.target.value)} />
+          <Input value={form.description ?? ""} onChange={(value) => set("description", value)} />
         </Field>
 
         <AliasField aliases={form.aliases ?? []} onChange={(next) => set("aliases", next)} />
 
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
+        <div data-testid="service-model-form-enabled" className="flex items-center gap-2 text-sm text-slate-700">
+          <Checkbox
             checked={form.enabled ?? true}
-            onChange={(e) => set("enabled", e.target.checked)}
-            data-testid="service-model-form-enabled"
+            onChange={(checked) => set("enabled", checked)}
+            label={t("serviceModels.enabled")}
           />
-          {t("serviceModels.enabled")}
-        </label>
+        </div>
 
         <StrategyEditor
           strategies={strategies}
@@ -1350,48 +1375,44 @@ function CapabilityFields({
     <div className="space-y-2">
       <p className="text-xs text-slate-500">{t("serviceModels.capabilitiesHint")}</p>
       <Field label={t("model.contextWindow")} hint={t("model.contextWindowHint")}>
-        <Input
-          inputMode="text"
-          value={contextWindow}
-          onChange={(e) => onTokens("contextWindow", e.target.value)}
-          placeholder="128000 或 128K"
-          data-testid="service-model-context-window"
-        />
+        <div data-testid="service-model-context-window">
+          <Input
+            value={contextWindow}
+            onChange={(value) => onTokens("contextWindow", value)}
+            placeholder="128000 或 128K"
+          />
+        </div>
       </Field>
       <Field label={t("model.maxOutputTokens")} hint={t("model.maxOutputTokensHint")}>
-        <Input
-          inputMode="text"
-          value={maxOutputTokens}
-          onChange={(e) => onTokens("maxOutputTokens", e.target.value)}
-          placeholder="8192 或 8K"
-          data-testid="service-model-max-output-tokens"
-        />
+        <div data-testid="service-model-max-output-tokens">
+          <Input
+            value={maxOutputTokens}
+            onChange={(value) => onTokens("maxOutputTokens", value)}
+            placeholder="8192 或 8K"
+          />
+        </div>
       </Field>
       {error ? <ErrorText>{error}</ErrorText> : null}
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
+      <div data-testid="service-model-supports-image" className="flex items-center gap-2 text-sm">
+        <Checkbox
           checked={supportsImage}
-          onChange={(e) => onSupportsImage(e.target.checked)}
-          data-testid="service-model-supports-image"
+          onChange={(checked) => onSupportsImage(checked)}
+          label={t("model.supportsImage")}
         />
-        {t("model.supportsImage")}
-      </label>
+      </div>
       <div className="text-sm">{t("model.effortLevels")}</div>
       <div className="flex flex-wrap gap-3 text-sm" data-testid="service-model-effort-levels">
         {EFFORT_OPTIONS.map((level) => (
-          <label key={level} className="flex items-center gap-1">
-            <input
-              type="checkbox"
-              checked={effortLevels.includes(level)}
-              onChange={(e) => {
-                onEffortLevels(
-                  e.target.checked ? [...effortLevels, level] : effortLevels.filter((item) => item !== level),
-                );
-              }}
-            />
-            {level}
-          </label>
+          <Checkbox
+            key={level}
+            checked={effortLevels.includes(level)}
+            onChange={(checked) => {
+              onEffortLevels(
+                checked ? [...effortLevels, level] : effortLevels.filter((item) => item !== level),
+              );
+            }}
+            label={level}
+          />
         ))}
       </div>
     </div>
@@ -1581,35 +1602,32 @@ function WeightsEditor({
                 className="flex items-center gap-2 rounded border border-line px-2 py-1"
                 data-testid={"weights-row-" + index}
               >
-                <Select
-                  className="min-w-0 flex-1"
-                  value={row.providerID}
-                  data-testid={"weights-provider-" + index}
-                  onChange={(e) => setRow(row.id, { providerID: e.target.value })}
-                >
-                  <option value="">{t("serviceModels.target")}</option>
-                  {/* 已保存但上游清单里没有的 ID（已删/未加载）保留为选项，否则回显会悄悄丢权重。 */}
-                  {known || row.providerID === "" ? null : (
-                    <option value={row.providerID}>#{row.providerID}</option>
-                  )}
-                  {catalog.choices.map((m) => (
-                    <option key={m.id} value={String(m.id)}>
-                      {m.label}
-                    </option>
-                  ))}
-                </Select>
-                <Input
-                  className="w-24"
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={row.weight}
-                  aria-label={t("serviceModels.weights.weight")}
-                  data-testid={"weights-value-" + index}
-                  onChange={(e) => setRow(row.id, { weight: e.target.value })}
-                />
+                <div data-testid={"weights-provider-" + index} className="min-w-0 flex-1">
+                  <Select
+                    value={row.providerID}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "", label: t("serviceModels.target") },
+                      ...(known || row.providerID === ""
+                        ? []
+                        : [{ value: row.providerID, label: "#" + row.providerID }]),
+                      ...catalog.choices.map((m) => ({ value: String(m.id), label: m.label })),
+                    ]}
+                    onChange={(value) => setRow(row.id, { providerID: String(value ?? "") })}
+                  />
+                </div>
+                <label data-testid={"weights-value-" + index} className="w-24">
+                  <span className="sr-only">{t("serviceModels.weights.weight")}</span>
+                  <Input
+                    type="number"
+                    value={row.weight}
+                    onChange={(value) => setRow(row.id, { weight: value })}
+                  />
+                </label>
                 <Button
-                  variant="danger-ghost"
+                  theme="danger"
+                  variant="text"
+                  size="small"
                   onClick={() => update(rows.filter((item) => item.id !== row.id))}
                   data-testid={"weights-remove-" + index}
                 >
@@ -1620,7 +1638,7 @@ function WeightsEditor({
           })}
         </div>
       )}
-      <Button onClick={() => update([...rows, { id: ++weightRowSeq, providerID: "", weight: "" }])} data-testid="weights-add">
+      <Button theme="primary" onClick={() => update([...rows, { id: ++weightRowSeq, providerID: "", weight: "" }])} data-testid="weights-add">
         {t("serviceModels.weights.add")}
       </Button>
     </div>
@@ -1742,33 +1760,32 @@ function KeywordRulesEditor({
                 className="flex items-center gap-2 rounded border border-line px-2 py-1"
                 data-testid={"keyword-rule-row-" + index}
               >
-                <Input
-                  className="min-w-0 flex-1"
-                  value={row.keywords}
-                  aria-label={t("serviceModels.keywordRules.keywords")}
-                  data-testid={"keyword-rule-keywords-" + index}
-                  onChange={(e) => setRow(row.id, { keywords: e.target.value })}
-                />
-                <Select
-                  className="min-w-0 flex-1"
-                  value={row.providerID}
-                  aria-label={t("serviceModels.keywordRules.target")}
-                  data-testid={"keyword-rule-provider-" + index}
-                  onChange={(e) => setRow(row.id, { providerID: e.target.value })}
-                >
-                  <option value="">{t("serviceModels.keywordRules.target")}</option>
-                  {/* 已保存但上游清单里没有的 ID（已删/未加载）保留为选项，否则回显会悄悄丢规则。 */}
-                  {known || row.providerID === "" ? null : (
-                    <option value={row.providerID}>#{row.providerID}</option>
-                  )}
-                  {catalog.choices.map((m) => (
-                    <option key={m.id} value={String(m.id)}>
-                      {m.label}
-                    </option>
-                  ))}
-                </Select>
+                <label data-testid={"keyword-rule-keywords-" + index} className="min-w-0 flex-1">
+                  <span className="sr-only">{t("serviceModels.keywordRules.keywords")}</span>
+                  <Input
+                    value={row.keywords}
+                    onChange={(value) => setRow(row.id, { keywords: value })}
+                  />
+                </label>
+                <label data-testid={"keyword-rule-provider-" + index} className="min-w-0 flex-1">
+                  <span className="sr-only">{t("serviceModels.keywordRules.target")}</span>
+                  <Select
+                    value={row.providerID}
+                    popupProps={{ destroyOnClose: true }}
+                    options={[
+                      { value: "", label: t("serviceModels.keywordRules.target") },
+                      ...(known || row.providerID === ""
+                        ? []
+                        : [{ value: row.providerID, label: "#" + row.providerID }]),
+                      ...catalog.choices.map((m) => ({ value: String(m.id), label: m.label })),
+                    ]}
+                    onChange={(value) => setRow(row.id, { providerID: String(value ?? "") })}
+                  />
+                </label>
                 <Button
-                  variant="danger-ghost"
+                  theme="danger"
+                  variant="text"
+                  size="small"
                   onClick={() => update(rows.filter((item) => item.id !== row.id))}
                   data-testid={"keyword-rule-remove-" + index}
                 >
@@ -1780,6 +1797,7 @@ function KeywordRulesEditor({
         </div>
       )}
       <Button
+        theme="primary"
         onClick={() => update([...rows, { id: ++keywordRuleSeq, keywords: "", providerID: "" }])}
         data-testid="keyword-rule-add"
       >
@@ -1828,24 +1846,29 @@ function ModelSelect({
 
   return (
     <>
-      <Select
-        value={hasCurrent ? current : ""}
-        onChange={(e) => onChange(e.target.value)}
-        data-testid={"strategy-field-" + fieldKey}
-      >
-        <option value="">{t("serviceModels.modelSelect.placeholder")}</option>
-        {models.map((m) => (
-          <option key={m.id} value={String(m.id)}>
-            #{m.id} · {m.model_name || m.model_id}
-            {catalog.credentialLabel.get(m.id) ? " · " + catalog.credentialLabel.get(m.id) : ""}
-          </option>
-        ))}
-        {serviceModels.map((s) => (
-          <option key={"down-" + s.id} value={String(s.id)}>
-            {(s.display_name || s.name) + " · " + t("serviceModels.serviceModelTag") + " (#" + s.id + ")"}
-          </option>
-        ))}
-      </Select>
+      <div data-testid={"strategy-field-" + fieldKey}>
+        <Select
+          value={hasCurrent ? current : ""}
+          popupProps={{ destroyOnClose: true }}
+          options={[
+            { value: "", label: t("serviceModels.modelSelect.placeholder") },
+            ...models.map((m) => ({
+              value: String(m.id),
+              label:
+                "#" +
+                m.id +
+                " · " +
+                (m.model_name || m.model_id) +
+                (catalog.credentialLabel.get(m.id) ? " · " + catalog.credentialLabel.get(m.id) : ""),
+            })),
+            ...serviceModels.map((s) => ({
+              value: String(s.id),
+              label: (s.display_name || s.name) + " · " + t("serviceModels.serviceModelTag") + " (#" + s.id + ")",
+            })),
+          ]}
+          onChange={(value) => onChange(value)}
+        />
+      </div>
       {!isLoading && models.length === 0 && serviceModels.length === 0 ? (
         <p className="mt-1 text-xs text-amber-700" data-testid="model-select-empty">
           {t("serviceModels.modelSelect.empty")}
@@ -1875,23 +1898,21 @@ function StrategyFieldInput({
 
   if (field.type === "bool") {
     return (
-      <label className="flex items-center gap-2 text-sm text-slate-700">
-        <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
-        <span>{title}</span>
-      </label>
+      <div className="flex items-center gap-2 text-sm text-slate-700">
+        <Checkbox checked={Boolean(value)} onChange={(checked) => onChange(checked)} label={title} />
+      </div>
     );
   }
 
   if (field.type === "enum") {
     return (
       <Field label={title} hint={description}>
-        <Select value={String(value ?? "")} onChange={(e) => onChange(e.target.value)}>
-          {(field.enum ?? []).map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </Select>
+        <Select
+          value={String(value ?? "")}
+          popupProps={{ destroyOnClose: true }}
+          options={(field.enum ?? []).map((o) => ({ value: o, label: o }))}
+          onChange={(value) => onChange(String(value ?? ""))}
+        />
       </Field>
     );
   }
@@ -1899,14 +1920,13 @@ function StrategyFieldInput({
   if (field.type === "int") {
     return (
       <Field label={title} hint={description}>
-        <Input
-          type="number"
-          min={field.min}
-          max={field.max}
-          value={Number(value ?? 0)}
-          onChange={(e) => onChange(Number(e.target.value))}
-          data-testid={"strategy-field-" + field.key}
-        />
+        <div data-testid={"strategy-field-" + field.key}>
+          <Input
+            type="number"
+            value={String(Number(value ?? 0))}
+            onChange={(value) => onChange(Number(value))}
+          />
+        </div>
       </Field>
     );
   }
@@ -1936,10 +1956,10 @@ function StrategyFieldInput({
     // 其余 json 字段保存策略的复合配置，用文本域承接原始 JSON（未知字段不丢编辑能力）。
     return (
       <Field label={title} hint={description}>
-        <textarea
-          className="h-28 w-full rounded-md border border-line-strong px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
+        <Textarea
+          className="h-28 w-full font-mono text-xs"
           value={String(value ?? "")}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(value) => onChange(String(value))}
           data-testid={"strategy-field-" + field.key}
         />
       </Field>
@@ -1964,11 +1984,9 @@ function StrategyFieldInput({
 
   return (
     <Field label={title} hint={description}>
-      <Input
-        value={String(value ?? "")}
-        onChange={(e) => onChange(e.target.value)}
-        data-testid={"strategy-field-" + field.key}
-      />
+      <div data-testid={"strategy-field-" + field.key}>
+        <Input value={String(value ?? "")} onChange={(value) => onChange(value)} />
+      </div>
     </Field>
   );
 }
@@ -2243,11 +2261,11 @@ function RoutingDrawer({
     }
   }
 
-  const columns: Column<ServiceModelTarget>[] = [
+  const columns: TableProps<ServiceModelTarget>["columns"] = [
     {
-      key: "provider",
-      header: t("serviceModels.target"),
-      render: (row) => {
+      colKey: "provider",
+      title: t("serviceModels.target"),
+      cell: ({ row }) => {
         const label = catalog.labelOf(row.provider_model_id);
         return (
           <span className="text-sm" data-testid={"target-provider-" + row.provider_model_id}>
@@ -2265,39 +2283,40 @@ function RoutingDrawer({
       },
     },
     {
-      key: "priority",
-      header: t("serviceModels.priority"),
-      render: (row) => (
-        <Input
-          type="number"
-          value={draftOf(row).priority}
-          data-testid={"target-priority-" + row.id}
-          onChange={(e) => setDraft(row, { priority: e.target.value })}
-          onBlur={() => void commitPriority(row)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") void commitPriority(row);
-          }}
-        />
+      colKey: "priority",
+      title: t("serviceModels.priority"),
+      cell: ({ row }) => (
+        <div data-testid={"target-priority-" + row.id}>
+          <Input
+            type="number"
+            value={draftOf(row).priority}
+            onChange={(value) => setDraft(row, { priority: value })}
+            onBlur={() => void commitPriority(row)}
+            onKeydown={(_value, ctx) => {
+              if (ctx.e.key === "Enter") void commitPriority(row);
+            }}
+          />
+        </div>
       ),
     },
     {
-      key: "enabled",
-      header: t("serviceModels.enabled"),
-      render: (row) => (
-        <input
-          type="checkbox"
-          checked={row.enabled}
-          data-testid={"target-enabled-" + row.id}
-          onChange={(e) => void patch(row, { enabled: e.target.checked })}
-        />
+      colKey: "enabled",
+      title: t("serviceModels.enabled"),
+      cell: ({ row }) => (
+        <div data-testid={"target-enabled-" + row.id}>
+          <Checkbox
+            checked={row.enabled}
+            onChange={(checked) => void patch(row, { enabled: checked })}
+          />
+        </div>
       ),
     },
     {
-      key: "actions",
-      header: "",
+      colKey: "actions",
+      title: "",
       className: "text-right",
-      render: (row) => (
-        <Button variant="danger-ghost" onClick={() => void remove(row)}>
+      cell: ({ row }) => (
+        <Button theme="danger" variant="text" size="small" onClick={() => void remove(row)}>
           {t("common.delete")}
         </Button>
       ),
@@ -2311,12 +2330,14 @@ function RoutingDrawer({
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+          <Button theme="default" variant="outline" onClick={onClose} disabled={saving} tag="button">
             {t("common.close")}
           </Button>
           <Button
+            theme="primary"
             onClick={() => void saveStrategy()}
             disabled={saving || !canSaveStrategy}
+            tag="button"
             data-testid="service-model-save"
           >
             {t("common.save")}
@@ -2383,13 +2404,12 @@ function RoutingDrawer({
                 <QueryError error={targets.error} onRetry={() => void targets.refetch()} />
               ) : targets.isLoading ? (
                 <Spinner label={t("common.loading")} />
+              ) : (targets.data?.targets ?? []).length === 0 ? (
+                <EmptyState title={t("serviceModels.targetsEmpty")} />
               ) : (
-                <Table
-                  columns={columns}
-                  rows={targets.data?.targets ?? []}
-                  rowKey={(row) => row.id}
-                  empty={<EmptyState title={t("serviceModels.targetsEmpty")} />}
-                />
+                <div className="aigate-table overflow-hidden rounded-xl border border-line bg-surface">
+                  <Table columns={columns} data={targets.data?.targets ?? []} rowKey="id" />
+                </div>
               )}
             </>
           )}
@@ -2399,29 +2419,29 @@ function RoutingDrawer({
           <div className="space-y-2 rounded-lg border border-line p-3">
             <div className="text-sm font-medium text-slate-700">{t("serviceModels.addTarget")}</div>
             <Field label={t("serviceModels.target")}>
-              <Select
-                value={adding.provider_model_id}
-                data-testid="new-target-provider"
-                onChange={(e) => setAdding({ ...adding, provider_model_id: Number(e.target.value) })}
-              >
-                <option value={0}>{t("common.select")}</option>
-                {catalog.choices.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
+              <div data-testid="new-target-provider">
+                <Select
+                  value={adding.provider_model_id}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: 0, label: t("common.select") },
+                    ...catalog.choices.map((c) => ({ value: c.id, label: c.label })),
+                  ]}
+                  onChange={(value) => setAdding({ ...adding, provider_model_id: Number(value) })}
+                />
+              </div>
             </Field>
             <Field label={t("serviceModels.priority")}>
-              <Input
-                type="number"
-                value={adding.priority}
-                data-testid="new-target-priority"
-                onChange={(e) => setAdding({ ...adding, priority: e.target.value })}
-              />
+              <div data-testid="new-target-priority">
+                <Input
+                  type="number"
+                  value={adding.priority}
+                  onChange={(value) => setAdding({ ...adding, priority: value })}
+                />
+              </div>
             </Field>
             {error ? <ErrorText>{error}</ErrorText> : null}
-            <Button onClick={() => void add()} disabled={busy} data-testid="new-target-add">
+            <Button theme="primary" onClick={() => void add()} disabled={busy} tag="button" data-testid="new-target-add">
               {t("serviceModels.addTarget")}
             </Button>
           </div>
@@ -2465,7 +2485,7 @@ function PreviewDrawer({
       onClose={onClose}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.close")}
           </Button>
         </div>

@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { Button, Checkbox, Input, Select } from "tdesign-react";
 
 import type { Credential, MCPConnectionTest, MCPServer, MCPServerInput, MCPTool } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
-import { Badge, Button, ErrorText, Field, Input, Select } from "@/components/ui/primitives";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { Badge, ErrorText } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -236,11 +238,13 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
           <Button
+            theme="primary"
             disabled={save.isPending || (builtin && (loadingCatalog || catalog === null || builtinOps.length === 0))}
+            tag="button"
             onClick={() => {
               if (builtin) {
                 // 方法清单未就绪或为空目录时不提交，避免把服务器误置为全禁用或全启用。
@@ -266,25 +270,25 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
             <div className="space-y-3">
               <div className="text-sm font-medium text-slate-700">{t("mcp.builtinConfigReadonly")}</div>
               <Field label={t("mcp.name")}>
-                <Input value={server.name} disabled readOnly />
+                <Input value={server.name} disabled readonly />
               </Field>
               <Field label={t("mcp.alias")} hint={t("mcp.prefix") + ": " + server.prefix}>
-                <Input value={server.alias} disabled readOnly />
+                <Input value={server.alias} disabled readonly />
               </Field>
               <Field label={t("mcp.description")}>
-                <Input value={server.description} disabled readOnly />
+                <Input value={server.description} disabled readonly />
               </Field>
               <Field label={t("mcp.transport")}>
-                <Input value={server.transport} disabled readOnly />
+                <Input value={server.transport} disabled readonly />
               </Field>
               <Field label={t("mcp.url")}>
-                <Input value={server.url} disabled readOnly />
+                <Input value={server.url} disabled readonly />
               </Field>
               <Field label={t("mcp.authMode")}>
-                <Input value={server.auth_mode} disabled readOnly />
+                <Input value={server.auth_mode} disabled readonly />
               </Field>
               <Field label={t("mcp.timeout")}>
-                <Input type="number" value={server.timeout_seconds} disabled readOnly />
+                <Input type="number" value={String(server.timeout_seconds)} disabled readonly />
               </Field>
             </div>
             <div className="space-y-2">
@@ -292,7 +296,7 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
               <p className="text-xs text-slate-500">{t("mcp.builtinWhitelistHint")}</p>
               {loadingCatalog ? <p className="text-xs text-slate-500">{t("mcp.builtinLoadingMethods")}</p> : null}
               {!loadingCatalog && catalog === null && error ? (
-                <Button variant="secondary" onClick={() => void loadCatalog()}>
+                <Button theme="default" variant="outline" onClick={() => void loadCatalog()}>
                   {t("common.retry")}
                 </Button>
               ) : null}
@@ -307,15 +311,14 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
                       {group.operations.map((op) => {
                         const key = group.name + ":" + op.name;
                         return (
-                          <label key={key} className="flex items-center gap-2 py-0.5 text-sm">
-                            <input
-                              type="checkbox"
-                              aria-label={key}
+                          <div key={key} className="flex items-center gap-2 py-0.5 text-sm">
+                            <Checkbox
                               checked={builtinEnabled.has(key)}
                               onChange={() => toggleBuiltinOperation(key)}
+                              label={<span className="sr-only">{key}</span>}
                             />
-                            <span>{op.name}</span>
-                          </label>
+                            <span onClick={() => toggleBuiltinOperation(key)}>{op.name}</span>
+                          </div>
                         );
                       })}
                     </div>
@@ -328,91 +331,110 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
         ) : (
           <>
         <Field label={t("mcp.name")}>
-          <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <Input value={form.name} onChange={(value) => set("name", value)} />
         </Field>
         <Field label={t("mcp.alias")} hint={server ? t("mcp.prefix") + ": " + server.prefix : undefined}>
-          <Input value={form.alias} onChange={(e) => set("alias", e.target.value)} />
+          <Input value={form.alias} onChange={(value) => set("alias", value)} />
         </Field>
         <Field label={t("mcp.description")}>
-          <Input value={form.description} onChange={(e) => set("description", e.target.value)} />
+          <Input value={form.description} onChange={(value) => set("description", value)} />
         </Field>
         <Field label={t("mcp.transport")}>
-          <Select value={form.transport} onChange={(e) => set("transport", e.target.value)}>
-            <option value="http">Streamable HTTP</option>
-            <option value="sse">SSE</option>
-          </Select>
+          <Select
+            value={form.transport}
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "http", label: "Streamable HTTP" },
+              { value: "sse", label: "SSE" },
+            ]}
+            onChange={(value) => set("transport", String(value ?? ""))}
+          />
         </Field>
         <Field label={t("mcp.url")}>
-          <Input value={form.url} onChange={(e) => set("url", e.target.value)} />
+          <Input value={form.url} onChange={(value) => set("url", value)} />
         </Field>
         <Field label={t("mcp.authMode")}>
           <Select
             value={form.auth_mode}
-            onChange={(e) => set("auth_mode", e.target.value)}
-          >
-            <option value="none">{t("mcp.authNone")}</option>
-            <option value="bearer">{t("mcp.authBearer")}</option>
-            <option value="credential">{t("mcp.credential")}</option>
-          </Select>
+            popupProps={{ destroyOnClose: true }}
+            options={[
+              { value: "none", label: t("mcp.authNone") },
+              { value: "bearer", label: t("mcp.authBearer") },
+              { value: "credential", label: t("mcp.credential") },
+            ]}
+            onChange={(value) => set("auth_mode", String(value ?? ""))}
+          />
         </Field>
         {form.auth_mode !== "none" ? (
           <Field label={t("mcp.credential")}>
-            <Select value={form.credential_id} onChange={(e) => set("credential_id", Number(e.target.value))}>
-              <option value={0}>{t("mcp.selectCredential")}</option>
-              {(credentials.data?.credentials ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
+            <Select
+              value={form.credential_id}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: 0, label: t("mcp.selectCredential") },
+                ...(credentials.data?.credentials ?? []).map((c) => ({ value: c.id, label: c.name })),
+              ]}
+              onChange={(value) => set("credential_id", Number(value))}
+            />
           </Field>
         ) : null}
         <div className="space-y-2">
           <div className="text-sm font-medium text-slate-700">{t("mcp.customHeaders")}</div>
           {form.headers.map((row, index) => (
             <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-              <Input
-                aria-label={t("mcp.headerKey")}
-                value={row.key}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, headers: f.headers.map((h, i) => (i === index ? { ...h, key: e.target.value } : h)) }))
-                }
-              />
-              <Input
-                aria-label={t("mcp.headerValue")}
-                value={row.value}
-                onChange={(e) =>
-                  setForm((f) => ({ ...f, headers: f.headers.map((h, i) => (i === index ? { ...h, value: e.target.value } : h)) }))
-                }
-              />
+              <label>
+                <span className="sr-only">{t("mcp.headerKey")}</span>
+                <Input
+                  value={row.key}
+                  onChange={(value) =>
+                    setForm((f) => ({ ...f, headers: f.headers.map((h, i) => (i === index ? { ...h, key: value } : h)) }))
+                  }
+                />
+              </label>
+              <label>
+                <span className="sr-only">{t("mcp.headerValue")}</span>
+                <Input
+                  value={row.value}
+                  onChange={(value) =>
+                    setForm((f) => ({ ...f, headers: f.headers.map((h, i) => (i === index ? { ...h, value } : h)) }))
+                  }
+                />
+              </label>
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
                 onClick={() => setForm((f) => ({ ...f, headers: f.headers.filter((_, i) => i !== index) }))}
               >
                 ×
               </Button>
             </div>
           ))}
-          <Button variant="secondary" onClick={() => set("headers", [...form.headers, { key: "", value: "" }])}>
+          <Button theme="default" variant="outline" onClick={() => set("headers", [...form.headers, { key: "", value: "" }])}>
             {t("mcp.addHeader")}
           </Button>
         </div>
         <Field label={t("mcp.toolAllowlist")} hint={t("mcp.toolListHint")}>
           <Input
             value={drafts.tool_allowlist}
-            onChange={(e) => setDraft("tool_allowlist", e.target.value)}
+            onChange={(value) => setDraft("tool_allowlist", value)}
             onBlur={() => commitDraft("tool_allowlist")}
           />
         </Field>
         <Field label={t("mcp.toolDenylist")} hint={t("mcp.toolListHint")}>
           <Input
             value={drafts.tool_denylist}
-            onChange={(e) => setDraft("tool_denylist", e.target.value)}
+            onChange={(value) => setDraft("tool_denylist", value)}
             onBlur={() => commitDraft("tool_denylist")}
           />
         </Field>
         <div className="space-y-2">
-          <Button variant="secondary" onClick={() => void loadCatalog()} disabled={!server || loadingCatalog}>
+          <Button
+            theme="default"
+            variant="outline"
+            onClick={() => void loadCatalog()}
+            disabled={!server || loadingCatalog}
+            tag="button"
+          >
             {t("mcp.fetchTools")}
           </Button>
           {!server ? <p className="text-xs text-slate-500">{t("mcp.savedOnlyToolsHint")}</p> : null}
@@ -422,10 +444,10 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
               <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>{t("mcp.toolCatalogHint")}</span>
                 <div className="flex gap-1">
-                  <Button variant="secondary" size="xs" onClick={() => setAllTools("tool_allowlist")}>
+                  <Button theme="default" variant="outline" size="small" onClick={() => setAllTools("tool_allowlist")}>
                     {t("mcp.allowAll")}
                   </Button>
-                  <Button variant="secondary" size="xs" onClick={() => setAllTools("tool_denylist")}>
+                  <Button theme="default" variant="outline" size="small" onClick={() => setAllTools("tool_denylist")}>
                     {t("mcp.denyAll")}
                   </Button>
                 </div>
@@ -434,24 +456,22 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
                 <div key={tool.name} className="flex items-center justify-between gap-2 py-0.5 text-sm">
                   <span title={tool.description}>{tool.name}</span>
                   <div className="flex gap-3">
-                    <label className="flex items-center gap-1 text-xs">
-                      <input
-                        type="checkbox"
-                        aria-label={tool.name + " allowlist"}
+                    <div className="flex items-center gap-1 text-xs">
+                      <Checkbox
                         checked={parseToolList(drafts.tool_allowlist).includes(tool.name)}
                         onChange={() => toggleTool("tool_allowlist", tool.name)}
+                        label={<span className="sr-only">{tool.name + " allowlist"}</span>}
                       />
-                      {t("mcp.toolAllowlist")}
-                    </label>
-                    <label className="flex items-center gap-1 text-xs">
-                      <input
-                        type="checkbox"
-                        aria-label={tool.name + " denylist"}
+                      <span onClick={() => toggleTool("tool_allowlist", tool.name)}>{t("mcp.toolAllowlist")}</span>
+                    </div>
+                    <div className="flex items-center gap-1 text-xs">
+                      <Checkbox
                         checked={parseToolList(drafts.tool_denylist).includes(tool.name)}
                         onChange={() => toggleTool("tool_denylist", tool.name)}
+                        label={<span className="sr-only">{tool.name + " denylist"}</span>}
                       />
-                      {t("mcp.toolDenylist")}
-                    </label>
+                      <span onClick={() => toggleTool("tool_denylist", tool.name)}>{t("mcp.toolDenylist")}</span>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -461,13 +481,12 @@ export function MCPServerDrawer({ server, onClose }: { server: MCPServer | null;
         <Field label={t("mcp.timeout")}>
           <Input
             type="number"
-            min={1}
-            value={form.timeout_seconds}
-            onChange={(e) => set("timeout_seconds", Number(e.target.value))}
+            value={String(form.timeout_seconds)}
+            onChange={(value) => set("timeout_seconds", Number(value))}
           />
         </Field>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" onClick={() => void runTest()} disabled={testing}>
+          <Button theme="default" variant="outline" onClick={() => void runTest()} disabled={testing} tag="button">
             {t("mcp.test")}
           </Button>
           {testResult ? (

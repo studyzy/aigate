@@ -14,6 +14,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ServiceModelTarget } from "@/api/types";
 import { setLang } from "@/i18n";
+import { changeInput, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { TierEditor, type TierCatalog } from "./TierEditor";
 import {
@@ -50,6 +51,11 @@ function makeTarget(overrides: Partial<ServiceModelTarget> = {}): ServiceModelTa
 
 function cloneTiers(tiers: TierDraft[]): TierDraft[] {
   return tiers.map((tier) => ({ ...tier }));
+}
+
+// TDesign Input/Select 的 data-testid 落在页面外层容器 div 上，真实 input 在其内部。
+function inputOf(testId: string): HTMLInputElement {
+  return screen.getByTestId(testId).querySelector("input") as HTMLInputElement;
 }
 
 function Harness({
@@ -149,7 +155,7 @@ describe("TierEditor", () => {
     ).toBeInTheDocument();
   });
 
-  it("appends a custom tier with a unique id and writes edits back", () => {
+  it("appends a custom tier with a unique id and writes edits back", async () => {
     const onChangeTiers = vi.fn();
     render(<Harness onChangeTiers={onChangeTiers} />);
     fireEvent.click(screen.getByTestId("tier-add"));
@@ -162,27 +168,26 @@ describe("TierEditor", () => {
       { id: "t1", name: "", description: "" },
     ]);
 
-    fireEvent.change(screen.getByTestId("tier-name-t1"), { target: { value: "HARD" } });
-    fireEvent.change(screen.getByTestId("tier-description-t1"), {
-      target: { value: "Hard tasks only" },
-    });
+    await changeInput(screen.getByTestId("tier-name-t1"), "HARD");
+    await changeInput(screen.getByTestId("tier-description-t1"), "Hard tasks only");
     expect(onChangeTiers).toHaveBeenLastCalledWith([
       ...DEFAULT_TIERS,
       { id: "t1", name: "HARD", description: "Hard tasks only" },
     ]);
   });
 
-  it("toggles a tier between read-only and editable", () => {
+  it("toggles a tier between read-only and editable", async () => {
     const onChangeTiers = vi.fn();
     render(<Harness onChangeTiers={onChangeTiers} />);
     expect(screen.queryByTestId("tier-name-simple")).toBeNull();
     fireEvent.click(screen.getByTestId("tier-edit-simple"));
-    expect(screen.getByTestId("tier-name-simple")).toHaveAttribute("maxlength", "64");
-    expect(screen.getByTestId("tier-description-simple")).toHaveAttribute("maxlength", "500");
-    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "EASY" } });
-    fireEvent.change(screen.getByTestId("tier-description-simple"), {
-      target: { value: "Easy requests" },
-    });
+    // TDesign Input 用 maxlength 在 JS 层截断而非渲染原生 maxlength 属性，这里断言截断行为。
+    await changeInput(screen.getByTestId("tier-name-simple"), "x".repeat(70));
+    expect(inputOf("tier-name-simple").value).toHaveLength(64);
+    await changeInput(screen.getByTestId("tier-description-simple"), "y".repeat(520));
+    expect(inputOf("tier-description-simple").value).toHaveLength(500);
+    await changeInput(screen.getByTestId("tier-name-simple"), "EASY");
+    await changeInput(screen.getByTestId("tier-description-simple"), "Easy requests");
     expect(onChangeTiers).toHaveBeenLastCalledWith([
       { ...DEFAULT_TIERS[0], name: "EASY", description: "Easy requests" },
       DEFAULT_TIERS[1],
@@ -195,16 +200,16 @@ describe("TierEditor", () => {
     ).toBeInTheDocument();
   });
 
-  it("validates trimmed names as required and case-insensitively unique", () => {
+  it("validates trimmed names as required and case-insensitively unique", async () => {
     render(<Harness />);
     fireEvent.click(screen.getByTestId("tier-edit-simple"));
-    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "   " } });
+    await changeInput(screen.getByTestId("tier-name-simple"), "   ");
     expect(screen.getByText("Tier name is required")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "medium" } });
+    await changeInput(screen.getByTestId("tier-name-simple"), "medium");
     expect(screen.getByText("Tier names must be unique")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByTestId("tier-name-simple"), { target: { value: "easy" } });
+    await changeInput(screen.getByTestId("tier-name-simple"), "easy");
     expect(screen.queryByText("Tier names must be unique")).toBeNull();
     expect(screen.queryByText("Tier name is required")).toBeNull();
   });
@@ -214,13 +219,13 @@ describe("TierEditor", () => {
     fireEvent.click(screen.getByTestId("tier-edit-simple"));
     rerender(<Harness busy />);
     expect(screen.getByTestId("tier-edit-simple")).toBeDisabled();
-    expect(screen.getByTestId("tier-name-simple")).toBeDisabled();
-    expect(screen.getByTestId("tier-description-simple")).toBeDisabled();
+    expect(inputOf("tier-name-simple")).toBeDisabled();
+    expect(inputOf("tier-description-simple")).toBeDisabled();
     expect(screen.getByTestId("tier-remove-simple")).toBeDisabled();
     expect(screen.getByTestId("tier-add")).toBeDisabled();
     expect(screen.getByTestId("tier-restore-defaults")).toBeDisabled();
-    expect(screen.getByTestId("tier-fallback")).toBeDisabled();
-    expect(screen.getByTestId("tier-default-model")).toBeDisabled();
+    expect(inputOf("tier-fallback")).toBeDisabled();
+    expect(inputOf("tier-default-model")).toBeDisabled();
   });
 
   it("drops removed tier edit state when a tier id comes back", () => {
@@ -316,7 +321,7 @@ describe("TierEditor", () => {
     expect(screen.getByText(/clear the rest/)).toBeInTheDocument();
   });
 
-  it("writes fallback and default model changes back", () => {
+  it("writes fallback and default model changes back", async () => {
     const onChangeFallback = vi.fn();
     const onChangeDefault = vi.fn();
     render(
@@ -326,23 +331,18 @@ describe("TierEditor", () => {
         onChangeDefault={onChangeDefault}
       />,
     );
-    const fallback = screen.getByTestId("tier-fallback") as HTMLSelectElement;
-    expect(Array.from(fallback.options).map((option) => option.value)).toEqual([
-      "simple",
-      "medium",
-      "complex",
-    ]);
-    fireEvent.change(fallback, { target: { value: "complex" } });
-    expect(onChangeFallback).toHaveBeenCalledWith("complex");
+    const fallback = screen.getByTestId("tier-fallback");
+    expect(await selectOptionTexts(fallback)).toEqual(["SIMPLE", "MEDIUM", "COMPLEX"]);
+    const defaultModel = screen.getByTestId("tier-default-model");
+    expect(await selectOptionTexts(defaultModel)).toEqual(["Not set", "#9 · Model 9"]);
 
-    const defaultModel = screen.getByTestId("tier-default-model") as HTMLSelectElement;
-    expect(Array.from(defaultModel.options).map((option) => option.value)).toEqual(["0", "9"]);
-    expect(defaultModel.options[0].text).toBe("Not set");
-    fireEvent.change(defaultModel, { target: { value: "9" } });
+    await selectOptionIn(fallback, "COMPLEX");
+    expect(onChangeFallback).toHaveBeenCalledWith("complex");
+    await selectOptionIn(defaultModel, "#9 · Model 9");
     expect(onChangeDefault).toHaveBeenCalledWith(9);
   });
 
-  it("shows unassigned and unknown-tier targets and allows assigning them", () => {
+  it("shows unassigned and unknown-tier targets and allows assigning them", async () => {
     const onMoveTarget = vi.fn();
     render(
       <Harness
@@ -357,17 +357,13 @@ describe("TierEditor", () => {
     const unassigned = screen.getByTestId("tier-unassigned");
     expect(within(unassigned).getByText("#10 · Model 10")).toBeInTheDocument();
     expect(within(unassigned).getByText("#11 · Model 11")).toBeInTheDocument();
-    fireEvent.change(within(unassigned).getByTestId("tier-target-tier-2"), {
-      target: { value: "medium" },
-    });
+    await selectOptionIn(within(unassigned).getByTestId("tier-target-tier-2"), "MEDIUM");
     expect(onMoveTarget).toHaveBeenCalledWith(2, "medium");
-    fireEvent.change(within(unassigned).getByTestId("tier-target-tier-3"), {
-      target: { value: "simple" },
-    });
+    await selectOptionIn(screen.getByTestId("tier-target-tier-3"), "SIMPLE");
     expect(onMoveTarget).toHaveBeenCalledWith(3, "simple");
   });
 
-  it("assigns targets to tiers, moves them and removes them", () => {
+  it("assigns targets to tiers, moves them and removes them", async () => {
     const onAddTarget = vi.fn();
     const onMoveTarget = vi.fn();
     const onRemoveTarget = vi.fn();
@@ -381,14 +377,12 @@ describe("TierEditor", () => {
     );
     const simple = screen.getByTestId("tier-card-simple");
     expect(within(simple).getByText("#9 · Model 9")).toBeInTheDocument();
-    const addSelect = within(simple).getByTestId("tier-add-model-simple") as HTMLSelectElement;
-    expect(Array.from(addSelect.options).map((option) => option.value)).toEqual(["", "10", "11"]);
-    fireEvent.change(addSelect, { target: { value: "10" } });
+    const addSelect = within(simple).getByTestId("tier-add-model-simple");
+    expect(await selectOptionTexts(addSelect)).toEqual(["Select a model", "#10 · Model 10", "#11 · Model 11"]);
+    await selectOptionIn(addSelect, "#10 · Model 10");
     expect(onAddTarget).toHaveBeenCalledWith(10, "simple");
 
-    fireEvent.change(within(simple).getByTestId("tier-target-tier-1"), {
-      target: { value: "complex" },
-    });
+    await selectOptionIn(within(simple).getByTestId("tier-target-tier-1"), "COMPLEX");
     expect(onMoveTarget).toHaveBeenCalledWith(1, "complex");
     const complex = screen.getByTestId("tier-card-complex");
     fireEvent.click(within(complex).getByTestId("tier-target-remove-1"));

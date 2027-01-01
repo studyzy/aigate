@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 
 import {
   ADMIN_TOKEN,
+  chooseSelect,
+  clickCheckbox,
   createCredential,
   createDecisionModel,
   createServiceModel,
@@ -35,19 +37,18 @@ test("creates a model service from the strategy form, adds a target and previews
   // 策略下拉来自 GET /admin/service-models/strategies，字段由 Describe() 下发。
   // 自动 Tab 只列自动类策略，新建默认是 decision。
   const strategy = dialog.getByTestId("service-model-strategy");
-  await expect(strategy.locator("option")).not.toHaveCount(0);
-  await expect(strategy).toHaveValue("decision");
+  await expect(strategy.locator("input")).toHaveValue("Decision model routing");
 
-  await dialog.getByTestId("service-model-name").fill(serviceName);
-  await dialog.getByTestId("service-model-display-name").fill("UI " + suffix);
-  await dialog.getByTestId("service-model-context-window").fill("128000");
-  await dialog.getByTestId("service-model-max-output-tokens").fill("8192");
-  await dialog.getByTestId("service-model-supports-image").check();
-  await dialog.getByTestId("service-model-effort-levels").getByRole("checkbox", { name: "high", exact: true }).check();
+  await dialog.getByTestId("service-model-name").locator("input").fill(serviceName);
+  await dialog.getByTestId("service-model-display-name").locator("input").fill("UI " + suffix);
+  await dialog.getByTestId("service-model-context-window").locator("input").fill("128000");
+  await dialog.getByTestId("service-model-max-output-tokens").locator("input").fill("8192");
+  await clickCheckbox(dialog.getByTestId("service-model-supports-image"), "Accepts image input");
+  await clickCheckbox(dialog.getByTestId("service-model-effort-levels"), /^high$/);
   // decision 策略的必需字段：决策模型下拉，只列决策协议的上游行。
   const decisionSelect = dialog.getByTestId("strategy-field-decision_model_id");
   await expect(decisionSelect).toBeVisible();
-  await decisionSelect.selectOption(String(decisionModelID));
+  await chooseSelect(page, { testId: "strategy-field-decision_model_id" }, new RegExp("^#" + decisionModelID + " ·"));
   await expect(dialog.getByTestId("strategy-field-max_candidates")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Save" }).click();
   await expect(dialog).toHaveCount(0);
@@ -107,7 +108,7 @@ test("creates a model service from the strategy form, adds a target and previews
       req.method() === "POST" &&
       req.url().endsWith("/admin/service-models/" + svc!.id + "/targets"),
   );
-  await targets.getByTestId("tier-add-model-medium").selectOption(String(upstreamID));
+  await chooseSelect(page, { testId: "tier-add-model-medium" }, new RegExp("\\(#" + upstreamID + "\\)$"));
   expect((await addTargetRequest).postDataJSON()).toMatchObject({
     provider_model_id: upstreamID,
     priority: 0,
@@ -124,7 +125,7 @@ test("creates a model service from the strategy form, adds a target and previews
       res.url().endsWith("/admin/service-models/" + svc!.id + "/targets/" + targetID) &&
       res.ok(),
   );
-  await targets.getByTestId("tier-target-tier-" + targetID).selectOption("complex");
+  await chooseSelect(page, { testId: "tier-target-tier-" + targetID }, "COMPLEX");
   expect((await moveResponse).request().postDataJSON()).toEqual({ tier: "complex" });
   await expect(
     targets.getByTestId("tier-card-complex").getByTestId("tier-target-" + targetID),
@@ -190,21 +191,21 @@ test("creates llm and keyword model services from the auto routing tab", async (
 
   // llm：策略下拉切到 llm，llm_model_id 按 model_mode=chat 只列 chat 上游行。
   const llmDialog = await openAutoNewService(page);
-  await llmDialog.getByTestId("service-model-name").fill(llmName);
-  await llmDialog.getByTestId("service-model-strategy").selectOption("llm");
+  await llmDialog.getByTestId("service-model-name").locator("input").fill(llmName);
+  await chooseSelect(page, { testId: "service-model-strategy" }, "LLM routing");
   const llmModel = llmDialog.getByTestId("strategy-field-llm_model_id");
   await expect(llmModel).toBeVisible();
-  await llmModel.selectOption(String(upstreamID));
+  await chooseSelect(page, { testId: "strategy-field-llm_model_id" }, new RegExp("\\(#" + upstreamID + "\\)$"));
   await llmDialog.getByRole("button", { name: "Save" }).click();
   await expect(llmDialog).toHaveCount(0);
 
   // keyword：点新增规则、填关键字、选目标上游。
   const keywordDialog = await openAutoNewService(page);
-  await keywordDialog.getByTestId("service-model-name").fill(keywordName);
-  await keywordDialog.getByTestId("service-model-strategy").selectOption("keyword");
+  await keywordDialog.getByTestId("service-model-name").locator("input").fill(keywordName);
+  await chooseSelect(page, { testId: "service-model-strategy" }, "Keyword routing");
   await keywordDialog.getByTestId("keyword-rule-add").click();
-  await keywordDialog.getByTestId("keyword-rule-keywords-0").fill("refund");
-  await keywordDialog.getByTestId("keyword-rule-provider-0").selectOption(String(upstreamID));
+  await keywordDialog.getByTestId("keyword-rule-keywords-0").locator("input").fill("refund");
+  await chooseSelect(page, { testId: "keyword-rule-provider-0" }, new RegExp("\\(#" + upstreamID + "\\)$"));
   await keywordDialog.getByRole("button", { name: "Save" }).click();
   await expect(keywordDialog).toHaveCount(0);
 

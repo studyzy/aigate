@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { Button, Input, Select } from "tdesign-react";
 
 import type { ServiceModelTarget } from "@/api/types";
-import { Button, Field, Input, Select } from "@/components/ui/primitives";
+import { Field } from "@/components/td/Field";
 import { useI18n } from "@/i18n";
 
 import {
@@ -148,16 +149,22 @@ export function TierEditor({
               </span>
               <div className="flex items-center gap-1">
                 <Button
-                  variant="ghost"
+                  theme="default"
+                  variant="text"
+                  size="small"
                   disabled={busy}
+                  tag="button"
                   onClick={() => setEditingFor(tier.id, !isEditing)}
                   data-testid={"tier-edit-" + tier.id}
                 >
                   {t(isEditing ? "serviceModels.tier.done" : "serviceModels.tier.edit")}
                 </Button>
                 <Button
-                  variant="danger-ghost"
+                  theme="danger"
+                  variant="text"
+                  size="small"
                   disabled={busy || tiers.length <= 1}
+                  tag="button"
                   onClick={() => removeTier(tier.id)}
                   data-testid={"tier-remove-" + tier.id}
                 >
@@ -169,24 +176,26 @@ export function TierEditor({
             {isEditing ? (
               <div className="grid gap-2 sm:grid-cols-2">
                 <Field label={t("serviceModels.tier.name")} error={nameError ? t(nameError) : undefined}>
-                  <Input
-                    value={tier.name}
-                    maxLength={MAX_TIER_NAME_LENGTH}
-                    disabled={busy}
-                    placeholder={t("serviceModels.tier.namePlaceholder")}
-                    onChange={(event) => updateTier(tier.id, { name: event.target.value })}
-                    data-testid={"tier-name-" + tier.id}
-                  />
+                  <div data-testid={"tier-name-" + tier.id}>
+                    <Input
+                      value={tier.name}
+                      maxlength={MAX_TIER_NAME_LENGTH}
+                      disabled={busy}
+                      placeholder={t("serviceModels.tier.namePlaceholder")}
+                      onChange={(value) => updateTier(tier.id, { name: value })}
+                    />
+                  </div>
                 </Field>
                 <Field label={t("serviceModels.tier.description")}>
-                  <Input
-                    value={tier.description}
-                    maxLength={MAX_TIER_DESCRIPTION_LENGTH}
-                    disabled={busy}
-                    placeholder={t("serviceModels.tier.descriptionPlaceholder")}
-                    onChange={(event) => updateTier(tier.id, { description: event.target.value })}
-                    data-testid={"tier-description-" + tier.id}
-                  />
+                  <div data-testid={"tier-description-" + tier.id}>
+                    <Input
+                      value={tier.description}
+                      maxlength={MAX_TIER_DESCRIPTION_LENGTH}
+                      disabled={busy}
+                      placeholder={t("serviceModels.tier.descriptionPlaceholder")}
+                      onChange={(value) => updateTier(tier.id, { description: value })}
+                    />
+                  </div>
                 </Field>
               </div>
             ) : (
@@ -207,21 +216,21 @@ export function TierEditor({
                   data-testid={"tier-target-" + target.id}
                 >
                   <span className="min-w-0 flex-1 truncate">{labelOf(target.provider_model_id)}</span>
-                  <Select
-                    value={tierIDs.has(target.tier) ? target.tier : ""}
-                    disabled={busy}
-                    onChange={(event) => onMoveTarget(target.id, event.target.value)}
-                    data-testid={"tier-target-tier-" + target.id}
-                  >
-                    {tiers.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {tierLabel(option)}
-                      </option>
-                    ))}
-                  </Select>
+                  <div data-testid={"tier-target-tier-" + target.id}>
+                    <Select
+                      value={tierIDs.has(target.tier) ? target.tier : ""}
+                      disabled={busy}
+                      popupProps={{ destroyOnClose: true }}
+                      options={tiers.map((option) => ({ value: option.id, label: tierLabel(option) }))}
+                      onChange={(value) => onMoveTarget(target.id, String(value ?? ""))}
+                    />
+                  </div>
                   <Button
-                    variant="danger-ghost"
+                    theme="danger"
+                    variant="text"
+                    size="small"
                     disabled={busy}
+                    tag="button"
                     onClick={() => onRemoveTarget(target.id)}
                     data-testid={"tier-target-remove-" + target.id}
                   >
@@ -232,25 +241,28 @@ export function TierEditor({
             </div>
 
             <Field label={t("serviceModels.tier.addModel")}>
-              <Select
-                value=""
-                disabled={busy || choices.length === 0}
-                onChange={(event) => {
-                  if (event.target.value !== "") onAddTarget(Number(event.target.value), tier.id);
-                }}
-                data-testid={"tier-add-model-" + tier.id}
-              >
-                <option value="">
-                  {choices.length === 0
-                    ? t("serviceModels.tier.noAssignableModels")
-                    : t("serviceModels.tier.addModelPlaceholder")}
-                </option>
-                {choices.map((choice) => (
-                  <option key={choice.id} value={choice.id}>
-                    {choice.label}
-                  </option>
-                ))}
-              </Select>
+              <div data-testid={"tier-add-model-" + tier.id}>
+                <Select
+                  value=""
+                  disabled={busy || choices.length === 0}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    {
+                      value: "",
+                      label:
+                        choices.length === 0
+                          ? t("serviceModels.tier.noAssignableModels")
+                          : t("serviceModels.tier.addModelPlaceholder"),
+                    },
+                    ...choices.map((choice) => ({ value: choice.id, label: choice.label })),
+                  ]}
+                  onChange={(value) => {
+                    if (value !== "" && value !== null && value !== undefined) {
+                      onAddTarget(Number(value), tier.id);
+                    }
+                  }}
+                />
+              </div>
             </Field>
           </div>
         );
@@ -266,24 +278,28 @@ export function TierEditor({
           {unassigned.map((target) => (
             <div key={target.id} className="flex flex-wrap items-center gap-2 text-sm">
               <span className="min-w-0 flex-1 truncate">{labelOf(target.provider_model_id)}</span>
-              <Select
-                value=""
-                disabled={busy}
-                onChange={(event) => {
-                  if (event.target.value !== "") onMoveTarget(target.id, event.target.value);
-                }}
-                data-testid={"tier-target-tier-" + target.id}
-              >
-                <option value="">{t("common.select")}</option>
-                {tiers.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {tierLabel(option)}
-                  </option>
-                ))}
-              </Select>
+              <div data-testid={"tier-target-tier-" + target.id}>
+                <Select
+                  value=""
+                  disabled={busy}
+                  popupProps={{ destroyOnClose: true }}
+                  options={[
+                    { value: "", label: t("common.select") },
+                    ...tiers.map((option) => ({ value: option.id, label: tierLabel(option) })),
+                  ]}
+                  onChange={(value) => {
+                    if (value !== "" && value !== null && value !== undefined) {
+                      onMoveTarget(target.id, String(value));
+                    }
+                  }}
+                />
+              </div>
               <Button
-                variant="danger-ghost"
+                theme="danger"
+                variant="text"
+                size="small"
                 disabled={busy}
+                tag="button"
                 onClick={() => onRemoveTarget(target.id)}
                 data-testid={"tier-target-remove-" + target.id}
               >
@@ -296,14 +312,23 @@ export function TierEditor({
 
       <div className="flex flex-wrap items-center gap-2">
         <Button
-          variant="secondary"
+          theme="default"
+          variant="outline"
           onClick={addTier}
           disabled={busy || tiers.length >= MAX_TIERS}
+          tag="button"
           data-testid="tier-add"
         >
           {t("serviceModels.tier.add")}
         </Button>
-        <Button variant="secondary" onClick={restoreDefaults} disabled={busy} data-testid="tier-restore-defaults">
+        <Button
+          theme="default"
+          variant="outline"
+          onClick={restoreDefaults}
+          disabled={busy}
+          tag="button"
+          data-testid="tier-restore-defaults"
+        >
           {t("serviceModels.tier.restoreDefaults")}
         </Button>
       </div>
@@ -315,40 +340,39 @@ export function TierEditor({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t("serviceModels.tier.fallback")} hint={t("serviceModels.tier.fallbackHint")}>
-          <Select
-            value={fallbackTier}
-            disabled={busy}
-            onChange={(event) => onChangeFallback(event.target.value)}
-            data-testid="tier-fallback"
-          >
-            {!tierIDs.has(fallbackTier) ? (
-              <option value={fallbackTier}>{fallbackTier || "—"}</option>
-            ) : null}
-            {tiers.map((tier) => (
-              <option key={tier.id} value={tier.id}>
-                {tierLabel(tier)}
-              </option>
-            ))}
-          </Select>
+          <div data-testid="tier-fallback">
+            <Select
+              value={fallbackTier}
+              disabled={busy}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                ...(!tierIDs.has(fallbackTier) ? [{ value: fallbackTier, label: fallbackTier || "—" }] : []),
+                ...tiers.map((tier) => ({ value: tier.id, label: tierLabel(tier) })),
+              ]}
+              onChange={(value) => onChangeFallback(String(value ?? ""))}
+            />
+          </div>
         </Field>
         <Field label={t("serviceModels.tier.defaultModel")} hint={t("serviceModels.tier.defaultModelHint")}>
-          <Select
-            value={String(defaultModelID)}
-            disabled={busy}
-            onChange={(event) => onChangeDefault(Number(event.target.value))}
-            data-testid="tier-default-model"
-          >
-            <option value="0">{t("serviceModels.tier.defaultModelNone")}</option>
-            {defaultModelID !== 0 &&
-            !targets.some((target) => target.provider_model_id === defaultModelID) ? (
-              <option value={String(defaultModelID)}>{"#" + defaultModelID}</option>
-            ) : null}
-            {targets.map((target) => (
-              <option key={target.id} value={String(target.provider_model_id)}>
-                {labelOf(target.provider_model_id)}
-              </option>
-            ))}
-          </Select>
+          <div data-testid="tier-default-model">
+            <Select
+              value={String(defaultModelID)}
+              disabled={busy}
+              popupProps={{ destroyOnClose: true }}
+              options={[
+                { value: "0", label: t("serviceModels.tier.defaultModelNone") },
+                ...(defaultModelID !== 0 &&
+                !targets.some((target) => target.provider_model_id === defaultModelID)
+                  ? [{ value: String(defaultModelID), label: "#" + defaultModelID }]
+                  : []),
+                ...targets.map((target) => ({
+                  value: String(target.provider_model_id),
+                  label: labelOf(target.provider_model_id),
+                })),
+              ]}
+              onChange={(value) => onChangeDefault(Number(value))}
+            />
+          </div>
         </Field>
       </div>
     </div>

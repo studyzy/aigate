@@ -19,6 +19,7 @@ import type {
 } from "@/api/types";
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
+import { changeInput, pressEscape, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 
 import { ServiceModelPage } from "./index";
 import { defaultTiers } from "./tierConfig";
@@ -240,6 +241,21 @@ function putCalls(targetID: number): Record<string, unknown>[] {
   return callBodies("/admin/service-models/5/targets/" + targetID, "PUT");
 }
 
+// TDesign Input/Select 的 data-testid 落在页面外层容器 div 上，真实 input 在其内部。
+function inputOf(el: HTMLElement): HTMLInputElement {
+  return (el.matches("input, textarea") ? el : el.querySelector("input, textarea")) as HTMLInputElement;
+}
+
+// pickProvider 按候选上游标签末尾的 (#id) 选中 TDesign Select 选项。
+async function pickProvider(scope: ReturnType<typeof within>, testId: string, value: string) {
+  await selectOptionIn(scope.getByTestId(testId), new RegExp("\\(#" + value + "\\)$"));
+}
+
+// waitPanelsClosed 等 TDesign Select 下拉面板完全卸载，避免下一个 selectOptionTexts 读到上一个面板的选项。
+async function waitPanelsClosed() {
+  await waitFor(() => expect(document.querySelectorAll(".t-select-option").length).toBe(0));
+}
+
 /**
  * openNewDrawer 等策略目录就绪后再点新建。
  * 「New model service」在 strategies 加载完成前是禁用的（没有策略就配不出表单），
@@ -264,9 +280,7 @@ async function openRouting() {
  * 下拉选项来自 /admin/provider-models 的异步查询，必须先等选项出现再 change。
  */
 async function pickDecisionModel(scope: ReturnType<typeof within>, value: string) {
-  const select = scope.getByTestId("strategy-field-decision_model_id") as HTMLSelectElement;
-  await waitFor(() => expect(select.querySelector('option[value="' + value + '"]')).toBeTruthy());
-  fireEvent.change(select, { target: { value } });
+  await selectOptionIn(scope.getByTestId("strategy-field-decision_model_id"), new RegExp("^#" + value + " ·"));
 }
 
 describe("service model page", () => {
@@ -321,7 +335,7 @@ describe("service model page", () => {
     expect(within(dialog).queryByTestId(/^strategy-field-/)).toBeNull();
     expect(within(dialog).queryByTestId("new-target-add")).toBeNull();
 
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "renamed" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "renamed");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
     await waitFor(() => {
       const puts = callBodies("/admin/service-models/5", "PUT");
@@ -337,10 +351,8 @@ describe("service model page", () => {
   it("submits comma-separated aliases when creating a model service", async () => {
     renderPage();
     const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-aliases" } });
-    fireEvent.change(within(dialog).getByTestId("service-model-aliases"), {
-      target: { value: "legacy, v1/x" },
-    });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-aliases");
+    await changeInput(within(dialog).getByTestId("service-model-aliases"), "legacy, v1/x");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -356,10 +368,10 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit model service" });
 
-    const aliases = within(dialog).getByTestId("service-model-aliases") as HTMLInputElement;
+    const aliases = inputOf(within(dialog).getByTestId("service-model-aliases"));
     expect(aliases.value).toBe("legacy, v1/x");
     // 逗号与空格是草稿原文：解析时去空白、丢空项，顺序原样保留。
-    fireEvent.change(aliases, { target: { value: " v2 , , legacy " } });
+    await changeInput(aliases, " v2 , , legacy ");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -374,8 +386,7 @@ describe("service model page", () => {
     // 简单 Tab 的下拉选不到 decision：自动 Tab 新建默认就是 decision。
     const dialog = await openNewDrawer("auto");
 
-    const name = within(dialog).getByTestId("service-model-name");
-    fireEvent.change(name, { target: { value: "gpt-4o-mini" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "gpt-4o-mini");
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
 
     // 名字填了但 decision_model_id 仍是默认 0：Save 必须挡住（否则后端必然 400）。
@@ -391,12 +402,12 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
 
-    const context = within(dialog).getByTestId("service-model-context-window") as HTMLInputElement;
+    const context = inputOf(within(dialog).getByTestId("service-model-context-window"));
     // 受控输入保留用户键入的原文，简写才有机会敲完。
-    fireEvent.change(context, { target: { value: "128K" } });
+    await changeInput(context, "128K");
     expect(context.value).toBe("128K");
-    fireEvent.change(within(dialog).getByTestId("service-model-max-output-tokens"), { target: { value: "8K" } });
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc" } });
+    await changeInput(within(dialog).getByTestId("service-model-max-output-tokens"), "8K");
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc");
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
@@ -414,12 +425,12 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
 
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc");
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
 
-    fireEvent.change(within(dialog).getByTestId("service-model-context-window"), { target: { value: "abc" } });
+    await changeInput(within(dialog).getByTestId("service-model-context-window"), "abc");
     expect(within(dialog).getByText(/Enter a non-negative integer/)).toBeTruthy();
     expect(save.disabled).toBe(true);
   });
@@ -428,19 +439,19 @@ describe("service model page", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog", { name: "Edit model service" });
-    const context = within(dialog).getByTestId("service-model-context-window") as HTMLInputElement;
-    const output = within(dialog).getByTestId("service-model-max-output-tokens") as HTMLInputElement;
+    const context = inputOf(within(dialog).getByTestId("service-model-context-window"));
+    const output = inputOf(within(dialog).getByTestId("service-model-max-output-tokens"));
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     expect(save.disabled).toBe(false);
 
-    fireEvent.change(context, { target: { value: "abc" } });
+    await changeInput(context, "abc");
     expect(save.disabled).toBe(true);
     // 修好另一个字段不能把 contextWindow 的错误清掉，否则会带旧值静默保存。
-    fireEvent.change(output, { target: { value: "4096" } });
+    await changeInput(output, "4096");
     expect(save.disabled).toBe(true);
     expect(within(dialog).getByText(/Enter a non-negative integer/)).toBeTruthy();
 
-    fireEvent.change(context, { target: { value: "128000" } });
+    await changeInput(context, "128000");
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
     await waitFor(() => expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1));
@@ -490,22 +501,22 @@ describe("service model page", () => {
     const dialog = await openNewDrawer();
 
     // 策略数组按名字排序，cost-based 在首位；默认必须仍是 simple-shuffle。
-    const strategy = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
-    expect(strategy.value).toBe("simple-shuffle");
-    // 新建下拉只列当前 Tab 的策略类（按 category 断言，不写死名单）。
-    const simpleNames = STRATEGIES.filter((s) => s.category === "simple").map((s) => s.name);
-    const optionNames = Array.from(strategy.options).map((o) => o.value);
-    expect(optionNames.length).toBeGreaterThan(0);
-    expect(optionNames.every((name) => simpleNames.includes(name))).toBe(true);
+    const strategy = within(dialog).getByTestId("service-model-strategy");
+    expect(inputOf(strategy).value).toBe("Weighted shuffle");
+    // 新建下拉只列当前 Tab 的策略类：简单类只含 Weighted shuffle 与 Cost based。
+    const simpleLabels = ["Weighted shuffle", "Cost based"];
+    const optionTexts = await selectOptionTexts(strategy);
+    expect(optionTexts.length).toBeGreaterThan(0);
+    expect(optionTexts.every((label) => simpleLabels.includes(label))).toBe(true);
 
     // 未知 json key 回落到文本域：没有行编辑器的复合配置仍可手写 JSON。
     const preferences = within(dialog).getByTestId("strategy-field-preferences") as HTMLTextAreaElement;
     expect(preferences.tagName).toBe("TEXTAREA");
     expect(preferences.value).toBe("{}");
 
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-shuffle" } });
-    fireEvent.change(preferences, { target: { value: '{"12":3}' } });
-    fireEvent.change(within(dialog).getByTestId("strategy-field-default_weight"), { target: { value: "2" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-shuffle");
+    await changeInput(preferences, '{"12":3}');
+    await changeInput(within(dialog).getByTestId("strategy-field-default_weight"), "2");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -525,16 +536,16 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openNewDrawer();
 
-    const frequency = within(dialog).getByTestId("service-model-classification-frequency") as HTMLSelectElement;
-    expect(frequency.value).toBe("every_request");
-    expect(Array.from(frequency.options).map((o) => o.value)).toEqual([
-      "every_request",
-      "per_message",
-      "per_session",
+    const frequency = within(dialog).getByTestId("service-model-classification-frequency");
+    expect(inputOf(frequency).value).toBe("Every request");
+    expect(await selectOptionTexts(frequency)).toEqual([
+      "Every request",
+      "Each new user message",
+      "Once per session",
     ]);
 
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-frequency" } });
-    fireEvent.change(frequency, { target: { value: "per_session" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-frequency");
+    await selectOptionIn(frequency, "Once per session");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -559,10 +570,10 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openRouting();
 
-    const frequency = within(dialog).getByTestId("service-model-classification-frequency") as HTMLSelectElement;
-    expect(frequency.value).toBe("per_message");
+    const frequency = within(dialog).getByTestId("service-model-classification-frequency");
+    expect(inputOf(frequency).value).toBe("Each new user message");
 
-    fireEvent.change(frequency, { target: { value: "per_session" } });
+    await selectOptionIn(frequency, "Once per session");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -575,14 +586,13 @@ describe("service model page", () => {
   it("serializes weight rows to a provider_model_id object", async () => {
     renderPage();
     const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-weights" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-weights");
 
     // weights 是行编辑器：下拉选上游、权重写整数，不再手写 JSON。
     fireEvent.click(within(dialog).getByTestId("weights-add"));
-    const provider = (await within(dialog).findByTestId("weights-provider-0")) as HTMLSelectElement;
-    await waitFor(() => expect(provider.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(provider, { target: { value: "9" } });
-    fireEvent.change(within(dialog).getByTestId("weights-value-0"), { target: { value: "3" } });
+    await within(dialog).findByTestId("weights-provider-0");
+    await pickProvider(within(dialog), "weights-provider-0", "9");
+    await changeInput(within(dialog).getByTestId("weights-value-0"), "3");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -601,7 +611,7 @@ describe("service model page", () => {
   it("drops an empty weight row from the submitted object", async () => {
     renderPage();
     const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-weights-empty" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-weights-empty");
     // 只点新增、不选上游：这一行不能变成 "0": 0 这类脏数据。
     fireEvent.click(within(dialog).getByTestId("weights-add"));
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
@@ -626,7 +636,7 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openRouting();
 
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Decision model routing");
     // 本地化策略说明：按层级选池内最便宜模型，而非直接挑全局最便宜候选。
     expect(within(dialog).getByText(/uses the cheapest upstream model in that tier's pool/)).toBeTruthy();
     // decision_model_id 必填：缺它时 Save 必须挡住。
@@ -659,20 +669,20 @@ describe("service model page", () => {
     const dialog = await openRouting();
 
     // 已保存的 weights 回填成一行：上游 #12、权重 3。
-    const provider = (await within(dialog).findByTestId("weights-provider-0")) as HTMLSelectElement;
-    expect(provider.value).toBe("12");
+    const provider = await within(dialog).findByTestId("weights-provider-0");
+    expect(inputOf(provider).value).toBe("#12");
     // 上游清单里没有 #12（不存在或已删）时仍保留该行，保存不会悄悄丢权重。
-    expect(provider.querySelector('option[value="12"]')).toBeTruthy();
-    expect((within(dialog).getByTestId("weights-value-0") as HTMLInputElement).value).toBe("3");
-    expect((within(dialog).getByTestId("strategy-field-default_weight") as HTMLInputElement).value).toBe("2");
+    expect(await selectOptionTexts(provider)).toContain("#12");
+    expect(inputOf(within(dialog).getByTestId("weights-value-0")).value).toBe("3");
+    expect(inputOf(within(dialog).getByTestId("strategy-field-default_weight")).value).toBe("2");
 
-    fireEvent.change(within(dialog).getByTestId("weights-value-0"), { target: { value: "5" } });
+    await changeInput(within(dialog).getByTestId("weights-value-0"), "5");
     // 再加一行：第二轮 change 在 rerender 之后重新取输入框。
     fireEvent.click(within(dialog).getByTestId("weights-add"));
     await waitFor(() => expect(within(dialog).getByTestId("weights-provider-1")).toBeTruthy());
-    fireEvent.change(within(dialog).getByTestId("weights-provider-1"), { target: { value: "9" } });
-    fireEvent.change(within(dialog).getByTestId("weights-value-1"), { target: { value: "2" } });
-    fireEvent.change(within(dialog).getByTestId("strategy-field-default_weight"), { target: { value: "3" } });
+    await pickProvider(within(dialog), "weights-provider-1", "9");
+    await changeInput(within(dialog).getByTestId("weights-value-1"), "2");
+    await changeInput(within(dialog).getByTestId("strategy-field-default_weight"), "3");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -701,7 +711,9 @@ describe("service model page", () => {
     await within(dialog).findByTestId("weights-provider-0");
 
     // 行按 provider_model_id 升序回显：第 0 行是 #9，删它留 #12（删权重最小的那条）。
-    expect((within(dialog).getByTestId("weights-provider-0") as HTMLSelectElement).value).toBe("9");
+    expect(inputOf(within(dialog).getByTestId("weights-provider-0")).value).toBe(
+      "GPT-4o snapshot · cred-one (#9)",
+    );
     fireEvent.click(within(dialog).getByTestId("weights-remove-0"));
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
@@ -721,25 +733,21 @@ describe("service model page", () => {
     ];
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Keyword routing");
     expect(within(dialog).queryByTestId("new-target-add")).toBeNull();
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-keyword" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-keyword");
 
     // 第一行：英文逗号 + 中文逗号混合的关键字，两边都拆开。
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), {
-      target: { value: "refund，退款" },
-    });
-    const provider0 = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
-    await waitFor(() => expect(provider0.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(provider0, { target: { value: "9" } });
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-0"), "refund，退款");
+    const provider0 = await within(dialog).findByTestId("keyword-rule-provider-0");
+    await selectOptionIn(provider0, /\(#9\)$/);
 
     // 第二行：关键字清单是异步查询，等选项出现再选 #12。
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
-    const provider1 = (await within(dialog).findByTestId("keyword-rule-provider-1")) as HTMLSelectElement;
-    await waitFor(() => expect(provider1.querySelector('option[value="12"]')).toBeTruthy());
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), { target: { value: "code" } });
-    fireEvent.change(provider1, { target: { value: "12" } });
+    const provider1 = await within(dialog).findByTestId("keyword-rule-provider-1");
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-1"), "code");
+    await selectOptionIn(provider1, /\(#12\)$/);
 
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
@@ -780,9 +788,7 @@ describe("service model page", () => {
       ),
     ).toBeTruthy();
 
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), {
-      target: { value: "simple-shuffle" },
-    });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Weighted shuffle");
     expect(within(dialog).getByTestId("new-target-add")).toBeTruthy();
   });
 
@@ -824,25 +830,21 @@ describe("service model page", () => {
     UPSTREAMS = [UPSTREAM, { ...UPSTREAM, id: 12, model_id: "gpt-4o-mini", model_name: "GPT-4o mini" }];
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-switch" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-switch");
 
     // 先在手工策略（decision）下保留一条未保存的候选草稿。
-    const draftProvider = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => expect(draftProvider.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(draftProvider, { target: { value: "9" } });
+    const draftProvider = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(draftProvider, /\(#9\)$/);
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
     expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy();
 
     // 切换到派生策略后草稿不再展示，保存时也不得发出候选边的 POST/PUT。
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Keyword routing");
     expect(within(dialog).queryByTestId("new-target-row-0")).toBeNull();
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), {
-      target: { value: "refund" },
-    });
-    const ruleProvider = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
-    await waitFor(() => expect(ruleProvider.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(ruleProvider, { target: { value: "9" } });
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-0"), "refund");
+    const ruleProvider = await within(dialog).findByTestId("keyword-rule-provider-0");
+    await selectOptionIn(ruleProvider, /\(#9\)$/);
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -855,8 +857,8 @@ describe("service model page", () => {
   it("blocks saving keyword routing until a valid rule exists", async () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-keyword" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Keyword routing");
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-keyword");
 
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     expect(save.disabled).toBe(true);
@@ -864,12 +866,11 @@ describe("service model page", () => {
 
     // 只有关键字、没选上游：仍不能保存（后端一定会拒绝缺目标上游的规则）。
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-0"), { target: { value: "refund" } });
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-0"), "refund");
     expect(save.disabled).toBe(true);
 
-    const provider = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
-    await waitFor(() => expect(provider.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(provider, { target: { value: "9" } });
+    const provider = await within(dialog).findByTestId("keyword-rule-provider-0");
+    await selectOptionIn(provider, /\(#9\)$/);
     await waitFor(() => expect(save.disabled).toBe(false));
   });
 
@@ -887,19 +888,17 @@ describe("service model page", () => {
     const dialog = await openRouting();
 
     // 已保存的两条规则回填成两行：第一行关键字拼接、上游 #12（上游清单里没有也要能显示值）。
-    const keywords0 = (await within(dialog).findByTestId("keyword-rule-keywords-0")) as HTMLInputElement;
+    const keywords0 = inputOf(await within(dialog).findByTestId("keyword-rule-keywords-0"));
     expect(keywords0.value).toContain("refund");
     expect(keywords0.value).toContain("退款");
-    expect((within(dialog).getByTestId("keyword-rule-provider-0") as HTMLSelectElement).value).toBe("12");
+    expect(inputOf(within(dialog).getByTestId("keyword-rule-provider-0")).value).toBe("#12");
     // 未知 ID #99 仍作为选项保留，否则回显会悄悄丢规则。
-    const provider1 = (await within(dialog).findByTestId("keyword-rule-provider-1")) as HTMLSelectElement;
-    expect(provider1.querySelector('option[value="99"]')).toBeTruthy();
+    const provider1 = await within(dialog).findByTestId("keyword-rule-provider-1");
+    expect(await selectOptionTexts(provider1)).toContain("#99");
     // 合法规则不能被判缺失，路由设置里不该出现必填提示。
     expect(within(dialog).queryByTestId("service-model-required-hint")).toBeNull();
 
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), {
-      target: { value: "code, billing" },
-    });
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-1"), "code, billing");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -933,7 +932,7 @@ describe("service model page", () => {
     // 删除第一行后只剩 #9 那条；没有目标上游的行不产出规则。
     fireEvent.click(within(dialog).getByTestId("keyword-rule-remove-0"));
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
-    fireEvent.change(within(dialog).getByTestId("keyword-rule-keywords-1"), { target: { value: "orphan" } });
+    await changeInput(within(dialog).getByTestId("keyword-rule-keywords-1"), "orphan");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -954,7 +953,7 @@ describe("service model page", () => {
     await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "keyword" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "关键字路由");
 
     expect(within(dialog).getByText("还没有关键字规则")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("keyword-rule-add"));
@@ -1014,9 +1013,7 @@ describe("service model page", () => {
       "Tier name is required",
     );
 
-    fireEvent.change(within(dialog).getByTestId("tier-name-t1"), {
-      target: { value: "medium" },
-    });
+    await changeInput(within(dialog).getByTestId("tier-name-t1"), "medium");
     expect(save.disabled).toBe(true);
     expect(within(dialog).getByTestId("service-model-tier-error").textContent).toContain(
       "Tier names must be unique",
@@ -1024,9 +1021,7 @@ describe("service model page", () => {
     fireEvent.click(save);
     expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(0);
 
-    fireEvent.change(within(dialog).getByTestId("tier-name-t1"), {
-      target: { value: "HIGH" },
-    });
+    await changeInput(within(dialog).getByTestId("tier-name-t1"), "HIGH");
     await waitFor(() => expect(save.disabled).toBe(false));
     fireEvent.click(save);
     await waitFor(() => {
@@ -1053,9 +1048,7 @@ describe("service model page", () => {
     renderPage();
     const dialog = await openRouting();
     await within(dialog).findByTestId("target-provider-9");
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), {
-      target: { value: "decision" },
-    });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Decision model routing");
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -1182,11 +1175,13 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     const dialog = await openRouting();
     await within(dialog).findByTestId("tier-target-21");
-    expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("9");
+    expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe(
+      "GPT-4o snapshot · cred-one (#9)",
+    );
 
     fireEvent.click(within(dialog).getByTestId("tier-target-remove-21"));
     await waitFor(() => {
-      expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("0");
+      expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe("Not set");
     });
     // DELETE 立即生效，清空的 default_model_id 必须同时 PUT 落库，不能只改抽屉本地表单。
     const put = callBodies("/admin/service-models/5", "PUT").at(-1);
@@ -1220,29 +1215,26 @@ describe("service model page", () => {
     expect(await within(dialog).findByTestId("tier-card-simple")).toBeTruthy();
     expect(within(dialog).getByTestId("tier-card-medium")).toBeTruthy();
     expect(within(dialog).getByTestId("tier-card-complex")).toBeTruthy();
-    expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("medium");
-    expect((within(dialog).getByTestId("tier-default-model") as HTMLSelectElement).value).toBe("0");
+    expect(inputOf(within(dialog).getByTestId("tier-fallback")).value).toBe("MEDIUM");
+    expect(inputOf(within(dialog).getByTestId("tier-default-model")).value).toBe("Not set");
     expect(within(dialog).getByTestId("tier-unassigned").textContent).toContain("#9");
   });
 
   it("submits tiers, fallback tier and default model when creating a decision service", async () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), {
-      target: { value: "svc-decision" },
-    });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-decision");
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
     expect(within(dialog).queryByTestId("strategy-field-max_candidates")).toBeNull();
     expect(within(dialog).queryByTestId("strategy-field-tiers")).toBeNull();
     expect(within(dialog).queryByTestId("strategy-field-fallback_tier")).toBeNull();
 
-    const providerSelect = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => expect(providerSelect.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(providerSelect, { target: { value: "9" } });
+    const providerSelect = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(providerSelect, /\(#9\)$/);
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
-    const tierSelect = (await within(dialog).findByTestId("new-target-tier-0")) as HTMLSelectElement;
-    expect(tierSelect.value).toBe("medium");
-    fireEvent.change(tierSelect, { target: { value: "complex" } });
+    const tierSelect = await within(dialog).findByTestId("new-target-tier-0");
+    expect(inputOf(tierSelect).value).toBe("MEDIUM");
+    await selectOptionIn(tierSelect, "COMPLEX");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -1295,27 +1287,19 @@ describe("service model page", () => {
     await within(dialog).findByTestId("tier-card-simple");
 
     fireEvent.click(within(dialog).getByTestId("tier-edit-simple"));
-    fireEvent.change(within(dialog).getByTestId("tier-name-simple"), { target: { value: "LOW" } });
-    fireEvent.change(within(dialog).getByTestId("tier-description-simple"), {
-      target: { value: "  Easy  " },
-    });
+    await changeInput(within(dialog).getByTestId("tier-name-simple"), "LOW");
+    await changeInput(within(dialog).getByTestId("tier-description-simple"), "  Easy  ");
     fireEvent.click(within(dialog).getByTestId("tier-add"));
-    fireEvent.change(await within(dialog).findByTestId("tier-name-t1"), {
-      target: { value: "HIGH" },
-    });
-    fireEvent.change(within(dialog).getByTestId("tier-description-t1"), {
-      target: { value: "Hard" },
-    });
+    await changeInput(await within(dialog).findByTestId("tier-name-t1"), "HIGH");
+    await changeInput(within(dialog).getByTestId("tier-description-t1"), "Hard");
     fireEvent.click(within(dialog).getByTestId("tier-remove-custom"));
     await waitFor(() =>
-      expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("simple"),
+      expect(inputOf(within(dialog).getByTestId("tier-fallback")).value).toBe("LOW"),
     );
     // 删除层级只改草稿：目标 tier 不在保存前写入，仍显示为未分配。
     expect(callBodies("/admin/service-models/5/targets/22", "PUT")).toHaveLength(0);
     expect(within(dialog).getByTestId("tier-unassigned")).toBeTruthy();
-    fireEvent.change(within(dialog).getByTestId("tier-default-model"), {
-      target: { value: "12" },
-    });
+    await selectOptionIn(within(dialog).getByTestId("tier-default-model"), /\(#12\)$/);
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -1373,12 +1357,12 @@ describe("service model page", () => {
 
     fireEvent.click(within(dialog).getByTestId("tier-restore-defaults"));
     await waitFor(() =>
-      expect((within(dialog).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe("medium"),
+      expect(inputOf(within(dialog).getByTestId("tier-fallback")).value).toBe("MEDIUM"),
     );
     expect(within(dialog).getByTestId("tier-card-complex")).toBeTruthy();
     expect(within(dialog).getByTestId("tier-unassigned")).toBeTruthy();
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    await pressEscape();
     await waitFor(() =>
       expect(screen.queryByRole("dialog", { name: /Routing settings/ })).toBeNull(),
     );
@@ -1389,9 +1373,7 @@ describe("service model page", () => {
     const reopened = await openRouting();
     await within(reopened).findByTestId("tier-card-custom");
     expect(within(reopened).getByTestId("tier-target-22")).toBeTruthy();
-    expect((within(reopened).getByTestId("tier-fallback") as HTMLSelectElement).value).toBe(
-      "custom",
-    );
+    expect(inputOf(within(reopened).getByTestId("tier-fallback")).value).toBe("CUSTOM");
   });
 
   it("assigns, moves and removes tier targets through the target APIs", async () => {
@@ -1412,18 +1394,15 @@ describe("service model page", () => {
     renderPage();
     fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     const dialog = await openRouting();
-    const addSelect = (await within(dialog).findByTestId("tier-add-model-medium")) as HTMLSelectElement;
-    await waitFor(() => expect(addSelect.querySelector('option[value="10"]')).toBeTruthy());
-    fireEvent.change(addSelect, { target: { value: "10" } });
+    const addSelect = await within(dialog).findByTestId("tier-add-model-medium");
+    await selectOptionIn(addSelect, /\(#10\)$/);
     await waitFor(() =>
       expect(callBodies("/admin/service-models/5/targets", "POST")).toEqual([
         { provider_model_id: 10, priority: 0, enabled: true, tier: "medium" },
       ]),
     );
     await within(dialog).findByTestId("tier-target-22");
-    fireEvent.change(within(dialog).getByTestId("tier-target-tier-21"), {
-      target: { value: "complex" },
-    });
+    await selectOptionIn(within(dialog).getByTestId("tier-target-tier-21"), "COMPLEX");
     await waitFor(() =>
       expect(callBodies("/admin/service-models/5/targets/21", "PUT")).toEqual([{ tier: "complex" }]),
     );
@@ -1512,24 +1491,19 @@ describe("service model page", () => {
     ];
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-decision" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-decision");
 
-    const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
-    expect(select.tagName).toBe("SELECT");
+    const select = await within(dialog).findByTestId("strategy-field-decision_model_id");
     // 供应商行与服务模型行都只列 decisions 模式；普通 chat、embedding 与 responses 不出现。
-    await waitFor(() => {
-      const values = Array.from(select.options)
-        .map((o) => o.value)
-        .filter((v) => v !== "");
-      expect(values).toEqual(expect.arrayContaining(["21", "22", "7"]));
-      expect(values).toHaveLength(3);
-    });
-    expect(select.querySelector('option[value="9"]')).toBeNull();
-    expect(select.querySelector('option[value="23"]')).toBeNull();
-    expect(select.querySelector('option[value="5"]')).toBeNull();
-    expect(select.querySelector('option[value="8"]')).toBeNull();
-
-    fireEvent.change(select, { target: { value: "21" } });
+    await selectOptionIn(select, /^#21 ·/);
+    const optionTexts = await selectOptionTexts(select);
+    expect(optionTexts).toEqual(expect.arrayContaining([
+      "#21 · Decision Judge · No credential (local, no auth)",
+      "#22 · System One · cred-one",
+      "Decision Service · Service model (#7)",
+    ]));
+    expect(optionTexts).toHaveLength(4);
+    expect(optionTexts.some((text) => text.includes("GPT-4o") || text.includes("Responses") || text.includes("Embedding"))).toBe(false);
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
     await waitFor(() => {
@@ -1577,21 +1551,17 @@ describe("service model page", () => {
     ];
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "llm" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "LLM routing");
+    await waitPanelsClosed();
 
-    const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
-    expect(select.tagName).toBe("SELECT");
+    const select = await within(dialog).findByTestId("strategy-field-llm_model_id");
     // llm_model_id 的 model_mode 是 chat：供应商行与服务模型行都只列 chat 模式。
-    await waitFor(() => {
-      const values = Array.from(select.options)
-        .map((o) => o.value)
-        .filter((v) => v !== "");
-      expect(values).toEqual(["9", "5"]);
-    });
-    expect(select.querySelector('option[value="5"]')?.textContent).toContain("Service model");
-    expect(select.querySelector('option[value="21"]')).toBeNull();
-    expect(select.querySelector('option[value="22"]')).toBeNull();
-    expect(select.querySelector('option[value="7"]')).toBeNull();
+    const optionTexts = await selectOptionTexts(select);
+    expect(optionTexts).toEqual([
+      "Select an upstream model",
+      "#9 · GPT-4o snapshot · cred-one",
+      "GPT-4o · Service model (#5)",
+    ]);
   });
 
   it("explains an empty decision model list and keeps Save blocked", async () => {
@@ -1599,11 +1569,11 @@ describe("service model page", () => {
     UPSTREAMS = [UPSTREAM];
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-no-decision" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-no-decision");
 
     expect(await within(dialog).findByTestId("model-select-empty")).toBeTruthy();
-    const select = within(dialog).getByTestId("strategy-field-decision_model_id") as HTMLSelectElement;
-    expect(Array.from(select.options).map((o) => o.value)).toEqual([""]);
+    const select = within(dialog).getByTestId("strategy-field-decision_model_id");
+    expect(await selectOptionTexts(select)).toEqual(["Select an upstream model"]);
     expect((within(dialog).getByTestId("service-model-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -1630,14 +1600,12 @@ describe("service model page", () => {
     renderPage();
     fireEvent.click(await screen.findByTestId("service-model-routing-5"));
     const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
-    const select = (await within(dialog).findByTestId("strategy-field-decision_model_id")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="6"]')).toBeTruthy();
-    });
-    expect(select.querySelector('option[value="5"]')).toBeNull();
-    expect(select.querySelector('option[value="7"]')).toBeNull();
-    expect(select.querySelector('option[value="6"]')?.textContent).toBe("Other · Service model (#6)");
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Decision model routing");
+    const select = await within(dialog).findByTestId("strategy-field-decision_model_id");
+    await selectOptionIn(select, "Other · Service model (#6)");
+    const optionTexts = await selectOptionTexts(select);
+    expect(optionTexts).not.toContain("GPT-4o · Service model (#5)");
+    expect(optionTexts.some((text) => text.includes("Chat"))).toBe(false);
   });
 
   it("drops retired decision fields from the saved routing config", async () => {
@@ -1680,11 +1648,10 @@ describe("service model page", () => {
   it("saves a service model as the llm routing judge", async () => {
     renderPage();
     const dialog = await openNewDrawer("auto");
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-llm" } });
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "llm" } });
-    const select = (await within(dialog).findByTestId("strategy-field-llm_model_id")) as HTMLSelectElement;
-    await waitFor(() => expect(select.querySelector('option[value="5"]')).toBeTruthy());
-    fireEvent.change(select, { target: { value: "5" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-llm");
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "LLM routing");
+    const select = await within(dialog).findByTestId("strategy-field-llm_model_id");
+    await selectOptionIn(select, "GPT-4o · Service model (#5)");
     fireEvent.click(within(dialog).getByTestId("service-model-save"));
     await waitFor(() => {
       const body = callBodies("/admin/service-models", "POST")[0] as
@@ -1698,10 +1665,8 @@ describe("service model page", () => {
   it("shows the credential name on upstream candidates and target rows", async () => {
     renderPage();
     const dialog = await openRouting();
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="9"]')?.textContent).toBe("GPT-4o snapshot · cred-one (#9)");
-    });
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, "GPT-4o snapshot · cred-one (#9)");
     await waitFor(() => {
       expect(within(dialog).getByTestId("target-provider-9").textContent).toContain(
         "GPT-4o snapshot · cred-one",
@@ -1718,9 +1683,8 @@ describe("service model page", () => {
       expect(within(dialog).getByTestId("target-auto-24").textContent).toBe("Auto");
     });
 
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(select, { target: { value: "9" } });
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, /\(#9\)$/);
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
 
     await waitFor(() => {
@@ -1743,12 +1707,8 @@ describe("service model page", () => {
     TARGETS = [{ ...TARGETS[0], id: 22, provider_model_id: 10 }];
     renderPage();
     const dialog = await openRouting();
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="10"]')?.textContent).toBe(
-        "Local model · No credential (local, no auth) (#10)",
-      );
-    });
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, "Local model · No credential (local, no auth) (#10)");
     await waitFor(() => {
       expect(within(dialog).getByTestId("target-provider-10").textContent).toContain(
         " · No credential (local, no auth)",
@@ -1761,10 +1721,8 @@ describe("service model page", () => {
     TARGETS = [{ ...TARGETS[0], id: 23, provider_model_id: 11 }];
     renderPage();
     const dialog = await openRouting();
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="11"]')?.textContent).toBe("Unknown cred model (#11)");
-    });
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, "Unknown cred model (#11)");
     await waitFor(() => {
       const row = within(dialog).getByTestId("target-provider-11").textContent ?? "";
       expect(row).toContain("Unknown cred model");
@@ -1786,11 +1744,11 @@ describe("service model page", () => {
   it("writes the priority only once when editing ends", async () => {
     renderPage();
     const dialog = await openRouting();
-    const priority = (await within(dialog).findByTestId("target-priority-21")) as HTMLInputElement;
+    const priority = inputOf(await within(dialog).findByTestId("target-priority-21"));
 
     // 逐键输入 "12" 不得产生两次 PUT。
-    fireEvent.change(priority, { target: { value: "1" } });
-    fireEvent.change(priority, { target: { value: "12" } });
+    await changeInput(priority, "1");
+    await changeInput(priority, "12");
     expect(putCalls(21)).toHaveLength(0);
 
     fireEvent.blur(priority);
@@ -1800,21 +1758,20 @@ describe("service model page", () => {
   it("posts the service model first, then each candidate edge draft in order", async () => {
     renderPage();
     const dialog = await openNewDrawer();
-    fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-edges" } });
+    await changeInput(within(dialog).getByTestId("service-model-name"), "svc-edges");
 
     // 新建抽屉里的候选边上内存草稿：加两条，分别配优先级。
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
-    fireEvent.change(select, { target: { value: "9" } });
-    fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, /\(#9\)$/);
+    await changeInput(within(dialog).getByTestId("new-target-priority"), "5");
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
     expect(callBodies("/admin/service-models/77/targets", "POST")).toHaveLength(0);
 
     // 第一条草稿进入列表（testid 与路由抽屉里的行区分）。
     await waitFor(() => expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy());
 
-    fireEvent.change(select, { target: { value: "9" } });
-    fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "1" } });
+    await selectOptionIn(select, /\(#9\)$/);
+    await changeInput(within(dialog).getByTestId("new-target-priority"), "1");
     fireEvent.click(within(dialog).getByTestId("new-target-add"));
     await waitFor(() => expect(within(dialog).getByTestId("new-target-row-1")).toBeTruthy());
 
@@ -1854,16 +1811,15 @@ describe("service model page", () => {
     try {
       renderPage();
       const dialog = await openNewDrawer();
-      fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-fail" } });
-      const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-      await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
+      await changeInput(within(dialog).getByTestId("service-model-name"), "svc-fail");
+      const select = await within(dialog).findByTestId("new-target-provider");
       // 第一条：priority 5。第二条：priority 1。
-      fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
+      await selectOptionIn(select, /\(#9\)$/);
+      await changeInput(within(dialog).getByTestId("new-target-priority"), "5");
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy());
-      fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "1" } });
+      await selectOptionIn(select, /\(#9\)$/);
+      await changeInput(within(dialog).getByTestId("new-target-priority"), "1");
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-1")).toBeTruthy());
       fireEvent.click(within(dialog).getByTestId("service-model-save"));
@@ -1878,7 +1834,7 @@ describe("service model page", () => {
       // 修复后用户在抽屉里改了名字：第二次保存必须把改动 PUT 到已建好的服务上，
       // 并且只补发失败的那条边（已成功的第一条不重发）。
       failing = false;
-      fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-fail-edited" } });
+      await changeInput(within(dialog).getByTestId("service-model-name"), "svc-fail-edited");
       fireEvent.click(within(dialog).getByTestId("service-model-save"));
 
       await waitFor(() => {
@@ -1913,16 +1869,15 @@ describe("service model page", () => {
     try {
       renderPage();
       const dialog = await openNewDrawer();
-      fireEvent.change(within(dialog).getByTestId("service-model-name"), { target: { value: "svc-delete" } });
-      const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-      await waitFor(() => expect(select.querySelector('option[value="9"]')).toBeTruthy());
+      await changeInput(within(dialog).getByTestId("service-model-name"), "svc-delete");
+      const select = await within(dialog).findByTestId("new-target-provider");
       // 草稿 A：priority 5（成功）。草稿 B：priority 1（失败）。
-      fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "5" } });
+      await selectOptionIn(select, /\(#9\)$/);
+      await changeInput(within(dialog).getByTestId("new-target-priority"), "5");
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-0")).toBeTruthy());
-      fireEvent.change(select, { target: { value: "9" } });
-      fireEvent.change(within(dialog).getByTestId("new-target-priority"), { target: { value: "1" } });
+      await selectOptionIn(select, /\(#9\)$/);
+      await changeInput(within(dialog).getByTestId("new-target-priority"), "1");
       fireEvent.click(within(dialog).getByTestId("new-target-add"));
       await waitFor(() => expect(within(dialog).getByTestId("new-target-row-1")).toBeTruthy());
       fireEvent.click(within(dialog).getByTestId("service-model-save"));
@@ -2231,8 +2186,8 @@ describe("service model page", () => {
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
 
-    const select = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.textContent).toBe("加权随机");
+    const select = within(dialog).getByTestId("service-model-strategy");
+    expect(inputOf(select).value).toBe("加权随机");
     expect(
       within(dialog).getByText("按本路由实例配置的权重随机选择候选（routing_strategy_args.weights）。"),
     ).toBeTruthy();
@@ -2240,7 +2195,7 @@ describe("service model page", () => {
     expect(within(dialog).getByText("默认权重")).toBeTruthy();
 
     // 简单 Tab 只含本类策略，选不到自动类的 decision。
-    expect(Array.from(select.options).map((o) => o.value)).not.toContain("decision");
+    expect(await selectOptionTexts(select)).not.toContain("决策模型路由");
   });
 
   it("localizes the auto tab new model service drawer in Chinese", async () => {
@@ -2253,8 +2208,8 @@ describe("service model page", () => {
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
 
-    const select = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
-    expect(select.selectedOptions[0]?.textContent).toBe("决策模型路由");
+    const select = within(dialog).getByTestId("service-model-strategy");
+    expect(inputOf(select).value).toBe("决策模型路由");
     expect(within(dialog).getByText("决策模型")).toBeTruthy();
     expect(
       within(dialog).getByText(
@@ -2273,18 +2228,18 @@ describe("service model page", () => {
     fireEvent.click(button);
     const dialog = await screen.findByRole("dialog", { name: "新建模型服务" });
 
-    const select = within(dialog).getByTestId("service-model-strategy") as HTMLSelectElement;
-    const optionTexts = Array.from(select.options).map((o) => o.textContent);
+    const select = within(dialog).getByTestId("service-model-strategy");
+    const optionTexts = await selectOptionTexts(select);
     expect(optionTexts).toEqual(expect.arrayContaining(["大模型路由", "关键字路由"]));
 
     // llm：字段标题与说明走显式映射。
-    fireEvent.change(select, { target: { value: "llm" } });
+    await selectOptionIn(select, "大模型路由");
     expect(within(dialog).getByText("大模型")).toBeTruthy();
     expect(within(dialog).getByText("最大候选数")).toBeTruthy();
     expect(within(dialog).getByTestId("service-model-required-hint").textContent).toContain("大模型");
 
     // keyword：rules 走关键字规则编辑器，字段标题必须是本地化文案。
-    fireEvent.change(select, { target: { value: "keyword" } });
+    await selectOptionIn(select, "关键字路由");
     expect(within(dialog).getByText("关键字规则")).toBeTruthy();
   });
 
@@ -2336,52 +2291,61 @@ describe("service model page", () => {
     fireEvent.click(screen.getByTestId("service-model-empty-new"));
     await screen.findByRole("dialog", { name: "New model service" });
 
-    const strategy = screen.getByTestId("service-model-strategy") as HTMLSelectElement;
-    expect(strategy.value).toBe("decision");
-    const autoNames = STRATEGIES.filter((s) => s.category === "auto").map((s) => s.name);
-    const optionNames = Array.from(strategy.options).map((o) => o.value);
-    expect(optionNames.length).toBeGreaterThan(0);
-    expect(optionNames.every((name) => autoNames.includes(name))).toBe(true);
+    const strategy = screen.getByTestId("service-model-strategy");
+    expect(inputOf(strategy).value).toBe("Decision model routing");
+    const optionTexts = await selectOptionTexts(strategy);
+    expect(optionTexts.length).toBeGreaterThan(0);
+    expect(
+      optionTexts.every((label) =>
+        ["Decision model routing", "Keyword routing", "LLM routing"].includes(label),
+      ),
+    ).toBe(true);
   });
 
   it("limits new model service strategies to the active tab", async () => {
     renderPage();
     const dialog = await openNewDrawer("simple");
-    const simple = dialog.querySelector('[data-testid="service-model-strategy"]') as HTMLSelectElement;
-    const simpleNames = STRATEGIES.filter((s) => s.category === "simple").map((s) => s.name);
-    const simpleOptions = Array.from(simple.options).map((o) => o.value);
-    expect(simple.value).toBe("simple-shuffle");
+    const simple = dialog.querySelector('[data-testid="service-model-strategy"]') as HTMLElement;
+    const simpleOptions = await selectOptionTexts(simple);
+    expect(inputOf(simple).value).toBe("Weighted shuffle");
     expect(simpleOptions.length).toBeGreaterThan(0);
-    expect(simpleOptions.every((name) => simpleNames.includes(name))).toBe(true);
+    expect(simpleOptions.every((label) => ["Weighted shuffle", "Cost based"].includes(label))).toBe(true);
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    await pressEscape();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "New model service" })).toBeNull());
 
     const autoDialog = await openNewDrawer("auto");
-    const auto = autoDialog.querySelector('[data-testid="service-model-strategy"]') as HTMLSelectElement;
-    const autoNames = STRATEGIES.filter((s) => s.category === "auto").map((s) => s.name);
-    const autoOptions = Array.from(auto.options).map((o) => o.value);
-    expect(auto.value).toBe("decision");
+    const auto = autoDialog.querySelector('[data-testid="service-model-strategy"]') as HTMLElement;
+    const autoOptions = await selectOptionTexts(auto);
+    expect(inputOf(auto).value).toBe("Decision model routing");
     expect(autoOptions.length).toBeGreaterThan(0);
-    expect(autoOptions.every((name) => autoNames.includes(name))).toBe(true);
+    expect(
+      autoOptions.every((label) =>
+        ["Decision model routing", "Keyword routing", "LLM routing"].includes(label),
+      ),
+    ).toBe(true);
   });
 
   it("groups all strategies by category in the routing drawer", async () => {
     renderPage();
     const dialog = await openRouting();
-    const select = (await within(dialog).findByTestId("service-model-strategy")) as HTMLSelectElement;
+    const select = await within(dialog).findByTestId("service-model-strategy");
 
-    const groups = Array.from(select.querySelectorAll("optgroup")).map((g) => g.getAttribute("label"));
-    expect(groups).toEqual(["Simple routing", "Auto routing"]);
-    expect(select.querySelector('option[value="simple-shuffle"]')).toBeTruthy();
-    expect(select.querySelector('option[value="decision"]')).toBeTruthy();
+    // 选项按 Simple routing → Auto routing 分组顺序排列。
+    expect(await selectOptionTexts(select)).toEqual([
+      "Cost based",
+      "Weighted shuffle",
+      "Decision model routing",
+      "Keyword routing",
+      "LLM routing",
+    ]);
   });
 
   it("moves a model to the auto tab after switching strategy in the routing drawer", async () => {
     renderPage();
     const dialog = await openRouting();
     // 路由设置抽屉允许跨类切换：从简单模型的 simple-shuffle 切到自动类的 decision。
-    fireEvent.change(within(dialog).getByTestId("service-model-strategy"), { target: { value: "decision" } });
+    await selectOptionIn(within(dialog).getByTestId("service-model-strategy"), "Decision model routing");
     await pickDecisionModel(within(dialog), String(DECISION_UPSTREAM.id));
     const save = within(dialog).getByTestId("service-model-save") as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -2396,7 +2360,8 @@ describe("service model page", () => {
     ];
     fireEvent.click(save);
     await waitFor(() => expect(callBodies("/admin/service-models/5", "PUT")).toHaveLength(1));
-    fireEvent.keyDown(window, { key: "Escape" });
+    await waitPanelsClosed();
+    await pressEscape();
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /Routing settings/ })).toBeNull());
 
     // 抽屉关闭后仍停在简单 Tab：改归自动类的行不在简单 Tab 里。
@@ -2462,11 +2427,9 @@ describe("service model page", () => {
     renderPage();
     fireEvent.click(await screen.findByTestId("service-model-routing-5"));
     const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
-    const select = (await within(dialog).findByTestId("new-target-provider")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="8"]')?.textContent).toBe("Child Route · Service model (#8)");
-    });
-    expect(select.querySelector('option[value="5"]')).toBeNull();
+    const select = await within(dialog).findByTestId("new-target-provider");
+    await selectOptionIn(select, "Child Route · Service model (#8)");
+    expect(await selectOptionTexts(select)).not.toContain("GPT-4o · Service model (#5)");
   });
 
   it("renders saved service-model targets with their display label", async () => {
@@ -2500,11 +2463,9 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByTestId("service-model-routing-5"));
     const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
     fireEvent.click(within(dialog).getByTestId("weights-add"));
-    const select = (await within(dialog).findByTestId("weights-provider-0")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="8"]')).toBeTruthy();
-    });
-    expect(select.querySelector('option[value="5"]')).toBeNull();
+    const select = await within(dialog).findByTestId("weights-provider-0");
+    await selectOptionIn(select, /\(#8\)$/);
+    expect((await selectOptionTexts(select)).some((text) => text.endsWith("(#5)"))).toBe(false);
   });
 
   it("offers service models as keyword-rule targets and excludes the current route", async () => {
@@ -2521,11 +2482,9 @@ describe("service model page", () => {
     fireEvent.click(await screen.findByTestId("service-model-tab-auto"));
     fireEvent.click(await screen.findByTestId("service-model-routing-5"));
     const dialog = await screen.findByRole("dialog", { name: /Routing settings/ });
-    const select = (await within(dialog).findByTestId("keyword-rule-provider-0")) as HTMLSelectElement;
-    await waitFor(() => {
-      expect(select.querySelector('option[value="8"]')?.textContent).toBe("Child Route · Service model (#8)");
-    });
-    expect(select.querySelector('option[value="5"]')).toBeNull();
+    const select = await within(dialog).findByTestId("keyword-rule-provider-0");
+    await selectOptionIn(select, "Child Route · Service model (#8)");
+    expect((await selectOptionTexts(select)).some((text) => text.endsWith("(#5)"))).toBe(false);
   });
 
 });

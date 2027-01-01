@@ -1,13 +1,13 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Button, Table, type TableProps } from "tdesign-react";
 
 import type { MCPConnectionTest, MCPServer, MCPToolCatalog, MCPToolOperation } from "@/api/types";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
-import { ConfirmDialog } from "@/components/ui/Overlay";
-import { Table, type Column } from "@/components/ui/Table";
 import { QueryError } from "@/components/ui/QueryError";
-import { Badge, Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -74,69 +74,86 @@ export function MCPPage() {
     },
   });
 
-  const columns: Column<MCPServer>[] = [
+  const columns: TableProps<MCPServer>["columns"] = [
     {
-      key: "name",
-      header: t("mcp.name"),
-      render: (s) => (
+      colKey: "name",
+      title: t("mcp.name"),
+      cell: ({ row: s }) => (
         <Link className="font-medium text-blue-600 hover:underline dark:text-blue-300" to={`/mcp/${s.id}`}>
           {s.name}
         </Link>
       ),
     },
-    { key: "alias", header: t("mcp.alias"), render: (s) => s.alias || "—" },
-    { key: "transport", header: t("mcp.transport"), render: (s) => <Badge>{s.transport}</Badge> },
-    { key: "url", header: t("mcp.url"), render: (s) => <span className="font-mono text-xs">{s.url}</span> },
+    { colKey: "alias", title: t("mcp.alias"), cell: ({ row: s }) => s.alias || "—" },
+    { colKey: "transport", title: t("mcp.transport"), cell: ({ row: s }) => <Badge>{s.transport}</Badge> },
+    { colKey: "url", title: t("mcp.url"), cell: ({ row: s }) => <span className="font-mono text-xs">{s.url}</span> },
     {
-      key: "spec_path",
-      header: t("mcp.specPath"),
-      render: (s) => <span className="break-all font-mono text-xs">{s.spec_path || "—"}</span>,
+      colKey: "spec_path",
+      title: t("mcp.specPath"),
+      cell: ({ row: s }) => <span className="break-all font-mono text-xs">{s.spec_path || "—"}</span>,
     },
     {
-      key: "base_url",
-      header: t("mcp.baseUrl"),
-      render: (s) => <span className="break-all font-mono text-xs">{s.base_url || "—"}</span>,
+      colKey: "base_url",
+      title: t("mcp.baseUrl"),
+      cell: ({ row: s }) => <span className="break-all font-mono text-xs">{s.base_url || "—"}</span>,
     },
     {
-      key: "source",
-      header: t("mcp.source"),
-      render: (s) => <Badge>{s.source === "builtin" ? t("mcp.sourceBuiltin") : s.source || "—"}</Badge>,
+      colKey: "source",
+      title: t("mcp.source"),
+      cell: ({ row: s }) => <Badge>{s.source === "builtin" ? t("mcp.sourceBuiltin") : s.source || "—"}</Badge>,
     },
     {
-      key: "tools",
-      header: t("mcp.tools"),
-      render: (s) => <span data-testid={"mcp-tools-" + s.id}>{toolCount.get(s.id) ?? "—"}</span>,
+      colKey: "tools",
+      title: t("mcp.tools"),
+      cell: ({ row: s }) => <span data-testid={"mcp-tools-" + s.id}>{toolCount.get(s.id) ?? "—"}</span>,
     },
     {
-      key: "status",
-      header: t("mcp.status"),
-      render: (s) => (
+      colKey: "status",
+      title: t("mcp.status"),
+      cell: ({ row: s }) => (
         <div className="flex items-center gap-2">
           {s.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>}
-          <Button variant="ghost" onClick={() => toggle.mutate(s)} disabled={toggle.isPending}>
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            onClick={() => toggle.mutate(s)}
+            disabled={toggle.isPending}
+            tag="button"
+          >
             {s.enabled ? t("mcp.disable") : t("mcp.enable")}
           </Button>
         </div>
       ),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (s) => {
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row: s }) => {
         const builtin = s.source === "builtin";
         return (
           <div className="flex gap-1">
             {builtin ? null : (
-              <Button variant="ghost" onClick={() => test.mutate(s.id)} disabled={test.isPending}>
+              <Button
+                theme="default"
+                variant="text"
+                size="small"
+                onClick={() => test.mutate(s.id)}
+                disabled={test.isPending}
+                tag="button"
+              >
                 {t("mcp.test")}
               </Button>
             )}
-            <Button variant="ghost" onClick={() => setEditing(s)}>
+            <Button theme="default" variant="text" size="small" onClick={() => setEditing(s)}>
               {t("common.edit")}
             </Button>
             <Button
-              variant="danger-ghost"
+              theme="danger"
+              variant="text"
+              size="small"
               disabled={builtin}
+              tag="button"
               title={builtin ? t("mcp.builtinDeleteDisabled") : undefined}
               onClick={() => {
                 if (builtin) return;
@@ -163,7 +180,10 @@ export function MCPPage() {
 
   return (
     <section>
-      <PageHeader title={t("mcp.title")} actions={<Button onClick={() => setCreating(true)}>{t("mcp.new")}</Button>} />
+      <PageHeader
+        title={t("mcp.title")}
+        actions={<Button theme="primary" onClick={() => setCreating(true)}>{t("mcp.new")}</Button>}
+      />
       <div className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-surface-muted/40 px-3 py-2 text-xs text-slate-600">
         <span className="font-medium text-slate-700">{t("mcp.clientEndpoint")}</span>
         <code data-testid="mcp-client-url" className="rounded bg-surface px-1.5 py-0.5 font-mono text-slate-900">
@@ -180,18 +200,12 @@ export function MCPPage() {
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : (list.data?.mcp_servers ?? []).length === 0 ? (
+        <EmptyState title={t("mcp.emptyTitle")} description={t("mcp.emptyHint")} />
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.mcp_servers ?? []}
-          rowKey={(s) => s.id}
-          empty={
-            <EmptyState
-              title={t("mcp.emptyTitle")}
-              description={t("mcp.emptyHint")}
-            />
-          }
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={list.data?.mcp_servers ?? []} rowKey="id" />
+        </div>
       )}
 
       {groupedTools.length > 0 ? (
