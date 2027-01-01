@@ -1,15 +1,19 @@
 import clsx from "clsx";
 import { useState } from "react";
 
-import { Button, Input } from "tdesign-react";
+import { Button, Input, Tag } from "tdesign-react";
 
 import { ConfirmDialog } from "@/components/td/ConfirmDialog";
-import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { AssistantMode, AssistantSession } from "@/lib/assistantApi";
 
-import { DeleteIcon as TrashIcon, EditIcon as PencilIcon, PlusIcon } from "tdesign-icons-react";
+import {
+  DeleteIcon as TrashIcon,
+  EditIcon as PencilIcon,
+  LoadingIcon,
+  PlusIcon,
+} from "tdesign-icons-react";
 
 const MODE_KEYS = {
   manual: "assistant.mode.manual",
@@ -133,7 +137,7 @@ export function SessionList({
                       />
                     </label>
                     <div className="flex gap-2">
-                      <Button size="small" theme="primary" className="min-h-11 flex-1" onClick={() => void saveRename(session)}>
+                      <Button size="small" theme="primary" className="min-h-11 flex-1" onClick={() => void saveRename(session)} tag="button">
                         {t("assistant.save")}
                       </Button>
                       <Button
@@ -142,6 +146,7 @@ export function SessionList({
                         variant="outline"
                         className="min-h-11 flex-1"
                         onClick={() => setEditingId(null)}
+                        tag="button"
                       >
                         {t("assistant.cancel")}
                       </Button>
@@ -163,32 +168,40 @@ export function SessionList({
                           {title}
                         </span>
                         {running ? (
-                          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-300">
-                            <span
-                              aria-hidden="true"
-                              className="h-1.5 w-1.5 rounded-full bg-blue-500 motion-safe:animate-pulse"
-                            />
+                          <Tag
+                            theme="primary"
+                            variant="light"
+                            size="small"
+                            className="shrink-0"
+                            icon={<LoadingIcon className="h-3 w-3 shrink-0 motion-safe:animate-spin" />}
+                          >
                             {t("assistant.sessions.running")}
-                          </span>
+                          </Tag>
                         ) : null}
                       </span>
                       <span className="mt-1 flex flex-wrap items-center gap-1.5">
-                        <Badge
-                          tone={
+                        <Tag
+                          theme={
                             session.mode === "full_auto"
-                              ? "red"
+                              ? "danger"
                               : session.mode === "auto_review"
-                                ? "amber"
-                                : "slate"
+                                ? "warning"
+                                : "default"
                           }
+                          variant="light"
+                          size="small"
                         >
                           {t(modeKey)}
-                        </Badge>
+                        </Tag>
                         {pending > 0 ? (
-                          <Badge tone="amber">
-                            <span aria-hidden="true">!</span>
+                          <Tag
+                            theme="warning"
+                            variant="light"
+                            size="small"
+                            icon={<span aria-hidden="true">!</span>}
+                          >
                             {t("assistant.sessions.pending", { count: pending })}
-                          </Badge>
+                          </Tag>
                         ) : null}
                         <span className="text-[11px] text-slate-500">
                           {t(rel.key, rel.count !== undefined ? { count: rel.count } : undefined)}

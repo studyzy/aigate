@@ -432,6 +432,13 @@ describe("AssistantPage", () => {
     expect(screen.getByText("The assistant is disabled; enable it in settings first.")).toBeTruthy();
   });
 
+  it("renders session mode badge with TDesign Tag", async () => {
+    renderPage();
+    await screen.findByText("First conversation");
+    const row = screen.getByText("First conversation").closest("li")!;
+    expect(row.querySelector(".t-tag")).toBeTruthy();
+  });
+
   it("creates, renames and deletes sessions", async () => {
     renderPage();
     expect(await screen.findByText("First conversation")).toBeTruthy();
