@@ -1,6 +1,5 @@
-import { useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Button, Select, Textarea } from "tdesign-react";
 
 import { ConfirmDialog } from "@/components/td/ConfirmDialog";
@@ -10,30 +9,8 @@ import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { setDocumentTitleBadge } from "@/hooks/useDocumentTitle";
 import { downloadFile } from "@/lib/api";
-import {
-  ASSISTANT_MODES,
-  classifyAssistantError,
-  decideAssistantApproval,
-  startAssistantMessage,
-  cancelAssistantRun,
-  updateAssistantSession,
-  type AssistantEvent,
-  type AssistantMode,
-  type AssistantSessionDetail,
-  type ApprovalDecisionInput,
-  type ApprovalResolvedEvent,
-  type SecretOncePayload,
-  type TimelineItem,
-} from "@/lib/assistantApi";
-import { subscribeRun } from "@/lib/assistantSse";
-import {
-  applyAssistantEvents,
-  applyStoppedOverlay,
-  buildStoppedSnapshot,
-  shouldApplyTimelineEvent,
-  timelineEventSeq,
-} from "@/lib/assistantTimeline";
-import { TimelineList, type FileCardData, type SecretCardData } from "./TimelineList";
+import { ASSISTANT_MODES, classifyAssistantError, type AssistantMode } from "@/lib/assistantApi";
+import { TimelineList, type FileCardData } from "./TimelineList";
 import {
   AlertIcon,
   HelpIcon,
@@ -47,6 +24,8 @@ import {
 import { SettingsDrawer } from "./SettingsDrawer";
 import { SessionList } from "./SessionList";
 import { useAssistantDraft } from "./useAssistantDraft";
+import { useAssistantMode } from "./useAssistantMode";
+import { useAssistantRun } from "./useAssistantRun";
 import { useAssistantSessions } from "./useAssistantSessions";
 
 const MODE_KEYS: Record<AssistantMode, MessageKey> = {
@@ -62,7 +41,7 @@ const SAMPLE_KEYS: MessageKey[] = [
   "assistant.empty.sample4",
 ];
 
-/** ToolbarIconButton 是管理助手顶部工具栏的 36px 图标按钮，统一 hover/焦点/禁用态。 */
+/** ToolbarIconButton 是管理助手顶部工具栏的 36px 图标按钮，统一浮层/焦点/禁用态。 */
 function ToolbarIconButton({
   label,
   onClick,
@@ -107,27 +86,6 @@ function ToolbarIconButton({
   );
 }
 
-type OptimisticUserMessage = { content: string; baselineUserMessages: number | null };
-type StoppedSnapshot = { runId: string; items: TimelineItem[] };
-
-const NO_EVENTS: AssistantEvent[] = [];
-const NO_SECRETS: SecretCardData[] = [];
-const NO_DISMISSED: Set<string> = new Set();
-const NO_TIMELINE: TimelineItem[] = [];
-
-/** approvalRunIdFromItems 查找审批条目所属 run，用于给合成 approval_resolved 事件补 run_id。 */
-function approvalRunIdFromItems(items: TimelineItem[], approvalId: string): string | undefined {
-  for (const item of items) {
-    if (!item.approval) continue;
-    const cardId = item.approval.card?.approval_id;
-    const viewId = item.approval.approval?.id;
-    if (item.approval_id === approvalId || cardId === approvalId || viewId === approvalId) {
-      return item.run_id;
-    }
-  }
-  return undefined;
-}
-
 /**
  * AssistantPage 是管理助手主工作区：会话、对话、SSE、审批、一次性明文、下载与设置。
  * embedded 用于右下角悬浮入口内嵌（窗口边框与标题栏由 AssistantWidget 提供）；
@@ -141,44 +99,12 @@ export function AssistantPage({
   compact?: boolean;
 } = {}) {
   const { t, lang } = useI18n();
-  const queryClient = useQueryClient();
-  const tRef = useRef(t);
-  tRef.current = t;
   const composerRef = useRef<ComponentRef<typeof Textarea>>(null);
-  const sendingRef = useRef(false);
-  const cursorRef = useRef(0);
-  const lastAppliedSeqRef = useRef(0);
-  const subscribedRunRef = useRef<{ sessionId: string; runId: string } | null>(null);
-  const overlayBySessionRef = useRef<Record<string, AssistantEvent[]>>({});
-  const lastActiveRunBySessionRef = useRef<Record<string, string | null>>({});
-  const lastAppliedScopeRef = useRef<{ sessionId: string; runId: string | null } | null>(null);
-  const submittedRunRef = useRef<{ sessionId: string; runId: string } | null>(null);
-  const itemsForSessionRef = useRef<{ sessionId: string | null; items: TimelineItem[] }>({
-    sessionId: null,
-    items: NO_TIMELINE,
-  });
-
+  const modeNoticeClearRef = useRef<() => void>(() => {});
   const [pageError, setPageError] = useState("");
-  const [modeNotice, setModeNotice] = useState("");
-  const [announcement, setAnnouncement] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mobileSessionsOpen, setMobileSessionsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [pendingMode, setPendingMode] = useState<AssistantMode | null>(null);
-  const [updatingMode, setUpdatingMode] = useState(false);
-  const [optimisticBySession, setOptimisticBySession] = useState<Record<string, OptimisticUserMessage>>({});
-  const [submittedRun, setSubmittedRun] = useState<{ sessionId: string; runId: string } | null>(null);
-  const [overlayBySession, setOverlayBySession] = useState<Record<string, AssistantEvent[]>>({});
-  const [secretsBySession, setSecretsBySession] = useState<Record<string, SecretCardData[]>>({});
-  const [dismissedBySession, setDismissedBySession] = useState<Record<string, Set<string>>>({});
-  const [stoppedBySession, setStoppedBySession] = useState<Record<string, boolean>>({});
-  const [stoppedSnapshotBySession, setStoppedSnapshotBySession] = useState<Record<string, StoppedSnapshot>>({});
-  const [expiredLocally, setExpiredLocally] = useState<Set<string>>(new Set());
-  const [streaming, setStreaming] = useState(false);
-  const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const [pendingBySession, setPendingBySession] = useState<Record<string, number>>({});
 
   const sessionsState = useAssistantSessions({ onError: setPageError });
   const {
@@ -204,19 +130,58 @@ export function AssistantPage({
   });
   const { composerValue, clearDraft, setDraft, pickSample } = draftState;
 
-  overlayBySessionRef.current = overlayBySession;
-  submittedRunRef.current = submittedRun;
+  const run = useAssistantRun({
+    selectedId,
+    detail,
+    draft: composerValue,
+    clearDraft,
+    onError: setPageError,
+    onFocusComposer: () => composerRef.current?.textareaElement?.focus(),
+    onMessageSent: () => modeNoticeClearRef.current(),
+  });
+  const {
+    currentRunId,
+    isActiveRun,
+    streaming,
+    reconnectAttempt,
+    sending,
+    stopping,
+    displayItems,
+    pendingCount,
+    pendingBySession,
+    currentSecrets,
+    currentDismissed,
+    lastUserMessage,
+    runningIds,
+    optimisticUser,
+    stopped,
+    announcement,
+    sendMessage,
+    stopRun,
+    handleDecision,
+    closeSecret,
+    handleApprovalExpired,
+    resetSessionState,
+  } = run;
 
-  const submittedRunId = submittedRun?.sessionId === selectedId ? submittedRun.runId : null;
-  const detailActiveRunId = detail?.active_run?.id ?? null;
-  const currentRunId = submittedRunId ?? detailActiveRunId;
-  const subscribeTargetRunId =
-    detailActiveRunId && (!submittedRunId || submittedRunId === detailActiveRunId)
-      ? detailActiveRunId
-      : null;
-  const activeRunCursor = detail?.active_run?.last_event_seq ?? 0;
-  const isActiveRun = Boolean(currentRunId) || streaming;
-  const currentMode: AssistantMode = detail?.session.mode ?? "manual";
+  const mode = useAssistantMode({
+    selectedId,
+    detail,
+    isActiveRun,
+    onError: setPageError,
+  });
+  const {
+    currentMode,
+    pendingMode,
+    setPendingMode,
+    updatingMode,
+    modeNotice,
+    setModeNotice,
+    applyMode,
+    handleModeChange,
+  } = mode;
+  modeNoticeClearRef.current = () => setModeNotice("");
+
   const selectedSession = sessions.find((session) => session.id === selectedId);
 
   function errorTextFor(err: unknown): string {
@@ -226,261 +191,9 @@ export function AssistantPage({
 
   // 切换会话只重置当前页面的提示状态，不取消后台运行；切回时由详情游标与事件回放恢复。
   useEffect(() => {
-    setModeNotice("");
     setPageError("");
     setHelpOpen(false);
   }, [selectedId]);
-
-  // 详情刷新时推进游标并裁剪已应用或属于已消失 run 的叠加事件；无 seq 的合成事件保留。
-  useEffect(() => {
-    if (!selectedId || !detail) return;
-    const run = detail.active_run;
-    const newRunId = run?.id ?? null;
-    const cursor = run?.last_event_seq ?? 0;
-    cursorRef.current = cursor;
-    const prevRunId = lastActiveRunBySessionRef.current[selectedId] ?? null;
-    lastActiveRunBySessionRef.current[selectedId] = newRunId;
-    const currentEvents = overlayBySessionRef.current[selectedId] ?? NO_EVENTS;
-    let kept: AssistantEvent[];
-    if (newRunId !== prevRunId) {
-      kept = newRunId ? NO_EVENTS : currentEvents.filter((event) => event.run_id !== prevRunId);
-    } else {
-      kept = currentEvents.filter((event) => shouldApplyTimelineEvent(event, cursor, 0));
-    }
-    if (kept.length !== currentEvents.length) {
-      setOverlayBySession((prev) => {
-        if (!(selectedId in prev)) return prev;
-        if (kept.length === 0) {
-          const next = { ...prev };
-          delete next[selectedId];
-          return next;
-        }
-        return { ...prev, [selectedId]: kept };
-      });
-    }
-    let maxApplied = 0;
-    for (const event of kept) {
-      const seq = timelineEventSeq(event);
-      if (seq !== undefined && seq > maxApplied) maxApplied = seq;
-    }
-    const scope = lastAppliedScopeRef.current;
-    const scopeChanged = scope?.sessionId !== selectedId || scope?.runId !== newRunId;
-    lastAppliedScopeRef.current = { sessionId: selectedId, runId: newRunId };
-    lastAppliedSeqRef.current = scopeChanged
-      ? Math.max(cursor, maxApplied)
-      : Math.max(cursor, maxApplied, lastAppliedSeqRef.current);
-    const submitted = submittedRunRef.current;
-    if (!run && submitted && submitted.sessionId === selectedId) {
-      setSubmittedRun((prev) => (prev && prev.sessionId === selectedId ? null : prev));
-    }
-  }, [selectedId, detail]);
-
-  // 每个活动 run 在详情出现后只以详情游标订阅一次；详情刷新不重订阅。
-  useEffect(() => {
-    if (!selectedId || !subscribeTargetRunId) {
-      setStreaming(false);
-      setReconnectAttempt(0);
-      return;
-    }
-    if (
-      subscribedRunRef.current?.sessionId === selectedId &&
-      subscribedRunRef.current.runId === subscribeTargetRunId
-    ) {
-      return;
-    }
-    const sessionId = selectedId;
-    const runId = subscribeTargetRunId;
-    const controller = new AbortController();
-    subscribedRunRef.current = { sessionId, runId };
-    setStreaming(true);
-    setReconnectAttempt(0);
-    const appendOverlay = (event: AssistantEvent) => {
-      setOverlayBySession((prev) => ({ ...prev, [sessionId]: [...(prev[sessionId] ?? NO_EVENTS), event] }));
-    };
-    const appendSyntheticError = (message: string) => {
-      appendOverlay({ run_id: runId, type: "error", payload: { message } });
-    };
-    const handleEvent = (rawEvent: AssistantEvent) => {
-      setReconnectAttempt(0);
-      const event: AssistantEvent = rawEvent.run_id ? rawEvent : { ...rawEvent, run_id: runId };
-      if (event.type === "secret_once") {
-        const payload = event.payload as unknown as Partial<SecretOncePayload>;
-        const values = payload.values;
-        if (!values || typeof values !== "object" || Object.keys(values).length === 0) return;
-        const toolCallId =
-          typeof payload.tool_call_id === "string" && payload.tool_call_id !== ""
-            ? payload.tool_call_id
-            : undefined;
-        const eventRunId = event.run_id ?? runId;
-        const key = eventRunId + ":" + (toolCallId ?? "");
-        const card: SecretCardData = {
-          key,
-          runId: eventRunId,
-          ...(toolCallId ? { toolCallId } : {}),
-          values: values as Record<string, string>,
-        };
-        setSecretsBySession((prev) => {
-          const existing = prev[sessionId] ?? NO_SECRETS;
-          const index = existing.findIndex((item) => item.key === key);
-          if (index === -1) return { ...prev, [sessionId]: [...existing, card] };
-          const next = [...existing];
-          next[index] = card;
-          return { ...prev, [sessionId]: next };
-        });
-        setDismissedBySession((prev) => {
-          const current = prev[sessionId];
-          if (!current || !current.has(key)) return prev;
-          const nextSet = new Set(current);
-          nextSet.delete(key);
-          if (nextSet.size === 0) {
-            const next = { ...prev };
-            delete next[sessionId];
-            return next;
-          }
-          return { ...prev, [sessionId]: nextSet };
-        });
-        return;
-      }
-      if (!shouldApplyTimelineEvent(event, cursorRef.current, lastAppliedSeqRef.current)) return;
-      const seq = timelineEventSeq(event);
-      if (seq !== undefined) lastAppliedSeqRef.current = seq;
-      if (event.type === "approval_required") {
-        setAnnouncement(tRef.current("assistant.approval.statusPending"));
-      }
-      appendOverlay(event);
-      if (event.type === "done") {
-        setStreaming(false);
-        setReconnectAttempt(0);
-        setSubmittedRun((prev) => (prev && prev.sessionId === sessionId ? null : prev));
-        void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
-        void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-      }
-    };
-    subscribeRun(sessionId, {
-      after: cursorRef.current,
-      signal: controller.signal,
-      reconnectDelayMs: 600,
-      onEvent: handleEvent,
-      onReconnect: (attempt) => {
-        setReconnectAttempt(attempt);
-      },
-      onError: (err) => {
-        if (controller.signal.aborted) return;
-        const info = classifyAssistantError(err);
-        if (info.status === 404 || info.status === 409) {
-          setStreaming(false);
-          setReconnectAttempt(0);
-          setSubmittedRun((prev) => (prev && prev.sessionId === sessionId ? null : prev));
-          void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
-          void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-          return;
-        }
-        const text = tRef.current(info.key, info.detail ? { detail: info.detail } : undefined);
-        setStreaming(false);
-        setReconnectAttempt(0);
-        appendSyntheticError(text);
-      },
-    }).catch((err: unknown) => {
-      if (controller.signal.aborted) return;
-      const text = tRef.current(classifyAssistantError(err).key);
-      setStreaming(false);
-      setReconnectAttempt(0);
-      appendSyntheticError(text);
-    });
-    return () => {
-      controller.abort();
-      if (
-        subscribedRunRef.current?.sessionId === sessionId &&
-        subscribedRunRef.current.runId === runId
-      ) {
-        subscribedRunRef.current = null;
-      }
-    };
-  }, [selectedId, subscribeTargetRunId, queryClient]);
-
-  // 运行结束后（detail 中已无 active_run）清理临时流状态与乐观用户消息。
-  useEffect(() => {
-    if (!selectedId || currentRunId || !detail || detail.active_run) return;
-    setOptimisticBySession((prev) => {
-      if (!(selectedId in prev)) return prev;
-      const next = { ...prev };
-      delete next[selectedId];
-      return next;
-    });
-  }, [selectedId, currentRunId, detail]);
-
-  // 后端会在运行开始时把用户消息写入时间线；一旦重取的时间线出现新的用户消息，就移除乐观消息。
-  useEffect(() => {
-    if (!selectedId || !detail) return;
-    const persistedUserMessages = detail.timeline.filter((item) => item.kind === "user_message").length;
-    setOptimisticBySession((prev) => {
-      const optimistic = prev[selectedId];
-      if (
-        !optimistic ||
-        optimistic.baselineUserMessages === null ||
-        persistedUserMessages <= optimistic.baselineUserMessages
-      ) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[selectedId];
-      return next;
-    });
-  }, [selectedId, detail]);
-
-  const overlayEvents = useMemo(() => {
-    if (!selectedId) return NO_EVENTS;
-    const events = overlayBySession[selectedId];
-    if (!events || events.length === 0) return NO_EVENTS;
-    return events.filter(
-      (event) => {
-        const seq = timelineEventSeq(event);
-        return seq === undefined || (Boolean(detailActiveRunId) && seq > activeRunCursor);
-      },
-    );
-  }, [selectedId, overlayBySession, detailActiveRunId, activeRunCursor]);
-
-  const stoppedSnapshot = selectedId ? stoppedSnapshotBySession[selectedId] : undefined;
-
-  const displayItems = useMemo(() => {
-    const base = applyAssistantEvents(detail?.timeline ?? NO_TIMELINE, overlayEvents);
-    return stoppedSnapshot ? applyStoppedOverlay(base, stoppedSnapshot.runId, stoppedSnapshot.items) : base;
-  }, [detail?.timeline, overlayEvents, stoppedSnapshot]);
-
-  itemsForSessionRef.current = { sessionId: selectedId, items: displayItems };
-
-  const pendingCount = useMemo(() => {
-    if (!selectedId) return 0;
-    const nowMs = Date.now();
-    const ids = new Set<string>();
-    for (const item of displayItems) {
-      const approval = item.approval;
-      if (!approval?.card) continue;
-      const card = approval.card;
-      const approvalId = approval.approval?.id ?? item.approval_id ?? card.approval_id;
-      if (!approvalId) continue;
-      const status =
-        (approval.approval?.status && approval.approval.status !== "pending"
-          ? approval.approval.status
-          : undefined) ??
-        card.status ??
-        approval.approval?.status ??
-        "pending";
-      if (
-        status === "pending" &&
-        !expiredLocally.has(approvalId) &&
-        !(Date.parse(card.expires_at) <= nowMs)
-      ) {
-        ids.add(approvalId);
-      }
-    }
-    return ids.size;
-  }, [selectedId, displayItems, expiredLocally]);
-
-  useEffect(() => {
-    if (!selectedId || !detail) return;
-    setPendingBySession((prev) => (prev[selectedId] === pendingCount ? prev : { ...prev, [selectedId]: pendingCount }));
-  }, [selectedId, pendingCount, detail]);
 
   useEffect(() => {
     setDocumentTitleBadge(pendingCount);
@@ -498,247 +211,13 @@ export function AssistantPage({
     // t 随 lang 变化，用 lang 触发标题刷新。
   }, [embedded, pendingCount, lang]);
 
-  const currentSecrets = selectedId ? secretsBySession[selectedId] ?? NO_SECRETS : NO_SECRETS;
-  const currentDismissed = selectedId ? dismissedBySession[selectedId] ?? NO_DISMISSED : NO_DISMISSED;
-  const lastUserMessage = (() => {
-    for (let i = displayItems.length - 1; i >= 0; i--) {
-      const item = displayItems[i];
-      if (item.kind === "user_message" && item.content) return item.content;
-    }
-    return "";
-  })();
-  const runningIds = selectedId && isActiveRun ? [selectedId] : [];
-
   async function removeSession(id: string) {
     try {
       await sessionsState.removeSession(id);
     } catch {
       return;
     }
-    setSubmittedRun((prev) => (prev?.sessionId === id ? null : prev));
-    setOverlayBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setSecretsBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setDismissedBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setStoppedBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setStoppedSnapshotBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setPendingBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    setOptimisticBySession((prev) => {
-      if (!(id in prev)) return prev;
-      const next = { ...prev };
-      delete next[id];
-      return next;
-    });
-    delete lastActiveRunBySessionRef.current[id];
-  }
-
-  async function sendMessage(contentOverride?: string) {
-    if (!selectedId) return;
-    if (sendingRef.current) return;
-    const content = contentOverride ?? composerValue;
-    if (!content.trim()) return;
-    const baselineUserMessages = detail
-      ? detail.timeline.filter((item) => item.kind === "user_message").length
-      : null;
-    sendingRef.current = true;
-    setSending(true);
-    setPageError("");
-    try {
-      const started = await startAssistantMessage(selectedId, content);
-      clearDraft(selectedId);
-      setOptimisticBySession((prev) => ({
-        ...prev,
-        [selectedId]: { content, baselineUserMessages },
-      }));
-      setSubmittedRun({ sessionId: selectedId, runId: started.run_id });
-      setStoppedBySession((prev) => ({ ...prev, [selectedId]: false }));
-      setStoppedSnapshotBySession((prev) => {
-        if (!(selectedId in prev)) return prev;
-        const next = { ...prev };
-        delete next[selectedId];
-        return next;
-      });
-      setOverlayBySession((prev) => {
-        if (!(selectedId in prev)) return prev;
-        const next = { ...prev };
-        delete next[selectedId];
-        return next;
-      });
-      cursorRef.current = 0;
-      lastAppliedSeqRef.current = 0;
-      setModeNotice("");
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-session", selectedId] });
-    } catch (err) {
-      setPageError(errorTextFor(err));
-      void queryClient.invalidateQueries({ queryKey: ["assistant-session", selectedId] });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-    } finally {
-      sendingRef.current = false;
-      setSending(false);
-    }
-  }
-
-  async function stopRun() {
-    if (!selectedId) return;
-    const sessionId = selectedId;
-    const runId = currentRunId ?? detail?.active_run?.id ?? null;
-    setStopping(true);
-    setPageError("");
-    try {
-      await cancelAssistantRun(sessionId);
-      const latestItems =
-        itemsForSessionRef.current.sessionId === sessionId ? itemsForSessionRef.current.items : displayItems;
-      if (runId) {
-        const snapshot = buildStoppedSnapshot(latestItems, runId);
-        setStoppedSnapshotBySession((prev) => ({
-          ...prev,
-          [sessionId]: { runId, items: snapshot },
-        }));
-      }
-      setStoppedBySession((prev) => ({ ...prev, [sessionId]: true }));
-    } catch (err) {
-      setPageError(errorTextFor(err));
-    } finally {
-      setStopping(false);
-    }
-  }
-
-  async function handleDecision(id: string, input: ApprovalDecisionInput) {
-    if (!selectedId) return;
-    const sessionId = selectedId;
-    try {
-      const dto = await decideAssistantApproval(id, input);
-      const resolved: ApprovalResolvedEvent = {
-        approval_id: id,
-        status: dto.status,
-        decided_by: dto.decided_by,
-        risk_score: dto.risk_score,
-        risk_level: dto.risk_level,
-        reason: dto.reason,
-        expires_at: dto.expires_at,
-        decided_at: dto.decided_at,
-        executed_at: dto.executed_at,
-        http_status: dto.http_status,
-      };
-      const items =
-        itemsForSessionRef.current.sessionId === sessionId ? itemsForSessionRef.current.items : displayItems;
-      const runId = approvalRunIdFromItems(items, id) ?? detail?.active_run?.id ?? currentRunId ?? "";
-      const synthetic: AssistantEvent = {
-        ...(runId ? { run_id: runId } : {}),
-        type: "approval_resolved",
-        payload: { ...resolved } as unknown as Record<string, unknown>,
-      };
-      setOverlayBySession((prev) => ({ ...prev, [sessionId]: [...(prev[sessionId] ?? NO_EVENTS), synthetic] }));
-      setExpiredLocally((prev) => {
-        if (!prev.has(id)) return prev;
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-    } catch (err) {
-      void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
-      throw err;
-    } finally {
-      composerRef.current?.textareaElement?.focus();
-    }
-  }
-
-  function closeSecret(key: string) {
-    if (!selectedId) return;
-    const sessionId = selectedId;
-    setSecretsBySession((prev) => {
-      const existing = prev[sessionId];
-      if (!existing || !existing.some((item) => item.key === key)) return prev;
-      const rest = existing.filter((item) => item.key !== key);
-      if (rest.length === 0) {
-        const next = { ...prev };
-        delete next[sessionId];
-        return next;
-      }
-      return { ...prev, [sessionId]: rest };
-    });
-    setDismissedBySession((prev) => {
-      const current = prev[sessionId];
-      if (current?.has(key)) return prev;
-      const nextSet = new Set(current ?? NO_DISMISSED);
-      nextSet.add(key);
-      return { ...prev, [sessionId]: nextSet };
-    });
-  }
-
-  function handleApprovalExpired(id: string) {
-    setExpiredLocally((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-  }
-
-  async function applyMode(next: AssistantMode) {
-    if (!selectedId) return;
-    const previousMode = detail?.session.mode ?? "manual";
-    const wasRunning = isActiveRun;
-    setUpdatingMode(true);
-    setPageError("");
-    try {
-      const updated = await updateAssistantSession(selectedId, { mode: next });
-      queryClient.setQueryData<AssistantSessionDetail>(["assistant-session", selectedId], (old) =>
-        old ? { ...old, session: { ...old.session, ...updated } } : old,
-      );
-      void queryClient.invalidateQueries({ queryKey: ["assistant-sessions"] });
-      void queryClient.invalidateQueries({ queryKey: ["assistant-session", selectedId] });
-      setModeNotice(
-        wasRunning && previousMode !== next
-          ? t("assistant.mode.changeDuringRun", { mode: t(MODE_KEYS[previousMode]) })
-          : "",
-      );
-    } catch (err) {
-      setPageError(errorTextFor(err));
-    } finally {
-      setUpdatingMode(false);
-    }
-  }
-
-  function handleModeChange(next: AssistantMode) {
-    if (!selectedId || next === currentMode) return;
-    if (next === "full_auto") {
-      setPendingMode(next);
-      return;
-    }
-    void applyMode(next);
+    resetSessionState(id);
   }
 
   function download(file: FileCardData) {
@@ -1128,7 +607,7 @@ export function AssistantPage({
               compact={compact}
               threadKey={selectedId}
               items={displayItems}
-              optimisticUser={selectedId ? optimisticBySession[selectedId]?.content ?? null : null}
+              optimisticUser={optimisticUser}
               optimisticRunId={currentRunId ?? null}
               secrets={currentSecrets}
               dismissedSecretKeys={currentDismissed}
@@ -1142,11 +621,7 @@ export function AssistantPage({
               running={isActiveRun}
               reconnectAttempt={reconnectAttempt}
               streaming={streaming}
-              stopped={Boolean(
-                selectedId &&
-                  stoppedBySession[selectedId] &&
-                  !displayItems.some((item) => item.kind === "stopped"),
-              )}
+              stopped={stopped}
             />
           )}
 
