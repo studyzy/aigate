@@ -37,8 +37,12 @@ The following third-party component is included under the Apache License, Versio
 The following third-party npm components are bundled in the WebUI static assets under
 the Apache License, Version 2.0:
 
-  - cherry-markdown — Copyright (c) Tencent. Licensed under the Apache License, Version 2.0.
-  - @json-render/core — Copyright 2025 Vercel Inc. Licensed under the Apache License, Version 2.0.
+  - cherry-markdown — Copyright (C) 2021 Tencent. Licensed under the Apache License, Version 2.0.
+    Its distributed bundle includes third-party components listed in its LICENSE
+    (codemirror, dompurify, core-js-pure, mitt, virtual-dom, mermaid, juice, md5).
+  - dompurify — Copyright 2015 Mario Heiderich. Licensed under the Apache License, Version 2.0
+    (dual-licensed MPL-2.0 OR Apache-2.0).
+  - @json-render/core — Licensed under the Apache License, Version 2.0 (package LICENSE has no copyright notice).
 
 The following third-party npm components are bundled in the WebUI static assets under
 the MIT License:
@@ -64,6 +68,38 @@ the MIT License:
   - @tdesign/ai-chat-engine — Copyright (c) 2021-present TDesign. Licensed under the MIT License.
   - tdesign-icons-web-components — Copyright (c) 2021-present TDesign. Licensed under the MIT License.
   - omi — Copyright (c) Tencent. Licensed under the MIT License.
+  - omi-transition — Licensed under the MIT License (no copyright notice in package).
+  - reactive-signal — Licensed under the MIT License (no copyright notice in package).
+  - weakmap-polyfill — Copyright (c) 2015-2021 polygonplanet. Licensed under the MIT License.
+  - construct-style-sheets-polyfill — Copyright 2019 Caleb Williams. Licensed under the MIT License.
+  - immer — Copyright (c) 2017 Michel Weststrate. Licensed under the MIT License.
+  - htmlparser2 — Copyright 2010, 2011, Chris Winberry. Licensed under the MIT License.
+  - pako — Copyright (C) 2014-2017 by Vitaly Puzrin and Andrei Tuputcyn. Licensed under the MIT License and Zlib License.
+  - @codemirror/autocomplete — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/commands — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/lang-css — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/lang-html — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/lang-javascript — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/lang-markdown — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/language — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/lint — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/search — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/state — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/streamparser — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @codemirror/view — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/common — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/css — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/highlight — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/html — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/javascript — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/lr — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @lezer/markdown — Copyright (C) 2020 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @marijn/find-cluster-break — Copyright (C) 2024 by Marijn Haverbeke. Licensed under the MIT License.
+  - @replit/codemirror-vim — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - @replit/codemirror-vim-core — Copyright (C) 2018-2021 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - crelt — Copyright (C) 2020 by Marijn Haverbeke. Licensed under the MIT License.
+  - style-mod — Copyright (C) 2018 by Marijn Haverbeke and others. Licensed under the MIT License.
+  - w3c-keyname — Copyright (C) 2016 by Marijn Haverbeke and others. Licensed under the MIT License.
   - zod — Copyright (c) 2025 Colin McDonnell. Licensed under the MIT License.
 
 MIT License text for the components above:
@@ -81,6 +117,18 @@ LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE A
 IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
 WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Zlib License text for pako:
+This software is provided 'as-is', without any express or implied warranty. In no event will the
+authors be held liable for any damages arising from the use of this software.
+Permission is granted to anyone to use this software for any purpose, including commercial
+applications, and to alter it and redistribute it freely, subject to the following restrictions:
+1. The origin of this software must not be misrepresented; you must not claim that you wrote the
+   original software. If you use this software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be misrepresented as being
+   the original software.
+3. This notice may not be removed or altered from any source distribution.
 
 The following third-party npm components are bundled in the WebUI static assets under
 the BSD 3-Clause License:

@@ -122,8 +122,11 @@ export function AssistantHeader({
               : "flex flex-wrap items-center gap-2"
           }
         >
-          <div
-            className="flex min-w-0 items-center gap-1.5 rounded-full border border-line bg-surface-muted/60 py-1 pl-2.5 pr-2.5 text-xs"
+          <Tag
+            theme="default"
+            variant="light"
+            size="small"
+            className="min-w-0 max-w-full gap-1.5 rounded-full"
             title={`${t("assistant.top.model")}: ${modelLabel}`}
           >
             {config ? (
@@ -140,7 +143,7 @@ export function AssistantHeader({
                 <span className={clsx("shrink-0 text-[11px] font-medium", statusTone)}>{statusText}</span>
               </>
             ) : null}
-          </div>
+          </Tag>
           {pendingCount > 0 ? (
             <span data-testid="pending-badge" className="inline-flex shrink-0 items-center">
               <Tag theme="warning" variant="light" size="small" icon={<AlertIcon className="h-3 w-3 shrink-0" />}>

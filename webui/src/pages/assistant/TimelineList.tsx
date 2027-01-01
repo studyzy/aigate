@@ -5,7 +5,6 @@ import { Alert, Button, Tag } from "tdesign-react";
 import { ChatMessage } from "@tdesign-react/chat";
 import { ArrowDownIcon, LoadingIcon } from "tdesign-icons-react";
 
-import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import {
   classifyRunError,
@@ -62,33 +61,34 @@ function secretKeyFor(runId: string | undefined, toolCallId: string | undefined)
 }
 
 /** UserBubble 以 memo 隔离普通用户气泡，流式更新时历史消息不重复渲染。 */
-const UserBubble = memo(function UserBubble({ content }: { content: string }) {
+const UserBubble = memo(function UserBubble({ id, content }: { id: string; content: string }) {
   return (
     <div className="assistant-msg-user">
       <ChatMessage
-        id="user-bubble"
-        role="user"
         placement="right"
         variant="base"
         actions={false}
-        content={[{ type: "text", data: content }]}
+        message={{ id, role: "user", content: [{ type: "text", data: content }] }}
       />
     </div>
   );
 });
 
 /** AssistantBubble 以 memo 隔离助手 Markdown 气泡，历史条目内容不变时不重建 Markdown。 */
-const AssistantBubble = memo(function AssistantBubble({ content }: { content: string }) {
+const AssistantBubble = memo(function AssistantBubble({ id, content }: { id: string; content: string }) {
   return (
     <div className="assistant-msg-assistant">
       <ChatMessage
-        id="assistant-bubble"
-        role="assistant"
         variant="base"
         actions={false}
-        content={[{ type: "markdown", data: content }]}
+        message={{
+          id,
+          role: "assistant",
+          content: [{ type: "custom", data: { name: "assistant-markdown", value: content } }],
+        }}
       >
-        <div slot="markdown-0">
+        {/* custom 类型在 ChatMessage 中渲染无 fallback 的插槽，避免启用 CherryStream 的 markdown 渲染。 */}
+        <div slot="custom-0">
           <AssistantMarkdown text={content} />
         </div>
       </ChatMessage>
@@ -243,9 +243,9 @@ export function TimelineList({
   function renderItem(item: TimelineItem) {
     switch (item.kind) {
       case "user_message":
-        return <UserBubble key={item.id} content={item.content ?? ""} />;
+        return <UserBubble key={item.id} id={item.id} content={item.content ?? ""} />;
       case "assistant_text":
-        return <AssistantBubble key={item.id} content={item.content ?? ""} />;
+        return <AssistantBubble key={item.id} id={item.id} content={item.content ?? ""} />;
       case "tool_call":
         return (
           <ToolCallEntry
@@ -314,9 +314,9 @@ export function TimelineList({
                   <p>{errorText}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     {item.code ? (
-                      <Badge tone="red">
-                        <span className="font-mono">{item.code}</span>
-                      </Badge>
+                      <Tag theme="danger" variant="light" size="small" className="font-mono">
+                        {item.code}
+                      </Tag>
                     ) : null}
                     {info.retryable && onRetryLast ? (
                       <Button size="small" theme="primary" className="min-h-11" onClick={retryLast}>
@@ -390,13 +390,15 @@ export function TimelineList({
 
             {items.map((item, index) => (
               <Fragment key={item.id}>
-                {index === optimisticIndex ? <UserBubble content={optimisticUser ?? ""} /> : null}
+                {index === optimisticIndex ? (
+                  <UserBubble id={`optimistic:${threadKey ?? "current"}`} content={optimisticUser ?? ""} />
+                ) : null}
                 {renderItem(item)}
               </Fragment>
             ))}
 
             {optimisticIndex === items.length && optimisticUser ? (
-              <UserBubble content={optimisticUser} />
+              <UserBubble id={`optimistic:${threadKey ?? "current"}`} content={optimisticUser} />
             ) : null}
 
             {unattachedSecrets.map((secret) => (

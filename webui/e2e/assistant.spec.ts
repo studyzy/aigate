@@ -386,9 +386,26 @@ test("renders user bubble and assistant markdown through TDesign ChatMessage", a
         .evaluate((host) => host.shadowRoot?.textContent ?? ""),
     )
     .toContain("markdown e2e " + suffix);
+  await expect
+    .poll(() =>
+      userBubble.locator("t-chat-item").evaluate((host) => ({
+        roleAttr: host.getAttribute("role"),
+        idAttr: host.getAttribute("id"),
+      })),
+    )
+    .toEqual({ roleAttr: null, idAttr: null });
 
   const assistantBubble = page.locator(".assistant-msg-assistant").last();
-  await expect(assistantBubble.locator('[slot="markdown-0"] strong')).toHaveText("bold answer");
+  await expect(assistantBubble.locator('[slot="custom-0"] strong')).toHaveText("bold answer");
+  await expect
+    .poll(() =>
+      assistantBubble.locator("t-chat-item").evaluate((host) => ({
+        hasMarkdownFallback: host.shadowRoot?.querySelector("t-chat-md-content") !== null,
+        roleAttr: host.getAttribute("role"),
+        idAttr: host.getAttribute("id"),
+      })),
+    )
+    .toEqual({ hasMarkdownFallback: false, roleAttr: null, idAttr: null });
 });
 
 test("does not stop an active run when pressing Enter in the composer", async ({ page, request }) => {
@@ -406,11 +423,13 @@ test("does not stop an active run when pressing Enter in the composer", async ({
 
   const composer = page.getByRole("textbox", { name: "Never paste keys or passwords" });
   await composer.fill("keep draft");
+  await composer.press("Shift+Enter");
+  await expect(composer).toHaveValue("keep draft\n");
   await composer.press("Enter");
 
   await expect(stop).toBeVisible();
   await expect(card).toBeVisible();
-  await expect(composer).toHaveValue("keep draft");
+  await expect(composer).toHaveValue("keep draft\n");
   await expect(page.getByRole("log").getByText("Stopped", { exact: true })).toHaveCount(0);
 });
 
@@ -440,4 +459,58 @@ test("dark theme user bubble keeps the brand background color", async ({ page, r
       }),
     )
     .toBe("rgb(37, 99, 235)");
+});
+
+test("opens the approval mode select with Enter when the draft is empty", async ({ page, request }) => {
+  const suffix = compactSuffix();
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  const dialog = assistantDialog(page);
+  await dialog.getByRole("button", { name: "New conversation", exact: true }).click();
+  const selectInput = dialog.getByTestId("assistant-mode-select").locator("input").first();
+  await expect(selectInput).toBeEnabled();
+  await selectInput.focus();
+  await selectInput.press("Enter");
+  const panel = page.locator(".t-popup.t-select__dropdown:visible");
+  await expect(panel).toBeVisible();
+  await panel.locator("li.t-select-option").filter({ hasText: "Automatic review" }).click();
+  await expect(panel).toBeHidden();
+  await expect(dialog.getByText("Automatic review is on", { exact: false })).toBeVisible();
+});
+
+test("clicks Stop to cancel an active run and shows Stopped", async ({ page, request }) => {
+  const suffix = compactSuffix();
+  const username = "stopclick-" + suffix;
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  await sendAssistantMessage(page, "create assistant user " + username);
+  const card = approvalCard(page);
+  await expect(card).toBeVisible();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(page.getByRole("log").getByText("Stopped", { exact: true })).toBeVisible();
+  await expect(stop).toBeHidden();
+});
+
+test("stops an active run when pressing Enter on the Stop button", async ({ page, request }) => {
+  const suffix = compactSuffix();
+  const username = "stopenter-" + suffix;
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  await sendAssistantMessage(page, "create assistant user " + username);
+  const card = approvalCard(page);
+  await expect(card).toBeVisible();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+  await stop.focus();
+  await stop.press("Enter");
+  await expect(page.getByRole("log").getByText("Stopped", { exact: true })).toBeVisible();
+  await expect(stop).toBeHidden();
 });

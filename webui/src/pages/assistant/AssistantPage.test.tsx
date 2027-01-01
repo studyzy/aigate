@@ -437,6 +437,7 @@ describe("AssistantPage", () => {
     await screen.findByText("First conversation");
     const row = screen.getByText("First conversation").closest("li")!;
     expect(row.querySelector(".t-tag")).toBeTruthy();
+    expect(row.querySelector("button.t-button")).toBeTruthy();
   });
 
   it("creates, renames and deletes sessions", async () => {
@@ -546,6 +547,20 @@ describe("AssistantPage", () => {
     renderPage();
     expect(await screen.findByTestId("pending-badge")).toBeTruthy();
     expect(document.querySelector('[data-testid="pending-badge"] .t-tag')).toBeTruthy();
+  });
+
+  it("does not block Enter on the approval mode select when the draft is empty", async () => {
+    renderPage();
+    await waitForReadyPage();
+    expect(fireEvent.keyDown(approvalModeInput(), { key: "Enter", code: "Enter" })).toBe(true);
+  });
+
+  it("does not block Enter on the Stop button while a run is active", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = { s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }) };
+    renderPage();
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(fireEvent.keyDown(stop, { key: "Enter", code: "Enter" })).toBe(true);
   });
 
   it("ignores IME composing Enter (keyCode 229) and Shift+Enter", async () => {

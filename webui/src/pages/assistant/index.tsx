@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Button } from "tdesign-react";
+import { Alert, Button } from "tdesign-react";
 import { ChatSender } from "@tdesign-react/chat";
 
 import { ConfirmDialog } from "@/components/td/ConfirmDialog";
@@ -260,40 +260,56 @@ export function AssistantPage({
           )}
         >
           {configQuery.isError ? (
-            <div className="mx-3 mt-3 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-              <p role="alert">{t("assistant.settings.loadFailed")}</p>
-              <Button
-                theme="default"
-                variant="text"
-                className="mt-1 inline-flex min-h-9 items-center font-medium underline"
-                onClick={() => void configQuery.refetch()}
-              >
-                {t("assistant.settings.retry")}
-              </Button>
+            <div className="mx-3 mt-3 shrink-0" role="alert">
+              <Alert
+                theme="error"
+                className="text-xs"
+                message={
+                  <>
+                    <p>{t("assistant.settings.loadFailed")}</p>
+                    <Button
+                      theme="default"
+                      variant="text"
+                      className="mt-1 inline-flex min-h-9 items-center font-medium underline"
+                      onClick={() => void configQuery.refetch()}
+                    >
+                      {t("assistant.settings.retry")}
+                    </Button>
+                  </>
+                }
+              />
             </div>
           ) : null}
 
           {config && !config.ready ? (
-            <div className="mx-3 mt-3 shrink-0 rounded-xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900">
-              <h2 className="font-semibold">{t("assistant.guide.title")}</h2>
-              <p className="mt-1">{t("assistant.guide.intro")}</p>
-              <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-                <li>{t("assistant.guide.step1")}</li>
-                <li>{t("assistant.guide.step2")}</li>
-                <li>{t("assistant.guide.step3")}</li>
-                <li>{t("assistant.guide.step4")}</li>
-              </ol>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="small" theme="primary" className="min-h-11" onClick={() => setSettingsOpen(true)}>
-                  {t("assistant.guide.openSettings")}
-                </Button>
-                <a
-                  href="/ui/service-models"
-                  className="inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
-                >
-                  {t("assistant.guide.createModel")}
-                </a>
-              </div>
+            <div className="mx-3 mt-3 shrink-0" role="status">
+              <Alert
+                theme="warning"
+                className="text-xs"
+                title={t("assistant.guide.title")}
+                message={
+                  <>
+                    <p>{t("assistant.guide.intro")}</p>
+                    <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+                      <li>{t("assistant.guide.step1")}</li>
+                      <li>{t("assistant.guide.step2")}</li>
+                      <li>{t("assistant.guide.step3")}</li>
+                      <li>{t("assistant.guide.step4")}</li>
+                    </ol>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button size="small" theme="primary" className="min-h-11" onClick={() => setSettingsOpen(true)}>
+                        {t("assistant.guide.openSettings")}
+                      </Button>
+                      <a
+                        href="/ui/service-models"
+                        className="inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-slate-700 hover:bg-surface-hover"
+                      >
+                        {t("assistant.guide.createModel")}
+                      </a>
+                    </div>
+                  </>
+                }
+              />
             </div>
           ) : null}
 
@@ -307,16 +323,24 @@ export function AssistantPage({
           ) : detailQuery.isLoading && !detail ? (
             <p className="flex-1 py-10 text-center text-sm text-slate-500">{t("common.loading")}</p>
           ) : detailQuery.isError && !detail ? (
-            <div className="flex-1 p-4 text-sm text-red-700">
-              <p role="alert">{t("assistant.err.notFound")}</p>
-              <Button
-                theme="default"
-                variant="text"
-                className="mt-2 inline-flex min-h-11 items-center font-medium underline"
-                onClick={() => void detailQuery.refetch()}
-              >
-                {t("assistant.settings.retry")}
-              </Button>
+            <div className="flex-1 p-4" role="alert">
+              <Alert
+                theme="error"
+                className="text-sm"
+                message={
+                  <>
+                    <p>{t("assistant.err.notFound")}</p>
+                    <Button
+                      theme="default"
+                      variant="text"
+                      className="mt-2 inline-flex min-h-11 items-center font-medium underline"
+                      onClick={() => void detailQuery.refetch()}
+                    >
+                      {t("assistant.settings.retry")}
+                    </Button>
+                  </>
+                }
+              />
             </div>
           ) : (
             <TimelineList
@@ -342,12 +366,9 @@ export function AssistantPage({
           )}
 
           {pageError ? (
-            <p
-              role="alert"
-              className="mx-3 mb-2 shrink-0 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
-            >
-              {pageError}
-            </p>
+            <div className="mx-3 mb-2 shrink-0" role="alert">
+              <Alert theme="error" className="text-xs" message={pageError} />
+            </div>
           ) : null}
 
           <AssistantComposer

@@ -154,11 +154,14 @@ export function SessionList({
                   </div>
                 ) : (
                   <div className="flex items-start gap-1 p-2">
-                    <button
+                    <Button
                       type="button"
+                      theme="default"
+                      variant="text"
+                      tag="button"
                       onClick={() => onSelect(session.id)}
                       aria-current={selected ? "true" : undefined}
-                      className="min-w-0 flex-1 rounded-lg px-1 py-0.5 text-left"
+                      className="min-w-0 flex-1 !h-auto flex-col items-stretch justify-start gap-0 rounded-lg px-1 py-0.5 text-left [&_.t-button__text]:flex [&_.t-button__text]:w-full [&_.t-button__text]:flex-col [&_.t-button__text]:items-stretch [&_.t-button__text]:text-left"
                     >
                       <span className="flex items-center gap-1.5">
                         <span
@@ -210,24 +213,34 @@ export function SessionList({
                       {preview ? (
                         <span className="mt-1 block truncate text-xs text-slate-500">{preview}</span>
                       ) : null}
-                    </button>
+                    </Button>
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <button
+                      <Button
                         type="button"
+                        theme="default"
+                        variant="text"
+                        shape="square"
+                        size="small"
+                        tag="button"
                         title={t("assistant.rename")}
                         onClick={() => startRename(session)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-surface-hover hover:text-slate-700"
                       >
                         <PencilIcon className="h-4 w-4 shrink-0" />
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         type="button"
+                        theme="default"
+                        variant="text"
+                        shape="square"
+                        size="small"
+                        tag="button"
                         title={t("assistant.delete")}
                         onClick={() => setDeleting(session)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600"
                       >
                         <TrashIcon className="h-4 w-4 shrink-0" />
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}

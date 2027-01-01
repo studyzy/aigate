@@ -294,6 +294,7 @@ describe("SettingsDrawer", () => {
     expect(screen.getByText(/Repair the key bindings or regenerate the key/)).toBeTruthy();
     expect(screen.getByText("Reason: internal key binding missing")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Fix bindings" })).toBeTruthy();
+    expect(document.querySelector(".t-tag")).toBeTruthy();
   });
 
   it("edits the dedicated key with PUT /admin/keys/{id}", async () => {

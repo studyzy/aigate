@@ -51,11 +51,14 @@ export function AssistantComposer({
   composerRef,
 }: AssistantComposerProps) {
   const { t } = useI18n();
-  const sendDisabled = !selectedId || isActiveRun || sending || !ready || composerValue.trim() === "";
+  const isSendBlocked = (value: string) =>
+    !selectedId || isActiveRun || sending || !ready || value.trim() === "";
+  const sendDisabled = isSendBlocked(composerValue);
   const sendRef = useRef<HTMLElement>(null);
   const stopRef = useRef<HTMLElement>(null);
-  // ChatSender 的 actions 插槽内容位于其 shadow DOM 之外，浏览器不会把点击事件继续冒泡到 React 根容器；
-  // 这里直接在按钮元素上绑定原生 click 监听，避免 React 合成事件收不到点击。
+  // 实测当前 ChatSender 实例的 actions 按钮 click 事件 composedPath 止于其 shadow root，未到达
+  // document / React 根容器（根因未明，疑似组件与框架交互）；直接在按钮元素上绑定原生 click 监听，
+  // 并由 e2e 覆盖真实点击 Send/Stop。
   const handlersRef = useRef({ onSend, onStop });
   handlersRef.current = { onSend, onStop };
   useEffect(() => {
@@ -84,6 +87,10 @@ export function AssistantComposer({
           className="rounded-xl border border-line bg-surface shadow-sm transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20"
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter") return;
+            // 只拦截来自 ChatSender 输入框的 Enter：真实 shadow DOM 中事件目标被重定向为 T-CHAT-SENDER 宿主，
+            // 测试替身中为 TEXTAREA；模式 Select 与 Stop 按钮的键盘操作不能被误拦截。
+            const target = event.target as HTMLElement | null;
+            if (target?.tagName !== "T-CHAT-SENDER" && target?.tagName !== "TEXTAREA") return;
             if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey) {
               event.stopPropagation();
               return;
@@ -100,7 +107,7 @@ export function AssistantComposer({
             placeholder={t("assistant.composer.placeholder")}
             disabled={!selectedId}
             loading={isActiveRun}
-            sendBtnDisabled={(value) => !selectedId || isActiveRun || sending || !ready || value.trim() === ""}
+            sendBtnDisabled={isSendBlocked}
             onChange={(e) => onChange(e.detail)}
             onSend={(e) => onSend(e.detail.value)}
             onStop={() => onStop()}

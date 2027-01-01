@@ -6,11 +6,19 @@ export interface ChatMessageContent {
 }
 
 /** ChatMessage 是 @tdesign-react/chat 的 Vitest 轻量替身：渲染 light DOM 供 Testing Library 查询。 */
+export interface ChatMessageData {
+  id?: string;
+  role?: "user" | "assistant" | "system";
+  content?: ChatMessageContent[];
+}
+
 export function ChatMessage({
-  role = "assistant",
+  id,
+  role,
   placement = "left",
   variant = "text",
-  content = [],
+  content,
+  message,
   children,
 }: {
   id?: string;
@@ -18,13 +26,23 @@ export function ChatMessage({
   placement?: "left" | "right";
   variant?: string;
   content?: ChatMessageContent[];
+  message?: ChatMessageData;
   actions?: unknown;
   children?: ReactNode;
 }) {
+  const resolvedRole = role ?? message?.role ?? "assistant";
+  const resolvedContent = content ?? message?.content ?? [];
   return (
-    <div data-chat-message={role} data-placement={placement} data-variant={variant}>
+    <div
+      data-chat-message={resolvedRole}
+      data-content-types={resolvedContent.map((item) => item.type).join(",")}
+      data-placement={placement}
+      data-variant={variant}
+      id={id}
+      role={role}
+    >
       {children ??
-        content.map((item, index) => (
+        resolvedContent.map((item, index) => (
           <span key={index} data-content-type={item.type}>
             {typeof item.data === "string" ? item.data : null}
           </span>

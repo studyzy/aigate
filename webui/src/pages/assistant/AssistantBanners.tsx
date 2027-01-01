@@ -1,5 +1,4 @@
 import { Alert, Button } from "tdesign-react";
-import { InfoCircleIcon } from "tdesign-icons-react";
 
 import { useI18n } from "@/i18n";
 import type { AssistantMode } from "@/lib/assistantApi";
@@ -52,18 +51,18 @@ export function AssistantBanners({
         </div>
       ) : null}
       {helpOpen ? (
-        <div
-          id="assistant-help"
-          role="region"
-          aria-label={t("assistant.top.helpTitle")}
-          className="rounded-xl border border-line bg-surface-muted/60 p-3 text-xs leading-relaxed text-slate-600 shadow-sm"
-        >
-          <h2 className="flex items-center gap-1.5 font-semibold text-slate-800">
-            <InfoCircleIcon className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-300" />
-            {t("assistant.top.helpTitle")}
-          </h2>
-          <p className="mt-1.5">{t("assistant.top.helpText")}</p>
-          <p className="mt-1 text-slate-500">{t("assistant.mode.manualHint")}</p>
+        <div id="assistant-help" role="region" aria-label={t("assistant.top.helpTitle")}>
+          <Alert
+            theme="info"
+            className="text-xs"
+            title={t("assistant.top.helpTitle")}
+            message={
+              <>
+                <p>{t("assistant.top.helpText")}</p>
+                <p className="mt-1 text-slate-500">{t("assistant.mode.manualHint")}</p>
+              </>
+            }
+          />
         </div>
       ) : null}
       {sessionsError ? (

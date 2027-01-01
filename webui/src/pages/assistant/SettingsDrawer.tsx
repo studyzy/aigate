@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Button, Checkbox, DatePicker, Input, Select } from "tdesign-react";
+import { Button, Checkbox, DatePicker, Input, Select, Tag } from "tdesign-react";
 
 import type { ApiKey, ServiceModel } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
@@ -9,7 +9,6 @@ import { ConfirmDialog } from "@/components/td/ConfirmDialog";
 import { Drawer } from "@/components/td/Drawer";
 import { Field } from "@/components/td/Field";
 import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
-import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
@@ -304,21 +303,18 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               </div>
               {config.enabled ? (
                 config.ready ? (
-                  <Badge tone="green">
-                    <CheckIcon className="h-3 w-3 shrink-0" />
+                  <Tag theme="success" variant="light" size="small" icon={<CheckIcon className="h-3 w-3 shrink-0" />}>
                     {t("assistant.top.ready")}
-                  </Badge>
+                  </Tag>
                 ) : (
-                  <Badge tone="amber">
-                    <AlertIcon className="h-3 w-3 shrink-0" />
+                  <Tag theme="warning" variant="light" size="small" icon={<AlertIcon className="h-3 w-3 shrink-0" />}>
                     {t("assistant.top.notReady")}
-                  </Badge>
+                  </Tag>
                 )
               ) : (
-                <Badge tone="red">
-                  <BanIcon className="h-3 w-3 shrink-0" />
+                <Tag theme="danger" variant="light" size="small" icon={<BanIcon className="h-3 w-3 shrink-0" />}>
                   {t("assistant.top.disabled")}
-                </Badge>
+                </Tag>
               )}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-600">{t("assistant.settings.globalNote")}</p>
@@ -490,9 +486,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">{t("assistant.settings.keySection")}</h3>
               {key && key.id > 0 ? (
-                <Badge tone={key.ready ? "green" : "amber"}>
+                <Tag theme={key.ready ? "success" : "warning"} variant="light" size="small">
                   {t(keyStatusKey(key.status))}
-                </Badge>
+                </Tag>
               ) : null}
             </div>
             {key && key.id > 0 && keyQuery.isError ? (

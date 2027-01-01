@@ -175,6 +175,18 @@ describe("TimelineList", () => {
     expect(document.querySelector(".assistant-msg-assistant")).toBeTruthy();
   });
 
+  it("passes bubble content via message and assistant markdown via a custom slot", () => {
+    render(renderList([user("hello"), assistantText("**answer**")]));
+    const userBubble = document.querySelector('[data-chat-message="user"]');
+    const assistantBubble = document.querySelector('[data-chat-message="assistant"]');
+    expect(userBubble?.getAttribute("role")).toBeNull();
+    expect(userBubble?.getAttribute("id")).toBeNull();
+    expect(assistantBubble?.getAttribute("role")).toBeNull();
+    expect(assistantBubble?.getAttribute("id")).toBeNull();
+    expect(assistantBubble?.getAttribute("data-content-types")).toBe("custom");
+    expect(assistantBubble?.querySelector('[slot="custom-0"]')?.innerHTML).toContain("<strong>answer</strong>");
+  });
+
   it("keeps existing bubble DOM nodes stable when a new item is appended", () => {
     const first = assistantText("first");
     const { rerender } = render(renderList([first]));
