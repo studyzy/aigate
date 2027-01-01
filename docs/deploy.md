@@ -395,8 +395,9 @@ environment variable names are unchanged. Rules:
   `integrations.callback.config`, `integrations.memory.config` and `cluster.alerts.config`;
   these four `config` leaves are nested YAML mappings, serialized by the loader into JSON
   object strings for the plugins. The flag/env override entry points (`-*-config` /
-  `AIGATE_*_CONFIG`) remain JSON object strings. `config` is not a YAML key and cannot appear
-  in the file. **Upgrade note**: the four legacy external JSON file entry points (the external
+  `AIGATE_*_CONFIG`) remain JSON object strings. The top-level `config` (the -config path key)
+  is not a YAML key and cannot appear in the file. **Upgrade note**: the four legacy
+  external JSON file entry points (the external
   file-path YAML leaf under each `config` leaf, plus its old flag and environment
   variable) are removed and no external JSON file is read; move each JSON config
   file's content into the same YAML as an `integrations.*.config` / `cluster.alerts.config`

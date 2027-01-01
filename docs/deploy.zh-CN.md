@@ -315,7 +315,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
   `integrations.request-log.config`、`integrations.callback.config`、
   `integrations.memory.config` 与 `cluster.alerts.config`，这四个 `config` 叶子为嵌套 YAML
   映射，加载层转为 JSON 对象字符串交给插件；`-*-config` / `AIGATE_*_CONFIG` 的 flag/env
-  覆盖入口仍为 JSON 对象字符串。`config` 本身不是 YAML 键，不能写入文件。
+  覆盖入口仍为 JSON 对象字符串。顶层 `config`（`-config` 路径）不是 YAML 键，不能写入文件。
   **升级说明**：旧的四个外部 JSON 配置文件入口（四个 `config` 各自的「外部文件路径」YAML 叶子，
   以及对应的旧 flag 与环境变量）已全部移除，不再读取任何外部 JSON 配置文件；请把各 JSON 配置
   文件的内容移入同一 YAML 的 `integrations.*.config` / `cluster.alerts.config` 嵌套映射。
