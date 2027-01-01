@@ -9,7 +9,12 @@ import { filenameForReady } from "@/lib/assistantTimeline";
 import { toolResultHidesSecret } from "@/lib/assistantSecrets";
 import { copyText } from "@/lib/clipboard";
 import { ApprovalCard } from "./ApprovalCard";
-import { CheckIcon, ChevronDownIcon, ClockIcon, XIcon } from "./icons";
+import {
+  ArrowDownIcon as ChevronDownIcon,
+  CheckIcon,
+  CloseIcon as XIcon,
+  TimeIcon as ClockIcon,
+} from "tdesign-icons-react";
 import type { FileCardData, SecretCardData } from "./TimelineList";
 
 const STATUS_KEY: Record<string, MessageKey> = {

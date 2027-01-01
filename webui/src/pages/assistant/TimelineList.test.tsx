@@ -183,6 +183,11 @@ describe("TimelineList", () => {
     expect(screen.getByText("first")).toBe(node);
   });
 
+  it("renders error item with TDesign Alert", () => {
+    render(renderList([{ id: "err-1", kind: "error", run_id: "run-1", code: "rate_limited" }]));
+    expect(document.querySelector(".t-alert")).toBeTruthy();
+  });
+
   it("follows streaming output only while the user is near the bottom", () => {
     const { rerender } = render(renderList([assistantText("a")]));
     const log = screen.getByRole("log");

@@ -518,6 +518,29 @@ describe("AssistantPage", () => {
     await waitFor(() => expect(textarea.value).toBe(""));
   });
 
+  it("renders banners with TDesign Alert", async () => {
+    renderPage();
+    await waitForReadyPage();
+    await selectApprovalMode("Fully automatic");
+    const dialog = await screen.findByRole("alertdialog", { name: "Switch to fully automatic?" });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Switch to fully automatic" }));
+    });
+    await waitFor(() => expect(document.querySelector(".t-alert")).toBeTruthy());
+  });
+
+  it("renders pending badge with TDesign Tag", async () => {
+    sessionsData = [makeSession("s1", { active_run_id: "run-1" })];
+    details = { s1: makeDetail(sessionsData[0], { active_run: makeActiveRun(), timeline: [] }) };
+    const card = makeCard();
+    streamQueue = [
+      { frames: [sseFrame({ id: 1, type: "approval_required", run_id: "run-1", payload: card })], hold: true },
+    ];
+    renderPage();
+    expect(await screen.findByTestId("pending-badge")).toBeTruthy();
+    expect(document.querySelector('[data-testid="pending-badge"] .t-tag')).toBeTruthy();
+  });
+
   it("ignores IME composing Enter (keyCode 229) and Shift+Enter", async () => {
     renderPage();
     await waitForReadyPage();

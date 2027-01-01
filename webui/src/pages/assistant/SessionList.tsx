@@ -9,7 +9,7 @@ import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { AssistantMode, AssistantSession } from "@/lib/assistantApi";
 
-import { PencilIcon, PlusIcon, TrashIcon } from "./icons";
+import { DeleteIcon as TrashIcon, EditIcon as PencilIcon, PlusIcon } from "tdesign-icons-react";
 
 const MODE_KEYS = {
   manual: "assistant.mode.manual",
@@ -205,7 +205,7 @@ export function SessionList({
                         onClick={() => startRename(session)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                       >
-                        <PencilIcon />
+                        <PencilIcon className="h-4 w-4 shrink-0" />
                       </button>
                       <button
                         type="button"
@@ -213,7 +213,7 @@ export function SessionList({
                         onClick={() => setDeleting(session)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
                       >
-                        <TrashIcon />
+                        <TrashIcon className="h-4 w-4 shrink-0" />
                       </button>
                     </div>
                   </div>

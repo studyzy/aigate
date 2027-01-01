@@ -5,7 +5,7 @@ import { NavIcon } from "@/components/NavIcon";
 import { useFullscreenEsc } from "@/components/useFullscreenEsc";
 import { useI18n } from "@/i18n";
 
-import { FullscreenIcon, MinimizeIcon } from "./icons";
+import { FullscreenExitIcon, FullscreenIcon, MinusRectangleIcon as MinimizeIcon } from "tdesign-icons-react";
 
 const AssistantPage = lazy(() =>
   import("./index").then((m) => ({ default: m.AssistantPage })),
@@ -79,7 +79,7 @@ export function AssistantWidget() {
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-hover hover:text-slate-900"
               onClick={minimize}
             >
-              <MinimizeIcon />
+              <MinimizeIcon className="h-[18px] w-[18px] shrink-0" />
             </Button>
             <Button
               theme="default"
@@ -98,7 +98,11 @@ export function AssistantWidget() {
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-hover hover:text-slate-900"
               onClick={() => setFullscreen((value) => !value)}
             >
-              <FullscreenIcon restore={fullscreen} />
+              {fullscreen ? (
+                <FullscreenExitIcon className="h-[18px] w-[18px] shrink-0" />
+              ) : (
+                <FullscreenIcon className="h-[18px] w-[18px] shrink-0" />
+              )}
             </Button>
           </div>
         </header>

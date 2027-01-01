@@ -13,7 +13,13 @@ import {
   type ApprovalResolvedEvent,
   type ApprovalView,
 } from "@/lib/assistantApi";
-import { AlertIcon, BanIcon, CheckIcon, ClockIcon, XIcon } from "./icons";
+import {
+  CloseCircleIcon as BanIcon,
+  CloseIcon as XIcon,
+  ErrorCircleIcon as AlertIcon,
+  CheckIcon,
+  TimeIcon as ClockIcon,
+} from "tdesign-icons-react";
 
 const STATUS_KEYS: Record<string, MessageKey> = {
   pending: "assistant.approval.statusPending",

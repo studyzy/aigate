@@ -1,4 +1,6 @@
 import clsx from "clsx";
+import { Empty } from "tdesign-react";
+import { ArrowDownIcon } from "tdesign-icons-react";
 
 import { useI18n } from "@/i18n";
 
@@ -21,14 +23,15 @@ export function AssistantEmptyState({
     <div className="min-h-0 flex-1 overflow-y-auto p-4">
       <div className="mx-auto max-w-2xl space-y-4">
         <div className="rounded-2xl border border-line bg-surface-muted/40 p-4">
-          <h2 className="text-base font-semibold text-slate-900">
-            {sessionsCount === 0
-              ? t("assistant.empty.noSessionsTitle")
-              : t("assistant.composer.newSessionHint")}
-          </h2>
-          {sessionsCount === 0 ? (
-            <p className="mt-1 text-sm text-slate-500">{t("assistant.empty.noSessionsHint")}</p>
-          ) : null}
+          <Empty
+            size="small"
+            title={
+              sessionsCount === 0
+                ? t("assistant.empty.noSessionsTitle")
+                : t("assistant.composer.newSessionHint")
+            }
+            description={sessionsCount === 0 ? t("assistant.empty.noSessionsHint") : undefined}
+          />
         </div>
         <div>
           <h3 className="text-sm font-semibold text-slate-800">{t("assistant.empty.samplesTitle")}</h3>
@@ -48,18 +51,7 @@ export function AssistantEmptyState({
         <details open={!compact} className="group rounded-2xl border border-line bg-surface-muted/30">
           <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-2 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
             {t("assistant.empty.aboutTitle")}
-            <svg
-              viewBox="0 0 20 20"
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-slate-500 motion-safe:transition-transform group-open:rotate-180"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M5.5 8l4.5 4.5L14.5 8" />
-            </svg>
+            <ArrowDownIcon className="h-4 w-4 shrink-0 text-slate-500 motion-safe:transition-transform group-open:rotate-180" />
           </summary>
           <div className={clsx("grid gap-3 px-4 pb-4 text-xs text-slate-600", !compact && "sm:grid-cols-3")}>
             <div>

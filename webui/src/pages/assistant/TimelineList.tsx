@@ -1,8 +1,9 @@
 import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import clsx from "clsx";
 
-import { Button } from "tdesign-react";
+import { Alert, Button, Tag } from "tdesign-react";
 import { ChatMessage } from "@tdesign-react/chat";
+import { ArrowDownIcon, LoadingIcon } from "tdesign-icons-react";
 
 import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
@@ -14,7 +15,6 @@ import {
 import { filenameForReady } from "@/lib/assistantTimeline";
 import { AssistantMarkdown } from "./AssistantMarkdown";
 import { ApprovalCard } from "./ApprovalCard";
-import { ArrowDownIcon } from "./icons";
 import { FileCardRow, SecretOnceCard, TimelineToolCall } from "./TimelineToolCall";
 import { ToolCallCard, type ToolCallView } from "./ToolCallCard";
 
@@ -305,32 +305,39 @@ export function TimelineList({
         const info = classifyRunError(item.code ?? "");
         const errorText = item.message || t(info.key);
         return (
-          <div key={item.id} role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs text-red-800">
-            <div className="flex items-center gap-2 font-semibold">
-              <span aria-hidden="true">!</span>
-              {t("assistant.error.title")}
-            </div>
-            <p className="mt-1">{errorText}</p>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
-              {item.code ? (
-                <Badge tone="red">
-                  <span className="font-mono">{item.code}</span>
-                </Badge>
-              ) : null}
-              {info.retryable && onRetryLast ? (
-                <Button size="small" theme="primary" className="min-h-11" onClick={retryLast}>
-                  {t("assistant.error.retryLast")}
-                </Button>
-              ) : null}
-            </div>
+          <div key={item.id} role="alert">
+            <Alert
+              theme="error"
+              title={t("assistant.error.title")}
+              message={
+                <>
+                  <p>{errorText}</p>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    {item.code ? (
+                      <Badge tone="red">
+                        <span className="font-mono">{item.code}</span>
+                      </Badge>
+                    ) : null}
+                    {info.retryable && onRetryLast ? (
+                      <Button size="small" theme="primary" className="min-h-11" onClick={retryLast}>
+                        {t("assistant.error.retryLast")}
+                      </Button>
+                    ) : null}
+                  </div>
+                </>
+              }
+              className="text-xs"
+            />
           </div>
         );
       }
       case "stopped":
         return (
-          <p key={item.id} role="status" className="text-xs font-medium text-slate-500">
-            {t("assistant.composer.stopped")}
-          </p>
+          <div key={item.id} role="status" className="self-start">
+            <Tag theme="default" variant="light" size="small" className="text-xs font-medium text-slate-500">
+              {t("assistant.composer.stopped")}
+            </Tag>
+          </div>
         );
       default:
         return null;
@@ -397,25 +404,30 @@ export function TimelineList({
             ))}
 
             {running && reconnectAttempt ? (
-              <p role="status" className="text-xs text-amber-700">
-                {t("assistant.sse.reconnecting", { attempt: reconnectAttempt })}
-              </p>
+              <div role="status" className="self-start">
+                <Tag theme="warning" variant="light" size="small" className="text-xs">
+                  {t("assistant.sse.reconnecting", { attempt: reconnectAttempt })}
+                </Tag>
+              </div>
             ) : null}
             {running && !reconnectAttempt ? (
-              <span className="inline-flex items-center gap-2 text-xs text-slate-500">
-                <span aria-hidden="true" className="inline-flex items-center gap-1">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 motion-safe:animate-bounce" />
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 [animation-delay:120ms] motion-safe:animate-bounce" />
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-slate-400 [animation-delay:240ms] motion-safe:animate-bounce" />
-                </span>
+              <Tag
+                theme="primary"
+                variant="light"
+                size="small"
+                className="self-start text-xs"
+                icon={<LoadingIcon className="h-3 w-3 shrink-0 motion-safe:animate-spin" />}
+              >
                 {t("assistant.sessions.running")}
-              </span>
+              </Tag>
             ) : null}
 
             {stopped && !hasStoppedItem ? (
-              <p role="status" className="text-xs font-medium text-slate-500">
-                {t("assistant.composer.stopped")}
-              </p>
+              <div role="status" className="self-start">
+                <Tag theme="default" variant="light" size="small" className="text-xs font-medium text-slate-500">
+                  {t("assistant.composer.stopped")}
+                </Tag>
+              </div>
             ) : null}
           </div>
         </div>
@@ -426,7 +438,7 @@ export function TimelineList({
             title={t("assistant.chat.jumpToLatest")}
             className="absolute bottom-3 right-2 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-xs font-medium text-slate-700 shadow-card transition-colors hover:bg-surface-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
           >
-            <ArrowDownIcon />
+            <ArrowDownIcon className="h-4 w-4 shrink-0" />
             {t("assistant.chat.jumpToLatest")}
           </button>
         ) : null}

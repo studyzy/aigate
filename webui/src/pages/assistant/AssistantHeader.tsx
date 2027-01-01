@@ -1,12 +1,16 @@
 import clsx from "clsx";
 import type { ReactNode } from "react";
-import { Button } from "tdesign-react";
+import { Button, Tag } from "tdesign-react";
+import {
+  ErrorCircleIcon as AlertIcon,
+  HelpCircleIcon as HelpIcon,
+  PlusIcon,
+  SettingIcon as SettingsIcon,
+  ViewListIcon as SessionsIcon,
+} from "tdesign-icons-react";
 
-import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { AssistantConfig, AssistantSession } from "@/lib/assistantApi";
-
-import { AlertIcon, HelpIcon, PlusIcon, SessionsIcon, SettingsIcon } from "./icons";
 
 /** ToolbarIconButton 是管理助手顶部工具栏的 36px 图标按钮，统一 hover/焦点/禁用态。 */
 function ToolbarIconButton({
@@ -139,10 +143,9 @@ export function AssistantHeader({
           </div>
           {pendingCount > 0 ? (
             <span data-testid="pending-badge" className="inline-flex shrink-0 items-center">
-              <Badge tone="amber">
-                <AlertIcon className="h-3 w-3 shrink-0" />
+              <Tag theme="warning" variant="light" size="small" icon={<AlertIcon className="h-3 w-3 shrink-0" />}>
                 {t("assistant.sessions.pending", { count: pendingCount })}
-              </Badge>
+              </Tag>
             </span>
           ) : null}
           <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -161,14 +164,14 @@ export function AssistantHeader({
               onClick={onOpenSessions}
               className={compact ? undefined : "hidden md:inline-flex"}
             >
-              <SessionsIcon />
+              <SessionsIcon className="h-[18px] w-[18px] shrink-0" />
             </ToolbarIconButton>
             <span
               aria-hidden="true"
               className={clsx("mx-0.5 h-5 w-px bg-line", compact ? "" : "hidden md:block")}
             />
             <ToolbarIconButton label={t("assistant.top.settings")} onClick={onOpenSettings}>
-              <SettingsIcon />
+              <SettingsIcon className="h-[18px] w-[18px] shrink-0" />
             </ToolbarIconButton>
             <ToolbarIconButton
               label={t("assistant.top.help")}
@@ -176,7 +179,7 @@ export function AssistantHeader({
               expanded={helpOpen}
               onClick={onToggleHelp}
             >
-              <HelpIcon />
+              <HelpIcon className="h-[18px] w-[18px] shrink-0" />
             </ToolbarIconButton>
           </div>
         </div>

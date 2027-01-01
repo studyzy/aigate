@@ -3,7 +3,12 @@ import clsx from "clsx";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 
-import { CheckIcon, ChevronDownIcon, ClockIcon, XIcon } from "./icons";
+import {
+  ArrowDownIcon as ChevronDownIcon,
+  CheckIcon,
+  CloseIcon as XIcon,
+  TimeIcon as ClockIcon,
+} from "tdesign-icons-react";
 
 export interface ToolCallView {
   tool_call_id: string;

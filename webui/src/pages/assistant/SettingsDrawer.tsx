@@ -25,14 +25,14 @@ import {
 } from "@/lib/assistantApi";
 import { formatDateTime } from "@/lib/format";
 import {
-  AlertIcon,
-  BanIcon,
+  CloseCircleIcon as BanIcon,
+  ErrorCircleIcon as AlertIcon,
   CheckIcon,
-  ExternalLinkIcon,
-  InfoIcon,
-  PencilIcon,
+  InfoCircleIcon as InfoIcon,
+  EditIcon as PencilIcon,
+  JumpIcon as ExternalLinkIcon,
   RefreshIcon,
-} from "./icons";
+} from "tdesign-icons-react";
 
 export interface SettingsDrawerProps {
   open: boolean;
