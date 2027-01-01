@@ -307,24 +307,15 @@ func Load(args []string) (*Config, error) {
 		&parsed.RequestLogConfig,
 		"request-log-config",
 		"",
-		"inline request log plugin config (JSON object)",
-	)
-	fs.StringVar(
-		&parsed.RequestLogConfigFile,
-		"request-log-config-file",
-		"",
-		"path to request log plugin config file (JSON object)",
+		"inline request log config (JSON object string); overrides YAML config",
 	)
 	fs.StringVar(&parsed.Callback, "callback", "none", "log callback implementation name")
-	fs.StringVar(&parsed.CallbackConfig, "callback-config", "", "inline log callback plugin config (JSON object)")
-	fs.StringVar(&parsed.CallbackConfigFile, "callback-config-file", "", "path to log callback plugin config file (JSON object)")
+	fs.StringVar(&parsed.CallbackConfig, "callback-config", "", "inline callback config (JSON object string); overrides YAML config")
 	fs.StringVar(&parsed.Memory, "memory", "none", "memory integration mode: none | core")
-	fs.StringVar(&parsed.MemoryConfig, "memory-config", "", "inline memory core config (JSON object)")
-	fs.StringVar(&parsed.MemoryConfigFile, "memory-config-file", "", "path to memory core config file (JSON object)")
+	fs.StringVar(&parsed.MemoryConfig, "memory-config", "", "inline memory config (JSON object string); overrides YAML config")
 	fs.StringVar(&parsed.RedisURL, "redis-url", "", "Redis URL for shared rate limiting and routing runtime state (empty = in-process)")
 	fs.BoolVar(&parsed.MetricsPublic, "metrics-public", false, "expose /metrics without admin authentication (default false)")
-	fs.StringVar(&parsed.AlertConfig, "alert-config", "", "inline alert rules config (JSON object)")
-	fs.StringVar(&parsed.AlertConfigFile, "alert-config-file", "", "path to alert rules config file (JSON object)")
+	fs.StringVar(&parsed.AlertConfig, "alert-config", "", "inline alert config (JSON object string); overrides YAML config")
 	fs.StringVar(&parsed.MCPOpenAPIManifest, "mcp-openapi-manifest", "", "path to the startup OpenAPI manifest file (empty = no startup sync)")
 	fs.StringVar(&parsed.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", "", "trusted absolute root for local OpenAPI specs (empty = URL-only)")
 	fs.BoolVar(&parsed.OIDCEnabled, "oidc-enabled", false, "enable OIDC single sign-on (default false)")

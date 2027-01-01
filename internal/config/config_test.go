@@ -434,19 +434,18 @@ func TestLoad_RetentionBoundsAreInclusive(t *testing.T) {
 	}
 }
 
-// 请求日志三项配置的默认值：none / "" / ""。
+// 请求日志配置的默认值：none / ""。
 func TestLoad_RequestLogDefaults(t *testing.T) {
 	// 显式清空相关环境变量，避免外部 env 干扰默认值断言。
 	t.Setenv("AIGATE_REQUEST_LOG", "")
 	t.Setenv("AIGATE_REQUEST_LOG_CONFIG", "")
-	t.Setenv("AIGATE_REQUEST_LOG_CONFIG_FILE", "")
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load(nil) 失败：%v", err)
 	}
-	if cfg.RequestLog != "none" || cfg.RequestLogConfig != "" || cfg.RequestLogConfigFile != "" {
-		t.Fatalf("请求日志默认值不符：log=%q config=%q file=%q",
-			cfg.RequestLog, cfg.RequestLogConfig, cfg.RequestLogConfigFile)
+	if cfg.RequestLog != "none" || cfg.RequestLogConfig != "" {
+		t.Fatalf("请求日志默认值不符：log=%q config=%q",
+			cfg.RequestLog, cfg.RequestLogConfig)
 	}
 }
 
@@ -466,32 +465,30 @@ func TestLoad_RequestLogInvalidJSON(t *testing.T) {
 	}
 }
 
-// 三项配置遵循 flag > env > 默认，合法值可加载。
+// 请求日志配置遵循 flag > env > 默认，合法值可加载。
 func TestLoad_RequestLogOptions(t *testing.T) {
 	t.Setenv("AIGATE_REQUEST_LOG", "sqlite")
 	t.Setenv("AIGATE_REQUEST_LOG_CONFIG", `{"env":true}`)
-	t.Setenv("AIGATE_REQUEST_LOG_CONFIG_FILE", "/env/rl.json")
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load() 失败：%v", err)
 	}
-	if cfg.RequestLog != "sqlite" || cfg.RequestLogConfig != `{"env":true}` || cfg.RequestLogConfigFile != "/env/rl.json" {
-		t.Fatalf("env 未生效：log=%q config=%q file=%q",
-			cfg.RequestLog, cfg.RequestLogConfig, cfg.RequestLogConfigFile)
+	if cfg.RequestLog != "sqlite" || cfg.RequestLogConfig != `{"env":true}` {
+		t.Fatalf("env 未生效：log=%q config=%q",
+			cfg.RequestLog, cfg.RequestLogConfig)
 	}
 
 	// flag 覆盖 env。
 	cfg, err = config.Load([]string{
 		"-request-log", "none",
 		"-request-log-config", `{"flag":true}`,
-		"-request-log-config-file", "/flag/rl.json",
 	})
 	if err != nil {
 		t.Fatalf("Load() 失败：%v", err)
 	}
-	if cfg.RequestLog != "none" || cfg.RequestLogConfig != `{"flag":true}` || cfg.RequestLogConfigFile != "/flag/rl.json" {
-		t.Fatalf("flag 未覆盖 env：log=%q config=%q file=%q",
-			cfg.RequestLog, cfg.RequestLogConfig, cfg.RequestLogConfigFile)
+	if cfg.RequestLog != "none" || cfg.RequestLogConfig != `{"flag":true}` {
+		t.Fatalf("flag 未覆盖 env：log=%q config=%q",
+			cfg.RequestLog, cfg.RequestLogConfig)
 	}
 }
 
@@ -503,27 +500,11 @@ func TestLoad_RequestLogNotEmpty(t *testing.T) {
 	}
 }
 
-// request-log-config-file 非空但为空白路径时拒绝；合法非空路径通过。
-func TestLoad_RequestLogConfigFilePath(t *testing.T) {
-	_, err := config.Load([]string{"-request-log-config-file", "   "})
-	if err == nil || !strings.Contains(err.Error(), "request-log-config-file") {
-		t.Fatalf("空白路径应拒绝（禁止静默归一），实得 %v", err)
-	}
-	cfg, err := config.Load([]string{"-request-log-config-file", "/tmp/rl.json"})
-	if err != nil {
-		t.Fatalf("合法非空路径被拒绝：%v", err)
-	}
-	if cfg.RequestLogConfigFile != "/tmp/rl.json" {
-		t.Fatalf("路径未生效：%q", cfg.RequestLogConfigFile)
-	}
-}
-
-// 日志回调三项配置：默认 none；空实现名与非法内联配置都拒绝启动。
+// 日志回调配置：默认 none；空实现名与非法内联配置都拒绝启动。
 func TestLoad_CallbackDefaultsAndValidation(t *testing.T) {
 	// 显式清空相关环境变量，避免外部 env 干扰默认值断言。
 	t.Setenv("AIGATE_CALLBACK", "")
 	t.Setenv("AIGATE_CALLBACK_CONFIG", "")
-	t.Setenv("AIGATE_CALLBACK_CONFIG_FILE", "")
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load(nil) err = %v", err)
@@ -550,32 +531,30 @@ func TestLoad_CallbackDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-// 三项回调配置遵循 flag > env > 默认；非法内联配置与空白路径一律拒绝启动。
+// 回调配置遵循 flag > env > 默认；非法内联配置一律拒绝启动。
 func TestLoad_CallbackOptions(t *testing.T) {
 	t.Setenv("AIGATE_CALLBACK", "langfuse")
 	t.Setenv("AIGATE_CALLBACK_CONFIG", `{"env":true}`)
-	t.Setenv("AIGATE_CALLBACK_CONFIG_FILE", "/env/cb.json")
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load() 失败：%v", err)
 	}
-	if cfg.Callback != "langfuse" || cfg.CallbackConfig != `{"env":true}` || cfg.CallbackConfigFile != "/env/cb.json" {
-		t.Fatalf("env 未生效：callback=%q config=%q file=%q",
-			cfg.Callback, cfg.CallbackConfig, cfg.CallbackConfigFile)
+	if cfg.Callback != "langfuse" || cfg.CallbackConfig != `{"env":true}` {
+		t.Fatalf("env 未生效：callback=%q config=%q",
+			cfg.Callback, cfg.CallbackConfig)
 	}
 
 	// flag 覆盖 env。
 	cfg, err = config.Load([]string{
 		"-callback", "none",
 		"-callback-config", `{"flag":true}`,
-		"-callback-config-file", "/flag/cb.json",
 	})
 	if err != nil {
 		t.Fatalf("Load() 失败：%v", err)
 	}
-	if cfg.Callback != "none" || cfg.CallbackConfig != `{"flag":true}` || cfg.CallbackConfigFile != "/flag/cb.json" {
-		t.Fatalf("flag 未覆盖 env：callback=%q config=%q file=%q",
-			cfg.Callback, cfg.CallbackConfig, cfg.CallbackConfigFile)
+	if cfg.Callback != "none" || cfg.CallbackConfig != `{"flag":true}` {
+		t.Fatalf("flag 未覆盖 env：callback=%q config=%q",
+			cfg.Callback, cfg.CallbackConfig)
 	}
 
 	// 非法 env 覆盖同口径。
@@ -585,19 +564,6 @@ func TestLoad_CallbackOptions(t *testing.T) {
 		t.Fatalf("非法 env 内联配置应拒绝，实得 %v", err)
 	}
 	t.Setenv("AIGATE_CALLBACK_CONFIG", "")
-
-	// 空白路径拒绝，禁止静默归一；合法非空路径通过。
-	_, err = config.Load([]string{"-callback-config-file", "   "})
-	if err == nil || !strings.Contains(err.Error(), "callback-config-file") {
-		t.Fatalf("空白路径应拒绝，实得 %v", err)
-	}
-	cfg, err = config.Load([]string{"-callback-config-file", "/tmp/cb.json"})
-	if err != nil {
-		t.Fatalf("合法非空路径被拒绝：%v", err)
-	}
-	if cfg.CallbackConfigFile != "/tmp/cb.json" {
-		t.Fatalf("路径未生效：%q", cfg.CallbackConfigFile)
-	}
 }
 
 // MCP 网关调用记录保留期默认 30 天（design §8.13）；MCP 路由始终装配，不再有开关。
@@ -714,49 +680,46 @@ func TestGuardrailRetentionValidation(t *testing.T) {
 	}
 }
 
-// 指标与告警三项配置遵循 flag > env > 默认：默认 false / 空 / 空。
+// 指标与告警配置遵循 flag > env > 默认：默认 false / 空。
 func TestLoadMetricsAlertFlags(t *testing.T) {
 	// 显式清空相关环境变量，避免外部 env 干扰默认值断言。
 	t.Setenv("AIGATE_METRICS_PUBLIC", "")
 	t.Setenv("AIGATE_ALERT_CONFIG", "")
-	t.Setenv("AIGATE_ALERT_CONFIG_FILE", "")
 	cfg, err := config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load(nil) 失败：%v", err)
 	}
-	if cfg.MetricsPublic || cfg.AlertConfig != "" || cfg.AlertConfigFile != "" {
-		t.Fatalf("默认值不符：public=%v config=%q file=%q",
-			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	if cfg.MetricsPublic || cfg.AlertConfig != "" {
+		t.Fatalf("默认值不符：public=%v config=%q",
+			cfg.MetricsPublic, cfg.AlertConfig)
 	}
 
 	t.Setenv("AIGATE_METRICS_PUBLIC", "true")
 	t.Setenv("AIGATE_ALERT_CONFIG", `{"env":true}`)
-	t.Setenv("AIGATE_ALERT_CONFIG_FILE", "/env/alert.json")
 	cfg, err = config.Load(nil)
 	if err != nil {
 		t.Fatalf("Load(nil) 失败：%v", err)
 	}
-	if !cfg.MetricsPublic || cfg.AlertConfig != `{"env":true}` || cfg.AlertConfigFile != "/env/alert.json" {
-		t.Fatalf("env 未生效：public=%v config=%q file=%q",
-			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	if !cfg.MetricsPublic || cfg.AlertConfig != `{"env":true}` {
+		t.Fatalf("env 未生效：public=%v config=%q",
+			cfg.MetricsPublic, cfg.AlertConfig)
 	}
 
 	// flag 覆盖 env。
 	cfg, err = config.Load([]string{
 		"-metrics-public=false",
 		"-alert-config", `{"flag":true}`,
-		"-alert-config-file", "/flag/alert.json",
 	})
 	if err != nil {
 		t.Fatalf("Load(flags) 失败：%v", err)
 	}
-	if cfg.MetricsPublic || cfg.AlertConfig != `{"flag":true}` || cfg.AlertConfigFile != "/flag/alert.json" {
-		t.Fatalf("flag 未覆盖 env：public=%v config=%q file=%q",
-			cfg.MetricsPublic, cfg.AlertConfig, cfg.AlertConfigFile)
+	if cfg.MetricsPublic || cfg.AlertConfig != `{"flag":true}` {
+		t.Fatalf("flag 未覆盖 env：public=%v config=%q",
+			cfg.MetricsPublic, cfg.AlertConfig)
 	}
 }
 
-// 非法内联告警配置与空白配置文件路径都在启动期拒绝，禁止静默归一。
+// 非法内联告警配置在启动期拒绝，禁止静默归一。
 func TestLoadRejectsInvalidAlertConfig(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -765,7 +728,6 @@ func TestLoadRejectsInvalidAlertConfig(t *testing.T) {
 	}{
 		{"inline is not a JSON object", []string{"-alert-config", "[]"}, "alert-config must be a valid JSON object"},
 		{"inline is malformed JSON", []string{"-alert-config", "{bad}"}, "alert-config must be a valid JSON object"},
-		{"blank config file path", []string{"-alert-config-file", "   "}, "alert-config-file must be a non-empty path"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

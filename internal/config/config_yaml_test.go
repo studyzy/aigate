@@ -51,10 +51,10 @@ var yamlConfigEnvVars = []string{
 	"AIGATE_AGENT_CALL_RETENTION_DAYS", "AIGATE_GUARDRAIL_RUN_RETENTION_DAYS",
 	"AIGATE_NOTIFICATION_RETENTION_DAYS", "AIGATE_INIT_ADMIN_TOKEN", "AIGATE_ALLOW_PRIVATE_UPSTREAMS",
 	"AIGATE_CRYPTO_PROVIDER", "AIGATE_MASTER_KEY", "AIGATE_PREVIOUS_MASTER_KEY", "AIGATE_MIGRATE_ENCRYPT",
-	"AIGATE_REQUEST_LOG", "AIGATE_REQUEST_LOG_CONFIG", "AIGATE_REQUEST_LOG_CONFIG_FILE",
-	"AIGATE_CALLBACK", "AIGATE_CALLBACK_CONFIG", "AIGATE_CALLBACK_CONFIG_FILE",
-	"AIGATE_MEMORY", "AIGATE_MEMORY_CONFIG", "AIGATE_MEMORY_CONFIG_FILE",
-	"AIGATE_REDIS_URL", "AIGATE_METRICS_PUBLIC", "AIGATE_ALERT_CONFIG", "AIGATE_ALERT_CONFIG_FILE",
+	"AIGATE_REQUEST_LOG", "AIGATE_REQUEST_LOG_CONFIG",
+	"AIGATE_CALLBACK", "AIGATE_CALLBACK_CONFIG",
+	"AIGATE_MEMORY", "AIGATE_MEMORY_CONFIG",
+	"AIGATE_REDIS_URL", "AIGATE_METRICS_PUBLIC", "AIGATE_ALERT_CONFIG",
 	"AIGATE_MCP_OPENAPI_MANIFEST", "AIGATE_MCP_OPENAPI_SPEC_ROOT",
 	"AIGATE_PUBLIC_BASE_URL",
 	"AIGATE_OIDC_ENABLED", "AIGATE_OIDC_ISSUER_URL", "AIGATE_OIDC_CLIENT_ID",
@@ -183,22 +183,23 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		"integrations:",
 		"  request-log:",
 		"    type: yaml-request-log",
-		"    config: '{\"rules\":[]}'",
-		"    config-file: /yaml/request-log.json",
+		"    config:",
+		"      path: /yaml/rl.db",
+		"      retention_days: 7",
 		"  callback:",
 		"    type: yaml-callback",
-		"    config: '{\"host\":\"yaml\"}'",
-		"    config-file: /yaml/callback.json",
+		"    config:",
+		"      host: yaml",
 		"  memory:",
 		"    type: core",
-		"    config: '{\"endpoint\":\"http://yaml\"}'",
-		"    config-file: /yaml/memory.json",
+		"    config:",
+		"      endpoint: http://yaml",
 		"cluster:",
 		"  redis-url: \"redis://127.0.0.1:6379/1\"",
 		"  metrics-public: true",
 		"  alerts:",
-		"    config: '{\"rules\":[]}'",
-		"    config-file: /yaml/alerts.json",
+		"    config:",
+		"      rules: []",
 		"mcp:",
 		"  openapi-manifest: /yaml/manifest.yaml",
 		fmt.Sprintf("  openapi-spec-root: %q", specRoot),
@@ -266,18 +267,14 @@ func TestLoad_YAMLAllKeysMapped(t *testing.T) {
 		{"PreviousMasterKey", cfg.PreviousMasterKey, "yaml-previous-master-key"},
 		{"MigrateEncrypt", cfg.MigrateEncrypt, true},
 		{"RequestLog", cfg.RequestLog, "yaml-request-log"},
-		{"RequestLogConfig", cfg.RequestLogConfig, `{"rules":[]}`},
-		{"RequestLogConfigFile", cfg.RequestLogConfigFile, "/yaml/request-log.json"},
+		{"RequestLogConfig", cfg.RequestLogConfig, `{"path":"/yaml/rl.db","retention_days":7}`},
 		{"Callback", cfg.Callback, "yaml-callback"},
 		{"CallbackConfig", cfg.CallbackConfig, `{"host":"yaml"}`},
-		{"CallbackConfigFile", cfg.CallbackConfigFile, "/yaml/callback.json"},
 		{"Memory", cfg.Memory, "core"},
 		{"MemoryConfig", cfg.MemoryConfig, `{"endpoint":"http://yaml"}`},
-		{"MemoryConfigFile", cfg.MemoryConfigFile, "/yaml/memory.json"},
 		{"RedisURL", cfg.RedisURL, "redis://127.0.0.1:6379/1"},
 		{"MetricsPublic", cfg.MetricsPublic, true},
 		{"AlertConfig", cfg.AlertConfig, `{"rules":[]}`},
-		{"AlertConfigFile", cfg.AlertConfigFile, "/yaml/alerts.json"},
 		{"MCPOpenAPIManifest", cfg.MCPOpenAPIManifest, "/yaml/manifest.yaml"},
 		{"MCPOpenAPISpecRoot", cfg.MCPOpenAPISpecRoot, specRoot},
 		{"PublicBaseURL", cfg.PublicBaseURL, "https://aigate.example.com"},
@@ -938,6 +935,101 @@ func TestLoad_OIDCAndSMTPValidation(t *testing.T) {
 			if cfg.SMTPSecurity != "starttls" {
 				t.Fatalf("%s SMTPSecurity = %q, want starttls", p, cfg.SMTPSecurity)
 			}
+		}
+	})
+}
+
+// TestLoad_ConfigFlagEnvJSONOverridesYAML：YAML 嵌套映射转出的 JSON 对象可被 env/flag 的 JSON 对象字符串逐级覆盖。
+func TestLoad_ConfigFlagEnvJSONOverridesYAML(t *testing.T) {
+	t.Setenv("AIGATE_REQUEST_LOG", "")
+	t.Setenv("AIGATE_REQUEST_LOG_CONFIG", "")
+	path := writeYAML(t, strings.Join([]string{
+		"integrations:",
+		"  request-log:",
+		"    config:",
+		"      path: yaml",
+		"",
+	}, "\n"))
+	cfg, err := config.Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("Load(yaml) err = %v", err)
+	}
+	if cfg.RequestLogConfig != `{"path":"yaml"}` {
+		t.Fatalf("yaml RequestLogConfig = %q, want {\"path\":\"yaml\"}", cfg.RequestLogConfig)
+	}
+
+	t.Setenv("AIGATE_REQUEST_LOG_CONFIG", `{"path":"env"}`)
+	cfg, err = config.Load([]string{"-config", path})
+	if err != nil {
+		t.Fatalf("Load(env over yaml) err = %v", err)
+	}
+	if cfg.RequestLogConfig != `{"path":"env"}` {
+		t.Fatalf("env RequestLogConfig = %q, want {\"path\":\"env\"}", cfg.RequestLogConfig)
+	}
+
+	cfg, err = config.Load([]string{"-config", path, "-request-log-config", `{"path":"flag"}`})
+	if err != nil {
+		t.Fatalf("Load(flag over env) err = %v", err)
+	}
+	if cfg.RequestLogConfig != `{"path":"flag"}` {
+		t.Fatalf("flag RequestLogConfig = %q, want {\"path\":\"flag\"}", cfg.RequestLogConfig)
+	}
+}
+
+// TestLoad_RemovedConfigFileKeysRejected：YAML 里的旧 config-file 键按未知键拒绝。
+func TestLoad_RemovedConfigFileKeysRejected(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		wantSub string
+	}{
+		{
+			name:    "callback config-file",
+			content: "integrations:\n  callback:\n    config-file: /tmp/cb.json\n",
+			wantSub: `unknown config key "integrations.callback.config-file"`,
+		},
+		{
+			name:    "alert config-file",
+			content: "cluster:\n  alerts:\n    config-file: x\n",
+			wantSub: `unknown config key "cluster.alerts.config-file"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := writeYAML(t, tc.content)
+			_, err := config.Load([]string{"-config", path})
+			if err == nil {
+				t.Fatalf("Load(-config %s) with %q succeeded, want error", path, tc.content)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("Load(-config %s) with %q err = %v, want substring %q", path, tc.content, err, tc.wantSub)
+			}
+		})
+	}
+}
+
+// TestLoad_RemovedConfigFileFlagsRejected：旧 -*-config-file flag 已被移除（未定义 flag 报错），
+// 旧 AIGATE_*_CONFIG_FILE 环境变量不再生效。
+func TestLoad_RemovedConfigFileFlagsRejected(t *testing.T) {
+	for _, flagName := range []string{"request-log-config-file", "callback-config-file", "memory-config-file", "alert-config-file"} {
+		t.Run(flagName, func(t *testing.T) {
+			_, err := config.Load([]string{"-" + flagName, "/tmp/x.json"})
+			if err == nil || !strings.Contains(err.Error(), flagName) {
+				t.Fatalf("Load(-%s) err = %v, want error containing %s", flagName, err, flagName)
+			}
+		})
+	}
+
+	t.Run("AIGATE_REQUEST_LOG_CONFIG_FILE ignored", func(t *testing.T) {
+		t.Setenv("AIGATE_REQUEST_LOG", "")
+		t.Setenv("AIGATE_REQUEST_LOG_CONFIG", "")
+		t.Setenv("AIGATE_REQUEST_LOG_CONFIG_FILE", "/tmp/x.json")
+		cfg, err := config.Load(nil)
+		if err != nil {
+			t.Fatalf("Load(nil) err = %v", err)
+		}
+		if cfg.RequestLogConfig != "" {
+			t.Fatalf("RequestLogConfig = %q, want empty", cfg.RequestLogConfig)
 		}
 	})
 }

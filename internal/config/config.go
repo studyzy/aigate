@@ -126,18 +126,14 @@ type Config struct {
 	LogMaxAgeDays                int           `mapstructure:"log-max-age-days"`                 // 备份按天清理阈值（-log-max-age-days / AIGATE_LOG_MAX_AGE_DAYS，默认 0 = 不清理；1..3650）
 	LogSlowSQLThresholdMS        int           `mapstructure:"log-slow-sql-threshold-ms"`        // 慢 SQL 日志阈值毫秒（-log-slow-sql-threshold-ms / AIGATE_LOG_SLOW_SQL_THRESHOLD_MS，默认 200；0 = 关闭慢 SQL 日志）
 	RequestLog                   string        `mapstructure:"request-log"`                      // 请求日志实现名（-request-log / AIGATE_REQUEST_LOG，默认 "none"）
-	RequestLogConfig             string        `mapstructure:"request-log-config"`               // 请求日志插件内联配置（-request-log-config / AIGATE_REQUEST_LOG_CONFIG，JSON 对象）
-	RequestLogConfigFile         string        `mapstructure:"request-log-config-file"`          // 请求日志插件配置文件路径（-request-log-config-file / AIGATE_REQUEST_LOG_CONFIG_FILE）
+	RequestLogConfig             string        `mapstructure:"request-log-config"`               // YAML 嵌套配置或 flag/env JSON 对象字符串（-request-log-config / AIGATE_REQUEST_LOG_CONFIG）
 	Callback                     string        `mapstructure:"callback"`                         // 日志回调实现名（-callback / AIGATE_CALLBACK，默认 "none"）
-	CallbackConfig               string        `mapstructure:"callback-config"`                  // 日志回调插件内联配置（-callback-config / AIGATE_CALLBACK_CONFIG，JSON 对象）
-	CallbackConfigFile           string        `mapstructure:"callback-config-file"`             // 日志回调插件配置文件路径（-callback-config-file / AIGATE_CALLBACK_CONFIG_FILE）
+	CallbackConfig               string        `mapstructure:"callback-config"`                  // YAML 嵌套配置或 flag/env JSON 对象字符串（-callback-config / AIGATE_CALLBACK_CONFIG）
 	Memory                       string        `mapstructure:"memory"`                           // 记忆集成模式（-memory / AIGATE_MEMORY，默认 "none"；可选 none | core）
-	MemoryConfig                 string        `mapstructure:"memory-config"`                    // 记忆 Core 内联配置（-memory-config / AIGATE_MEMORY_CONFIG，JSON 对象）
-	MemoryConfigFile             string        `mapstructure:"memory-config-file"`               // 记忆 Core 配置文件路径（-memory-config-file / AIGATE_MEMORY_CONFIG_FILE）
+	MemoryConfig                 string        `mapstructure:"memory-config"`                    // YAML 嵌套配置或 flag/env JSON 对象字符串（-memory-config / AIGATE_MEMORY_CONFIG）
 	RedisURL                     string        `mapstructure:"redis-url"`                        // Redis 连接串（-redis-url / AIGATE_REDIS_URL）；空 = 进程内限流与单实例路由指标
 	MetricsPublic                bool          `mapstructure:"metrics-public"`                   // /metrics 是否免鉴权（-metrics-public / AIGATE_METRICS_PUBLIC，默认 false）
-	AlertConfig                  string        `mapstructure:"alert-config"`                     // 告警规则内联配置（-alert-config / AIGATE_ALERT_CONFIG，JSON 对象）
-	AlertConfigFile              string        `mapstructure:"alert-config-file"`                // 告警规则配置文件路径（-alert-config-file / AIGATE_ALERT_CONFIG_FILE）
+	AlertConfig                  string        `mapstructure:"alert-config"`                     // YAML 嵌套配置或 flag/env JSON 对象字符串（-alert-config / AIGATE_ALERT_CONFIG）
 	MCPOpenAPIManifest           string        `mapstructure:"mcp-openapi-manifest"`             // 启动期 OpenAPI 清单文件路径（-mcp-openapi-manifest / AIGATE_MCP_OPENAPI_MANIFEST）；空 = 不做启动同步
 	MCPOpenAPISpecRoot           string        `mapstructure:"mcp-openapi-spec-root"`            // 受信本地规格根目录（-mcp-openapi-spec-root / AIGATE_MCP_OPENAPI_SPEC_ROOT）；空 = 仅接受 URL spec_path
 	OIDCEnabled                  bool          `mapstructure:"oidc-enabled"`                     // OIDC 单点登录开关（-oidc-enabled / AIGATE_OIDC_ENABLED，默认 false）
@@ -271,27 +267,21 @@ func (c *Config) validate() error {
 	if err := debugsrv.ValidateAddr(c.DebugAddr); err != nil {
 		return fmt.Errorf("debug-addr: %w", err)
 	}
-	// 请求日志三项配置：非法值一律在启动期拒绝，禁止静默归一（design：请求日志插件能力）。
+	// 请求日志两项配置：非法值一律在启动期拒绝，禁止静默归一（design：请求日志插件能力）。
 	if c.RequestLog == "" {
 		return fmt.Errorf("request-log must not be empty")
 	}
 	if c.RequestLogConfig != "" && !isJSONObject(c.RequestLogConfig) {
 		return fmt.Errorf("request-log-config must be a valid JSON object")
 	}
-	if c.RequestLogConfigFile != "" && strings.TrimSpace(c.RequestLogConfigFile) == "" {
-		return fmt.Errorf("request-log-config-file must be a non-empty path")
-	}
-	// 日志回调三项配置：与请求日志同口径，非法值启动期拒绝，禁止静默归一。
+	// 日志回调两项配置：与请求日志同口径，非法值启动期拒绝，禁止静默归一。
 	if c.Callback == "" {
 		return fmt.Errorf("callback must not be empty")
 	}
 	if c.CallbackConfig != "" && !isJSONObject(c.CallbackConfig) {
 		return fmt.Errorf("callback-config must be a valid JSON object")
 	}
-	if c.CallbackConfigFile != "" && strings.TrimSpace(c.CallbackConfigFile) == "" {
-		return fmt.Errorf("callback-config-file must be a non-empty path")
-	}
-	// 记忆集成三项配置：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
+	// 记忆集成两项配置：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
 	// -memory 只接受 none | core，其余（含空串）直接拒绝。
 	if c.Memory == "" {
 		return fmt.Errorf("memory must not be empty")
@@ -304,16 +294,10 @@ func (c *Config) validate() error {
 	if c.MemoryConfig != "" && !isJSONObject(c.MemoryConfig) {
 		return fmt.Errorf("memory-config must be a valid JSON object")
 	}
-	if c.MemoryConfigFile != "" && strings.TrimSpace(c.MemoryConfigFile) == "" {
-		return fmt.Errorf("memory-config-file must be a non-empty path")
-	}
-	// 告警内联配置与文件路径：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
+	// 告警配置：与请求日志/日志回调同口径，非法值启动期拒绝，禁止静默归一；
 	// -metrics-public 是布尔 flag，非法取值由 flag/envBool 解析阶段拒绝。
 	if c.AlertConfig != "" && !isJSONObject(c.AlertConfig) {
 		return fmt.Errorf("alert-config must be a valid JSON object")
-	}
-	if c.AlertConfigFile != "" && strings.TrimSpace(c.AlertConfigFile) == "" {
-		return fmt.Errorf("alert-config-file must be a non-empty path")
 	}
 	// 启动期清单与 spec root：空白清单路径按同口径拒绝；root 复用统一来源校验器，
 	// 相对路径、根分区、符号链接、world-writable、属主不符一律拒绝启动，空 root 是合法的 URL-only 模式。

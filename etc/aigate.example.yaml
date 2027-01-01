@@ -307,18 +307,13 @@ integrations:
     type: none
 
     # 请求日志插件内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # 对应 flag: -request-log-config ｜ 环境变量: AIGATE_REQUEST_LOG_CONFIG
-    # 默认值: ""。键归实现所有，例如：
-    #   sqlite:   "{\"path\":\"request-logs.db\",\"retention_days\":7}"
-    #   es:       "{\"endpoints\":[\"http://es:9200\"],\"index\":\"aigate-request-logs\"}"
-    #   cls:      需要 region / topic_id / secret_id / secret_key
-    # 凭据（ES/CLS）请放 integrations.request-log.config-file 指向的文件中，不要放内联配置或命令行。
-    config: ""
-
-    # 请求日志插件配置文件路径（JSON 对象）；优先于 integrations.request-log.config。
-    # 对应 flag: -request-log-config-file ｜ 环境变量: AIGATE_REQUEST_LOG_CONFIG_FILE
-    # 默认值: ""；非空时不能是纯空白路径。
-    config-file: ""
+    # YAML 嵌套映射：键名由请求日志实现定义（如 sqlite 的 path / retention_days，
+    # es 的 endpoints / index，cls 的 region / topic_id / secret_id / secret_key）。
+    # 对应 flag/env 覆盖入口: -request-log-config / AIGATE_REQUEST_LOG_CONFIG（JSON 对象字符串）。
+    # 省略该键或写 {} 表示交给实现默认值；凭据（ES/CLS）请放 0600 权限的同一 YAML 文件或环境变量。
+    config:
+      path: request-logs.db
+      retention_days: 7
 
   # 日志回调插件
   callback:
@@ -329,16 +324,16 @@ integrations:
     type: none
 
     # 日志回调插件内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # 对应 flag: -callback-config ｜ 环境变量: AIGATE_CALLBACK_CONFIG
-    # 默认值: ""。langfuse/langfuse_otel 需提供 public_key 与 secret_key 等键，例如：
-    #   "{\"host\":\"https://cloud.langfuse.com\",\"public_key\":\"pk-lf-...\",\"secret_key\":\"sk-lf-...\"}"
-    # 凭据请放 integrations.callback.config-file 指向的文件中。
-    config: ""
-
-    # 日志回调插件配置文件路径（JSON 对象）；优先于 integrations.callback.config。
-    # 对应 flag: -callback-config-file ｜ 环境变量: AIGATE_CALLBACK_CONFIG_FILE
-    # 默认值: ""；非空时不能是纯空白路径。
-    config-file: ""
+    # YAML 嵌套映射：langfuse/langfuse_otel 需提供 public_key 与 secret_key 等键。
+    # 对应 flag/env 覆盖入口: -callback-config / AIGATE_CALLBACK_CONFIG（JSON 对象字符串）。
+    # 省略该键或写 {} 表示交给实现默认值；public_key/secret_key 凭据请放 0600 权限的同一 YAML 文件或环境变量。
+    config:
+      host: ""
+      public_key: ""
+      secret_key: ""
+      environment: ""
+      log_content: true
+      timeout: 5s
 
   # Agent Memory 集成
   memory:
@@ -348,16 +343,19 @@ integrations:
     type: none
 
     # MemoryCore 连接内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # 对应 flag: -memory-config ｜ 环境变量: AIGATE_MEMORY_CONFIG
-    # 默认值: ""。integrations.memory.type=core 时 endpoint 必填；支持键：endpoint、credential_id、service_id、
-    # timeout_ms、char_budget、cache_ttl_seconds、inject、extract。
+    # YAML 嵌套映射：integrations.memory.type=core 时 endpoint 必填；支持键：endpoint、credential_id、
+    # service_id、cache_ttl_seconds、timeout_ms、char_budget、inject、extract。
+    # 对应 flag/env 覆盖入口: -memory-config / AIGATE_MEMORY_CONFIG（JSON 对象字符串）。
     # 不要把 Core token 写在这里——请在配置里用 credential_id 引用凭据。
-    config: ""
-
-    # MemoryCore 连接配置文件路径（JSON 对象）；优先于 integrations.memory.config。
-    # 对应 flag: -memory-config-file ｜ 环境变量: AIGATE_MEMORY_CONFIG_FILE
-    # 默认值: ""；非空时不能是纯空白路径。
-    config-file: ""
+    config:
+      endpoint: ""
+      credential_id: 0
+      service_id: aigate
+      cache_ttl_seconds: 300
+      timeout_ms: 800
+      char_budget: 6000
+      inject: true
+      extract: true
 
 # -----------------------------------------------------------------------------
 # cluster：Redis、指标与告警
@@ -378,17 +376,42 @@ cluster:
 
   # 告警规则
   alerts:
-    # 告警规则内联配置，必须是 JSON 对象字符串；与 cluster.alerts.config-file 两者都为空时使用内置默认规则集。
-    # 对应 flag: -alert-config ｜ 环境变量: AIGATE_ALERT_CONFIG
-    # 默认值: ""。可用规则 kind：error_rate / latency / upstream_failure_rate / slow_request；
-    # 阈值与窗口等字段非法会在启动阶段拒绝。完全关闭内置告警可显式写 "{\"rules\":[]}"。
-    # 详细字段见 docs/deploy.zh-CN.md 与 docs/alert-rules.example.json。
-    config: ""
-
-    # 告警规则配置文件路径（JSON 对象）；优先于 cluster.alerts.config。
-    # 对应 flag: -alert-config-file ｜ 环境变量: AIGATE_ALERT_CONFIG_FILE
-    # 默认值: ""；非空时不能是纯空白路径。
-    config-file: ""
+    # 告警规则 YAML 嵌套映射；可用规则 kind：error_rate / latency / upstream_failure_rate / slow_request，
+    # 阈值与窗口等字段非法会在启动阶段拒绝。省略本键（cluster.alerts.config）= 使用内置默认规则集；
+    # 写 rules: []（或 config: {}）= 关闭内置告警。对应 flag/env 覆盖入口: -alert-config / AIGATE_ALERT_CONFIG。
+    # 详细字段见 docs/deploy.zh-CN.md。下方四条即内置默认规则集。
+    config:
+      rules:
+        - name: error_rate
+          kind: error_rate
+          threshold: 0.05
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: latency
+          kind: latency
+          threshold: 10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: upstream_failure_rate
+          kind: upstream_failure_rate
+          threshold: 0.10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: slow_request
+          kind: slow_request
+          threshold: 30
+          cooldown: 5m
+          model: ""
+          provider_model: ""
 
 # -----------------------------------------------------------------------------
 # mcp：MCP OpenAPI 启动同步与规格根目录

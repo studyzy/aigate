@@ -24,7 +24,6 @@ import (
 func TestMemoryConfigDefaultsAndPrecedence(t *testing.T) {
 	t.Setenv("AIGATE_MEMORY", "")
 	t.Setenv("AIGATE_MEMORY_CONFIG", "")
-	t.Setenv("AIGATE_MEMORY_CONFIG_FILE", "")
 
 	cfg, err := config.Load(nil)
 	if err != nil {
@@ -33,8 +32,8 @@ func TestMemoryConfigDefaultsAndPrecedence(t *testing.T) {
 	if cfg.Memory != "none" {
 		t.Errorf("默认 Memory = %q, want none", cfg.Memory)
 	}
-	if cfg.MemoryConfig != "" || cfg.MemoryConfigFile != "" {
-		t.Errorf("默认 MemoryConfig/MemoryConfigFile 应为空，实得 %q / %q", cfg.MemoryConfig, cfg.MemoryConfigFile)
+	if cfg.MemoryConfig != "" {
+		t.Errorf("默认 MemoryConfig 应为空，实得 %q", cfg.MemoryConfig)
 	}
 
 	cfg, err = config.Load([]string{"-memory", "core"})
@@ -63,11 +62,10 @@ func TestMemoryConfigDefaultsAndPrecedence(t *testing.T) {
 	}
 }
 
-// TestMemoryConfigValues：-memory-config / -memory-config-file 的 env 与 flag 取值。
+// TestMemoryConfigValues：-memory-config 的 env 与 flag 取值。
 func TestMemoryConfigValues(t *testing.T) {
 	t.Setenv("AIGATE_MEMORY", "core")
 	t.Setenv("AIGATE_MEMORY_CONFIG", `{"endpoint":"https://core.example.com"}`)
-	t.Setenv("AIGATE_MEMORY_CONFIG_FILE", "/etc/aigate/memory.json")
 
 	cfg, err := config.Load(nil)
 	if err != nil {
@@ -76,13 +74,9 @@ func TestMemoryConfigValues(t *testing.T) {
 	if cfg.MemoryConfig != `{"endpoint":"https://core.example.com"}` {
 		t.Errorf("MemoryConfig = %q", cfg.MemoryConfig)
 	}
-	if cfg.MemoryConfigFile != "/etc/aigate/memory.json" {
-		t.Errorf("MemoryConfigFile = %q", cfg.MemoryConfigFile)
-	}
 
 	cfg, err = config.Load([]string{
 		"-memory-config", `{"endpoint":"http://flag.example.com"}`,
-		"-memory-config-file", "/tmp/flag-memory.json",
 	})
 	if err != nil {
 		t.Fatalf("Load(flags) err = %v", err)
@@ -90,12 +84,9 @@ func TestMemoryConfigValues(t *testing.T) {
 	if cfg.MemoryConfig != `{"endpoint":"http://flag.example.com"}` {
 		t.Errorf("flag MemoryConfig = %q", cfg.MemoryConfig)
 	}
-	if cfg.MemoryConfigFile != "/tmp/flag-memory.json" {
-		t.Errorf("flag MemoryConfigFile = %q", cfg.MemoryConfigFile)
-	}
 }
 
-// TestMemoryConfigInvalid：非法模式、非对象内联配置与空白文件路径都在启动期拒绝。
+// TestMemoryConfigInvalid：非法模式与非对象内联配置都在启动期拒绝。
 func TestMemoryConfigInvalid(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -128,17 +119,11 @@ func TestMemoryConfigInvalid(t *testing.T) {
 			args:    []string{"-memory-config", "[]"},
 			wantSub: "memory-config must be a valid JSON object",
 		},
-		{
-			name:    "config file whitespace path",
-			args:    []string{"-memory-config-file", "   "},
-			wantSub: "memory-config-file must be a non-empty path",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("AIGATE_MEMORY", "")
 			t.Setenv("AIGATE_MEMORY_CONFIG", "")
-			t.Setenv("AIGATE_MEMORY_CONFIG_FILE", "")
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}

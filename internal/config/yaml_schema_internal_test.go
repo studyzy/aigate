@@ -14,6 +14,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,20 +34,20 @@ func writeSchemaYAML(t *testing.T, content string) string {
 	return path
 }
 
-// TestYAMLSchemaBuild：叶子表 64 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
+// TestYAMLSchemaBuild：叶子表 60 项、路径与配置键唯一、节由真前缀派生且与叶子互斥。
 func TestYAMLSchemaBuild(t *testing.T) {
-	if got := len(yamlLeaves); got != 64 {
-		t.Fatalf("len(yamlLeaves) = %d, want 64", got)
+	if got := len(yamlLeaves); got != 60 {
+		t.Fatalf("len(yamlLeaves) = %d, want 60", got)
 	}
 	schema := defaultYAMLSchema
-	if got := len(schema.leaves); got != 64 {
-		t.Fatalf("len(schema.leaves) = %d, want 64", got)
+	if got := len(schema.leaves); got != 60 {
+		t.Fatalf("len(schema.leaves) = %d, want 60", got)
 	}
-	if got := len(schema.leafByPath); got != 64 {
-		t.Fatalf("len(schema.leafByPath) = %d, want 64", got)
+	if got := len(schema.leafByPath); got != 60 {
+		t.Fatalf("len(schema.leafByPath) = %d, want 60", got)
 	}
-	if got := len(schema.pathByKey); got != 64 {
-		t.Fatalf("len(schema.pathByKey) = %d, want 64", got)
+	if got := len(schema.pathByKey); got != 60 {
+		t.Fatalf("len(schema.pathByKey) = %d, want 60", got)
 	}
 	for _, leaf := range yamlLeaves {
 		if schema.sections[leaf.path] {
@@ -106,8 +107,8 @@ func TestYAMLSchemaMatchesConfig(t *testing.T) {
 		}
 		fieldKinds[tag] = configFieldKind(t, field)
 	}
-	if got := len(fieldKinds); got != 64 {
-		t.Errorf("Config mapstructure tag count = %d, want 64", got)
+	if got := len(fieldKinds); got != 60 {
+		t.Errorf("Config mapstructure tag count = %d, want 60", got)
 	}
 	leafKinds := map[string]string{}
 	for _, leaf := range yamlLeaves {
@@ -120,6 +121,13 @@ func TestYAMLSchemaMatchesConfig(t *testing.T) {
 		leafKind, ok := leafKinds[key]
 		if !ok {
 			t.Errorf("Config tag %q missing from yamlLeaves", key)
+			continue
+		}
+		// object 叶子（YAML 嵌套映射）在加载层序列化为 JSON 字符串，对应 Config 字段仍为 string。
+		if leafKind == "object" {
+			if kind != "string" {
+				t.Errorf("leaf %q kind = %q, Config field type kind = %q (want string)", key, leafKind, kind)
+			}
 			continue
 		}
 		if leafKind != kind {
@@ -187,6 +195,27 @@ func TestFlattenYAMLConfig(t *testing.T) {
 				content: "\n# only comments\n",
 				want:    map[string]any{},
 			},
+			{
+				name:    "object leaf nested mapping flattens to compact JSON",
+				content: "integrations:\n  request-log:\n    config:\n      path: /rl.db\n      retention_days: 7\n",
+				want: map[string]any{
+					"request-log-config": `{"path":"/rl.db","retention_days":7}`,
+				},
+			},
+			{
+				name:    "object leaf list mapping flattens to compact JSON",
+				content: "cluster:\n  alerts:\n    config:\n      rules: []\n",
+				want: map[string]any{
+					"alert-config": `{"rules":[]}`,
+				},
+			},
+			{
+				name:    "object leaf empty mapping flattens to empty JSON object",
+				content: "integrations:\n  memory:\n    config: {}\n",
+				want: map[string]any{
+					"memory-config": `{}`,
+				},
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -200,6 +229,25 @@ func TestFlattenYAMLConfig(t *testing.T) {
 				}
 			})
 		}
+		t.Run("object leaf callback config is valid JSON with original keys", func(t *testing.T) {
+			path := writeSchemaYAML(t, "integrations:\n  callback:\n    config:\n      host: http://lf\n      log_only: yes\n")
+			got, err := flattenYAMLConfig(path)
+			if err != nil {
+				t.Fatalf("flattenYAMLConfig(%s) err = %v", path, err)
+			}
+			raw, ok := got["callback-config"].(string)
+			if !ok {
+				t.Fatalf("callback-config = %#v, want string", got["callback-config"])
+			}
+			var decoded map[any]any
+			if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+				t.Fatalf("callback-config = %q is not valid JSON: %v", raw, err)
+			}
+			want := map[any]any{"host": "http://lf", "log_only": "yes"}
+			if !reflect.DeepEqual(decoded, want) {
+				t.Fatalf("callback-config decoded = %#v, want %#v", decoded, want)
+			}
+		})
 	})
 
 	t.Run("errors", func(t *testing.T) {
@@ -227,6 +275,14 @@ func TestFlattenYAMLConfig(t *testing.T) {
 			{"root is scalar string", "hello\n", "load config "},
 			{"root is scalar int", "42\n", "load config "},
 			{"nested section given string", "security:\n  crypto: \"x\"\n", "config key \"security.crypto\" must be a mapping"},
+			{"object config given string", "integrations:\n  request-log:\n    config: \"x\"\n", "config key \"integrations.request-log.config\" must be a mapping"},
+			{"object config given list", "integrations:\n  request-log:\n    config: []\n", "config key \"integrations.request-log.config\" must be a mapping"},
+			{"object config given null", "integrations:\n  request-log:\n    config:\n", "config key \"integrations.request-log.config\" must not be null"},
+			{"object config non-string key", "integrations:\n  callback:\n    config:\n      1: x\n", "config key \"integrations.callback.config\" mapping keys must be strings"},
+			{"object config nested non-string key", "integrations:\n  callback:\n    config:\n      nested:\n        true: x\n", "config key \"integrations.callback.config\" mapping keys must be strings"},
+			{"object config list element non-string key", "cluster:\n  alerts:\n    config:\n      rules:\n        - 1: x\n", "config key \"cluster.alerts.config\" mapping keys must be strings"},
+			{"object config NaN cannot be encoded", "integrations:\n  memory:\n    config:\n      n: .nan\n", "config key \"integrations.memory.config\" cannot be encoded as JSON"},
+			{"removed request-log config-file key", "integrations:\n  request-log:\n    config-file: /tmp/rl.json\n", "unknown config key \"integrations.request-log.config-file\""},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {

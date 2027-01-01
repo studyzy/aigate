@@ -14,6 +14,7 @@
 package config
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -25,7 +26,8 @@ import (
 )
 
 // yamlLeaf 描述 YAML 总配置里的一个配置项：嵌套路径（点号连接）、对应的配置键（flag 名）与原始值类型。
-// kind 取值：int / bool / duration / string（与 flag 原始类型口径一致）。
+// kind 取值：int / bool / duration / string / object（object 表示 YAML 嵌套映射，
+// flattenYAMLNode 校验为映射后序列化为压缩 JSON 字符串写入 out，对应 Config 字段仍为 string）。
 type yamlLeaf struct {
 	path string
 	key  string
@@ -84,19 +86,15 @@ var yamlLeaves = []yamlLeaf{
 	{"security.crypto.migrate", "migrate-encrypt", "bool"},
 	// integrations
 	{"integrations.request-log.type", "request-log", "string"},
-	{"integrations.request-log.config", "request-log-config", "string"},
-	{"integrations.request-log.config-file", "request-log-config-file", "string"},
+	{"integrations.request-log.config", "request-log-config", "object"},
 	{"integrations.callback.type", "callback", "string"},
-	{"integrations.callback.config", "callback-config", "string"},
-	{"integrations.callback.config-file", "callback-config-file", "string"},
+	{"integrations.callback.config", "callback-config", "object"},
 	{"integrations.memory.type", "memory", "string"},
-	{"integrations.memory.config", "memory-config", "string"},
-	{"integrations.memory.config-file", "memory-config-file", "string"},
+	{"integrations.memory.config", "memory-config", "object"},
 	// cluster
 	{"cluster.redis-url", "redis-url", "string"},
 	{"cluster.metrics-public", "metrics-public", "bool"},
-	{"cluster.alerts.config", "alert-config", "string"},
-	{"cluster.alerts.config-file", "alert-config-file", "string"},
+	{"cluster.alerts.config", "alert-config", "object"},
 	// mcp
 	{"mcp.openapi-manifest", "mcp-openapi-manifest", "string"},
 	{"mcp.openapi-spec-root", "mcp-openapi-spec-root", "string"},
@@ -185,6 +183,14 @@ func flattenYAMLNode(schema yamlSchema, prefix string, node map[string]any, out 
 			if value == nil {
 				return fmt.Errorf("config key %q must not be null", full)
 			}
+			if leaf.kind == "object" {
+				encoded, err := encodeObjectLeaf(value)
+				if err != nil {
+					return fmt.Errorf("config key %q %s", full, err.Error())
+				}
+				out[leaf.key] = encoded
+				continue
+			}
 			if err := validateYAMLValue(leaf.kind, value); err != nil {
 				return fmt.Errorf("config key %q %s", full, err)
 			}
@@ -208,6 +214,50 @@ func flattenYAMLNode(schema yamlSchema, prefix string, node map[string]any, out 
 			return fmt.Errorf("unknown config key %q: old flat key is no longer supported; use %q", full, newPath)
 		}
 		return fmt.Errorf("unknown config key %q", full)
+	}
+	return nil
+}
+
+// encodeObjectLeaf 把 object 叶子的 YAML 值（必须是映射）序列化为压缩 JSON 对象字符串：
+// 非字符串键嵌套映射（yaml.v3 解码为 map[any]any）拒绝为 mapping keys must be strings；
+// 其它非映射类型拒绝为 must be a mapping；不可 JSON 化值（如 NaN/Inf）拒绝为 cannot be encoded as JSON。
+// 错误只描述位置与原因，不回显任何具体值。
+func encodeObjectLeaf(value any) (string, error) {
+	switch v := value.(type) {
+	case map[any]any:
+		return "", errors.New("mapping keys must be strings")
+	case map[string]any:
+		if err := validateObjectKeys(v); err != nil {
+			return "", err
+		}
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			return "", fmt.Errorf("cannot be encoded as JSON: %w", err)
+		}
+		return string(encoded), nil
+	default:
+		return "", errors.New("must be a mapping")
+	}
+}
+
+// validateObjectKeys 递归校验映射与列表内的嵌套映射键必须全部为字符串：
+// map[any]any（含非字符串键的嵌套映射）→ mapping keys must be strings；map[string]any / []any 递归；其它 → nil。
+func validateObjectKeys(v any) error {
+	switch x := v.(type) {
+	case map[any]any:
+		return errors.New("mapping keys must be strings")
+	case map[string]any:
+		for _, value := range x {
+			if err := validateObjectKeys(value); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if err := validateObjectKeys(item); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
