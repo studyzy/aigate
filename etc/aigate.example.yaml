@@ -306,10 +306,9 @@ integrations:
     # 启用后注册 GET /admin/request-logs 与 GET /admin/request-logs/{id}。
     type: none
 
-    # 请求日志插件内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # YAML 嵌套映射：键名由请求日志实现定义（如 sqlite 的 path / retention_days，
+    # YAML 嵌套映射（加载层序列化为 JSON 对象字符串交给插件）；键名由请求日志实现定义（如 sqlite 的 path / retention_days，
     # es 的 endpoints / index，cls 的 region / topic_id / secret_id / secret_key）。
-    # 对应 flag/env 覆盖入口: -request-log-config / AIGATE_REQUEST_LOG_CONFIG（JSON 对象字符串）。
+    # 也可用 flag/env 的 JSON 对象字符串覆盖: -request-log-config / AIGATE_REQUEST_LOG_CONFIG。
     # 省略该键或写 {} 表示交给实现默认值；凭据（ES/CLS）请放 0600 权限的同一 YAML 文件或环境变量。
     config:
       path: request-logs.db
@@ -323,9 +322,8 @@ integrations:
     # langfuse_otel 使用 OTLP 端点，适合自建 Langfuse v4 events_only 部署；两者配置键相同。
     type: none
 
-    # 日志回调插件内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # YAML 嵌套映射：langfuse/langfuse_otel 需提供 public_key 与 secret_key 等键。
-    # 对应 flag/env 覆盖入口: -callback-config / AIGATE_CALLBACK_CONFIG（JSON 对象字符串）。
+    # YAML 嵌套映射（加载层序列化为 JSON 对象字符串交给插件）：langfuse/langfuse_otel 需提供 public_key 与 secret_key 等键。
+    # 也可用 flag/env 的 JSON 对象字符串覆盖: -callback-config / AIGATE_CALLBACK_CONFIG。
     # 省略该键或写 {} 表示交给实现默认值；public_key/secret_key 凭据请放 0600 权限的同一 YAML 文件或环境变量。
     config:
       host: ""
@@ -342,10 +340,9 @@ integrations:
     # 默认值: none；可选: none | core；其它取值（含空串）启动阶段拒绝。
     type: none
 
-    # MemoryCore 连接内联配置，必须是 JSON 对象字符串（非空时校验为合法 JSON 对象）。
-    # YAML 嵌套映射：integrations.memory.type=core 时 endpoint 必填；支持键：endpoint、credential_id、
+    # YAML 嵌套映射（加载层序列化为 JSON 对象字符串交给插件）：integrations.memory.type=core 时 endpoint 必填；支持键：endpoint、credential_id、
     # service_id、cache_ttl_seconds、timeout_ms、char_budget、inject、extract。
-    # 对应 flag/env 覆盖入口: -memory-config / AIGATE_MEMORY_CONFIG（JSON 对象字符串）。
+    # 也可用 flag/env 的 JSON 对象字符串覆盖: -memory-config / AIGATE_MEMORY_CONFIG。
     # 不要把 Core token 写在这里——请在配置里用 credential_id 引用凭据。
     config:
       endpoint: ""

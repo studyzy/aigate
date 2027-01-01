@@ -8467,7 +8467,7 @@ aigate_alert_state{rule="error_rate"} 0
 
 ### Alert events
 
-Built-in threshold evaluation (configured with `-alert-config` / `-alert-config-file`)
+Built-in threshold evaluation (configured with `-alert-config` or YAML `cluster.alerts.config`)
 reuses the existing signed webhook event channel with two new event types:
 `alert.triggered` (a rule's condition was met and the state machine entered `active`)
 and `alert.resolved` (the condition recovered). Their `data` payload contains only
@@ -8710,13 +8710,13 @@ not a candidate for any request; set it explicitly when creating a model.
 ### Request log configuration
 
 Request logging is a pluggable capability, **off by default**. The core only carries the
-three "how to hand config to the plugin" settings below; the JSON content belongs to the
+two "how to hand config to the plugin" settings below (in YAML, `integrations.request-log.config`
+is a nested config); the JSON content belongs to the
 implementation (see [docs/request-log.md](request-log.md)).
 
 | Flag | Environment variable | Default | Notes |
 |------|----------------------|---------|-------|
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Implementation name: `none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`. Unknown names are rejected at startup. |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object passed verbatim to the implementation; a non-empty value must be a valid JSON object. |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. Use it for ES/CLS credentials so they stay out of argv. |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Flag/env JSON object string overriding the YAML `integrations.request-log.config` nested config; a non-empty value must be a valid JSON object. |
 
 The core storage schema is unchanged — **no SQL migration is needed**.

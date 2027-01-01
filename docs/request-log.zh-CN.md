@@ -17,13 +17,11 @@ MCP 面（`/mcp*`）不走本插件，见「已知差异与限制」；其调用
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 实现名。 |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | 内联 JSON 对象，原样交给实现。 |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | `""` | JSON 文件路径，优先于内联配置。 |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | JSON 对象字符串（flag/env），覆盖 YAML `integrations.request-log.config` 嵌套配置。 |
 
-优先级为 flag > 环境变量 > YAML 配置文件 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：
-实现名非空、文件路径非空、非空的内联配置必须是 JSON 对象；加载到的文件或内联内容本身必须
-是 JSON 对象。对象内容归实现所有——核心里没有 `es_endpoints` 这类字段。未知实现名在启动
-阶段直接拒绝。即使 `-request-log=none` 仍会读取配置，因此文件缺失或非法 JSON 依然拒绝启动。
+优先级为 flag > 环境变量 > YAML 配置文件 > 默认值。核心只校验**结构**：
+实现名非空、非空的配置对象必须是 JSON 对象（YAML 的 `integrations.request-log.config` 嵌套映射由加载层序列化为 JSON 对象字符串）。对象内容归实现所有——核心里没有 `es_endpoints` 这类字段。未知实现名在启动
+阶段直接拒绝。即使 `-request-log=none` 仍会校验配置对象，非法 JSON 依然拒绝启动。
 
 内置实现：`none`（空实现）、`sqlite`、`postgres`、`mysql`、`es`、`cls`。
 
@@ -87,8 +85,8 @@ pre_call 护栏）——以及该字段出现前写入的旧日志。`model` 仍
 2. **在该文件的 `init()` 里调用 `Register(name, factory)`**，例如
    `func init() { Register("myimpl", func() Plugin { return &myImpl{} }) }`。名字必须唯一
    （重复注册直接 panic，与 `registerStrategy` 一致）。
-3. **用 `-request-log=<name>` 选中它**，并通过 `-request-log-config` 或（放凭据时更推荐的）
-   `-request-log-config-file` 提供它自己的配置。其余都不用改：中间件、队列、清理循环与
+3. **用 `-request-log=<name>` 选中它**，并通过 YAML 的 `integrations.request-log.config` 嵌套段或
+   `-request-log-config` / `AIGATE_REQUEST_LOG_CONFIG` 提供它自己的配置（放凭据时推荐前者）。其余都不用改：中间件、队列、清理循环与
    管理面路由都与实现无关。
 
 各读实现的行为必须对齐：同一份 `Query` 必须返回同一套字段、同一套半开日期语义与同一套
@@ -181,7 +179,7 @@ MySQL 生产部署要共享、可检索的存储请用 `es`。它不改 `sql/ini
 网关不清理（`Retention()` 恒为 `0`，不启动清理循环，`Prune` 是空操作）。
 
 **权限。** 该密钥需要同时具备此主题的**写入**权限与 **`ModifyIndex`**（控制面）权限。凭据优先
-通过 `-request-log-config-file` 提供，不要用内联配置，避免出现在进程命令行。
+放 0600 权限 YAML 配置文件的 `integrations.request-log.config` 嵌套段或 `AIGATE_REQUEST_LOG_CONFIG` 环境变量，不要放命令行。
 
 实现基于 `tencentcloud-sdk-go`（云 API 通用 SDK，非 CLS 专用 SDK）的 `DescribeIndex` /
 `ModifyIndex` / `SearchLog` / `UploadLog`。`UploadLog` 的 `LogGroupList` 由本包手写的
@@ -284,9 +282,9 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
   **一律不入库**；只存 `hex(sha256(token))`，算法与 `model.HashToken` 一致。其余请求头与
   响应头按原样记录为 JSON 对象，包括各类自定义头（如 `x-opencode-session-id`）。
 - **原始配置绝不写日志、绝不出现在 argv 展示里**：启动日志只带实现名。ES 的
-  `password` / `api_key`、CLS 的 `secret_key` 就在这份配置里，因此**优先用
-  `-request-log-config-file`**（权限受限的文件），不要用内联的 `-request-log-config`——
-  后者会让凭据出现在进程命令行。
+  `password` / `api_key`、CLS 的 `secret_key` 就在这份配置里，因此**优先放 0600 权限 YAML
+  配置文件的 `integrations.request-log.config` 嵌套段或 `AIGATE_REQUEST_LOG_CONFIG` 环境变量**，
+  不要用 `-request-log-config` 命令行 flag——后者会让凭据出现在进程命令行。
 - 正文按客户端发来与看到的内容采集，但 keyword 护栏命中片段会在入库前替换为掩码
   （`ab****om`；≤4 个字符整体变为 `****`）——原文与可逆令牌都不会入库；未被任何护栏规则
   命中的 PII 仍按原文入库。请求体上限跟随数据面请求体上限（`-max-request-body-mb`，默认
@@ -323,7 +321,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 1. 在 PostgreSQL 中执行 `CREATE DATABASE requestlog OWNER aigate;`（一次性手工建库）。
 2. 网关配置 `-request-log=postgres`（或 `AIGATE_REQUEST_LOG=postgres`），并设置
    `-request-log-config='{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}'`
-   （也可用 `AIGATE_REQUEST_LOG_CONFIG` 或 `-request-log-config-file`）。
+   （也可用 `AIGATE_REQUEST_LOG_CONFIG`，或 YAML `integrations.request-log.config` 嵌套段）。
 
 插件自带两层测试：纯配置 / 参数拼装单测在无 PG 环境下默认运行；针对真实 PostgreSQL 的集成测试
 通过设置 `AIGATE_TEST_REQUESTLOG_PG_DSN`（指向专用测试库）开启，测试前后会清理 `request_logs` 表。
@@ -347,7 +345,7 @@ protobuf 编码（`cls_pb.go`）生成，不依赖 `protoc` 工具链。
 1. 在 MySQL 中执行 `CREATE DATABASE requestlog DEFAULT CHARACTER SET utf8mb4;`（一次性手工建库）。
 2. 网关配置 `-request-log=mysql`（或 `AIGATE_REQUEST_LOG=mysql`），并设置
    `-request-log-config='{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}'`
-   （也可用 `AIGATE_REQUEST_LOG_CONFIG` 或 `-request-log-config-file`）。
+   （也可用 `AIGATE_REQUEST_LOG_CONFIG`，或 YAML `integrations.request-log.config` 嵌套段）。
 
 集成测试通过设置 `AIGATE_TEST_REQUESTLOG_MYSQL_DSN`（指向专用测试库，如
 `rltest:pass@tcp(127.0.0.1:3306)/requestlog_test`）开启，测试前后会清理 `request_logs` 表。

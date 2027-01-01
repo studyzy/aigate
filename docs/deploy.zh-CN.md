@@ -205,7 +205,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
 `max-request-body-mb` 超出 `1`..`1024`、`upstream-max-idle-conns-per-host` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`debug-addr` 非回环 IP 字面量/主机名/通配地址或端口非法、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`debug-addr` 非回环 IP 字面量/主机名/通配地址或端口非法、`request-log`/`callback` 为空或其配置对象非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
@@ -236,20 +236,18 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换六列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
 | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖六列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；**后端凭据（ES 或 CLS）请放这里**，不要放内联 flag 或命令行。 |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | flag/env 为 JSON 对象字符串，覆盖 YAML 对应 `integrations.request-log.config` 嵌套配置；非空时必须是合法 JSON 对象。 |
 | `-callback` | `AIGATE_CALLBACK` | `none` | 日志回调实现：`none`（默认，关闭）、`langfuse` 或 `langfuse_otel`；未知名字在启动阶段拒绝。 |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | flag/env 为 JSON 对象字符串，覆盖 YAML 对应 `integrations.callback.config` 嵌套配置；非空时必须是合法 JSON 对象。 |
 | `-memory` | `AIGATE_MEMORY` | `none` | Agent Memory（MemoryCore）集成模式：`none`（默认，关闭）或 `core`；其它取值在启动阶段拒绝。见「MemoryCore 集成」。 |
-| `-memory-config` | `AIGATE_MEMORY_CONFIG` | （空） | 内联 JSON 对象，包含 Core 连接配置；非空时必须是合法 JSON 对象。**不要把 Core token 写在这里**——请在配置里用 `credential_id` 引用凭据。 |
-| `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | （空） | JSON 配置文件路径，包含 Core 连接配置；优先于 `-memory-config`。 |
+| `-memory-config` | `AIGATE_MEMORY_CONFIG` | （空） | flag/env 为 JSON 对象字符串，覆盖 YAML 对应 `integrations.memory.config` 嵌套配置；非空时必须是合法 JSON 对象。**不要把 Core token 写在这里**——请在配置里用 `credential_id` 引用凭据。 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | （空） | 启动期读一次的本地清单文件，用于同步 `transport=openapi` 的 MCP 服务器（审计 actor=`system/startup`）；为空不做启动同步。清单属于受信配置：**能写清单 = 能决定出站目标与凭据绑定**；启动时要求绝对路径（`config.validate()` 拒绝相对清单路径），且经 `Lstat` 必须是常规文件、非符号链接、非 world-writable、属主与进程 euid 一致（非 root 时），并按 1 MiB 有界读取（超限即拒绝，不静默截断）。条目的 `enabled` 省略即 `false`（fail-closed），需显式写 `enabled: true`。 |
 | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | （空） | 本地 `spec_path` 的受信绝对根目录（须存在、非符号链接、非 `/`、非 world-writable）；为空时只接受 `http(s)://` 形式的规格位置，拒绝本地路径。 |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计行的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 运行记录的保留天数（`0` = 永久保留）；启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | `notifications` 记录的保留天数（`0` = 永久保留）；通知服务启动时清理一次、此后每小时清理；须 >= 0 且 <= 36500。 |
+| `-alert-config` | `AIGATE_ALERT_CONFIG` | （空） | flag/env 为 JSON 对象字符串，覆盖 YAML `cluster.alerts.config` 嵌套配置；非空时必须是合法 JSON 对象，规则取值非法拒绝启动。 |
 | `-log-level` | `AIGATE_LOG_LEVEL` | `info` | 进程日志级别：`debug`、`info`、`warn` 或 `error`（区分大小写）；空串或其它取值拒绝启动。`info` 及以上不输出 Debug；`debug` 会打开生产代码 31 处 `Debug` 调用点，日志量会明显放大，建议仅排障时短时开启。见「日志输出与部署形态」。 |
 | `-log-format` | `AIGATE_LOG_FORMAT` | `text` | 进程日志格式：`text` 或 `json`；其它取值（含空串）拒绝启动。K8s Pod 交采集器 / `kubectl logs` 推荐 `json`（单行可解析）。 |
 | `-log-file` | `AIGATE_LOG_FILE` | （空） | 进程日志文件路径；空 = 不写文件（仅 stderr）。非空必须是普通文件路径：空白路径、符号链接、目录、设备文件等非普通文件及打开失败均拒绝启动；父目录不存在时自动创建（0755），文件以追加方式打开（0640）；相对路径相对进程工作目录，建议绝对路径。非空且 `log-console` 为 `true` 时同时写 stderr 与文件；只写文件置 `log-console=false`。同一文件只允许一个进程写；内置轮转与外部 logrotate 二选一。见「日志输出与部署形态」。 |
@@ -261,8 +259,8 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | `200` | GORM 慢 SQL 日志阈值（毫秒）：执行耗时超过该值的 SQL 以 WARN 记录（参数不回填，SQL 执行错误始终记录）；`0` = 关闭慢 SQL 日志；负值拒绝启动。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
-（含 ES/CLS 凭据）放在 `-request-log-config-file` 指向的 JSON 里，避免凭据出现在进程命令行，
-见 [docs/request-log.zh-CN.md](request-log.zh-CN.md)。
+（含 ES/CLS 凭据）放在 0600 权限 YAML 总配置文件的 `integrations.request-log.config` 嵌套段（或
+`AIGATE_REQUEST_LOG_CONFIG` 环境变量），避免凭据出现在进程命令行，见 [docs/request-log.zh-CN.md](request-log.zh-CN.md)。
 
 启用 `-request-log=es`（`timeout` 默认 `5s`）或 `-request-log=cls`（`timeout` 默认 `10s`）时，
 **网关启动之前**对应后端必须可达、索引必须可用或可创建：`Init` 在启动时探测/创建索引，
@@ -305,7 +303,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 `security.crypto.provider`）；键名不再等于 flag 名，命令行 flag 与环境变量名保持不变。规则：
 
 - **键名**：YAML 键使用点号嵌套路径，例如 `database.dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`；
-  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 64 项的完整映射见下表。
+  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 60 项的完整映射见下表。
 - **优先级**：命令行 flag > 环境变量 > YAML 配置文件 > 内置默认值，每个配置项独立按此解析。
 - **严格校验**：未知节、未知键（含值为 `null` 的未知节/未知键）、已知节或键的值为 `null`、
   节写成非映射（如字符串、列表）、类型不符（整数必须为 YAML 整数、布尔必须为 YAML 布尔、
@@ -315,15 +313,20 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
   路径（如 `addr` → `server.addr`、`db-dsn` → `database.dsn`）。`request-log-config`、
   `callback-config`、`memory-config`、`alert-config` 在 YAML 中对应
   `integrations.request-log.config`、`integrations.callback.config`、
-  `integrations.memory.config` 与 `cluster.alerts.config`，值仍为 JSON 对象字符串（不改为
-  嵌套 YAML）。`config` 本身不是 YAML 键，不能写入文件。
+  `integrations.memory.config` 与 `cluster.alerts.config`，这四个 `config` 叶子为嵌套 YAML
+  映射，加载层转为 JSON 对象字符串交给插件；`-*-config` / `AIGATE_*_CONFIG` 的 flag/env
+  覆盖入口仍为 JSON 对象字符串。`config` 本身不是 YAML 键，不能写入文件。
+  **升级说明**：旧的四个外部 JSON 配置文件入口（四个 `config` 各自的「外部文件路径」YAML 叶子，
+  以及对应的旧 flag 与环境变量）已全部移除，不再读取任何外部 JSON 配置文件；请把各 JSON 配置
+  文件的内容移入同一 YAML 的 `integrations.*.config` / `cluster.alerts.config` 嵌套映射。
+  旧启动命令带旧 flag 会因 flag 未定义报错、旧 YAML 键会因未知键报错，不会静默忽略。
 - **环境变量覆盖**：被显式命令行 flag 覆盖的非法环境变量不再参与取值与校验；未被覆盖的非空
   非法环境变量仍会拒绝启动（空环境变量按未设置处理）。
 - **敏感值**：`security.crypto.master-key` / `security.crypto.previous-master-key` /
   `security.init-admin-token` / `oidc.client-secret` / `email.password` 等允许写在 YAML 中，
   但更建议用环境变量或命令行传入；配置文件权限建议限制为 `0600`。
 
-完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，64 项）：
+完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，60 项）：
 
 | YAML 路径 | Flag | 环境变量 | 类型 |
 | --- | --- | --- | --- |
@@ -366,18 +369,14 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | `security.crypto.previous-master-key` | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | string |
 | `security.crypto.migrate` | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | bool |
 | `integrations.request-log.type` | `-request-log` | `AIGATE_REQUEST_LOG` | string |
-| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | string |
-| `integrations.request-log.config-file` | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | string |
+| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | mapping（YAML） |
 | `integrations.callback.type` | `-callback` | `AIGATE_CALLBACK` | string |
-| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | string |
-| `integrations.callback.config-file` | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | string |
+| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | mapping（YAML） |
 | `integrations.memory.type` | `-memory` | `AIGATE_MEMORY` | string |
-| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | string |
-| `integrations.memory.config-file` | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | string |
+| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | mapping（YAML） |
 | `cluster.redis-url` | `-redis-url` | `AIGATE_REDIS_URL` | string |
 | `cluster.metrics-public` | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | bool |
-| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | string |
-| `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
+| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | mapping（YAML） |
 | `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
 | `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
 | `oidc.enabled` | `-oidc-enabled` | `AIGATE_OIDC_ENABLED` | bool |
@@ -456,8 +455,7 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
 
 ### AIGate 侧配置
 
-使用 `-memory=core` 搭配 `-memory-config` 或 `-memory-config-file`。配置是一个 JSON 对象；未知字段、
-尾随内容与越界取值都会拒绝启动。
+在 YAML 总配置中写 `integrations.memory: {type: core, config: {...}}`（或用 `-memory-config` / `AIGATE_MEMORY_CONFIG` 的 JSON 对象字符串覆盖）。配置是一个 JSON 对象（YAML 嵌套映射由加载层序列化为 JSON 对象字符串）；未知字段、尾随内容与越界取值都会拒绝启动。
 
 | 字段 | 默认值 | 含义 |
 |------|--------|------|
@@ -474,23 +472,25 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
 | `internal_api_key_ids` | 空 | 额外的内部专用 LLM Key ID 列表：这些 Key 的请求既不注入也不回流（最高优先级，不能被 `memory_bindings` 覆盖）。网关每次快照刷新还会自动按名识别 admin 名下名为 `memory-core-llm` 的 Key；该列表作为显式兜底。 |
 | `meta_timeout_ms` | `5000` | Core 元数据（`/v3/meta/*`）请求的单次超时，`500`–`30000`。 |
 
-配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用凭据 ID；开启按用户自动映射并配置 Core 管理员 `user_key` 凭据）：
+配置示例（写在 YAML 总配置中；不含明文 token，只引用凭据 ID；开启按用户自动映射并配置 Core 管理员 `user_key` 凭据）：
 
-```json
-{
-  "endpoint": "http://memory-core.example.com:8420",
-  "credential_id": 7,
-  "service_id": "aigate",
-  "timeout_ms": 800,
-  "char_budget": 6000,
-  "cache_ttl_seconds": 300,
-  "inject": true,
-  "extract": true,
-  "admin_user_key_credential_id": 8,
-  "auto_provision": true,
-  "internal_api_key_ids": [42],
-  "meta_timeout_ms": 5000
-}
+```yaml
+integrations:
+  memory:
+    type: core
+    config:
+      endpoint: http://memory-core.example.com:8420
+      credential_id: 7
+      service_id: aigate
+      timeout_ms: 800
+      char_budget: 6000
+      cache_ttl_seconds: 300
+      inject: true
+      extract: true
+      admin_user_key_credential_id: 8
+      auto_provision: true
+      internal_api_key_ids: [42]
+      meta_timeout_ms: 5000
 ```
 
 **1. 创建 Core token 凭据。** 凭据把 token 原文（`TDAI_GATEWAY_API_KEY`）保存到 `credentials`；
@@ -537,10 +537,9 @@ API Key，**绝不能分发给普通用户**。把返回的凭据 `id` 填入 `a
 **2. 启用集成并启动 AIGate。**
 
 ```bash
-bin/aigate -db-type mysql -db-dsn '<dsn>' \
+bin/aigate -config /etc/aigate/aigate.yaml \
+  -db-type mysql -db-dsn '<dsn>' \
   -master-key '<64 hex 或 base64 主密钥>' \
-  -memory=core \
-  -memory-config-file /etc/aigate/memory.json \
   -allow-private-upstreams=true
 ```
 
@@ -611,8 +610,8 @@ Dispatcher 与日志回调可以同时启用。
   Core 地址。`-dev` 仅用于本地开发。永久拒绝集（云元数据、link-local、TEST-NET 等）在任何配置下都
   保持拦截。
 - `endpoint` 必须是 `http(s)` 根地址；路径、查询串、userinfo 与 fragment 会在启动阶段被拒绝。
-- Core token 只放在被引用的凭据（`credential_id`）中，绝不写入 `-memory-config` /
-  `-memory-config-file`。使用强随机 `TDAI_GATEWAY_API_KEY`，并在 Core 侧开启
+- Core token 只放在被引用的凭据（`credential_id`）中，绝不写入 YAML 的 `integrations.memory.config`
+  或 `AIGATE_MEMORY_CONFIG` 环境变量。使用强随机 `TDAI_GATEWAY_API_KEY`，并在 Core 侧开启
   `V3_STRICT_ISOLATION=1`，保证绑定不同身份的 `sk-ag-` Key 互相看不到对方的记忆。
 
 ### 会话标识
@@ -778,15 +777,56 @@ Redis（错误告警限频为每 10 秒一次）。`-redis-url` 为空时，在�
 fail-open，回落到本地窗口评估并记 `slog.Warn`（Publish 失败会完全跳过 Fleet 读取）；数据面不会
 接触 Redis 状态。使用与限流、路由运行态相同的 `redis://` / `rediss://` URL。
 
-**规则与事件。** `-alert-config` 接收内联 JSON 对象，`-alert-config-file` 接收文件路径（文件优先，
-与 request-log 配置的优先级一致）；两者都为空时使用默认规则集。负数或零阈值、过短/过长或为零的
+**规则与事件。** 告警规则写在 YAML 的 `cluster.alerts.config`（嵌套映射，示例见
+`etc/aigate.example.yaml`）；`-alert-config` 接收 JSON 对象字符串覆盖 YAML 对应配置；两者都未提供时
+使用默认规则集。省略 `cluster.alerts.config` 保留默认告警规则；写 `rules: []`（或 `config: {}`）关闭内置告警。
+负数或零阈值、过短/过长或为零的
 窗口、未知 `kind`、重复规则名与非法时长都会拒绝启动。触发或恢复经现有签名 webhook 通道投递
 `alert.triggered` / `alert.resolved`，载荷只含结构化的 `rule`、`kind`、`value`、`threshold`、
 `window`、`model`、`instance`、`triggered_at` 字段——不含凭据、请求体或用户标识。通过
 `/admin/webhooks` 的 `event_types` 订阅，并在 `/admin/webhooks/{id}/deliveries` 查看投递记录。
 
-包含全部字段与四条默认规则的可复制文件是 [alert-rules.example.json](alert-rules.example.json)
-（严格 JSON，因此字段说明放在这里而不是文件注释里）。同一内容的 `-alert-config` 内联值如下：
+包含全部字段与四条默认规则的可复制配置是 `etc/aigate.example.yaml` 的 `cluster.alerts.config` 段
+（字段说明如下）。同一内容的 YAML 嵌套写法：
+
+```yaml
+cluster:
+  alerts:
+    config:
+      rules:
+        - name: error_rate
+          kind: error_rate
+          threshold: 0.05
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: latency
+          kind: latency
+          threshold: 10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: upstream_failure_rate
+          kind: upstream_failure_rate
+          threshold: 0.10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: slow_request
+          kind: slow_request
+          threshold: 30
+          cooldown: 5m
+          model: ""
+          provider_model: ""
+```
+
+同一内容的 `-alert-config` 内联值与 `AIGATE_ALERT_CONFIG` 环境变量（JSON 对象字符串）：
 
 ```json
 {
@@ -809,16 +849,16 @@ fail-open，回落到本地窗口评估并记 `slog.Warn`（Publish 失败会完
 | `cooldown` | string | 必填且为正的时长（`time.ParseDuration`，如 `10m`）；同时作为选主锁 TTL。 |
 | `model` / `provider_model` | string | 必须为空：本版本不支持按模型过滤，非空值会以 `model filter is not supported` 拒绝启动。 |
 
-四条默认规则（两个 flag 都为空时使用）：`error_rate` 阈值 `0.05`（5%）、`latency` 阈值 `10`
+四条默认规则（`-alert-config` 与 YAML 的 `cluster.alerts.config` 都未提供时使用）：`error_rate` 阈值 `0.05`（5%）、`latency` 阈值 `10`
 （秒，P99）、`upstream_failure_rate` 阈值 `0.10`（10%），均为 `window: 5m`、
 `cooldown: 10m`、`min_samples: 20`；另有 `slow_request` 阈值 `30`（秒），`cooldown: 5m`，
 无 `window` / `min_samples`。
 
-要完全关闭内置告警，可显式传入空数组（空的 `-alert-config` 字符串会回退到默认值）：
+要完全关闭内置告警，可在 YAML 中写 `cluster.alerts.config: {rules: []}`（或 `config: {}`），
+或显式传入空数组（空的 `-alert-config` 字符串会回退到默认值）：
 
 ```bash
 aigate -alert-config '{"rules":[]}'
-aigate -alert-config-file empty-rules.json   # {"rules":[]}
 ```
 
 告警只按全站 5m 窗口评估；按模型过滤的规则字段（`model` / `provider_model`）不受支持，这样的

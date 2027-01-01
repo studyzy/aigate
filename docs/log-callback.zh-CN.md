@@ -43,16 +43,14 @@
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
 | `-callback` | `AIGATE_CALLBACK` | `none` | 日志回调实现：`none`（默认，关闭）、`langfuse` 或 `langfuse_otel`；未知名字在启动阶段拒绝。 |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | JSON 对象字符串（flag/env），覆盖 YAML `integrations.callback.config` 嵌套配置；非空时必须是合法 JSON 对象。 |
 
-优先级为 flag > 环境变量 > YAML 配置文件 > 默认值，且配置文件优先于内联配置。核心只校验**结构**：实现名非空、
-非空的内联配置必须是 JSON 对象、文件路径非空；对象内容归实现所有。内置实现为 `none`（空实现）、
+优先级为 flag > 环境变量 > YAML 配置文件 > 默认值。核心只校验**结构**：实现名非空、
+非空配置对象必须是 JSON 对象（YAML 的 `integrations.callback.config` 嵌套映射由加载层序列化为 JSON 对象字符串）；对象内容归实现所有。内置实现为 `none`（空实现）、
 `langfuse` 与 `langfuse_otel`。
 
-**即使 `-callback=none`，仍会读取 `-callback-config[-file]`**（与 requestlog 一致）：文件
-优先于内联，两者都为空时按 `{}` 处理；读取到的内容必须是合法 JSON 对象，否则启动失败。因此
-`-callback=none` 时指向一个不存在的文件或一份非法 JSON，**依然会拒绝启动**。
+**即使 `-callback=none`，仍会校验配置对象**（与 requestlog 一致）：未配置时按 `{}` 处理；
+配置对象必须是合法 JSON 对象，否则启动失败（非法 JSON 仍拒绝启动）。
 
 ## Langfuse 实现配置
 
@@ -82,8 +80,8 @@
 
 **默认外发 prompt/补全全文，属敏感行为**：会把用户数据与模型响应推到第三方 Langfuse 实例。
 不需要内容时用 `log_content=false`；脱敏只作用于上报内容，`modelParameters` 仍从原始请求体
-提取。凭据是密钥类信息，推荐放进 `-callback-config-file` 指向的文件（权限 0600），
-**不要用内联 `-callback-config`**——它会出现在进程命令行。启动日志只带实现名，不打印配置。
+提取。凭据是密钥类信息，推荐放进 0600 权限 YAML 配置文件的 `integrations.callback.config` 嵌套段
+（或 `AIGATE_CALLBACK_CONFIG` 环境变量），**不要用 `-callback-config` 命令行 flag**——它会出现在进程命令行。启动日志只带实现名，不打印配置。
 
 ## Langfuse 侧准备
 
@@ -93,28 +91,27 @@
    配置而非请求输入，出站使用独立 `http.Client`（受 `timeout` 约束），不经过 SSRF 拨号器。
 3. 需要区分环境时设 `environment`；需要把多轮请求聚合时由客户端传上链任一受支持的会话标识
    （`X-Langfuse-Session-Id` 为最后兜底）。
-4. 凭据文件示例（权限 0600），自建实例内容如下：
+4. YAML 配置片段示例（写在 0600 权限的 YAML 总配置中），自建实例内容如下：
 
-```json
-{
-  "host": "https://langfuse.internal",
-  "public_key": "pk-lf-...",
-  "secret_key": "sk-lf-...",
-  "environment": "production",
-  "log_content": true,
-  "timeout": "5s"
-}
+```yaml
+integrations:
+  callback:
+    type: langfuse
+    config:
+      host: https://langfuse.internal
+      public_key: pk-lf-...
+      secret_key: sk-lf-...
+      environment: production
+      log_content: true
+      timeout: 5s
 ```
 
 ```bash
-chmod 600 /etc/aigate/callback.json
-aigate -callback=langfuse -callback-config-file=/etc/aigate/callback.json
-# systemd：EnvironmentFile=/etc/aigate/callback.env
-#   AIGATE_CALLBACK=langfuse
-#   AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json
-# Docker：docker run -e AIGATE_CALLBACK=langfuse \
-#   -e AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json \
-#   -v /etc/aigate/callback.json:/etc/aigate/callback.json:ro ...
+chmod 600 /etc/aigate/aigate.yaml
+aigate -config /etc/aigate/aigate.yaml
+# systemd：EnvironmentFile=/etc/aigate/aigate.env
+#   AIGATE_CONFIG=/etc/aigate/aigate.yaml
+# Docker：docker run -v /etc/aigate/aigate.yaml:/etc/aigate/aigate.yaml:ro ...
 ```
 
 网关启动时只做本地配置校验（必填 key、host 形态、timeout、未知字段），**不向 Langfuse 发起探测**；
@@ -168,7 +165,7 @@ aigate -callback=langfuse -callback-config-file=/etc/aigate/callback.json
 `-callback=langfuse_otel` 使用 **OTLP/HTTP JSON**：`POST {host}/api/public/otel/v1/traces`，
 Basic auth（`public_key` / `secret_key`）、`Content-Type: application/json`，并带请求头
 `x-langfuse-ingestion-version: 4`。配置键与 `langfuse` 完全相同（`host`、`public_key`、
-`secret_key`、`environment`、`log_content`、`timeout`），端点由实现名决定，**凭据文件同一份
+`secret_key`、`environment`、`log_content`、`timeout`），端点由实现名决定，**同一份 YAML 回调配置
 即可**；它不会向 `/api/public/ingestion` 发任何请求。
 
 每次推理请求映射为**一个根 generation span**（不再拆成 `trace-create` + `generation-create`）：
@@ -199,28 +196,27 @@ Basic auth（`public_key` / `secret_key`）、`Content-Type: application/json`�
 `request_id` 始终在 `langfuse.observation.metadata` 里，按请求对账请用该字段；`session.id`
 取共享会话来源链（`X-Langfuse-Session-Id` 为最后兜底）。
 
-凭据文件与启用命令示例（占位值，权限 0600），与上面的片段同风格：
+YAML 配置片段与启用命令示例（占位值，权限 0600），与上面的片段同风格：
 
-```json
-{
-  "host": "http://localhost:3000",
-  "public_key": "pk-lf-...",
-  "secret_key": "sk-lf-...",
-  "environment": "production",
-  "log_content": true,
-  "timeout": "5s"
-}
+```yaml
+integrations:
+  callback:
+    type: langfuse_otel
+    config:
+      host: http://localhost:3000
+      public_key: pk-lf-...
+      secret_key: sk-lf-...
+      environment: production
+      log_content: true
+      timeout: 5s
 ```
 
 ```bash
-chmod 600 /etc/aigate/callback.json
-aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
-# systemd：EnvironmentFile=/etc/aigate/callback.env
-#   AIGATE_CALLBACK=langfuse_otel
-#   AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json
-# Docker：docker run -e AIGATE_CALLBACK=langfuse_otel \
-#   -e AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json \
-#   -v /etc/aigate/callback.json:/etc/aigate/callback.json:ro ...
+chmod 600 /etc/aigate/aigate.yaml
+aigate -config /etc/aigate/aigate.yaml
+# systemd：EnvironmentFile=/etc/aigate/aigate.env
+#   AIGATE_CONFIG=/etc/aigate/aigate.yaml
+# Docker：docker run -v /etc/aigate/aigate.yaml:/etc/aigate/aigate.yaml:ro ...
 ```
 
 ## 限制与风险
@@ -229,7 +225,7 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
   命中的 PII 片段先掩码，见下）；`log_content=false` 时 `input` / `output` 均为
   `redacted-by-aigate`，错误文案同样脱敏为 `redacted-by-aigate`
   （`langfuse` 写在 `statusMessage`，`langfuse_otel` 写在 `langfuse.observation.status_message`）；
-  模型参数与 metadata 仍按原样上报。凭据放 `-callback-config-file`（0600）。
+  模型参数与 metadata 仍按原样上报。凭据放 0600 权限 YAML 配置文件的 `integrations.callback.config` 嵌套段（或 `AIGATE_CALLBACK_CONFIG` 环境变量）。
 - **护栏命中的 PII 在采集前先掩码**：请求/响应正文里的 keyword 护栏命中片段在中间件拼装事件前
   替换为掩码片段（`ab****om`；≤4 个字符整体变为 `****`），因此原文与可逆令牌都不会外发；
   未被任何护栏规则命中的 PII 在 `log_content=true` 时仍按原文外发，`log_content=false` 时全部
@@ -261,8 +257,7 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
   配额拒绝也不产生 trace。
 - **两个 Langfuse 实现下未知配置键都是启动错误**（`DisallowUnknownFields`），未知实现名
   同样是启动错误；`timeout` 由 `time.ParseDuration` 解析，非法、为 `0` 或为负都拒绝启动
-  （默认 `5s`）。即使 `-callback=none` 仍读取 `-callback-config[-file]`，文件缺失或
-  非法 JSON 会拒绝启动。
+  （默认 `5s`）。即使 `-callback=none` 仍校验配置对象，非法 JSON 会拒绝启动。
 - **不发送凭据**：不上报 API key 明文、请求头或客户端凭据，身份只发数值 ID 与终端用户标识
   （`langfuse` 的 `userId` / `langfuse_otel` 的 `user.id`）。
 - **不新增 HTTP 路由、无数据库 schema 变更**；核心 `sql/init.sql` 未改动，不需要 MySQL 迁移。

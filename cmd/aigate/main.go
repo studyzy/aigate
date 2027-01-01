@@ -973,7 +973,8 @@ func pruneGuardrailRuns(ctx context.Context, store *model.Store, retention time.
 }
 
 // loadMemoryConfig 按启动期口径加载并校验 Memory Core 配置：仅 -memory=core 时读取原始配置
-// （内联/文件，文件优先）并严格解析；ParseConfig 允许空 endpoint（供 {} 缺省归一），这里在
+// （内联配置：YAML 嵌套段序列化或 flag/env 传入的 JSON 对象字符串）并严格解析；
+// ParseConfig 允许空 endpoint（供 {} 缺省归一），这里在
 // core 模式下额外拒绝空 endpoint。none 模式返回零值配置，不触碰任何记忆配置。
 func loadMemoryConfig(cfg *config.Config) (memory.Config, error) {
 	if cfg == nil || cfg.Memory != "core" {

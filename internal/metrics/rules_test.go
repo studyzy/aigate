@@ -44,10 +44,6 @@ func TestDefaultRules(t *testing.T) {
 		t.Fatalf("DefaultRules() = %+v, want %+v", got, want)
 	}
 	// 每次调用返回独立副本，评估器改动不应污染后续加载。
-	got[0].Threshold = 0.05
-	if got[0].Threshold != 0.05 {
-		t.Fatal("DefaultRules 返回值无法修改")
-	}
 	got[0].Threshold = 0.9
 	if metrics.DefaultRules()[0].Threshold != 0.05 {
 		t.Fatal("DefaultRules 返回了共享底层数组")

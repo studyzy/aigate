@@ -55,18 +55,17 @@ always kept in event `metadata` as `request_id`; use that field to reconcile per
 | Flag | Environment variable | Default | Meaning |
 |------|----------------------|---------|---------|
 | `-callback` | `AIGATE_CALLBACK` | `none` | Log callback implementation: `none` (default, off), `langfuse` or `langfuse_otel`; an unknown name is rejected at startup. |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | JSON object string (flag/env), overriding the YAML `integrations.callback.config` nested config; a non-empty value must be a valid JSON object. |
 
-Precedence is flag > env > YAML > default, and a file wins over the inline config. The core only
-validates the *shape*: a non-empty name, a valid JSON object for a non-empty inline config, and
-a non-empty file path. The object's content belongs to the implementation. Built-in
+Precedence is flag > env > YAML > default. The core only
+validates the *shape*: a non-empty name, and a valid JSON object for a non-empty config value
+(the YAML `integrations.callback.config` nested mapping is serialized into a JSON object
+string by the loader). The object's content belongs to the implementation. Built-in
 implementations are `none` (no-op), `langfuse` and `langfuse_otel`.
 
-**Even with `-callback=none`, `-callback-config[-file]` is still read** (same as requestlog):
-the file wins over inline, both empty means `{}`, and whatever is loaded must be a valid JSON
-object or startup fails. So with `-callback=none`, a missing file or invalid JSON **still refuses
-to start**.
+**Even with `-callback=none`, the config object is still validated** (same as requestlog):
+unset means `{}`, and the config object must be a valid JSON
+object or startup fails (invalid JSON still refuses to start).
 
 ## Langfuse implementation configuration
 
@@ -99,8 +98,9 @@ error, never silently normalised.
 data and model responses are pushed to a third-party Langfuse instance. Set
 `log_content=false` when content is not needed; redaction applies only to reported content,
 so `modelParameters` is still extracted from the original request body. Credentials belong in
-the file pointed to by `-callback-config-file` (mode 0600); **do not use inline
-`-callback-config`**, which exposes them on the process command line. Startup logs carry only
+the `integrations.callback.config` nested section of a mode-0600 YAML configuration file (or
+the `AIGATE_CALLBACK_CONFIG` environment variable); **do not use the `-callback-config`
+flag**, which exposes them on the process command line. Startup logs carry only
 the implementation name, never the config.
 
 ## Langfuse-side preparation
@@ -114,28 +114,27 @@ the implementation name, never the config.
 3. Set `environment` to distinguish environments; clients pass any supported session identifier
    from the chain above (`X-Langfuse-Session-Id` is the last fallback) to group turns into a
    session.
-4. Credentials file example (mode 0600), here for a self-hosted instance:
+4. YAML configuration snippet example (in a mode-0600 YAML configuration file), here for a self-hosted instance:
 
-```json
-{
-  "host": "https://langfuse.internal",
-  "public_key": "pk-lf-...",
-  "secret_key": "sk-lf-...",
-  "environment": "production",
-  "log_content": true,
-  "timeout": "5s"
-}
+```yaml
+integrations:
+  callback:
+    type: langfuse
+    config:
+      host: https://langfuse.internal
+      public_key: pk-lf-...
+      secret_key: sk-lf-...
+      environment: production
+      log_content: true
+      timeout: 5s
 ```
 
 ```bash
-chmod 600 /etc/aigate/callback.json
-aigate -callback=langfuse -callback-config-file=/etc/aigate/callback.json
-# systemd: EnvironmentFile=/etc/aigate/callback.env
-#   AIGATE_CALLBACK=langfuse
-#   AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json
-# Docker: docker run -e AIGATE_CALLBACK=langfuse \
-#   -e AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json \
-#   -v /etc/aigate/callback.json:/etc/aigate/callback.json:ro ...
+chmod 600 /etc/aigate/aigate.yaml
+aigate -config /etc/aigate/aigate.yaml
+# systemd: EnvironmentFile=/etc/aigate/aigate.env
+#   AIGATE_CONFIG=/etc/aigate/aigate.yaml
+# Docker: docker run -v /etc/aigate/aigate.yaml:/etc/aigate/aigate.yaml:ro ...
 ```
 
 Startup performs local config validation only (required keys, host shape, timeout, unknown
@@ -197,7 +196,7 @@ reaches the accounting point without attempt counting is recorded as 1.
 with Basic auth (`public_key` / `secret_key`), `Content-Type: application/json` and the
 `x-langfuse-ingestion-version: 4` request header. The configuration keys are identical to
 `langfuse` (`host`, `public_key`, `secret_key`, `environment`, `log_content`, `timeout`); the
-endpoint is chosen by the implementation name, so **the same credentials file is enough**. It
+endpoint is chosen by the implementation name, so **the same YAML callback config is enough**. It
 sends nothing to `/api/public/ingestion`.
 
 Each inference request maps to **one root generation span** (rather than a `trace-create` plus
@@ -232,29 +231,28 @@ the all-zero 32-hex id, it is **derived with sha256** (hex of the first 16 bytes
 `langfuse.observation.metadata`; use that field to reconcile per request. `session.id` uses the
 shared session-source chain above (`X-Langfuse-Session-Id` is the last fallback).
 
-Credentials file and startup example (placeholder values, mode 0600), in the same style as the
+YAML configuration snippet and startup example (placeholder values, mode 0600), in the same style as the
 snippets above:
 
-```json
-{
-  "host": "http://localhost:3000",
-  "public_key": "pk-lf-...",
-  "secret_key": "sk-lf-...",
-  "environment": "production",
-  "log_content": true,
-  "timeout": "5s"
-}
+```yaml
+integrations:
+  callback:
+    type: langfuse_otel
+    config:
+      host: http://localhost:3000
+      public_key: pk-lf-...
+      secret_key: sk-lf-...
+      environment: production
+      log_content: true
+      timeout: 5s
 ```
 
 ```bash
-chmod 600 /etc/aigate/callback.json
-aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
-# systemd: EnvironmentFile=/etc/aigate/callback.env
-#   AIGATE_CALLBACK=langfuse_otel
-#   AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json
-# Docker: docker run -e AIGATE_CALLBACK=langfuse_otel \
-#   -e AIGATE_CALLBACK_CONFIG_FILE=/etc/aigate/callback.json \
-#   -v /etc/aigate/callback.json:/etc/aigate/callback.json:ro ...
+chmod 600 /etc/aigate/aigate.yaml
+aigate -config /etc/aigate/aigate.yaml
+# systemd: EnvironmentFile=/etc/aigate/aigate.env
+#   AIGATE_CONFIG=/etc/aigate/aigate.yaml
+# Docker: docker run -v /etc/aigate/aigate.yaml:/etc/aigate/aigate.yaml:ro ...
 ```
 
 ## Limitations and risks
@@ -264,7 +262,8 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
   `log_content=false` makes `input`, `output` and the error message
   `redacted-by-aigate` (`statusMessage` in `langfuse`,
   `langfuse.observation.status_message` in `langfuse_otel`). Model parameters and metadata are
-  still reported verbatim. Keep credentials in `-callback-config-file` (0600).
+  still reported verbatim. Keep credentials in the `integrations.callback.config` nested section of a
+  mode-0600 YAML configuration file (or the `AIGATE_CALLBACK_CONFIG` environment variable).
 - **Guardrail-matched PII is masked before capture**: keyword guardrail matches in request and
   response bodies are replaced with masked fragments (`ab****om`; a value of ≤4 runes becomes
   `****`) before the middleware assembles the event, so neither the original text nor a
@@ -306,8 +305,8 @@ aigate -callback=langfuse_otel -callback-config-file=/etc/aigate/callback.json
 - **With either Langfuse implementation enabled, unknown config keys are startup errors**
   (`DisallowUnknownFields`), and unknown implementation names are startup errors too;
   `timeout` is parsed with `time.ParseDuration`, so an invalid, zero or negative value refuses
-  startup (default `5s`). Even with `-callback=none` the config file is read, so a missing
-  file or invalid JSON refuses startup.
+  startup (default `5s`). Even with `-callback=none` the config object is validated, so invalid
+  JSON refuses startup.
 - **No credentials are sent**: no plaintext API keys, request headers or client credentials;
   identity is only numeric IDs and the end-user identifier (`userId` in `langfuse`, `user.id` in
   `langfuse_otel`).

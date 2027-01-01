@@ -349,19 +349,16 @@ YAML 键按主题嵌套（如 `database.dsn` 对应 `-db-dsn`，键名不再等�
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧密钥；需同时配置 `-master-key` 且必须与之不同；后台把八列密文轮换为当前主密钥与当前算法（仅切换 `crypto-provider` 不触发轮换） |
 | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | 一次性开关：把存量明文与旧密钥/旧算法密文转换为当前主密钥与当前算法的目标密文（八列）后退出；`failed > 0` 时以失败退出（需主密钥） |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls` |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 配置，原样交给请求日志插件 |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径（优先）；ES/CLS 凭据放这里，避免出现在命令行 |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | JSON 对象字符串（flag/env），覆盖 YAML `integrations.request-log.config` 嵌套配置 |
 | `-callback` | `AIGATE_CALLBACK` | `none` | 日志回调实现：`none`（默认，关闭）、`langfuse` 或 `langfuse_otel`；未知名字在启动阶段拒绝。 |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | 内联 JSON 对象，原样交给回调插件；非空时必须是合法 JSON 对象。 |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-callback-config`；**Langfuse 凭据请放这里**。 |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | （空） | JSON 对象字符串（flag/env），覆盖 YAML `integrations.callback.config` 嵌套配置；非空时必须是合法 JSON 对象。 |
 | `-redis-url` | `AIGATE_REDIS_URL` | （空） | 限流与路由运行态共享所用的 Redis URL；空 = 仅进程内 |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | `mcp_tool_calls` 审计记录保留天数（`0` = 永久保留；须 0–36500） |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | `agent_calls` 审计记录保留天数（`0` = 永久保留；须 0–36500） |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | `guardrail_runs` 记录保留天数（`0` = 永久保留；须 0–36500） |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | `notifications` 记录保留天数（`0` = 永久保留；须 0–36500） |
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | 免 admin token 暴露 `GET /metrics`；需配合私有监听或入口访问限制 |
-| `-alert-config` | `AIGATE_ALERT_CONFIG` | （空） | 内联 JSON 对象，内置阈值告警规则 |
-| `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | （空） | 告警规则 JSON 文件路径，优先于 `-alert-config` |
+| `-alert-config` | `AIGATE_ALERT_CONFIG` | （空） | JSON 对象字符串（flag/env），覆盖 YAML `cluster.alerts.config` 嵌套配置；内置阈值告警规则 |
 
 非法配置会在启动阶段被直接拒绝，而不是静默兜底。`-version` 打印版本号、commit、
 构建时间与 Go 版本后退出；同样的数据在运行时由 `GET /version` 提供。权威配置表见

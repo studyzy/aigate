@@ -23,15 +23,15 @@ differences"; its call audit is the `mcp_tool_calls` rows described in [mcp.md](
 | Flag | Environment variable | Default | Meaning |
 |------|----------------------|---------|---------|
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Implementation name. |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | Inline JSON object, handed verbatim to the implementation. |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | `""` | JSON file path; takes precedence over the inline value. |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | `""` | JSON object string (flag/env), overriding the YAML `integrations.request-log.config` nested config. |
 
-Precedence is flag > env > YAML > default, and a file wins over the inline config. The core only
-validates the *shape*: a non-empty name, a non-empty file path, and that a non-empty inline
-value is a JSON object; the loaded file or inline payload must itself be a JSON object.
+Precedence is flag > env > YAML > default. The core only
+validates the *shape*: a non-empty name, and that a non-empty config value is a JSON object
+(the YAML `integrations.request-log.config` nested mapping is serialized into a JSON object
+string by the loader).
 The content of that object belongs to the implementation — the core has no
 `es_endpoints`-style field. An unknown implementation name is rejected at startup. The
-config is loaded even when `-request-log=none`, so a missing file or invalid JSON still
+config is validated even when `-request-log=none`, so invalid JSON still
 refuses startup.
 
 Built-in implementations: `none` (no-op), `sqlite`, `postgres`, `mysql`, `es`, `cls`.
@@ -102,8 +102,9 @@ core needs no changes.
 2. **`init()` calls `Register(name, factory)`** in that file, e.g.
    `func init() { Register("myimpl", func() Plugin { return &myImpl{} }) }`. Names must be
    unique (duplicate registration panics, like `registerStrategy`).
-3. **Select it with `-request-log=<name>`** and supply its own config via
-   `-request-log-config` or (preferred for secrets) `-request-log-config-file`. Nothing
+3. **Select it with `-request-log=<name>`** and supply its own config via the YAML
+   `integrations.request-log.config` nested section or `-request-log-config` /
+   `AIGATE_REQUEST_LOG_CONFIG` (prefer the YAML file for secrets). Nothing
    else changes: the middleware, queue, retention loop and admin routes are
    implementation-agnostic.
 
@@ -206,8 +207,8 @@ list/detail and the WebUI request-log page keep the same semantics.
 `0`, no prune loop, `Prune` is a no-op).
 
 **Permissions.** The key needs both **write** on the topic and **`ModifyIndex`** (control
-plane). Provide it via `-request-log-config-file`, not inline, to keep it off the process
-command line.
+plane). Put it in the 0600 YAML configuration file's `integrations.request-log.config` nested
+section or the `AIGATE_REQUEST_LOG_CONFIG` environment variable, not on the command line.
 
 The implementation uses `tencentcloud-sdk-go` (the generic cloud API SDK, not the
 CLS-only SDK) for `DescribeIndex` / `ModifyIndex` / `SearchLog` / `UploadLog`. The
@@ -328,8 +329,9 @@ keys.
   are recorded as-is as JSON objects, including custom headers (e.g. `x-opencode-session-id`).
 - The **raw plugin config is never logged** and never put into argv display: startup logs
   only carry the implementation name. ES `password` / `api_key` and CLS `secret_key` live
-  inside that config, so **prefer `-request-log-config-file`** (a file with restricted
-  permissions) over the inline `-request-log-config` flag, which would expose secrets in
+  inside that config, so **prefer the 0600 YAML configuration file's
+  `integrations.request-log.config` nested section or the `AIGATE_REQUEST_LOG_CONFIG`
+  environment variable** over the `-request-log-config` flag, which would expose secrets in
   the process command line.
 - Bodies are captured as the client sent and saw them, except that keyword guardrail
   matches are replaced with masked fragments (`ab****om`; a value of ≤4 runes becomes
@@ -372,7 +374,7 @@ connections, and writes are idempotent by primary key `id` (`ON CONFLICT DO NOTH
 1. Create the database once manually: `CREATE DATABASE requestlog OWNER aigate;`.
 2. Set `-request-log=postgres` (or `AIGATE_REQUEST_LOG=postgres`) and
    `-request-log-config='{"dsn":"postgres://aigate:password@127.0.0.1:5432/requestlog?sslmode=disable","retention_days":7}'`
-   (or `AIGATE_REQUEST_LOG_CONFIG` / `-request-log-config-file`).
+   (or `AIGATE_REQUEST_LOG_CONFIG`, or the YAML `integrations.request-log.config` nested section).
 
 Unit tests for config parsing and query building run without a live PostgreSQL. Live
 PostgreSQL integration tests are enabled by setting `AIGATE_TEST_REQUESTLOG_PG_DSN` to a
@@ -398,7 +400,7 @@ idempotent by `id`.
 1. Create the database once manually: `CREATE DATABASE requestlog DEFAULT CHARACTER SET utf8mb4;`.
 2. Set `-request-log=mysql` (or `AIGATE_REQUEST_LOG=mysql`) and
    `-request-log-config='{"dsn":"aigate:password@tcp(127.0.0.1:3306)/requestlog?charset=utf8mb4","retention_days":7}'`
-   (or `AIGATE_REQUEST_LOG_CONFIG` / `-request-log-config-file`).
+   (or `AIGATE_REQUEST_LOG_CONFIG`, or the YAML `integrations.request-log.config` nested section).
 
 Live MySQL integration tests are enabled by setting `AIGATE_TEST_REQUESTLOG_MYSQL_DSN` to a
 dedicated test database DSN (e.g. `rltest:pass@tcp(127.0.0.1:3306)/requestlog_test`); they

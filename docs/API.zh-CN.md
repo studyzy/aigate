@@ -7749,7 +7749,7 @@ aigate_alert_state{rule="error_rate"} 0
 
 ### 告警事件
 
-内置阈值评估（`-alert-config` / `-alert-config-file` 配置）复用既有带签名的 webhook
+内置阈值评估（`-alert-config` 或 YAML `cluster.alerts.config` 配置）复用既有带签名的 webhook
 事件出口，新增两种事件类型：`alert.triggered`（规则条件命中、状态机进入 active）与
 `alert.resolved`（条件恢复）。`data` 载荷只含结构化字段。告警只按全站 5m 窗口评估，
 带 `model` / `provider_model` 的规则在启动期被拒绝，因此 `model` 字段本期恒为空：
@@ -7985,14 +7985,13 @@ BidiGenerateContent 路径。上游鉴权分别用 `Authorization: Bearer <供�
 
 ### 请求日志配置
 
-请求日志是可替换实现的能力，**默认关闭**。核心只保留下面三项「如何把配置交给插件」
-的设置；JSON 内容归实现所有（见
+请求日志是可替换实现的能力，**默认关闭**。核心只保留下面两项「如何把配置交给插件」
+的设置（YAML 下为 `integrations.request-log.config` 嵌套配置）；JSON 内容归实现所有（见
 [docs/request-log.zh-CN.md](request-log.zh-CN.md)）。
 
 | Flag | 环境变量 | 默认值 | 说明 |
 |------|----------|--------|------|
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 实现名：`none` / `sqlite` / `postgres` / `mysql` / `es` / `cls`；未知名字在启动阶段拒绝。 |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给实现；非空时必须是合法 JSON 对象。 |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；ES/CLS 凭据建议放这里，避免出现在命令行。 |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | flag/env JSON 对象字符串，覆盖 YAML `integrations.request-log.config` 嵌套配置；非空时必须是合法 JSON 对象。 |
 
 核心存储 schema 未变，**不需要 SQL 迁移**。

@@ -252,9 +252,9 @@ outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-day
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
 non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, a proxy
 CA load/decrypt failure while `proxy-addr` is set, an invalid `debug-addr` (non-loopback, hostname, wildcard or malformed port), an empty `request-log`/`callback`
-name or an invalid config object/path for either or
+name or an invalid config object for either or
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
-object/path, a malformed master key, a missing master key when `-dev` is not
+object, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
 master key, a `crypto-provider` other than `international`/`gm`, an invalid
 `log-level`/`log-format`, an out-of-range
@@ -297,14 +297,11 @@ overridden still refuses to start.
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all six encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
 | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all six columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. **Put backend credentials (ES or CLS) here**, not in the inline flag or argv. |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Flag/env JSON object string overriding the YAML `integrations.request-log.config` nested config; a non-empty value must be a valid JSON object. |
 | `-callback` | `AIGATE_CALLBACK` | `none` | Log callback implementation: `none` (default, off), `langfuse` or `langfuse_otel`. An unknown name is rejected at startup. |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Flag/env JSON object string overriding the YAML `integrations.callback.config` nested config; a non-empty value must be a valid JSON object. |
 | `-memory` | `AIGATE_MEMORY` | `none` | Agent Memory (MemoryCore) integration mode: `none` (default, off) or `core`. Any other value is rejected at startup. See "MemoryCore integration". |
-| `-memory-config` | `AIGATE_MEMORY_CONFIG` | (empty) | Inline JSON object with the Core connection settings; a non-empty value must be a valid JSON object. **Never put the Core token here** — reference a credential with `credential_id`. |
-| `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | (empty) | Path to a JSON file with the Core connection settings; takes precedence over `-memory-config`. |
+| `-memory-config` | `AIGATE_MEMORY_CONFIG` | (empty) | Flag/env JSON object string overriding the YAML `integrations.memory.config` nested config; a non-empty value must be a valid JSON object. **Never put the Core token here** — reference a credential with `credential_id`. |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | (empty) | Local manifest file read once at startup to sync `transport=openapi` MCP servers (`actor=system/startup`); empty = no startup sync. The manifest is trusted configuration: whoever can write it decides outbound targets and credential bindings; startup requires an absolute path (`config.validate()` rejects a relative manifest path) and an `Lstat` regular file that is not a symlink or world-writable and whose owner matches the process euid (non-root), read under a 1 MiB bound (overage is rejected, never silently truncated). `enabled` defaults to `false` (fail-closed), so entries need an explicit `enabled: true`. |
 | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | (empty) | Trusted absolute root for local `spec_path` values (must exist, must not be a symlink or `/`, must not be world-writable). Empty = only `http(s)://` spec locations are accepted; local paths are rejected. |
@@ -312,8 +309,7 @@ overridden still refuses to start.
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever). Pruned at startup and then hourly; must be >= 0 and <= 36500. |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | Days to retain `notifications` rows (`0` = keep forever). The notification service prunes at startup and then hourly; must be >= 0 and <= 36500. |
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Allow unauthenticated access to `GET /metrics`. By default the endpoint requires an admin access token; enabling this must be paired with a private listener or ingress source restriction. See "Metrics and alerting". |
-| `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules; a non-empty value must be a valid JSON object. |
-| `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | (empty) | Path to an alert-rules JSON file; takes precedence over `-alert-config`. Rule fields out of range reject startup. |
+| `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Flag/env JSON object string overriding the YAML `cluster.alerts.config` nested config; a non-empty value must be a valid JSON object; rule fields out of range reject startup. |
 | `-log-level` | `AIGATE_LOG_LEVEL` | `info` | Process log level: `debug`, `info`, `warn` or `error` (case-sensitive); an empty or other value refuses to start. `info` and above never emit Debug; `debug` enables the 31 `Debug` call sites in production code and can noticeably increase log volume — use it briefly for troubleshooting only. See "Log output and deployment shapes". |
 | `-log-format` | `AIGATE_LOG_FORMAT` | `text` | Process log format: `text` or `json`; any other value (including empty) refuses to start. `json` (one parseable line per record) is recommended for Kubernetes log collectors and `kubectl logs`. |
 | `-log-file` | `AIGATE_LOG_FILE` | (empty) | Process log file path; empty = no file (stderr only). A non-empty value must be a regular-file path: a blank path, symlink, directory, device file or any other non-regular file, and a failure to open it, all refuse to start; a missing parent directory is created (0755) and the file is opened in append mode (0640); relative paths resolve against the process working directory, so an absolute path is recommended. When non-empty and `log-console` is `true`, logs go to both stderr and the file; set `log-console=false` for file-only output. Only one process may write a given file; built-in rotation and external logrotate are mutually exclusive. See "Log output and deployment shapes". |
@@ -326,7 +322,8 @@ overridden still refuses to start.
 
 The request-log plugin is **off by default**; the core storage schema is unchanged, so
 enabling it needs **no SQL migration**. Implementation-specific configuration (and ES
-credentials) belongs in the JSON supplied via `-request-log-config-file`, which keeps
+credentials) belongs in the `integrations.request-log.config` nested section of a mode-0600
+YAML configuration file (or the `AIGATE_REQUEST_LOG_CONFIG` environment variable), which keeps
 secrets out of the process command line — see [docs/request-log.md](request-log.md).
 
 With `-request-log=es` (`timeout` default `5s`) or `-request-log=cls` (`timeout` default
@@ -382,7 +379,7 @@ environment variable names are unchanged. Rules:
 
 - **Names**: YAML keys are dotted nested paths, e.g. `database.dsn` ↔ `-db-dsn` ↔
   `AIGATE_DB_DSN`; the environment variable remains `AIGATE_` + upper-case original key (the
-  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 64 options is
+  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 60 options is
   in the table below.
 - **Precedence**: command-line flag > environment variable > YAML file > built-in
   default, resolved independently per option.
@@ -395,9 +392,16 @@ environment variable names are unchanged. Rules:
   `crypto-provider`) are no longer accepted: startup errors point at the new path (e.g.
   `addr` → `server.addr`, `db-dsn` → `database.dsn`). `request-log-config`, `callback-config`,
   `memory-config` and `alert-config` correspond to `integrations.request-log.config`,
-  `integrations.callback.config`, `integrations.memory.config` and `cluster.alerts.config`,
-  and remain JSON object strings in YAML (not nested YAML). `config` is not a YAML key and
-  cannot appear in the file.
+  `integrations.callback.config`, `integrations.memory.config` and `cluster.alerts.config`;
+  these four `config` leaves are nested YAML mappings, serialized by the loader into JSON
+  object strings for the plugins. The flag/env override entry points (`-*-config` /
+  `AIGATE_*_CONFIG`) remain JSON object strings. `config` is not a YAML key and cannot appear
+  in the file. **Upgrade note**: the four legacy external JSON file entry points (the external
+  file-path YAML leaf under each `config` leaf, plus its old flag and environment
+  variable) are removed and no external JSON file is read; move each JSON config
+  file's content into the same YAML as an `integrations.*.config` / `cluster.alerts.config`
+  nested mapping. Old startup commands with the removed flags fail with an undefined-flag
+  error and old YAML keys fail as unknown keys — never silently ignored.
 - **Environment override**: an invalid environment variable overridden by an explicit
   command-line flag is ignored for value selection and validation; an unoverridden
   non-empty invalid environment variable still refuses startup (an empty environment
@@ -406,7 +410,7 @@ environment variable names are unchanged. Rules:
   `security.init-admin-token`, `oidc.client-secret` and `email.password` may be written in YAML,
   but prefer environment variables or command-line flags; restrict the file to mode `0600`.
 
-Complete mapping (new YAML path ↔ unchanged flag / environment variable, 64 options):
+Complete mapping (new YAML path ↔ unchanged flag / environment variable, 60 options):
 
 | YAML path | Flag | Environment variable | Type |
 | --- | --- | --- | --- |
@@ -449,18 +453,14 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 64 op
 | `security.crypto.previous-master-key` | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | string |
 | `security.crypto.migrate` | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | bool |
 | `integrations.request-log.type` | `-request-log` | `AIGATE_REQUEST_LOG` | string |
-| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | string |
-| `integrations.request-log.config-file` | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | string |
+| `integrations.request-log.config` | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | mapping (YAML) |
 | `integrations.callback.type` | `-callback` | `AIGATE_CALLBACK` | string |
-| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | string |
-| `integrations.callback.config-file` | `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | string |
+| `integrations.callback.config` | `-callback-config` | `AIGATE_CALLBACK_CONFIG` | mapping (YAML) |
 | `integrations.memory.type` | `-memory` | `AIGATE_MEMORY` | string |
-| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | string |
-| `integrations.memory.config-file` | `-memory-config-file` | `AIGATE_MEMORY_CONFIG_FILE` | string |
+| `integrations.memory.config` | `-memory-config` | `AIGATE_MEMORY_CONFIG` | mapping (YAML) |
 | `cluster.redis-url` | `-redis-url` | `AIGATE_REDIS_URL` | string |
 | `cluster.metrics-public` | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | bool |
-| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | string |
-| `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
+| `cluster.alerts.config` | `-alert-config` | `AIGATE_ALERT_CONFIG` | mapping (YAML) |
 | `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
 | `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
 | `oidc.enabled` | `-oidc-enabled` | `AIGATE_OIDC_ENABLED` | bool |
@@ -544,8 +544,10 @@ AIGate requests are rejected by Core.
 
 ### AIGate configuration
 
-Use `-memory=core` together with `-memory-config` or `-memory-config-file`. The configuration is a
-JSON object; unknown fields, trailing content and out-of-range values reject startup.
+Write `integrations.memory: {type: core, config: {...}}` in the YAML configuration file (or
+override with the `-memory-config` / `AIGATE_MEMORY_CONFIG` JSON object string). The
+configuration is a JSON object (the YAML nested mapping is serialized into a JSON object
+string by the loader); unknown fields, trailing content and out-of-range values reject startup.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
@@ -562,23 +564,25 @@ JSON object; unknown fields, trailing content and out-of-range values reject sta
 | `internal_api_key_ids` | empty | Extra AIGate API key IDs whose requests are excluded from memory injection and write-back (highest priority, cannot be overridden by `memory_bindings`). The gateway additionally auto-discovers the admin-owned key named `memory-core-llm` on every snapshot reload; list exists as an explicit safety net. |
 | `meta_timeout_ms` | `5000` | Per-request timeout for Core meta (`/v3/meta/*`) calls, `500`–`30000`. |
 
-Example `/etc/aigate/memory.json` (no plaintext token — only credential ids; per-user auto mapping with a dedicated Core admin `user_key` credential):
+Example (in the YAML configuration file; no plaintext token — only credential ids; per-user auto mapping with a dedicated Core admin `user_key` credential):
 
-```json
-{
-  "endpoint": "http://memory-core.example.com:8420",
-  "credential_id": 7,
-  "service_id": "aigate",
-  "timeout_ms": 800,
-  "char_budget": 6000,
-  "cache_ttl_seconds": 300,
-  "inject": true,
-  "extract": true,
-  "admin_user_key_credential_id": 8,
-  "auto_provision": true,
-  "internal_api_key_ids": [42],
-  "meta_timeout_ms": 5000
-}
+```yaml
+integrations:
+  memory:
+    type: core
+    config:
+      endpoint: http://memory-core.example.com:8420
+      credential_id: 7
+      service_id: aigate
+      timeout_ms: 800
+      char_budget: 6000
+      cache_ttl_seconds: 300
+      inject: true
+      extract: true
+      admin_user_key_credential_id: 8
+      auto_provision: true
+      internal_api_key_ids: [42]
+      meta_timeout_ms: 5000
 ```
 
 **1. Create the Core token credential.** The credential stores the token value
@@ -628,10 +632,9 @@ credential `id` as `admin_user_key_credential_id`. The gateway validates it at s
 **2. Start AIGate with the integration enabled.**
 
 ```bash
-bin/aigate -db-type mysql -db-dsn '<dsn>' \
+bin/aigate -config /etc/aigate/aigate.yaml \
+  -db-type mysql -db-dsn '<dsn>' \
   -master-key '<64-hex-or-base64-key>' \
-  -memory=core \
-  -memory-config-file /etc/aigate/memory.json \
   -allow-private-upstreams=true
 ```
 
@@ -718,8 +721,9 @@ skipped, while the data-plane request still succeeds (no retries). `-memory` doe
   configuration.
 - `endpoint` must be an `http(s)` root address; paths, queries, userinfo and fragments are
   rejected at startup.
-- The Core token lives only in the referenced credential (`credential_id`), never in
-  `-memory-config`/`-memory-config-file`. Use a strong random `TDAI_GATEWAY_API_KEY` and set
+- The Core token lives only in the referenced credential (`credential_id`), never in YAML
+  `integrations.memory.config` or the `AIGATE_MEMORY_CONFIG` environment variable. Use a strong
+  random `TDAI_GATEWAY_API_KEY` and set
   `V3_STRICT_ISOLATION=1` on Core so two different `sk-ag-` keys with different bindings cannot see
   each other's memory.
 
@@ -945,9 +949,11 @@ with `slog.Warn` (a failed publish skips the Fleet read entirely); the data plan
 Redis state. Use the same `redis://` / `rediss://` URL as rate limiting and routing runtime
 state.
 
-**Rules and events.** `-alert-config` takes an inline JSON object, `-alert-config-file` a
-file path (the file wins, matching request-log config precedence); both empty means the
-default rule set. Negative or zero thresholds, short/long or zero windows,
+**Rules and events.** Alert rules live in the YAML `cluster.alerts.config` nested mapping (see
+`etc/aigate.example.yaml`); `-alert-config` takes a JSON object string overriding that YAML
+config; when neither is provided the default rule set applies. Omit `cluster.alerts.config` to
+keep the default rules; write `rules: []` (or `config: {}`) to disable built-in alerting.
+Negative or zero thresholds, short/long or zero windows,
 unknown `kind`, duplicate names and invalid durations reject startup. A trigger or
 recovery emits `alert.triggered` / `alert.resolved` through the existing signed
 webhook channel, with only structured `rule`, `kind`, `value`, `threshold`, `window`,
@@ -955,10 +961,48 @@ webhook channel, with only structured `rule`, `kind`, `value`, `threshold`, `win
 no credentials, request bodies or user identifiers. Subscribe with `/admin/webhooks`
 `event_types` and inspect `/admin/webhooks/{id}/deliveries`.
 
-A copyable file with all fields and the four default rules is
-[alert-rules.example.json](alert-rules.example.json) (strict JSON, so the field explanations
-live here rather than as comments in the file). The same content as an inline
-`-alert-config` value:
+A copyable configuration with all fields and the four default rules is the
+`cluster.alerts.config` section of `etc/aigate.example.yaml` (the field explanations are
+below). The same content as a YAML nested mapping:
+
+```yaml
+cluster:
+  alerts:
+    config:
+      rules:
+        - name: error_rate
+          kind: error_rate
+          threshold: 0.05
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: latency
+          kind: latency
+          threshold: 10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: upstream_failure_rate
+          kind: upstream_failure_rate
+          threshold: 0.10
+          window: 5m
+          min_samples: 20
+          cooldown: 10m
+          model: ""
+          provider_model: ""
+        - name: slow_request
+          kind: slow_request
+          threshold: 30
+          cooldown: 5m
+          model: ""
+          provider_model: ""
+```
+
+The same content as an inline `-alert-config` value / `AIGATE_ALERT_CONFIG` environment variable (JSON object string):
 
 ```json
 {
@@ -981,17 +1025,17 @@ live here rather than as comments in the file). The same content as an inline
 | `cooldown` | string | Required and positive duration (`time.ParseDuration`, e.g. `10m`); also the leader-lock TTL. |
 | `model` / `provider_model` | string | Must stay empty: per-model filtering is not supported in this release, and a non-empty value rejects startup with `model filter is not supported`. |
 
-The four default rules, used when both flags are empty: `error_rate` threshold `0.05`
+The four default rules, used when both `-alert-config` and YAML `cluster.alerts.config` are unset: `error_rate` threshold `0.05`
 (5%), `latency` threshold `10` (seconds, P99), `upstream_failure_rate` threshold `0.10`
 (10%), all with `window: 5m`, `min_samples: 20`, `cooldown: 10m`; plus `slow_request`
 threshold `30` (seconds) with `cooldown: 5m` and no `window` / `min_samples`.
 
-To disable built-in alerting entirely, pass an explicit empty array (an empty `-alert-config`
-string would fall back to the defaults):
+To disable built-in alerting entirely, write `cluster.alerts.config: {rules: []}` (or
+`config: {}`) in the YAML configuration, or pass an explicit empty array (an empty
+`-alert-config` string would fall back to the defaults):
 
 ```bash
 aigate -alert-config '{"rules":[]}'
-aigate -alert-config-file empty-rules.json   # {"rules":[]}
 ```
 
 Alerts are evaluated against the site-wide 5m window only; per-model rule filters

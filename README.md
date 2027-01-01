@@ -412,19 +412,16 @@ to point at a YAML file (no implicit discovery).
 | `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old key for an online rotation window; requires `-master-key` and must differ from it; rotates eight encrypted columns to the current key and algorithm (provider-only switch does not start rotation) |
 | `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off: convert plaintext and legacy/old-algorithm ciphertexts to the current key and algorithm across eight columns, then exit; `failed > 0` exits non-zero (requires a master key) |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls` |
-| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON config passed verbatim to the request-log plugin |
-| `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | JSON config file path (takes precedence); put ES/CLS credentials here so they stay out of argv |
+| `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | JSON object string (flag/env) overriding the YAML `integrations.request-log.config` nested config |
 | `-callback` | `AIGATE_CALLBACK` | `none` | Log callback implementation: `none` (default, off), `langfuse` or `langfuse_otel`. An unknown name is rejected at startup. |
-| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | Inline JSON object handed verbatim to the callback plugin; a non-empty value must be a valid JSON object. |
-| `-callback-config-file` | `AIGATE_CALLBACK_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-callback-config`. **Put Langfuse credentials here**. |
+| `-callback-config` | `AIGATE_CALLBACK_CONFIG` | (empty) | JSON object string (flag/env) overriding the YAML `integrations.callback.config` nested config; a non-empty value must be a valid JSON object. |
 | `-redis-url` | `AIGATE_REDIS_URL` | (empty) | Redis URL for shared rate limiting and routing runtime state; empty = in-process |
 | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | `30` | Days to retain `mcp_tool_calls` audit rows (`0` = keep forever; must be 0–36500) |
 | `-agent-call-retention-days` | `AIGATE_AGENT_CALL_RETENTION_DAYS` | `30` | Days to retain `agent_calls` audit rows (`0` = keep forever; must be 0–36500) |
 | `-guardrail-run-retention-days` | `AIGATE_GUARDRAIL_RUN_RETENTION_DAYS` | `0` | Days to retain `guardrail_runs` rows (`0` = keep forever; must be 0–36500) |
 | `-notification-retention-days` | `AIGATE_NOTIFICATION_RETENTION_DAYS` | `90` | Days to retain `notifications` rows (`0` = keep forever; must be 0–36500) |
 | `-metrics-public` | `AIGATE_METRICS_PUBLIC` | `false` | Expose `GET /metrics` without an admin token; pair with a private listener or ingress restriction |
-| `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | Inline JSON object with built-in threshold rules |
-| `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | (empty) | Path to an alert-rules JSON file; takes precedence over `-alert-config` |
+| `-alert-config` | `AIGATE_ALERT_CONFIG` | (empty) | JSON object string (flag/env) overriding the YAML `cluster.alerts.config` nested config; built-in threshold rules |
 
 Invalid configuration is rejected at startup rather than silently defaulted.
 `-version` prints the version, commit, build time and Go version and exits; the same
