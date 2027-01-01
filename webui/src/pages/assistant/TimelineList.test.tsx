@@ -183,6 +183,35 @@ describe("TimelineList", () => {
     expect(screen.getByText("first")).toBe(node);
   });
 
+  it("renders tool status with TDesign Tag and secret card with TDesign Alert", () => {
+    render(
+      renderList(
+        [
+          {
+            id: "tc-1",
+            kind: "tool_call",
+            run_id: "run-1",
+            tool_call_id: "call-1",
+            tool_name: "aigate_keys",
+            operation: "POST /admin/keys",
+            arguments: {},
+            result: { ok: true },
+            status: "completed",
+          },
+        ],
+        {
+          secrets: [
+            { key: "run-1:call-1", runId: "run-1", toolCallId: "call-1", values: { token: "sk-ag-SECRET" } },
+          ],
+        },
+      ),
+    );
+    const toolCall = screen.getByTestId("tool-call-call-1");
+    expect(within(toolCall).getByText("Completed")).toBeTruthy();
+    expect(document.querySelector(".t-tag")).toBeTruthy();
+    expect(document.querySelector('[data-testid="secret-once-card"] .t-alert')).toBeTruthy();
+  });
+
   it("renders error item with TDesign Alert", () => {
     render(renderList([{ id: "err-1", kind: "error", run_id: "run-1", code: "rate_limited" }]));
     expect(document.querySelector(".t-alert")).toBeTruthy();

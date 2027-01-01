@@ -1,4 +1,4 @@
-import clsx from "clsx";
+import { Tag } from "tdesign-react";
 
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
@@ -36,10 +36,10 @@ const STATUS_KEY: Record<string, MessageKey> = {
   error: "assistant.tool.statusError",
 };
 
-const STATUS_TONE: Record<string, string> = {
-  requested: "bg-slate-100 text-slate-600",
-  completed: "bg-emerald-50 text-emerald-700",
-  error: "bg-red-50 text-red-700",
+const STATUS_THEME: Record<string, "default" | "success" | "danger"> = {
+  requested: "default",
+  completed: "success",
+  error: "danger",
 };
 
 /** ToolCallCard 折叠展示一次工具调用及其脱敏结果；参数/结果一律纯文本 JSON。 */
@@ -57,25 +57,24 @@ export function ToolCallCard({ call }: { call: ToolCallView }) {
       className="group overflow-hidden rounded-xl border border-line bg-surface text-xs shadow-sm"
     >
       <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2.5 px-3 py-2 font-medium text-slate-700 [&::-webkit-details-marker]:hidden">
-        <span
-          aria-hidden="true"
-          className={clsx(
-            "flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
-            STATUS_TONE[status] ?? STATUS_TONE.requested,
-          )}
-        >
-          {status === "completed" ? (
-            <CheckIcon className="h-3 w-3 shrink-0" />
-          ) : status === "error" ? (
-            <XIcon className="h-3 w-3 shrink-0" />
-          ) : (
-            <ClockIcon className="h-3 w-3 shrink-0" />
-          )}
-        </span>
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-800">{title}</span>
-        <span className={clsx("shrink-0 text-[11px]", status === "error" ? "text-red-600" : "text-slate-500")}>
+        <Tag
+          theme={STATUS_THEME[status] ?? "default"}
+          variant="light"
+          size="small"
+          className="shrink-0"
+          icon={
+            status === "completed" ? (
+              <CheckIcon className="h-3 w-3 shrink-0" />
+            ) : status === "error" ? (
+              <XIcon className="h-3 w-3 shrink-0" />
+            ) : (
+              <ClockIcon className="h-3 w-3 shrink-0" />
+            )
+          }
+        >
           {statusText}
-        </span>
+        </Tag>
         <ChevronDownIcon className="h-4 w-4 shrink-0 text-slate-400 motion-safe:transition-transform group-open:rotate-180" />
       </summary>
       <div className="space-y-3 border-t border-line px-3 py-2.5">

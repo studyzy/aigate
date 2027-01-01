@@ -110,6 +110,11 @@ describe("ApprovalCard", () => {
     expect(screen.getAllByText(/\[REDACTED\]/).length).toBeGreaterThan(0);
   });
 
+  it("renders status and risk badges with TDesign Tag", () => {
+    render(<ApprovalCard card={makeCard({ destructive: true })} onDecision={vi.fn(async () => undefined)} />);
+    expect(document.querySelector(".t-tag")).toBeTruthy();
+  });
+
   it("keeps approve disabled until required secret fields are filled and clears them after approval", async () => {
     const onDecision = vi.fn(async () => undefined);
     render(

@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
-import clsx from "clsx";
 
-import { Button } from "tdesign-react";
+import { Alert, Button, Tag } from "tdesign-react";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { ApprovalDecisionInput, TimelineItem } from "@/lib/assistantApi";
@@ -23,10 +22,10 @@ const STATUS_KEY: Record<string, MessageKey> = {
   error: "assistant.tool.statusError",
 };
 
-const STATUS_TONE: Record<string, string> = {
-  requested: "bg-slate-100 text-slate-600",
-  completed: "bg-emerald-50 text-emerald-700",
-  error: "bg-red-50 text-red-700",
+const STATUS_THEME: Record<string, "default" | "success" | "danger"> = {
+  requested: "default",
+  completed: "success",
+  error: "danger",
 };
 
 /** renderValue 把工具参数/结果渲染为纯文本 JSON（不引入 Markdown）。 */
@@ -107,8 +106,11 @@ export function SecretOnceCard({
       aria-label={t("assistant.secret.title")}
       className="rounded-xl border border-amber-300 bg-amber-50/60 p-4 shadow-sm"
     >
-      <h3 className="text-sm font-semibold text-amber-900">{t("assistant.secret.title")}</h3>
-      <p className="mt-1 text-xs text-amber-800">{t("assistant.secret.hint")}</p>
+      <Alert
+        theme="warning"
+        title={t("assistant.secret.title")}
+        message={<p className="text-xs">{t("assistant.secret.hint")}</p>}
+      />
       <div className="mt-2 space-y-2">
         {Object.entries(secretCard.values).map(([field, value]) => {
           const fieldKey = secretFieldKey(field);
@@ -199,25 +201,24 @@ export function TimelineToolCall({
       className="space-y-2 rounded-xl border border-line bg-surface px-3.5 py-3 text-xs shadow-sm"
     >
       <div className="flex items-center gap-2.5">
-        <span
-          aria-hidden="true"
-          className={clsx(
-            "flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
-            STATUS_TONE[status] ?? STATUS_TONE.requested,
-          )}
-        >
-          {status === "completed" ? (
-            <CheckIcon className="h-3 w-3 shrink-0" />
-          ) : status === "error" ? (
-            <XIcon className="h-3 w-3 shrink-0" />
-          ) : (
-            <ClockIcon className="h-3 w-3 shrink-0" />
-          )}
-        </span>
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-slate-800">{title}</span>
-        <span className={clsx("shrink-0 text-[11px]", status === "error" ? "text-red-600" : "text-slate-500")}>
+        <Tag
+          theme={STATUS_THEME[status] ?? "default"}
+          variant="light"
+          size="small"
+          className="shrink-0"
+          icon={
+            status === "completed" ? (
+              <CheckIcon className="h-3 w-3 shrink-0" />
+            ) : status === "error" ? (
+              <XIcon className="h-3 w-3 shrink-0" />
+            ) : (
+              <ClockIcon className="h-3 w-3 shrink-0" />
+            )
+          }
+        >
           {statusText}
-        </span>
+        </Tag>
       </div>
 
       {approval?.card ? (
@@ -245,9 +246,9 @@ export function TimelineToolCall({
       ) : null}
 
       {showLostHint ? (
-        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          {t("assistant.secret.lostHint")}
-        </p>
+        <div role="status">
+          <Alert theme="warning" className="text-xs" message={t("assistant.secret.lostHint")} />
+        </div>
       ) : null}
 
       <details className="group rounded-lg border border-line bg-surface">
