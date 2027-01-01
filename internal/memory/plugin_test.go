@@ -142,6 +142,84 @@ func messageContents(t *testing.T, body map[string]any) []memory.Message {
 	return messages
 }
 
+// staticUserMappingStore 是 memory.UserMappingStore 的静态测试实现。
+type staticUserMappingStore struct {
+	mappings []memory.UserMapping
+}
+
+func (s staticUserMappingStore) ListUserMappings(context.Context) ([]memory.UserMapping, error) {
+	return s.mappings, nil
+}
+
+// TestDeliverWritesUserAutoMappedIdentity 验证写侧按事件 UserID 自动映射身份回流，
+// 且内部专用 LLM key 即使携带属主 UserID 也被排除、0 次写请求。
+func TestDeliverWritesUserAutoMappedIdentity(t *testing.T) {
+	t.Run("auto mapped owner", func(t *testing.T) {
+		allowPrivateUpstreamsForTest(t)
+		server, rec := newTestCoreOK(t)
+		cfg := testConfig(t, server.URL, 2000)
+		eng := memory.NewBindingEngine(memoryTestStore{}, time.Hour,
+			memory.WithUserMappingStore(staticUserMappingStore{mappings: []memory.UserMapping{{
+				OwnerUserID:  3,
+				MemoryUserID: "mu-study",
+				TeamID:       "team-s",
+				AgentID:      "agt-s",
+			}}}))
+		if err := eng.Start(); err != nil {
+			t.Fatalf("start binding engine: %v", err)
+		}
+		t.Cleanup(eng.Stop)
+		plugin := memory.NewPlugin(memory.NewClient(cfg, nil), eng, cfg)
+
+		event := newEventFor(50)
+		event.UserID = 3
+		if err := plugin.Deliver(context.Background(), []callback.Event{event}); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		if rec.len() != 2 {
+			t.Fatalf("Core 请求数 = %d，want 2", rec.len())
+		}
+		l0, skill := rec.at(0), rec.at(1)
+		if l0.Path != "/v3/conversation/add" || skill.Path != "/v3/skill/conversation/add" {
+			t.Fatalf("写请求路径 = %s, %s", l0.Path, skill.Path)
+		}
+		for name, body := range map[string]map[string]any{"L0": l0.Body, "Skill": skill.Body} {
+			if body["user_id"] != "mu-study" || body["team_id"] != "team-s" || body["agent_id"] != "agt-s" {
+				t.Errorf("%s 身份字段不符：%v", name, body)
+			}
+		}
+	})
+
+	t.Run("internal llm key excluded", func(t *testing.T) {
+		allowPrivateUpstreamsForTest(t)
+		server, rec := newTestCoreOK(t)
+		cfg := testConfig(t, server.URL, 2000)
+		eng := memory.NewBindingEngine(memoryTestStore{}, time.Hour,
+			memory.WithUserMappingStore(staticUserMappingStore{mappings: []memory.UserMapping{{
+				OwnerUserID:  50,
+				MemoryUserID: "mu-other",
+				TeamID:       "team-o",
+				AgentID:      "agt-o",
+			}}}),
+			memory.WithInternalKeyResolver(func(context.Context) ([]uint, error) {
+				return []uint{60}, nil
+			}))
+		if err := eng.Start(); err != nil {
+			t.Fatalf("start binding engine: %v", err)
+		}
+		t.Cleanup(eng.Stop)
+		p := memory.NewPlugin(memory.NewClient(cfg, nil), eng, cfg)
+		event := newEventFor(60)
+		event.UserID = 50
+		if err := p.Deliver(context.Background(), []callback.Event{event}); err != nil {
+			t.Fatalf("Deliver: %v", err)
+		}
+		if rec.len() != 0 {
+			t.Fatalf("内部专用 key 不应写 Core，实得 %d 次请求", rec.len())
+		}
+	})
+}
+
 // TestDeliverWritesL0ThenSkill 验证单事件先写 L0 再写 Skill，并携带隔离字段与 space_id。
 func TestDeliverWritesL0ThenSkill(t *testing.T) {
 	server, rec := newTestCoreOK(t)

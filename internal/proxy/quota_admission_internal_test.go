@@ -270,7 +270,7 @@ func TestReserveTargetModelReplacementAndHeartbeat(t *testing.T) {
 		if stop == nil {
 			t.Fatal("heartbeat was not started when fallback added the first reservation")
 		}
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 	})
 
 	t.Run("replaces only model daily reservation", func(t *testing.T) {
@@ -363,7 +363,7 @@ func TestReserveTargetModelReplacementAndHeartbeat(t *testing.T) {
 			}
 		}
 
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 		if got := quotaReservationStatus(t, store, general.ID); got != model.QuotaReservationReleased {
 			t.Fatalf("general status after refund = %q, want released", got)
 		}

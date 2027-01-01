@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -38,6 +39,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/callback"
 	"github.com/tencentcloud/aigate/internal/config"
 	"github.com/tencentcloud/aigate/internal/crypto"
+	"github.com/tencentcloud/aigate/internal/debugsrv"
 	"github.com/tencentcloud/aigate/internal/event"
 	"github.com/tencentcloud/aigate/internal/finops"
 	"github.com/tencentcloud/aigate/internal/guardrail"
@@ -80,6 +82,11 @@ func hasVersionFlag(args []string) bool {
 		}
 	}
 	return false
+}
+
+// memoryProvisionerEnabled 判断是否应构造并启动按用户开通器：仅 -memory=core 且显式开启 auto_provision 时启用。
+func memoryProvisionerEnabled(cfg *config.Config, memCfg memory.Config) bool {
+	return cfg != nil && cfg.Memory == "core" && memCfg.AutoProvision
 }
 
 // gatewayFeatures 是 GET /version 暴露的可选能力开关，供前端隐藏未启用的入口。
@@ -167,8 +174,13 @@ func run() error {
 	// SSRF 策略：生产默认拒绝私网/回环上游（配置默认 false）；-dev 下默认 true，
 	// 显式 -allow-private-upstreams=true 才放行本地与内网自建模型服务。
 	provider.SetAllowPrivateUpstreams(cfg.AllowPrivateUpstreams)
+	// 上游连接池参数必须在 proxyHandler 创建及任何上游调用（首次求值共享 Transport）之前配置。
+	provider.ConfigureUpstreamPool(provider.UpstreamPoolOptions{
+		MaxIdleConnsPerHost: cfg.UpstreamMaxIdleConnsPerHost,
+		HTTP2:               cfg.UpstreamHTTP2,
+	})
 
-	store, err := model.Open(cfg.DBType, cfg.DBDSN)
+	store, err := model.Open(cfg.DBType, cfg.DBDSN, time.Duration(cfg.LogSlowSQLThresholdMS)*time.Millisecond)
 	if err != nil {
 		return err
 	}
@@ -262,8 +274,9 @@ func run() error {
 	// Memory 集成：-memory=core 时校验 Core 凭据（不打印明文）、构造实时 TokenFunc、
 	// 创建 Client 并启动绑定快照引擎；-memory=none 不构造/启动任何记忆组件，保持既有行为。
 	var (
-		memoryClient     *memory.Client
-		memoryBindingEng *memory.BindingEngine
+		memoryClient      *memory.Client
+		memoryBindingEng  *memory.BindingEngine
+		memoryProvisioner *memory.Provisioner
 	)
 	if cfg.Memory == "core" {
 		var tokenFunc memory.TokenFunc
@@ -282,13 +295,68 @@ func run() error {
 			}
 		}
 		memoryClient = memory.NewClient(memCfg, tokenFunc)
+
+		// 管理员 user_key 实时解析：凭据轮换/禁用无需重启，禁止缓存明文快照。
+		adminUserKeyToken := func(ctx context.Context) (string, error) {
+			return model.ResolveCredentialSecret(ctx, store, memCfg.AdminUserKeyCredentialID)
+		}
+		metaClient := memory.NewMetaClient(memCfg, tokenFunc)
+
+		engineOpts := make([]memory.EngineOption, 0, 2)
+		if memCfg.AutoProvision {
+			sysKey, err := adminUserKeyToken(context.Background())
+			if err != nil {
+				return fmt.Errorf("resolve memory admin user key credential %d: %w", memCfg.AdminUserKeyCredentialID, err)
+			}
+			if sysKey == "" {
+				return fmt.Errorf("resolve memory admin user key credential %d: credential is empty", memCfg.AdminUserKeyCredentialID)
+			}
+			// 启动期只读校验：确认该 user_key 有效且为 system_admin，避免开通时才发现权限不足。
+			verifyCtx, cancelVerify := context.WithTimeout(context.Background(), 10*time.Second)
+			verifyErr := verifyMemoryAdminUserKey(verifyCtx, metaClient, sysKey)
+			cancelVerify()
+			if verifyErr != nil {
+				return verifyErr
+			}
+			engineOpts = append(engineOpts, memory.WithUserMappingStore(memoryUserMappingStore{store: store}))
+			// memoryProvisioner 在下方构造；闭包内延迟读取局部变量，未初始化完成前安全跳过。
+			engineOpts = append(engineOpts, memory.WithUnmappedOwnerHook(func(id uint) {
+				if memoryProvisioner != nil {
+					memoryProvisioner.Enqueue(id)
+				}
+			}))
+		}
+		// 内部专用 LLM key 排除与 AutoProvision 解耦：仅 core 模式即排除 memory-core-llm 与显式配置的 key。
+		internalAPIKeyIDs := append([]uint(nil), memCfg.InternalAPIKeyIDs...)
+		engineOpts = append(engineOpts, memory.WithInternalKeyResolver(func(ctx context.Context) ([]uint, error) {
+			ids, err := listInternalMemoryLLMKeys(ctx, store)
+			if err != nil {
+				return nil, err
+			}
+			return append(ids, internalAPIKeyIDs...), nil
+		}))
+
 		// Memory 身份绑定引擎：全进程唯一实例。首次加载失败必须拒绝启动，
 		// 否则绑定快照长期为空且后台 TTL 刷新不会运行。
-		memoryBindingEng = memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second)
+		memoryBindingEng = memory.NewBindingEngine(memoryBindingStore{store: store}, 30*time.Second, engineOpts...)
 		if err := memoryBindingEng.Start(); err != nil {
 			return fmt.Errorf("start memory binding engine: %w", err)
 		}
 		defer memoryBindingEng.Stop()
+
+		// auto_provision=false 时不构造、不启动开通器：避免任何 Core meta 请求与 pending 占位行，
+		// 同时保持 memoryProvisioner 为 nil 使新增用户 hook 不挂载。
+		if memoryProvisionerEnabled(cfg, memCfg) {
+			memoryProvisioner = memory.NewProvisioner(memCfg, memory.ProvisionerDeps{
+				Meta:           metaClient,
+				Dir:            memoryUserDirectory{store: store},
+				Repo:           memoryUserMappingRepo{store: store},
+				AdminUserKeyFn: adminUserKeyToken,
+				Reload:         memoryBindingEng.Reload,
+			})
+			memoryProvisioner.Start()
+			addCleanup(func(ctx context.Context) { memoryProvisioner.Stop(ctx) })
+		}
 	}
 	// 运行记录保留期（0 = 不清理）；保留期 > 0 时启动即清一次，此后每小时一次。
 	// stop 由 defer 调用，保证任何返回路径都不留下操作已关闭 store 的 goroutine。
@@ -318,20 +386,24 @@ func run() error {
 
 	// 通知服务：站内通知落库与邮件异步投递（保留期 <= 0 表示不清理历史通知）。
 	// 须在告警评估器启动前装配为默认实例，否则启动首轮告警不会产生通知。
-	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour)
+	smtpCfg := notify.SMTPConfig{
+		Host:          cfg.SMTPHost,
+		Port:          cfg.SMTPPort,
+		Username:      cfg.SMTPUsername,
+		Password:      cfg.SMTPPassword,
+		From:          cfg.SMTPFrom,
+		Security:      cfg.SMTPSecurity,
+		PublicBaseURL: cfg.PublicBaseURL,
+	}
+	notifySvc := notify.NewService(store, time.Duration(cfg.NotificationRetentionDays)*24*time.Hour, smtpCfg)
 	notifySvc.Start()
 	notify.SetDefault(notifySvc)
 	addCleanup(func(ctx context.Context) {
 		notify.SetDefault(nil)
 		notifySvc.Stop(ctx)
 	})
-	// 启动日志只报告邮件是否可用；读取失败按未配置处理，绝不打印 SMTP 密码。
-	smtpCfg, err := store.GetSMTPSettings(context.Background())
-	if err != nil {
-		logger.Warn("notification smtp settings unavailable; treating email as unconfigured", "error", err)
-		smtpCfg = nil
-	}
-	logger.Info("notification email state", "smtp_configured", notify.SMTPConfigured(smtpCfg))
+	// 启动日志只报告邮件是否可用，绝不打印 SMTP 密码。
+	logger.Info("notification email state", "smtp_configured", notify.SMTPConfigured(&smtpCfg))
 
 	// 请求日志插件：装载原始配置（可能含 ES 凭据，绝不打印）、按名选择实现、启动异步写入器。
 	// none 与其它实现走同一条 Open 路径；未知实现名由 Open 附上可用实现清单后拒绝启动。
@@ -480,7 +552,7 @@ func run() error {
 	if redisClient != nil {
 		rl = ratelimit.NewWithClient(redisClient)
 	} else {
-		logger.Warn("redis is not configured; rate limits are enforced per instance only")
+		logger.Info("redis is not configured; rate limits are enforced per instance only")
 		rl = ratelimit.NewMemory()
 	}
 	defer rl.Close()
@@ -530,9 +602,6 @@ func run() error {
 	// 由根兜底 handler 按匹配到的 pattern 分发，具体 pattern 仍由根 mux 优先接管。
 	batchAliases := http.NewServeMux()
 	proxyHandler.RegisterBatchProviderAliases(batchAliases)
-	// 路由策略目录与预览由数据面实现、管理面暴露：在此桥接，避免管理面依赖数据面内部结构。
-	admin.SetServiceModelStrategies(proxyHandler)
-	admin.SetServiceModelPreviewer(proxyHandler)
 	// MCP 网关：在 proxy.NewHandler 之后装配，注册表、下游路由与审计写入器始终装配；
 	// 没有登记任何 MCP 服务器时只是空注册表，不影响既有数据面。
 	// 管理面路由由下方在管理助手 Runtime 就绪后统一经 admin.Register 注册，同时传入护栏引擎、
@@ -541,10 +610,33 @@ func run() error {
 	// Memory 绑定刷新回调仅在 -memory=core 时经 adminOpts 以 WithMemoryBindingChanged 注入，
 	// 使绑定写操作即时刷新快照；-memory=none 不注入任何记忆装配项。
 	agw := agentgw.NewGateway(store)
-	// 代理启用状态随 adminOpts 一并传给受限工具 mux 与主 mux 两次注册，避免任一处漏掉。
-	adminOpts := []admin.RegisterOption{admin.WithAgentProxyEnabled(cfg.ProxyAddr != "")}
+	// 代理启用状态与路由策略能力随 adminOpts 一并传给受限工具 mux 与主 mux 两次注册，避免任一处漏掉。
+	// 路由策略目录与预览由数据面实现、管理面经 RegisterOption 桥接，避免管理面依赖数据面内部结构。
+	adminOpts := []admin.RegisterOption{
+		admin.WithAgentProxyEnabled(cfg.ProxyAddr != ""),
+		admin.WithRouterStrategies(proxyHandler),
+		admin.WithRouterPreviewer(proxyHandler),
+		admin.WithSMTP(smtpCfg),
+	}
 	if memoryBindingEng != nil {
 		adminOpts = append(adminOpts, admin.WithMemoryBindingChanged(memoryBindingEng.Reload))
+	}
+	if memoryProvisioner != nil {
+		adminOpts = append(adminOpts, admin.WithMemoryUserCreated(memoryProvisioner.Enqueue))
+	}
+	userapiOpts := []userapi.Option{
+		userapi.WithAgentIconsProvider(agentUAEng.Profiles),
+		userapi.WithOIDC(userapi.OIDCConfig{
+			Enabled:       cfg.OIDCEnabled,
+			IssuerURL:     cfg.OIDCIssuerURL,
+			ClientID:      cfg.OIDCClientID,
+			ClientSecret:  cfg.OIDCClientSecret,
+			DisplayName:   cfg.OIDCDisplayName,
+			PublicBaseURL: cfg.PublicBaseURL,
+		}),
+	}
+	if memoryProvisioner != nil {
+		userapiOpts = append(userapiOpts, userapi.WithUserCreatedHook(memoryProvisioner.Enqueue))
 	}
 	gw, err := registerMCPGateway(context.Background(), mux, store, billingSource, reader, cfg, eng, agentContextEng, agw, agentUAEng, adminOpts...)
 	if err != nil {
@@ -569,7 +661,7 @@ func run() error {
 	restrictedAdminMux := http.NewServeMux()
 	admin.Register(restrictedAdminMux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, adminOpts...)
 	restrictedUserMux := http.NewServeMux()
-	userapi.Register(restrictedUserMux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
+	userapi.Register(restrictedUserMux, store, loginLimiter, userapiOpts...)
 	toolHandler := assistant.NewRestrictedMux(catalog, restrictedAdminMux, restrictedUserMux)
 	rt, err := assistant.NewRuntime(assistant.RuntimeDeps{
 		Store:        store,
@@ -594,9 +686,9 @@ func run() error {
 	usageWorker.Start()
 	addCleanup(func(ctx context.Context) { usageWorker.Stop(ctx) })
 	admin.Register(mux, store, billingSource, reader, gw, eng, agw, agentContextEng, agentUAEng, append(adminOpts, admin.WithAssistant(rt.Service))...)
-	userapi.Register(mux, store, loginLimiter, userapi.WithAgentIconsProvider(agentUAEng.Profiles))
+	userapi.Register(mux, store, loginLimiter, userapiOpts...)
 
-	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底分发供应商前缀的批处理别名与 Files 路由，
+	// 管控 WebUI：静态资源挂在 /ui/，根路径跳转过去；根兜底分发供应商前缀的批处理别名、Files 与 Tools 路由，
 	// 其余未匹配路径保持 404。
 	mux.Handle("/ui/", webui.Handler())
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -609,6 +701,9 @@ func run() error {
 			return
 		}
 		if proxyHandler.HandleFilesPrefixed(w, r) {
+			return
+		}
+		if proxyHandler.HandleToolsPrefixed(w, r) {
 			return
 		}
 		http.NotFound(w, r)
@@ -642,6 +737,14 @@ func run() error {
 		}
 		// http.Server.Shutdown 不跟踪也不关闭 hijack 的连接：注册回调在停机时关闭在途隧道与 inspect 连接。
 		proxySrv.RegisterOnShutdown(agentProxy.Close)
+	}
+	debugSrv, err := debugsrv.Start(cfg.DebugAddr)
+	if err != nil {
+		return fmt.Errorf("start debug server: %w", err)
+	}
+	if debugSrv != nil {
+		addCleanup(func(ctx context.Context) { _ = debugSrv.Shutdown(ctx) })
+		logger.Info("pprof debug server listening", "addr", debugSrv.Addr())
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -747,6 +850,10 @@ func run() error {
 	// 排空 Memory 回流事件：按同一停机预算在观测回调之后调用；未启用时不执行。
 	if memoryDispatcher != nil {
 		memoryDispatcher.Stop(shutdownCtx)
+	}
+	// 停止 Memory 按用户开通器：与上面组件共用同一停机预算，且早于 store.Close。
+	if memoryProvisioner != nil {
+		memoryProvisioner.Stop(shutdownCtx)
 	}
 	// 评估循环停止后才能卸载事件投递器，否则最后一轮 alert 事件会落到 no-op 出口。
 	eval.Stop(shutdownCtx)
@@ -937,6 +1044,28 @@ func (s memoryBindingStore) ListBindings(ctx context.Context) ([]memory.Binding,
 		})
 	}
 	return bindings, nil
+}
+
+// verifyMemoryAdminUserKey 通过只读 auth/verify 校验 sysKey 是有效的 system_admin user_key。
+// auth/verify 只校验 Layer 1 Bearer（由 MetaClient 的 tokenFunc 注入），不携带 x-tdai-user-key。
+func verifyMemoryAdminUserKey(ctx context.Context, metaClient *memory.MetaClient, sysKey string) error {
+	data, err := metaClient.PostMeta(ctx, "/v3/meta/auth/verify", map[string]any{"user_key": sysKey}, "")
+	if err != nil {
+		return fmt.Errorf("verify memory admin user key: %w", err)
+	}
+	var parsed struct {
+		Valid bool `json:"valid"`
+		User  struct {
+			UserType string `json:"user_type"`
+		} `json:"user"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return fmt.Errorf("decode memory auth/verify response: %w", err)
+	}
+	if !parsed.Valid || parsed.User.UserType != "system_admin" {
+		return errors.New("memory admin_user_key_credential_id does not reference a system_admin user key")
+	}
+	return nil
 }
 
 // registerMCPGateway 装配 MCP/Agent 网关并注册其运行时路由，返回 MCP Gateway 供停机排空。

@@ -26,6 +26,58 @@ import (
 	"github.com/tencentcloud/aigate/internal/memory"
 )
 
+// TestInjectorApplyForUserAutoMapping 验证读侧按 (apiKeyID, ownerUserID) 自动映射身份注入，
+// 且 ownerUserID=0 的旧 Apply 不会误用用户映射改写请求。
+func TestInjectorApplyForUserAutoMapping(t *testing.T) {
+	allowPrivateUpstreamsForTest(t)
+	server, rec := newTestCoreWithHandler(t, readCoreDataHandler(map[string]string{
+		"/v3/core/read": `{"content":"AUTO_USER_L3"}`,
+	}))
+	cfg := testConfig(t, server.URL, 2000)
+	eng := memory.NewBindingEngine(&mutableBindingStore{}, time.Hour,
+		memory.WithUserMappingStore(userMappingStoreStub{rows: []memory.UserMapping{{
+			OwnerUserID:  3,
+			MemoryUserID: "mu-study",
+			TeamID:       "team-s",
+			AgentID:      "agt-s",
+		}}}),
+	)
+	if err := eng.Start(); err != nil {
+		t.Fatalf("start binding engine: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+	inj := memory.NewInjector(memory.NewClient(cfg, nil), eng, cfg)
+
+	body := injectionChatBody()
+	if !inj.ApplyForUser("chat.completions", body, 50, 3, "sess-auto") {
+		t.Fatal("ApplyForUser 自动映射应返回 true")
+	}
+	if sys := chatSystemText(t, body); !strings.Contains(sys, "<aigate_memory_context>") || !strings.Contains(sys, "AUTO_USER_L3") {
+		t.Fatalf("system 未包含记忆上下文块: %q", sys)
+	}
+	if rec.len() == 0 || rec.at(0).Body["user_id"] != "mu-study" {
+		t.Fatalf("Core 读请求 user_id 应为 mu-study，实得: %+v", rec.at(0).Body)
+	}
+
+	// 同 key 当 ownerUserID=0（旧 Apply 委托路径）时无手工绑定与用户映射，不改写。
+	legacyBody := injectionChatBody()
+	if inj.Apply("chat.completions", legacyBody, 50, "sess-auto-legacy") {
+		t.Fatal("ownerUserID=0 的旧 Apply 不应命中用户映射")
+	}
+	if sys := chatSystemText(t, legacyBody); sys != "base" {
+		t.Fatalf("旧 Apply 不应改写 system: %q", sys)
+	}
+}
+
+// userMappingStoreStub 是 memory.UserMappingStore 的静态测试实现。
+type userMappingStoreStub struct {
+	rows []memory.UserMapping
+}
+
+func (s userMappingStoreStub) ListUserMappings(context.Context) ([]memory.UserMapping, error) {
+	return s.rows, nil
+}
+
 // jsonStringLiteral 把字符串编码为 JSON 字符串字面量（用于拼 mock Core 响应）。
 func jsonStringLiteral(t *testing.T, s string) string {
 	t.Helper()

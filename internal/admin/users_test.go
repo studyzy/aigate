@@ -22,9 +22,47 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/auth"
 	"github.com/tencentcloud/aigate/internal/model"
 )
+
+// TestCreateUserTriggersMemoryHook 断言创建启用用户成功后触发回调且 userID 正确，禁用用户不触发。
+func TestCreateUserTriggersMemoryHook(t *testing.T) {
+	got := make(chan uint, 8)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithMemoryUserCreated(func(id uint) {
+		got <- id
+	}))
+
+	status, body := doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username": "hook-alice",
+		"email":    "hook-alice@example.com",
+		"password": "secret123",
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	created := mustDecode[userResp](t, body)
+	select {
+	case id := <-got:
+		if id != created.ID {
+			t.Fatalf("hook userID = %d, want %d", id, created.ID)
+		}
+	default:
+		t.Fatal("memory user hook was not called for enabled user")
+	}
+
+	status, body = doRequest(t, srv, http.MethodPost, "/admin/users", adminToken, map[string]any{
+		"username": "hook-disabled",
+		"email":    "hook-disabled@example.com",
+		"password": "secret123",
+		"enabled":  false,
+	})
+	assertStatus(t, status, http.StatusCreated, body)
+	select {
+	case id := <-got:
+		t.Fatalf("unexpected hook call for disabled user: %d", id)
+	default:
+	}
+}
 
 // TestCreateUser_Roles 覆盖创建不返回 token、角色默认与显式取值、非法角色 400。
 func TestCreateUser_Roles(t *testing.T) {

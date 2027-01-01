@@ -69,12 +69,6 @@ func (task8Strategies) DeriveTargets(_ context.Context, strategy, raw string) ([
 	return cfg.Targets, true, nil
 }
 
-func withTask8Strategies(t *testing.T) {
-	t.Helper()
-	admin.SetServiceModelStrategies(task8Strategies{})
-	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
-}
-
 // task8AuditCount 统计指定资源与动作的审计行数。
 func task8AuditCount(t *testing.T, store *model.Store, resourceType, action string) int64 {
 	t.Helper()
@@ -181,8 +175,7 @@ BEGIN SELECT RAISE(ABORT, 'forced ai_model update failure'); END`)
 
 // [8.6] 导入下游模型：创建 + 派生候选边同步同事务。
 func TestTask8_ImportServiceModelCreateIsAtomic(t *testing.T) {
-	withTask8Strategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(task8Strategies{}))
 	upstream := createModel(t, srv, token, "up-derived", model.ModelTypeOpenAI)
 	task8ExecSQL(t, store, `CREATE TRIGGER t8_block_target_insert BEFORE INSERT ON ai_model_targets
 BEGIN SELECT RAISE(ABORT, 'forced target insert failure'); END`)
@@ -209,7 +202,6 @@ BEGIN SELECT RAISE(ABORT, 'forced target insert failure'); END`)
 
 // [8.7] dry-run 自动路由实例规划必须考虑库内别名与 payload 已计划别名。
 func TestTask8_ImportDryRunAutoServiceModelAliasConflict(t *testing.T) {
-	withTask8Strategies(t)
 	payload := func(dryRun bool) map[string]any {
 		return map[string]any{
 			"dry_run": dryRun,
@@ -225,7 +217,7 @@ func TestTask8_ImportDryRunAutoServiceModelAliasConflict(t *testing.T) {
 	}
 
 	t.Run("planned alias", func(t *testing.T) {
-		srv, _, token := newAdminServer(t)
+		srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(task8Strategies{}))
 		dry, _ := runImport(t, srv, token, payload(true))
 		if d := findSkippedDetail(dry, "service_model", "acme/m-alias"); d == nil || d.Message == "" {
 			t.Fatalf("dry run details = %+v, want skipped auto service model", dry.Details)
@@ -242,7 +234,7 @@ func TestTask8_ImportDryRunAutoServiceModelAliasConflict(t *testing.T) {
 	})
 
 	t.Run("stored alias", func(t *testing.T) {
-		srv, _, token := newAdminServer(t)
+		srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(task8Strategies{}))
 		status, raw := doRequest(t, srv, http.MethodPost, "/admin/service-models", token, map[string]any{
 			"name": "stored-with-alias", "aliases": []string{"acme/m-alias"},
 			"routing_strategy": "decision", "routing_strategy_args": "{}",
@@ -305,8 +297,7 @@ BEGIN SELECT RAISE(ABORT, 'forced api key update failure'); END`)
 
 // [8.11] 服务模型端点：创建/更新与派生候选边同步同事务，失败时不留未审计的已落库变更。
 func TestTask8_ServiceModelEndpointsAreAtomic(t *testing.T) {
-	withTask8Strategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(task8Strategies{}))
 	upstream := createModel(t, srv, token, "up-atomic", model.ModelTypeOpenAI)
 	derivedArgs := `{"targets":[` + itoa(upstream) + `]}`
 

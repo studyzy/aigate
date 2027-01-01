@@ -27,7 +27,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
@@ -348,12 +347,12 @@ func normalizedEffortLevels(row map[string]json.RawMessage) []string {
 		valid := []string{}
 		for _, level := range values {
 			level = strings.ToLower(strings.TrimSpace(level))
-			if level != "" && model.ValidateEffortLevels([]string{level}) == "" {
+			if level != "" && protocol.ValidateEffortLevels([]string{level}) == "" {
 				valid = append(valid, level)
 			}
 		}
 		if len(valid) > 0 {
-			return model.SplitEffortLevels(model.JoinEffortLevels(valid))
+			return protocol.SplitEffortLevels(protocol.JoinEffortLevels(valid))
 		}
 	}
 	return nil

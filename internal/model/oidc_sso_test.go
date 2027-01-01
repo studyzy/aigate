@@ -15,51 +15,11 @@ package model_test
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/tencentcloud/aigate/internal/crypto"
 	"github.com/tencentcloud/aigate/internal/model"
 )
-
-func TestOIDCSettingsEncryptAndDecryptSecret(t *testing.T) {
-	t.Cleanup(func() { _ = crypto.Configure("", "") })
-	if err := crypto.Configure(strings.Repeat("ab", 32), ""); err != nil {
-		t.Fatal(err)
-	}
-	store := newTestStore(t)
-	ctx := context.Background()
-	sealed, err := crypto.Seal("s3cret")
-	if err != nil {
-		t.Fatal(err)
-	}
-	updated, err := store.UpdateSettings(ctx, map[string]any{
-		"oidc_enabled": true, "oidc_issuer_url": "https://idp.example.com",
-		"oidc_client_id": "cid", "oidc_client_secret": sealed,
-		"oidc_display_name": "Corp SSO", "public_base_url": "https://aigate.example.com",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !updated.OIDCEnabled || updated.OIDCIssuerURL != "https://idp.example.com" ||
-		updated.OIDCClientID != "cid" || updated.OIDCDisplayName != "Corp SSO" {
-		t.Fatalf("settings not saved: %+v", updated)
-	}
-	// UpdateSettings 是原样写库：调用方（管理端）已传入密文，读出应原样是密文且不含明文。
-	if strings.Contains(updated.OIDCClientSecret, "s3cret") || updated.OIDCClientSecret != sealed {
-		t.Fatal("stored secret must be the sealed ciphertext")
-	}
-	got, err := store.GetOIDCSettings(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !got.Enabled || got.IssuerURL != "https://idp.example.com" || got.ClientID != "cid" ||
-		got.ClientSecret != "s3cret" || got.DisplayName != "Corp SSO" ||
-		got.PublicBaseURL != "https://aigate.example.com" {
-		t.Fatalf("GetOIDCSettings = %+v", got)
-	}
-}
 
 func TestOIDCLoginStateSingleUseAndExpiry(t *testing.T) {
 	t.Parallel()

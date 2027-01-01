@@ -51,8 +51,8 @@ type Store struct {
 	dialect Dialect
 }
 
-// Open 按类型打开数据库连接。
-func Open(dbType, dsn string) (*Store, error) {
+// Open 按类型打开数据库连接。slowSQLThreshold 可选指定慢 SQL 日志阈值（缺省 200ms；传 0 关闭慢 SQL 日志）。
+func Open(dbType, dsn string, slowSQLThreshold ...time.Duration) (*Store, error) {
 	var dialector gorm.Dialector
 	switch dbType {
 	case DBTypeSQLite:
@@ -64,7 +64,7 @@ func Open(dbType, dsn string) (*Store, error) {
 	default:
 		return nil, fmt.Errorf("unsupported db type %q", dbType)
 	}
-	db, err := gorm.Open(dialector, openConfig(dbType))
+	db, err := gorm.Open(dialector, openConfig(dbType, slowSQLThreshold...))
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -78,9 +78,9 @@ func Open(dbType, dsn string) (*Store, error) {
 
 // openConfig 返回 GORM 配置：PostgreSQL 族把 GORM 自动时间统一为 UTC（timestamp 列只存墙上时钟），
 // openGauss 改写 GORM 的 ON CONFLICT 子句。
-func openConfig(dbType string) *gorm.Config {
+func openConfig(dbType string, slowSQLThreshold ...time.Duration) *gorm.Config {
 	cfg := &gorm.Config{
-		Logger: newDBLogger(),
+		Logger: newDBLogger(slowSQLThreshold...),
 		// TranslateError 把驱动级错误翻译成 gorm 的可判定哨兵（如 gorm.ErrDuplicatedKey）。
 		// 没有它，唯一键冲突只是一句 "UNIQUE constraint failed" 文本，调用方无法与真正的
 		// 故障区分，只能一律按 ERROR 处理（response_states 的重复落库即依赖该判定）。
@@ -102,9 +102,14 @@ func openConfig(dbType string) *gorm.Config {
 // newDBLogger 构造 GORM 日志器：警告级别、忽略 record-not-found 噪声，并开启
 // ParameterizedQueries —— 只打印占位符 SQL、不做参数回填，避免密钥类明文（api_key /
 // credential secrets / webhook secret）随失败语句或慢查询进入日志。
-func newDBLogger() gormlogger.Interface {
+// slowSQLThreshold 缺省 200ms；显式传 0 时关闭慢 SQL 日志（GORM SlowThreshold=0 原生语义）。
+func newDBLogger(slowSQLThreshold ...time.Duration) gormlogger.Interface {
+	threshold := 200 * time.Millisecond
+	if len(slowSQLThreshold) > 0 {
+		threshold = slowSQLThreshold[0]
+	}
 	return gormlogger.New(logger.NewStdLogger(logger.LevelWarn), gormlogger.Config{
-		SlowThreshold:             200 * time.Millisecond,
+		SlowThreshold:             threshold,
 		LogLevel:                  gormlogger.Warn,
 		IgnoreRecordNotFoundError: true,
 		ParameterizedQueries:      true,
@@ -168,6 +173,7 @@ var autoMigrateModels = []any{
 	&GuardrailRun{},
 	&AgentContextPolicy{},
 	&MemoryBinding{},
+	&MemoryUserMapping{},
 	&AIModelTarget{},
 	&APIKeyServiceModel{},
 	&APIKeyModelRateLimit{},

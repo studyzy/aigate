@@ -20,8 +20,6 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-
-	"github.com/tencentcloud/aigate/internal/crypto"
 )
 
 // Group 用户分组。TokenQuotaRules 为组内成员默认预算规则 JSON（沿组树向子级继承）；
@@ -87,55 +85,16 @@ type Setting struct {
 	SessionIdentifyRules string `gorm:"type:text;not null;default:''"`
 	// AutoServiceModelBackfillV1 是一次性回填标记；内部字段，不进入对外 DTO。
 	AutoServiceModelBackfillV1 bool `gorm:"not null;default:false"`
-	// 邮件通知通道（SMTP）：由系统管理员在管理后台配置。
-	// SMTPPassword 落库为密文（按 provider 为 enc:v2:/enc:v3:，未配置主密钥时明文），只写不读回；
-	// 读取明文统一走 GetSMTPSettings。
-	SMTPHost      string `gorm:"column:smtp_host;size:255;not null;default:''"`
-	SMTPPort      int    `gorm:"column:smtp_port;not null;default:0"`
-	SMTPUsername  string `gorm:"column:smtp_username;size:255;not null;default:''"`
-	SMTPPassword  string `gorm:"column:smtp_password;size:512;not null;default:''"`
-	SMTPFrom      string `gorm:"column:smtp_from;size:255;not null;default:''"`
-	SMTPSecurity  string `gorm:"column:smtp_security;size:16;not null;default:'starttls'"`
-	PublicBaseURL string `gorm:"column:public_base_url;size:255;not null;default:''"`
 	// 成本告警（FinOps）：全局开关、燃烧率阈值百分比、突增倍率与最小触发金额（整货币单位）。
 	CostAlertEnabled         bool    `gorm:"column:cost_alert_enabled;not null;default:true"`
 	CostBurnThresholdPercent int     `gorm:"column:cost_burn_threshold_percent;not null;default:90"`
 	CostSpikeMultiplier      float64 `gorm:"column:cost_spike_multiplier;not null;default:2"`
 	CostSpikeMinAmount       int64   `gorm:"column:cost_spike_min_amount;not null;default:1"`
-	// OIDC 单点登录：由系统管理员在管理后台配置。
-	// OIDCClientSecret 落库为密文（按 provider 为 enc:v2:/enc:v3:，未配置主密钥时明文），只写不读回；
-	// 读取明文统一走 GetOIDCSettings。
-	OIDCEnabled      bool   `gorm:"column:oidc_enabled;not null;default:false"`
-	OIDCIssuerURL    string `gorm:"column:oidc_issuer_url;size:512;not null;default:''"`
-	OIDCClientID     string `gorm:"column:oidc_client_id;size:255;not null;default:''"`
-	OIDCClientSecret string `gorm:"column:oidc_client_secret;size:512;not null;default:''"`
-	OIDCDisplayName  string `gorm:"column:oidc_display_name;size:64;not null;default:''"`
 	// Agent HTTPS 透明代理：主机策略 JSON、根 CA 公钥证书 PEM 与密文私钥（ProxyCAKey 只写不读回）。
 	ProxyHosts  string    `gorm:"column:proxy_hosts;type:text;not null;default:''"`
 	ProxyCACert string    `gorm:"column:proxy_ca_cert;type:text;not null;default:''"`
 	ProxyCAKey  string    `gorm:"column:proxy_ca_key;type:text;not null;default:''"`
 	UpdatedAt   time.Time `gorm:"not null"`
-}
-
-// SMTPSettings 是解密后的 SMTP 发送配置（明文密码仅在此结构内存在，不进日志与响应）。
-type SMTPSettings struct {
-	Host          string
-	Port          int
-	Username      string
-	Password      string
-	From          string
-	Security      string
-	PublicBaseURL string
-}
-
-// OIDCSettings 是解密后的 OIDC 单点登录配置（客户端密钥明文仅在此结构内存在，不进日志与响应）。
-type OIDCSettings struct {
-	Enabled       bool
-	IssuerURL     string
-	ClientID      string
-	ClientSecret  string
-	DisplayName   string
-	PublicBaseURL string
 }
 
 // 用户密钥数上限默认值（0 表示不限）。
@@ -153,8 +112,22 @@ const (
 	DefaultAutoRouterCooldownSeconds = 30
 )
 
-// GetSettings 读取全局设置（不存在时以默认值创建；并发首建冲突时回读）。
+// GetSettings 读取全局设置（不存在时以默认值创建；并发首建冲突时回读）；
+// 上下文挂载 WithRequestConfigCache 时在单次请求内去重。
 func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
+	if st, ok := lookupRequestCachedSettings(ctx, s); ok {
+		return st, nil
+	}
+	st, err := s.querySettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	storeRequestCachedSettings(ctx, s, st)
+	return cloneCachedSettings(st), nil
+}
+
+// querySettings 实际查库读取全局设置。
+func (s *Store) querySettings(ctx context.Context) (*Setting, error) {
 	var st Setting
 	err := s.db.WithContext(ctx).First(&st, 1).Error
 	if err == nil {
@@ -171,7 +144,6 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		GlobalQuotaScope:         "site",
 		UserKeyLimit:             DefaultUserKeyLimit,
 		PlatformCurrency:         DefaultPlatformCurrency,
-		SMTPSecurity:             "starttls",
 		CostAlertEnabled:         true,
 		CostBurnThresholdPercent: 90,
 		CostSpikeMultiplier:      2,
@@ -186,49 +158,6 @@ func (s *Store) GetSettings(ctx context.Context) (*Setting, error) {
 		return nil, fmt.Errorf("create settings: %w", err)
 	}
 	return &st, nil
-}
-
-// GetSMTPSettings 读取 SMTP 发送配置，返回解密后的明文密码（仅内部发送与测试使用）。
-// 解密失败时包装错误返回；首次读取会创建默认设置行。
-func (s *Store) GetSMTPSettings(ctx context.Context) (*SMTPSettings, error) {
-	st, err := s.GetSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	password, err := crypto.Open(st.SMTPPassword)
-	if err != nil {
-		return nil, fmt.Errorf("open smtp password: %w", err)
-	}
-	return &SMTPSettings{
-		Host:          st.SMTPHost,
-		Port:          st.SMTPPort,
-		Username:      st.SMTPUsername,
-		Password:      password,
-		From:          st.SMTPFrom,
-		Security:      st.SMTPSecurity,
-		PublicBaseURL: st.PublicBaseURL,
-	}, nil
-}
-
-// GetOIDCSettings 读取 OIDC 单点登录配置，返回解密后的客户端密钥明文（仅内部登录流程与测试使用）。
-// 解密失败时包装错误返回；首次读取会创建默认设置行。
-func (s *Store) GetOIDCSettings(ctx context.Context) (*OIDCSettings, error) {
-	st, err := s.GetSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	clientSecret, err := crypto.Open(st.OIDCClientSecret)
-	if err != nil {
-		return nil, fmt.Errorf("open oidc client secret: %w", err)
-	}
-	return &OIDCSettings{
-		Enabled:       st.OIDCEnabled,
-		IssuerURL:     st.OIDCIssuerURL,
-		ClientID:      st.OIDCClientID,
-		ClientSecret:  clientSecret,
-		DisplayName:   st.OIDCDisplayName,
-		PublicBaseURL: st.PublicBaseURL,
-	}, nil
 }
 
 // UpdateSettings 更新全局设置。
@@ -267,6 +196,19 @@ func (s *Store) SeedAgentIdentifyRules(ctx context.Context, raw string) (bool, e
 	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_identify_rules = ?", 1, "").Updates(map[string]any{"agent_identify_rules": raw})
 	if res.Error != nil {
 		return false, fmt.Errorf("seed agent_identify_rules: %w", res.Error)
+	}
+	return res.RowsAffected > 0, nil
+}
+
+// ReplaceAgentIdentifyRulesIfEqual 仅在 agent_identify_rules 等于 oldRaw 时替换为 newRaw（CAS）；
+// 返回是否真的替换（并发已改动或值不等时返回 false）。
+func (s *Store) ReplaceAgentIdentifyRulesIfEqual(ctx context.Context, oldRaw, newRaw string) (bool, error) {
+	if _, err := s.GetSettings(ctx); err != nil {
+		return false, err
+	}
+	res := s.db.WithContext(ctx).Model(&Setting{}).Where("id = ? AND agent_identify_rules = ?", 1, oldRaw).Updates(map[string]any{"agent_identify_rules": newRaw})
+	if res.Error != nil {
+		return false, fmt.Errorf("replace agent_identify_rules: %w", res.Error)
 	}
 	return res.RowsAffected > 0, nil
 }

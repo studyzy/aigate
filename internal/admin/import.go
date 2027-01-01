@@ -174,9 +174,11 @@ type importResponse struct {
 // importRun 承载一次导入的进度：既有实体的解析表 + 逐条结果。
 // 同一份 payload 内重复出现的幂等键按「已存在」处理（第二次记为 skipped）。
 type importRun struct {
-	ctx    context.Context
-	store  *model.Store
-	dryRun bool
+	ctx           context.Context
+	store         *model.Store
+	strategies    RouterStrategies
+	dryRun        bool
+	onUserCreated func(uint)
 	// quotaUnit 是本次导入开始时的全局预算计量单位（已按缺省回退 token），
 	// 导入的分组规则统一按该单位校验。
 	quotaUnit string
@@ -250,14 +252,14 @@ func plannedServiceModelAliasConflicts(
 //   - 单条失败（引用缺失 / 非法字段 / 非法配额规则 / 非法策略配置）记入 details 并继续处理其余条目；
 //   - 请求本身成功即返回 200，逐条结果在 body 的 summary/details 中；
 //   - token 明文只用于计算哈希与展示前缀，不落库、不回显、不写日志；凭据明文同理。
-func handleImport(store *model.Store) http.HandlerFunc {
+func handleImport(store *model.Store, strategies RouterStrategies, onUserCreated func(uint)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req importRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		run, err := newImportRun(r.Context(), store, req.DryRun)
+		run, err := newImportRun(r.Context(), store, strategies, req.DryRun, onUserCreated)
 		if err != nil {
 			writeInternalError(w, err)
 			return
@@ -325,7 +327,7 @@ func importAuditCreatedRefs(details []importDetail) ([]string, bool) {
 
 // newImportRun 预载既有实体的幂等键（分组名 / 用户名 / 凭据名 / provider+model_id /
 // name_key / 关联边幂等键 / token 哈希）。
-func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*importRun, error) {
+func newImportRun(ctx context.Context, store *model.Store, strategies RouterStrategies, dryRun bool, onUserCreated func(uint)) (*importRun, error) {
 	quotaUnit, err := currentQuotaUnit(ctx, store)
 	if err != nil {
 		return nil, err
@@ -333,7 +335,9 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 	run := &importRun{
 		ctx:                  ctx,
 		store:                store,
+		strategies:           strategies,
 		dryRun:               dryRun,
+		onUserCreated:        onUserCreated,
 		quotaUnit:            quotaUnit,
 		groupIDs:             map[string]uint{},
 		userIDs:              map[string]uint{},
@@ -387,7 +391,7 @@ func newImportRun(ctx context.Context, store *model.Store, dryRun bool) (*import
 	}
 	for i := range serviceModels {
 		run.serviceModelIDs[serviceModels[i].NameKey] = serviceModels[i].ID
-		if routeDerivesCandidates(ctx, serviceModels[i].RoutingStrategy, serviceModels[i].RoutingStrategyArgs) {
+		if routeDerivesCandidates(ctx, strategies, serviceModels[i].RoutingStrategy, serviceModels[i].RoutingStrategyArgs) {
 			run.derivedServiceModels[serviceModels[i].NameKey] = struct{}{}
 		}
 		if serviceModels[i].AutoKey != nil {
@@ -504,6 +508,9 @@ func (r *importRun) importUsers(items []importUser) {
 		if err := r.store.CreateUser(r.ctx, u); err != nil {
 			r.record(importKindUser, name, importActionError, err.Error())
 			continue
+		}
+		if r.onUserCreated != nil && u.Enabled {
+			r.onUserCreated(u.ID)
 		}
 		r.userIDs[name] = u.ID
 		r.record(importKindUser, name, importActionCreated, "")
@@ -891,12 +898,12 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 			m.EffortLevels = model.JoinEffortLevels(*item.EffortLevels)
 		}
 		// 与 POST /admin/service-models 同一校验口径（含策略语义校验与配置规范化）。
-		if msg := applyServiceModelValidation(r.ctx, m); msg != "" {
+		if msg := applyServiceModelValidation(r.ctx, r.strategies, m); msg != "" {
 			r.record(importKindServiceModel, name, importActionError, msg)
 			continue
 		}
 		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
-			r.ctx, r.store, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
+			r.ctx, r.store, r.strategies, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
 		if err != nil {
 			r.record(importKindServiceModel, name, importActionError, err.Error())
 			continue
@@ -960,11 +967,11 @@ func (r *importRun) importServiceModels(items []importServiceModel, targets []im
 // routeDerivesCandidates 报告一个服务模型的策略配置是否属于派生策略（候选边由规则派生）。
 // 导入时据此识别既有的 keyword 路由，其显式 targets 条目一律记为 skipped。
 // 策略能力未装配（仅测试环境可能）或策略未知时视为非派生。
-func routeDerivesCandidates(ctx context.Context, strategy, args string) bool {
-	if routerStrategies == nil {
+func routeDerivesCandidates(ctx context.Context, strategies RouterStrategies, strategy, args string) bool {
+	if strategies == nil {
 		return false
 	}
-	_, derived, err := routerStrategies.DeriveTargets(ctx, strategy, args)
+	_, derived, err := strategies.DeriveTargets(ctx, strategy, args)
 	return err == nil && derived
 }
 

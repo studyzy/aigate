@@ -789,3 +789,181 @@ func TestInjectionSessionlessCache(t *testing.T) {
 		}
 	}
 }
+
+// proxyUserMappingStore 用真实 model.Store 提供 active 用户映射快照（实现 memory.UserMappingStore）。
+type proxyUserMappingStore struct {
+	store *model.Store
+}
+
+func (s proxyUserMappingStore) ListUserMappings(ctx context.Context) ([]memory.UserMapping, error) {
+	rows, err := s.store.ListActiveMemoryUserMappings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memory.UserMapping, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, memory.UserMapping{
+			OwnerUserID:  r.UserID,
+			MemoryUserID: r.MemoryUserID,
+			TeamID:       r.TeamID,
+			AgentID:      r.AgentID,
+		})
+	}
+	return out, nil
+}
+
+// countingPluginSink 同步调用插件 Deliver 并统计已完整处理的事件数（供异步回调完成轮询）。
+type countingPluginSink struct {
+	mu        sync.Mutex
+	plugin    *memory.Plugin
+	completed int
+}
+
+func (s *countingPluginSink) Submit(e callback.Event) {
+	if s.plugin != nil {
+		_ = s.plugin.Deliver(context.Background(), []callback.Event{e})
+	}
+	s.mu.Lock()
+	s.completed++
+	s.mu.Unlock()
+}
+
+func (s *countingPluginSink) completedCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.completed
+}
+
+// TestMemoryAutoMapsByKeyOwnerAndSkipsInternalLLMKey 黑盒验证数据面按密钥属主自动映射身份注入与回流，
+// 且名为 memory-core-llm 的内部专用 key 既不注入记忆也不写回对话。
+func TestMemoryAutoMapsByKeyOwnerAndSkipsInternalLLMKey(t *testing.T) {
+	core := newReadCore(t, defaultMemoryCoreData())
+
+	sink := &countingPluginSink{}
+	middleware := func(next http.Handler) http.Handler {
+		return callback.Middleware(next, sink)
+	}
+	e := newEnvWithOptions(t, respondConstantJSON(http.StatusOK, okChatBodyHello), nil, middleware)
+	cfg := proxyMemoryConfig(t, core.URL(), func(c *memory.Config) {
+		c.Extract = true
+	})
+
+	store := e.store
+	ownerA := mustCreateUser(t, store, "studyzy")
+	adminUser := mustCreateUser(t, store, "admin")
+
+	now := time.Now().UTC()
+	seedActiveMapping := func(userID uint, memUser, team, agent string) {
+		ok, err := store.AcquireMemoryUserMappingLease(ctx(), userID, "lease-"+memUser, now.Add(time.Minute), nil)
+		if err != nil || !ok {
+			t.Fatalf("acquire mapping lease user=%d: ok=%v err=%v", userID, ok, err)
+		}
+		ok, err = store.UpdateMemoryUserMappingByLease(ctx(), userID, "lease-"+memUser, map[string]any{
+			"memory_user_id": memUser,
+			"team_id":        team,
+			"agent_id":       agent,
+			"status":         model.MemoryUserMappingActive,
+		})
+		if err != nil || !ok {
+			t.Fatalf("activate mapping user=%d: ok=%v err=%v", userID, ok, err)
+		}
+	}
+	seedActiveMapping(ownerA.ID, "mu-study", "team-s", "agt-s")
+	seedActiveMapping(adminUser.ID, "mu-admin", "team-admin", "agt-admin")
+
+	eng := memory.NewBindingEngine(&proxyMemoryBindings{}, time.Hour,
+		memory.WithUserMappingStore(proxyUserMappingStore{store: store}),
+		memory.WithInternalKeyResolver(func(ctx context.Context) ([]uint, error) {
+			keys, err := store.ListAPIKeys(ctx)
+			if err != nil {
+				return nil, err
+			}
+			var ids []uint
+			for _, k := range keys {
+				if k.Name == "memory-core-llm" {
+					ids = append(ids, k.ID)
+				}
+			}
+			return ids, nil
+		}),
+	)
+	if err := eng.Start(); err != nil {
+		t.Fatalf("start memory engine: %v", err)
+	}
+	t.Cleanup(eng.Stop)
+	client := memory.NewClient(cfg, nil)
+	e.handler.SetMemoryInjector(memory.NewInjector(client, eng, cfg))
+	sink.plugin = memory.NewPlugin(client, eng, cfg)
+
+	m := mustCreateProviderModel(t, store, newProviderModel("mock-a", e.upstream.URL))
+	_, tokenOwnerA := mustCreateNamedKey(t, store, ownerA.ID, "ownerA", m.ID)
+	_, tokenAdminNormal := mustCreateNamedKey(t, store, adminUser.ID, "admin-normal", m.ID)
+	_, tokenInternal := mustCreateNamedKey(t, store, adminUser.ID, "memory-core-llm", m.ID)
+	eng.Reload()
+
+	// 1. ownerA 的 key 发 chat：上游 system 含记忆，Core 读三元组为 A 的用户映射。
+	respA := e.postChat(t, tokenOwnerA, chatRequestWithSystem("mock-a", "base system"), map[string]string{"X-AIGate-Session-Id": "sess-a"})
+	assertStatus(t, respA, http.StatusOK)
+	_ = readBody(t, respA)
+	if sys := messageText(t, e.rec.Body(), 0); !strings.Contains(sys, "<aigate_memory_context>") {
+		t.Fatalf("ownerA upstream system 缺少记忆块: %q", sys)
+	}
+	// admin 的普通 key 走自动映射到 admin 三元组。
+	respAdmin := e.postChat(t, tokenAdminNormal, chatRequestWithSystem("mock-a", "base system"), map[string]string{"X-AIGate-Session-Id": "sess-admin"})
+	assertStatus(t, respAdmin, http.StatusOK)
+	_ = readBody(t, respAdmin)
+
+	// 2. memory-core-llm 的 key 发 chat：上游不含记忆块，且不产生任何读写。
+	coreCallsBeforeInternal := core.callCount()
+	respInternal := e.postChat(t, tokenInternal, chatRequestWithSystem("mock-a", "base system"), map[string]string{"X-AIGate-Session-Id": "sess-internal"})
+	assertStatus(t, respInternal, http.StatusOK)
+	_ = readBody(t, respInternal)
+	if sys := messageText(t, e.rec.Body(), 0); strings.Contains(sys, "<aigate_memory_context>") {
+		t.Fatalf("memory-core-llm key 不应注入记忆块: %q", sys)
+	}
+
+	// 等待 3 条请求事件经回调全部投递完成。
+	deadline := time.Now().Add(5 * time.Second)
+	for sink.completedCount() < 3 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := sink.completedCount(); got < 3 {
+		t.Fatalf("回调投递完成数 = %d, want >= 3", got)
+	}
+
+	calls := core.snapshot()
+	if len(calls) != coreCallsBeforeInternal {
+		t.Fatalf("内部 key 触发 Core 调用后计数变化: %d -> %d", coreCallsBeforeInternal, len(calls))
+	}
+	readTriples := map[string]bool{}
+	writeCount := 0
+	for _, call := range calls {
+		switch call.Path {
+		case "/v3/core/read":
+			readTriples[fmt.Sprintf("%v/%v/%v", call.Body["user_id"], call.Body["team_id"], call.Body["agent_id"])] = true
+		case "/v3/conversation/add", "/v3/skill/conversation/add":
+			writeCount++
+			key := fmt.Sprintf("%v/%v/%v", call.Body["user_id"], call.Body["team_id"], call.Body["agent_id"])
+			if key != "mu-study/team-s/agt-s" && key != "mu-admin/team-admin/agt-admin" {
+				t.Fatalf("回流三元组非预期: %s", key)
+			}
+		}
+	}
+	if !readTriples["mu-study/team-s/agt-s"] || !readTriples["mu-admin/team-admin/agt-admin"] {
+		t.Fatalf("Core 读三元组不符合用户映射: %v", readTriples)
+	}
+	if writeCount != 4 {
+		t.Fatalf("conversation/add 写次数 = %d, want 4（ownerA L0+Skill 与 admin L0+Skill，内部 key 0 次）", writeCount)
+	}
+}
+
+// mustCreateNamedKey 创建指定名称与属主的密钥并绑定模型，供内部专用 key 按名称识别。
+func mustCreateNamedKey(t *testing.T, store *model.Store, ownerID uint, name string, providerModelID uint) (*model.APIKey, string) {
+	t.Helper()
+	key, token := mustCreateKey(t, store, ownerID, 0, primary(providerModelID, 0))
+	if _, err := store.UpdateAPIKey(ctx(), key.ID, map[string]any{"name": name}); err != nil {
+		t.Fatalf("update key name: %v", err)
+	}
+	key.Name = name
+	return key, token
+}

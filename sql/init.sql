@@ -239,7 +239,11 @@ CREATE TABLE IF NOT EXISTS `llm_usage_logs` (
     KEY `idx_llm_usage_logs_turn_key` (`turn_key`),
     KEY `idx_llm_usage_logs_request_id` (`request_id`),
     KEY `idx_llm_usage_logs_session_key` (`session_key`),
-    KEY `idx_llm_usage_logs_created_at` (`created_at`)
+    KEY `idx_llm_usage_logs_created_at` (`created_at`),
+    KEY `idx_llm_usage_quota_api_key` (`api_key_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_user` (`user_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_group` (`group_id`, `count_toward_quota`, `created_at`, `total_tokens`),
+    KEY `idx_llm_usage_quota_provider_model` (`provider_model_id`, `count_toward_quota`, `created_at`, `total_tokens`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- Quota ledger row-lock buckets: one row per (scope, scope_id, unit, window_start, window_end).
@@ -538,26 +542,11 @@ CREATE TABLE IF NOT EXISTS `settings` (
     -- session_identify_rules: ordered session identification rules JSON ('' = not yet initialized; engine seeds defaults on first start)
     `session_identify_rules`         TEXT            NOT NULL DEFAULT (''),
     `auto_service_model_backfill_v1` TINYINT(1)      NOT NULL DEFAULT 0,
-    -- SMTP email channel for notifications; smtp_password is write-only and encrypted (default enc:v2:<key-id>:...; legacy enc:v1: readable)
-    `smtp_host`                      VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_port`                      INT             NOT NULL DEFAULT 0,
-    `smtp_username`                  VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_password`                  VARCHAR(512)    NOT NULL DEFAULT '',
-    `smtp_from`                      VARCHAR(255)    NOT NULL DEFAULT '',
-    `smtp_security`                  VARCHAR(16)     NOT NULL DEFAULT 'starttls',
-    -- public_base_url: site base URL used to build links in notification emails
-    `public_base_url`                VARCHAR(255)    NOT NULL DEFAULT '',
     -- FinOps cost alerts: global switch, burn-rate threshold percent, spike multiplier and min trigger amount (whole currency units)
     `cost_alert_enabled`             TINYINT(1)      NOT NULL DEFAULT 1,
     `cost_burn_threshold_percent`    INT             NOT NULL DEFAULT 90,
     `cost_spike_multiplier`          DOUBLE          NOT NULL DEFAULT 2,
     `cost_spike_min_amount`          BIGINT          NOT NULL DEFAULT 1,
-    -- OIDC SSO: login provider config maintained from the admin settings page; oidc_client_secret is write-only and encrypted
-    `oidc_enabled`                   TINYINT(1)      NOT NULL DEFAULT 0,
-    `oidc_issuer_url`                VARCHAR(512)    NOT NULL DEFAULT '',
-    `oidc_client_id`                 VARCHAR(255)    NOT NULL DEFAULT '',
-    `oidc_client_secret`             VARCHAR(512)    NOT NULL DEFAULT '',
-    `oidc_display_name`              VARCHAR(64)     NOT NULL DEFAULT '',
     -- agent HTTPS forward proxy: host rules JSON, root CA cert PEM, and encrypted CA private key (write-only)
     `proxy_hosts`                    TEXT            NOT NULL DEFAULT (''),
     `proxy_ca_cert`                  TEXT            NOT NULL DEFAULT (''),
@@ -972,6 +961,29 @@ CREATE TABLE IF NOT EXISTS `memory_bindings` (
     `updated_at`     DATETIME(3)     NOT NULL,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_memory_bindings_api_key` (`api_key_id`, `deleted_at`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
+
+-- Per-user Memory Core identity mapping and provisioning lease: unique (user_id, deleted_at);
+-- memory_user_id stays non-unique because pending placeholder rows start with an empty string.
+CREATE TABLE IF NOT EXISTS `memory_user_mappings` (
+    `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    `user_id`        BIGINT UNSIGNED NOT NULL,
+    `memory_user_id` VARCHAR(128)    NOT NULL DEFAULT '',
+    `team_id`        VARCHAR(128)    NOT NULL DEFAULT '',
+    `agent_id`       VARCHAR(128)    NOT NULL DEFAULT '',
+    `user_key_enc`   TEXT            NOT NULL,
+    `status`         VARCHAR(16)     NOT NULL DEFAULT 'pending',
+    `lease_until`    DATETIME(3)     NULL,
+    `lease_token`    VARCHAR(64)     NOT NULL DEFAULT '',
+    `next_retry_at`  DATETIME(3)     NULL,
+    `last_error`     VARCHAR(512)    NOT NULL DEFAULT '',
+    `retry_count`    INT             NOT NULL DEFAULT 0,
+    `deleted_at`     DATETIME(3)     NOT NULL DEFAULT '1970-01-01 00:00:00.000',
+    `created_at`     DATETIME(3)     NOT NULL,
+    `updated_at`     DATETIME(3)     NOT NULL,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_memory_user_mappings_user` (`user_id`, `deleted_at`),
+    KEY `idx_memory_user_mappings_status` (`status`)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COLLATE = utf8mb4_unicode_ci;
 
 -- ai_model self edges: router_id (a model_type='down' row) to upstream_id (an up or down row),

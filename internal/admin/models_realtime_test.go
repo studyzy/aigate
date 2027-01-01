@@ -17,6 +17,7 @@ package admin_test
 // discover 的 model_type 白名单与 /admin/service-models 的 mode 同步。
 
 import (
+	"github.com/tencentcloud/aigate/internal/admin"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -99,8 +100,7 @@ func TestDiscoverModels_RealtimeTypeInWhitelist(t *testing.T) {
 }
 
 func TestListServiceModelsMode_Realtime(t *testing.T) {
-	withStrategies(t)
-	srv, _, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	realtime := createModel(t, srv, adminToken, "mode-svc-realtime", "gemini-live")
 	createServiceModel(t, srv, adminToken, "svc-realtime", realtime)
 

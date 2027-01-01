@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -44,8 +45,7 @@ func TestCreateEmbeddingModelDefaultsInputOnly(t *testing.T) {
 }
 
 func TestModelTypeFamilyChangeBlockedForEmbedding(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	upstreamID := createModel(t, srv, token, "chat-to-embed", model.ModelTypeOpenAI)
 	createServiceModel(t, srv, token, "Manual-Chat-To-Embed", upstreamID)
@@ -76,8 +76,7 @@ func TestModelTypeFamilyChangeBlockedForEmbedding(t *testing.T) {
 
 // 模型组路径的跨族保护同样覆盖 chat ↔ 嵌入。
 func TestModelGroupUpdateCrossFamilyBlocksEmbedding(t *testing.T) {
-	withStrategies(t)
-	srv, _, adminToken := newAdminServer(t)
+	srv, _, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	c1 := createCredential(t, srv, adminToken, "embed-c1", []map[string]any{headerSecret("api_key", "sk-1")}, nil)
 
 	status, raw := doRequest(t, srv, http.MethodPost, "/admin/provider-model-groups", adminToken,

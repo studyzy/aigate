@@ -73,7 +73,7 @@ func TestEngineSeedsDefaultRulesOnStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeIdentifyRules(seeded): %v", err)
 	}
-	if len(seeded) != 11 {
+	if len(seeded) != 12 {
 		t.Fatalf("seeded identify rules count = %d, want 11", len(seeded))
 	}
 	if got := engine.Parse("codex_cli_rs/1.0"); got != "codex" {
@@ -236,14 +236,14 @@ func TestEngineClassify(t *testing.T) {
 
 	got, n := engine.Classify("codex_cli_rs/0.55.0")
 	want := agentua.MatchResult{Name: "codex", RuleIndex: 0, Pattern: "(?i)^(codex)(?:[-_]|[/;(\\s]|$)", Source: "header", Header: "User-Agent"}
-	if got != want || n != 11 {
-		t.Fatalf("Classify(codex_cli_rs/0.55.0) = %+v, %d, want %+v, 11", got, n, want)
+	if got != want || n != 12 {
+		t.Fatalf("Classify(codex_cli_rs/0.55.0) = %+v, %d, want %+v, 12", got, n, want)
 	}
-	if got, n = engine.Classify(""); got != wantMiss || n != 11 {
-		t.Fatalf("Classify(\"\") = %+v, %d, want %+v, 11", got, n, wantMiss)
+	if got, n = engine.Classify(""); got != wantMiss || n != 12 {
+		t.Fatalf("Classify(\"\") = %+v, %d, want %+v, 12", got, n, wantMiss)
 	}
 
-	// UA 为 curl（只会命中下标 10 的兜底规则）+ hermes 提示词：prompt 规则（下标 9）按序优先命中。
+	// UA 为 curl（只会命中下标 11 的兜底规则）+ hermes 提示词：prompt 规则（下标 10）按序优先命中。
 	identGot := engine.Identify(agentua.Input{
 		HeaderValue: func(name string) string {
 			if name == "User-Agent" {
@@ -255,7 +255,7 @@ func TestEngineClassify(t *testing.T) {
 	})
 	identWant := agentua.MatchResult{
 		Name:      "hermes",
-		RuleIndex: 9,
+		RuleIndex: 10,
 		Pattern:   "^You are Hermes Agent, built by Nous Research",
 		Source:    agentua.SourceSystemPrompt,
 		Header:    "",
@@ -265,7 +265,7 @@ func TestEngineClassify(t *testing.T) {
 	}
 
 	// Classify 只按 User-Agent 匹配，不评估 system_prompt 规则。
-	if got, n := engine.Classify("You are Hermes Agent, built by Nous Research"); got.Name == "hermes" || n != 11 {
+	if got, n := engine.Classify("You are Hermes Agent, built by Nous Research"); got.Name == "hermes" || n != 12 {
 		t.Fatalf("Classify(prompt text as UA) = %+v, %d, must not match system_prompt rule", got, n)
 	}
 }
@@ -533,9 +533,9 @@ func TestEngineConcurrentStartSeedsOnce(t *testing.T) {
 			}
 			t.Fatalf("concurrent Start #%d failed: %v", i, res.err)
 		}
-		if got, n := e.Classify("codex_cli_rs/1.0"); n != 11 || got.Name != "codex" {
+		if got, n := e.Classify("codex_cli_rs/1.0"); n != 12 || got.Name != "codex" {
 			e.Stop()
-			t.Fatalf("concurrent engine #%d Classify = %+v, %d, want codex, 11", i, got, n)
+			t.Fatalf("concurrent engine #%d Classify = %+v, %d, want codex, 12", i, got, n)
 		}
 		e.Stop()
 	}

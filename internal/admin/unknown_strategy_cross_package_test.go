@@ -42,9 +42,7 @@ func TestUnknownRoutingStrategyWithRealProxyWiring(t *testing.T) {
 	handler := proxy.NewHandler(store, usage, http.StatusTooManyRequests)
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
 
-	// 与 cmd/aigate 一致：策略目录/校验由数据面实现，经 SetServiceModelStrategies 注入。
-	admin.SetServiceModelStrategies(handler)
-	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
+	// 与 cmd/aigate 一致：策略目录/校验由数据面实现，经 RegisterOption 注入。
 
 	// 哨兵身份：数据面返回的错误必须可被管理面导出哨兵识别。
 	_, err := handler.ValidateConfig(context.Background(), "nope", "{}")
@@ -57,7 +55,7 @@ func TestUnknownRoutingStrategyWithRealProxyWiring(t *testing.T) {
 
 	// 真实 HTTP：POST /admin/service-models 用未知策略必须 400 且文案固定。
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, admin.WithRouterStrategies(handler))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

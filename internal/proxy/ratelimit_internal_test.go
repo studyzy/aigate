@@ -179,7 +179,7 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	}
 
 	// settle 用同一个 actual 结算 key 与匹配的 upstream：delta = 10-60 = -50，两桶各剩 10。
-	st.settle(7, 10)
+	st.settle(context.Background(), 7, 10)
 	if !st.keySettled || st.key != nil || st.upstream != nil {
 		t.Fatalf("settle did not consume leases: %+v", st)
 	}
@@ -190,8 +190,8 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 		t.Errorf("upstream bucket not settled to 10: %+v", d)
 	}
 	// 再 settle 一次不得重复结算（两桶现为 100，1 个 token 都不该放行）。
-	st.settle(7, 999)
-	st.refundUpstream()
+	st.settle(context.Background(), 7, 999)
+	st.refundUpstream(context.Background())
 	if d := reserveForTest(t, lim, keyScope, 1); d.Allowed {
 		t.Errorf("key bucket settled twice: %+v", d)
 	}
@@ -208,7 +208,7 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	st2 := &rateLimitState{limiter: lim2, reserved: 60}
 	st2.key = &rateLimitLease{scopes: []ratelimit.Scope{keyScope2}, reserved: 60}
 	st2.setUpstream(&rateLimitLease{scopes: []ratelimit.Scope{upScope2}, reserved: 60, providerModelID: 8})
-	st2.settle(7, 0)
+	st2.settle(context.Background(), 7, 0)
 	if st2.upstream == nil {
 		t.Fatal("settle consumed an upstream lease with a different provider model ID")
 	}
@@ -218,7 +218,7 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	if d := reserveForTest(t, lim2, upScope2, 41); d.Allowed {
 		t.Error("unmatched upstream lease was refunded by settle")
 	}
-	st2.refundUnsettled()
+	st2.refundUnsettled(context.Background())
 	if st2.upstream != nil {
 		t.Error("refundUnsettled did not consume the upstream lease")
 	}
@@ -235,7 +235,7 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	st3 := &rateLimitState{limiter: lim3, reserved: 60}
 	st3.key = &rateLimitLease{scopes: []ratelimit.Scope{keyScope3}, reserved: 60}
 	st3.transfer()
-	st3.refundUnsettled()
+	st3.refundUnsettled(context.Background())
 	if st3.key == nil {
 		t.Error("transferred state lost its key lease")
 	}
@@ -244,7 +244,7 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	}
 	st4 := &rateLimitState{limiter: lim3, reserved: 60}
 	st4.key = &rateLimitLease{scopes: []ratelimit.Scope{keyScope4}, reserved: 60}
-	st4.refundUnsettled()
+	st4.refundUnsettled(context.Background())
 	if d := reserveForTest(t, lim3, keyScope4, 100); !d.Allowed {
 		t.Errorf("refundUnsettled did not fully refund key: %+v", d)
 	}
@@ -260,13 +260,13 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	if d, err := lim5.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe", time.Now()); err != nil || d.Allowed {
 		t.Fatalf("parallel lease should be held before settle: (%+v, %v)", d, err)
 	}
-	st5.settle(0, 0)
+	st5.settle(context.Background(), 0, 0)
 	if d, err := lim5.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-after-settle", time.Now()); err != nil || !d.Allowed {
 		t.Fatalf("settle did not release parallel lease: (%+v, %v)", d, err)
 	}
 	_ = lim5.ReleaseParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-after-settle")
-	st5.settle(0, 0)
-	st5.refundUnsettled()
+	st5.settle(context.Background(), 0, 0)
+	st5.refundUnsettled(context.Background())
 
 	// 并发租约：refundUnsettled 释放；重复释放无副作用。
 	lim6 := ratelimit.NewMemory()
@@ -275,8 +275,8 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 		t.Fatalf("seed parallel lease = (%+v, %v)", d, err)
 	}
 	st6.setParallel(newParallelLease([]ratelimit.ParallelScope{pScope}, "lease-refund"))
-	st6.refundUnsettled()
-	st6.refundUnsettled()
+	st6.refundUnsettled(context.Background())
+	st6.refundUnsettled(context.Background())
 	if d, err := lim6.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-refund", time.Now()); err != nil || !d.Allowed {
 		t.Fatalf("refundUnsettled did not release parallel lease: (%+v, %v)", d, err)
 	}
@@ -290,11 +290,11 @@ func TestRateLimitState_SettleOnceAndRefund(t *testing.T) {
 	}
 	st7.setParallel(newParallelLease([]ratelimit.ParallelScope{pScope}, "lease-transfer"))
 	st7.transfer()
-	st7.refundUnsettled()
+	st7.refundUnsettled(context.Background())
 	if d, err := lim7.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-transfer", time.Now()); err != nil || d.Allowed {
 		t.Fatalf("transferred refundUnsettled must not release parallel lease: (%+v, %v)", d, err)
 	}
-	st7.refundUnsettledForce()
+	st7.refundUnsettledForce(context.Background())
 	if d, err := lim7.AcquireParallel(context.Background(), []ratelimit.ParallelScope{pScope}, "probe-force", time.Now()); err != nil || !d.Allowed {
 		t.Fatalf("refundUnsettledForce did not release parallel lease: (%+v, %v)", d, err)
 	}
@@ -403,7 +403,7 @@ func TestNextAttemptTarget_SkipsRateLimitedUpstream(t *testing.T) {
 	if st2.upstream == nil || st2.upstream.providerModelID != 1 || st2.upstream.reserved != 10 {
 		t.Errorf("upstream lease = %+v, want provider 1 / reserved 10", st2.upstream)
 	}
-	st2.refundUpstream()
+	st2.refundUpstream(context.Background())
 	if st2.upstream != nil {
 		t.Error("refundUpstream did not consume the lease")
 	}

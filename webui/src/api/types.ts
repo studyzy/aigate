@@ -701,20 +701,6 @@ export interface Settings {
   agent_workdir_rules: AgentWorkdirRule[];
   /** 会话与父会话识别规则，顺序即优先级。 */
   session_identify_rules: AgentSessionRule[];
-  /** SMTP 邮件通知配置；smtp_password 只写不读，仅暴露是否已设置。 */
-  smtp_host: string;
-  smtp_port: number;
-  smtp_username: string;
-  smtp_password_set: boolean;
-  smtp_from: string;
-  smtp_security: string;
-  public_base_url: string;
-  /** OIDC 单点登录配置；oidc_client_secret 只写不读，仅暴露是否已设置。 */
-  oidc_enabled: boolean;
-  oidc_issuer_url: string;
-  oidc_client_id: string;
-  oidc_client_secret_set: boolean;
-  oidc_display_name: string;
   /** 是否启用成本告警。 */
   cost_alert_enabled: boolean;
   /** 预算消耗速率告警阈值（百分比，1..100）。 */

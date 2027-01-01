@@ -1,9 +1,10 @@
 # =============================================================================
 # Tencent Cloud AIGate 总配置示例（YAML）
 # =============================================================================
-# 本文件是模板：所有配置项按主题分组、缩进嵌套书写（9 个主题：server、database、logging、
-# limits、retention、security、integrations、cluster、mcp，最多三层，如
+# 本文件是模板：所有配置项按主题分组、缩进嵌套书写（11 个主题：server、database、logging、
+# limits、retention、security、integrations、cluster、mcp、oidc、email，最多三层，如
 # security.crypto.provider）；YAML 键名不再等同于命令行 flag，命令行 flag 与环境变量名保持不变。
+# server 节含子键 public-base-url（站点公开地址）；oidc 为 OIDC 单点登录配置，email 为 SMTP 邮件通知配置。
 # 完整映射表（新 YAML 路径 ↔ flag/环境变量）见 docs/deploy.zh-CN.md（英文 docs/deploy.md）的
 # 「YAML 配置文件」章节；旧扁平键（如 addr、db-dsn、log-level）已移除、不再被接受，
 # 启动报错会指出对应新路径。
@@ -48,6 +49,12 @@ server:
   # 只应绑定受信内网地址，不要暴露公网；代理 URL 为 http://，Basic 凭据明文经内网一跳。
   proxy-addr: ""
 
+  # pprof 调试 HTTP 服务监听地址（仅暴露 /debug/pprof/，不挂业务路由）。
+  # 对应 flag: -debug-addr ｜ 环境变量: AIGATE_DEBUG_ADDR
+  # 默认值: ""（关闭）。非空仅接受回环 IP 字面量加端口（如 "127.0.0.1:6060"，端口 0 表示随机分配），
+  # 拒绝 ":6060"、"0.0.0.0"、"localhost" 及域名，非法值拒绝启动。
+  debug-addr: ""
+
   # 业务时区（IANA 名称），用于配额窗口与日聚合标签。
   # 对应 flag: -timezone ｜ 环境变量: AIGATE_TIMEZONE
   # 默认值: Asia/Shanghai；必须是可加载的 IANA 时区名，否则拒绝启动。
@@ -58,6 +65,12 @@ server:
   # 默认值: false。只放宽两项默认值：允许缺主密钥（明文存储 + 启动告警）、
   # security.allow-private-upstreams 默认 true；其余校验一律严格，显式 flag/环境变量/YAML 仍优先。不要用于生产。
   dev: false
+
+  # 站点公开访问地址（用于邮件通知里的链接与 OIDC 回调地址拼接）。
+  # 对应 flag: -public-base-url ｜ 环境变量: AIGATE_PUBLIC_BASE_URL
+  # 默认值: ""（不拼接邮件链接）。非空时须为绝对 http(s) URL 且不带 query/fragment，
+  # 否则启动校验拒绝；OIDC 启用时该地址为空或带路径会在登录起跳时失败。
+  public-base-url: ""
 
 # -----------------------------------------------------------------------------
 # database：数据库类型与连接串
@@ -139,6 +152,11 @@ logging:
   # 仅在 logging.file 非空且 logging.max-size-mb > 0（内置轮转开启）时有意义。
   max-age-days: 0
 
+  # 慢 SQL 日志阈值，单位毫秒（超过该时长的 SQL 以 WARN 记录，参数不回填；SQL 执行错误始终记录）。
+  # 对应 flag: -log-slow-sql-threshold-ms ｜ 环境变量: AIGATE_LOG_SLOW_SQL_THRESHOLD_MS
+  # 默认值: 200；允许值: >= 0 的整数；0 = 关闭慢 SQL 日志；负值拒绝启动。
+  slow-sql-threshold-ms: 200
+
 # -----------------------------------------------------------------------------
 # limits：队列容量、请求体上限、Responses 存储开关与配额超限行为
 # -----------------------------------------------------------------------------
@@ -183,6 +201,14 @@ limits:
   # 默认值: "30m"；必须是正的 Go duration 字符串（如 "30m"、"90s"）；
   # 超时或进程重启遗留的行会被置为 failed。
   response-background-timeout: "30m"
+
+  # 上游单主机最大空闲连接数（默认 32，取值 1..1024）。
+  # 对应 flag: -upstream-max-idle-conns-per-host ｜ 环境变量: AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST
+  upstream-max-idle-conns-per-host: 32
+
+  # 上游 HTTPS 是否启用 HTTP/2（默认 false）。
+  # 对应 flag: -upstream-http2 ｜ 环境变量: AIGATE_UPSTREAM_HTTP2
+  upstream-http2: false
 
 # -----------------------------------------------------------------------------
 # retention：webhook 投递、Responses、MCP/Agent/护栏运行记录与通知的保留期
@@ -382,3 +408,70 @@ mcp:
   # 默认值: ""；非空时须为绝对路径、已存在的常规目录、非符号链接、非 /、非 world-writable，
   # 且非 root 时属主为当前进程用户；不满足会在启动期拒绝。内置服务器保留的 builtin: 路径不受此目录限制。
   openapi-spec-root: ""
+
+# -----------------------------------------------------------------------------
+# oidc：OIDC 单点登录配置（部署级身份配置，随 YAML / 环境变量下发，不再存数据库）
+# -----------------------------------------------------------------------------
+
+oidc:
+  # 是否启用 OIDC 单点登录；启用时 issuer-url、client-id、client-secret 必填。
+  # 对应 flag: -oidc-enabled ｜ 环境变量: AIGATE_OIDC_ENABLED
+  # 默认值: false。仅支持 confidential 客户端。
+  enabled: false
+
+  # OIDC issuer URL；须为绝对 https URL（仅主机名 localhost / 127.0.0.1 允许 http），
+  # 不含 userinfo / query / fragment，最长 512 字节。
+  # 对应 flag: -oidc-issuer-url ｜ 环境变量: AIGATE_OIDC_ISSUER_URL
+  # 默认值: ""（未配置）。
+  issuer-url: ""
+
+  # OIDC 客户端 ID，最长 255 字节。
+  # 对应 flag: -oidc-client-id ｜ 环境变量: AIGATE_OIDC_CLIENT_ID
+  # 默认值: ""。
+  client-id: ""
+
+  # OIDC 客户端密钥（敏感值），最长 512 字节；建议通过环境变量 AIGATE_OIDC_CLIENT_SECRET
+  # 或权限 0600 的配置文件传入，不要写进可共享的配置文件。
+  # 对应 flag: -oidc-client-secret ｜ 环境变量: AIGATE_OIDC_CLIENT_SECRET
+  # 默认值: ""。
+  client-secret: ""
+
+  # 登录页 SSO 按钮展示名，最长 64 字节。
+  # 对应 flag: -oidc-display-name ｜ 环境变量: AIGATE_OIDC_DISPLAY_NAME
+  # 默认值: ""。
+  display-name: ""
+
+# -----------------------------------------------------------------------------
+# email：SMTP 邮件通知配置（部署级配置，随 YAML / 环境变量下发，不再存数据库）
+# -----------------------------------------------------------------------------
+
+email:
+  # SMTP 主机；为空表示不发送邮件（此时其余 SMTP 字段按宽松规则校验）。
+  # 对应 flag: -smtp-host ｜ 环境变量: AIGATE_SMTP_HOST
+  # 默认值: ""；非空时不得含空白或控制字符。
+  host: ""
+
+  # SMTP 端口；email.host 非空时取值 1..65535。
+  # 对应 flag: -smtp-port ｜ 环境变量: AIGATE_SMTP_PORT
+  # 默认值: 0。
+  port: 0
+
+  # SMTP 认证用户名；设置时须同时设置密码，且 security 不能为 none（仅回环主机允许 none）。
+  # 对应 flag: -smtp-username ｜ 环境变量: AIGATE_SMTP_USERNAME
+  # 默认值: ""。
+  username: ""
+
+  # SMTP 认证密码（敏感值，最长 256 字节）；建议通过环境变量 AIGATE_SMTP_PASSWORD 传入。
+  # 对应 flag: -smtp-password ｜ 环境变量: AIGATE_SMTP_PASSWORD
+  # 默认值: ""。
+  password: ""
+
+  # 发件人地址（合法邮箱，如 "AIGate <no-reply@example.com>"）。
+  # 对应 flag: -smtp-from ｜ 环境变量: AIGATE_SMTP_FROM
+  # 默认值: ""。
+  from: ""
+
+  # SMTP 传输安全模式：none | starttls | tls。
+  # 对应 flag: -smtp-security ｜ 环境变量: AIGATE_SMTP_SECURITY
+  # 默认值: starttls。
+  security: starttls

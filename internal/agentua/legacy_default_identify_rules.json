@@ -1,0 +1,13 @@
+[
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(codex)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(dsh)(?:[-_]|[/;(\\s]|$)"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^deepseek-harness(?:[-_]|[/;(\\s]|$)", "name": "dsh"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-code(?:[/;(\\s]|$)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^codebuddy-ide(?:[/;(\\s]|$)", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:cli\\b.*codebuddy(?:[/_\\s-]|$)|codebuddy(?:[/_\\s-]|$).*\\bcli\\b)", "name": "codebuddy-code"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^(?:codebuddy[-_ ]?ide\\b|codebuddy(?:[/_\\s-]|$))", "name": "codebuddy-ide"},
+  {"source": "header", "header": "User-Agent", "pattern": "(?i)^workbuddy\\b|^cli\\b.*workbuddy(?:[/_\\s-]|$)", "name": "workbuddy"},
+  {"source": "system_prompt", "pattern": "^You are a personal assistant running inside OpenClaw", "name": "openclaw"},
+  {"source": "system_prompt", "pattern": "^You are Hermes Agent, built by Nous Research", "name": "hermes"},
+  {"source": "header", "header": "User-Agent", "pattern": "^([^/;(\\s]+)"}
+]

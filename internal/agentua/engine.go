@@ -259,6 +259,20 @@ func (e *Engine) load(ctx context.Context, seed bool) error {
 		return fmt.Errorf("load agent_settings: %w", err)
 	}
 	raw := st.AgentIdentifyRules
+	if seed && raw != "" && isLegacyDefaultIdentifyRules(raw) {
+		replaced, err := e.store.ReplaceAgentIdentifyRulesIfEqual(ctx, raw, string(DefaultIdentifyRulesJSON()))
+		if err != nil {
+			return fmt.Errorf("migrate legacy default agent_identify_rules: %w", err)
+		}
+		if replaced {
+			logger.Info("migrated legacy default agent_identify_rules")
+		}
+		st, err = e.store.GetSettings(ctx)
+		if err != nil {
+			return fmt.Errorf("load agent_identify_rules after migration: %w", err)
+		}
+		raw = st.AgentIdentifyRules
+	}
 	if raw == "" {
 		if !seed {
 			return errors.New("agent_identify_rules is not initialized")

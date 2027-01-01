@@ -23,14 +23,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
 // TestServiceModelClassificationFrequencyDefault 验证创建时省略分类频率补 every_request，
 // 响应与 GET 列表一致。
 func TestServiceModelClassificationFrequencyDefault(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	created := createServiceModelBody(t, srv, token, serviceModelBody("Chat-A"))
 	if created.ClassificationFrequency != "every_request" {
@@ -48,8 +48,7 @@ func TestServiceModelClassificationFrequencyDefault(t *testing.T) {
 // TestServiceModelClassificationFrequencyExplicitAndUpdate 验证显式值创建后可读，
 // 且 PUT 局部更新只改传了的字段。
 func TestServiceModelClassificationFrequencyExplicitAndUpdate(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	payload := serviceModelBody("Chat-A")
 	payload["classification_frequency"] = "per_session"
@@ -88,8 +87,7 @@ func TestServiceModelClassificationFrequencyExplicitAndUpdate(t *testing.T) {
 
 // TestServiceModelClassificationFrequencyValidation 验证非法值在创建与更新都返回 400。
 func TestServiceModelClassificationFrequencyValidation(t *testing.T) {
-	withStrategies(t)
-	srv, _, token := newAdminServer(t)
+	srv, _, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	payload := serviceModelBody("Chat-A")
 	payload["classification_frequency"] = "bogus"
@@ -115,8 +113,7 @@ func TestServiceModelClassificationFrequencyValidation(t *testing.T) {
 // TestServiceModelClassificationFrequencyImport 验证导入透传该字段、缺省补默认、
 // 非法值逐条报错且不落库。
 func TestServiceModelClassificationFrequencyImport(t *testing.T) {
-	withStrategies(t)
-	srv, store, adminToken := newAdminServer(t)
+	srv, store, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	payload := map[string]any{
 		"dry_run": false,

@@ -32,6 +32,7 @@ import (
 	"github.com/tencentcloud/aigate/internal/guardrail"
 	"github.com/tencentcloud/aigate/internal/mcp"
 	"github.com/tencentcloud/aigate/internal/model"
+	"github.com/tencentcloud/aigate/internal/notify"
 	"github.com/tencentcloud/aigate/internal/requestlog"
 )
 
@@ -49,6 +50,10 @@ import (
 // opts 是可选装配项：WithAssistant 注入管理助手服务（nil 时不注册 11 条助手路由，访问 404），
 // WithMemoryBindingChanged 注入 Memory 身份绑定写操作后的刷新回调，
 // WithAgentProxyEnabled 注入代理监听是否启用（影响管理面 proxy_enabled 与 CA 下载）。
+// WithMemoryUserCreated 注入新建启用用户/项目后的回调（用于 Memory 自动开通，nil 时不触发）。
+// WithRouterStrategies 注入路由策略目录与校验能力（未注入时策略目录返回 503）；
+// WithRouterPreviewer 注入路由预览能力（未注入时预览端点返回 503）。
+// WithSMTP 注入 SMTP 配置（测试邮件接口使用；未注入视为未配置）。
 func Register(
 	mux *http.ServeMux,
 	store *model.Store,
@@ -95,12 +100,12 @@ func Register(
 	m.HandleFunc("POST /admin/provider-model-groups/{id}/variants", handleCreateModelGroupVariant(store, src))
 
 	// 下游模型（service models）：对外模型名 + 路由策略 + 关联边。
-	m.HandleFunc("POST /admin/service-models", handleCreateServiceModel(store))
-	m.HandleFunc("GET /admin/service-models/strategies", handleListRouterStrategies())
+	m.HandleFunc("POST /admin/service-models", handleCreateServiceModel(store, cfg.routerStrategies))
+	m.HandleFunc("GET /admin/service-models/strategies", handleListRouterStrategies(cfg.routerStrategies))
 	m.HandleFunc("GET /admin/service-models/{id}", handleGetServiceModel(store))
-	m.HandleFunc("PUT /admin/service-models/{id}", handleUpdateServiceModel(store))
+	m.HandleFunc("PUT /admin/service-models/{id}", handleUpdateServiceModel(store, cfg.routerStrategies))
 	m.HandleFunc("DELETE /admin/service-models/{id}", handleDeleteServiceModel(store, guardrails))
-	m.HandleFunc("POST /admin/service-models/{id}/preview", withoutAudit(handlePreviewServiceModel(store)))
+	m.HandleFunc("POST /admin/service-models/{id}/preview", withoutAudit(handlePreviewServiceModel(store, cfg.routerPreviewer)))
 	m.HandleFunc("GET /admin/service-models/{id}/targets", handleListServiceModelTargets(store))
 	m.HandleFunc("POST /admin/service-models/{id}/targets", handleCreateServiceModelTarget(store))
 	m.HandleFunc("PUT /admin/service-models/{id}/targets/{target_id}", handleUpdateServiceModelTarget(store))
@@ -120,7 +125,7 @@ func Register(
 	m.HandleFunc("PUT /admin/credentials/{id}", handleUpdateCredential(store))
 	m.HandleFunc("DELETE /admin/credentials/{id}", handleDeleteCredential(store))
 
-	m.HandleFunc("POST /admin/users", handleCreateUser(store))
+	m.HandleFunc("POST /admin/users", handleCreateUser(store, cfg.onUserCreated))
 	m.HandleFunc("DELETE /admin/users/{id}", handleDeleteUser(store))
 
 	m.HandleFunc("POST /admin/user-groups", handleCreateGroup(store))
@@ -154,7 +159,7 @@ func Register(
 	m.HandleFunc("PUT /admin/settings", handleUpdateSettings(store, src, agentUA))
 	m.HandleFunc("PUT /admin/settings/agent-profiles", handleUpdateAgentProfiles(store, agentUA))
 	m.HandleFunc("POST /admin/settings/agent-identify-test", withoutAudit(handleTestAgentIdentify(agentUA)))
-	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(store)))
+	m.HandleFunc("POST /admin/settings/test-email", withoutAudit(handleTestEmail(cfg.smtp)))
 	m.HandleFunc("GET /admin/settings/agent-ua-samples", handleListAgentUASamples(store, agentUA))
 
 	// Agent HTTPS 透明代理管理面：读写代理主机规则与下载 CA 证书；
@@ -170,7 +175,7 @@ func Register(
 	m.HandleFunc("DELETE /admin/webhooks/{id}", handleDeleteWebhook(store))
 	m.HandleFunc("GET /admin/webhooks/{id}/deliveries", handleListWebhookDeliveries(store))
 
-	m.HandleFunc("POST /admin/import", handleImport(store))
+	m.HandleFunc("POST /admin/import", handleImport(store, cfg.routerStrategies, cfg.onUserCreated))
 
 	// MCP 服务器管理：只在装配了 gw 时注册（子树继承 auth.RequireAdmin）。
 	if gw != nil {
@@ -250,7 +255,7 @@ func Register(
 	registerScoped(mux, store, "DELETE /admin/keys/{id}", handleDeleteKey(store))
 	registerScoped(mux, store, "POST /admin/keys/{id}/rotate", handleRotateKey(store))
 	registerScoped(mux, store, "GET /admin/projects", handleListProjects(store))
-	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store))
+	registerScoped(mux, store, "POST /admin/projects", handleCreateProject(store, cfg.onUserCreated))
 	registerScoped(mux, store, "PUT /admin/projects/{id}", handleUpdateProject(store))
 	registerScoped(mux, store, "DELETE /admin/projects/{id}", handleDeleteProject(store))
 	registerScoped(mux, store, "GET /admin/quota-requests", handleListQuotaRequests(store))
@@ -273,8 +278,26 @@ type RegisterOption func(*registerOptions)
 // registerOptions 收集 Register 的可选装配配置。
 type registerOptions struct {
 	onBindingChanged  func()
+	onUserCreated     func(uint)
 	assistant         *assistant.Service
 	agentProxyEnabled bool
+	routerStrategies  RouterStrategies
+	routerPreviewer   RouterPreviewer
+	smtp              notify.SMTPConfig
+}
+
+// WithRouterStrategies 注入路由策略目录、语义校验与候选派生能力。
+func WithRouterStrategies(s RouterStrategies) RegisterOption {
+	return func(o *registerOptions) {
+		o.routerStrategies = s
+	}
+}
+
+// WithRouterPreviewer 注入路由预览能力。
+func WithRouterPreviewer(p RouterPreviewer) RegisterOption {
+	return func(o *registerOptions) {
+		o.routerPreviewer = p
+	}
 }
 
 // WithAssistant 注入管理助手服务；nil 时不注册任何助手路由（访问 404）。
@@ -292,11 +315,26 @@ func WithMemoryBindingChanged(fn func()) RegisterOption {
 	}
 }
 
+// WithMemoryUserCreated 注入新建启用用户/项目成功后的回调（生产传 Provisioner.Enqueue）。
+func WithMemoryUserCreated(fn func(uint)) RegisterOption {
+	return func(o *registerOptions) {
+		o.onUserCreated = fn
+	}
+}
+
 // WithAgentProxyEnabled 注入 Agent HTTPS 透明代理监听是否已启用：
 // 仅影响 GET /admin/proxy/config 的 proxy_enabled 与 GET /admin/proxy/ca 的启用判定（默认 false）。
 func WithAgentProxyEnabled(enabled bool) RegisterOption {
 	return func(o *registerOptions) {
 		o.agentProxyEnabled = enabled
+	}
+}
+
+// WithSMTP 注入 SMTP 配置，供 POST /admin/settings/test-email 同步发送测试邮件。
+// 未注入（零值）视为未配置。
+func WithSMTP(cfg notify.SMTPConfig) RegisterOption {
+	return func(o *registerOptions) {
+		o.smtp = cfg
 	}
 }
 

@@ -119,6 +119,11 @@ AutoMigrate 自动建表）；`sql/20261230-custom-api-passthrough.sql` 为 `ai_
 （`input_characters`、`prompt_audio_tokens`、`completion_audio_tokens`、`input_audio_seconds`；
 高流量表不加 `AFTER` 子句）。`ALTER TABLE ... ADD COLUMN` 不可重复执行；全新安装的 `sql/init.sql`
 已包含这些列，不得再执行该脚本（SQLite 由 AutoMigrate 自动加列）。
+`sql/20261231-quota-sum-indexes.sql` 为 `llm_usage_logs` 增加 4 个配额窗口 token 求和覆盖复合索引
+（`idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model`，列序均为
+`(<作用域列>, count_toward_quota, created_at, total_tokens)`；高流量表不加 `AFTER` 子句，保留原有单列索引）。
+`ALTER TABLE ... ADD KEY` 不可重复执行；全新安装的 `sql/init.sql` 已包含这些索引，不得再执行该脚本
+（SQLite 由 AutoMigrate 自动建索引）。
 
 ## 生产：人大金仓 / openGauss
 
@@ -199,14 +204,15 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 `timezone`、`usage-buffer < 1`、`webhook-buffer < 1`、保留天数超出 `0`..`36500`
 （`webhook-delivery-retention-days`、`response-retention-days`、`mcp-call-retention-days`、
 `agent-call-retention-days`、`guardrail-run-retention-days` 或 `notification-retention-days`）、
-`max-request-body-mb` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
-429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
+`max-request-body-mb` 超出 `1`..`1024`、`upstream-max-idle-conns-per-host` 超出 `1`..`1024`、`response-background-timeout` 非正数、`redis-url` 非法、`quota-exceeded-status` 非
+429/403、`quota-fail-open` 非布尔值、`addr`/`db-dsn` 为空、`proxy-addr` 非空时代理 CA 加载/解密失败、`debug-addr` 非回环 IP 字面量/主机名/通配地址或端口非法、`request-log`/`callback` 为空或其配置对象/路径非法（含 `-alert-config`）、不支持的 `-memory` 模式或非法记忆配置对象/路径、主密钥格式错误、未传 `-dev` 时缺主密钥、只配 `-previous-master-key` 而无 `-master-key`、`-migrate-encrypt` 未配主密钥、`crypto-provider` 不是 `international`/`gm`、`log-level`/`log-format` 非法、`log-max-size-mb`/`log-max-backups`/`log-max-age-days` 越界、`log-slow-sql-threshold-ms` 为负数、`log-file` 空白路径或非普通文件、`log-console=false` 且无 `log-file`、打开 `log-file` 失败、YAML 未知键（含值为 `null` 的未知键）、YAML 已知键值为 `null` 或类型不符、YAML 语法错误或文件缺失）会让进程直接退出，而不是静默兜底。被显式命令行 flag 覆盖的非法环境变量不再校验（例如同时传 `-response-background-timeout 90s` 与 `AIGATE_RESPONSE_BACKGROUND_TIMEOUT=bad` 可正常启动）；未被更高优先级覆盖的非法环境变量与 YAML 值仍拒绝启动。
 
 | Flag | 环境变量 | 默认值 | 校验 / 说明 |
 |------|----------|--------|-------------|
 | `-config` | `AIGATE_CONFIG` | （空） | YAML 总配置文件路径；为空则不解析任何配置文件（不隐式发现 `aigate.yaml` 等）。指定后文件缺失/不可读、YAML 语法错误、未知键（含值为 `null` 的未知键）、已知键值为 `null` 或类型不符都会拒绝启动；`config` 不能写入 YAML。见「YAML 配置文件」。 |
 | `-addr` | `AIGATE_ADDR` | `:8080` | 监听地址，不能为空。 |
 | `-proxy-addr` | `AIGATE_PROXY_ADDR` | （空） | Agent HTTPS 透明代理监听地址；为空（默认）时关闭，不监听、不生成 CA、无新增启动依赖；非空时额外启动独立代理监听（仅代理语义，不暴露管理面/数据面/WebUI 路由），启动日志输出 `agent proxy listening`（带 `addr`）。**只应绑定受信内网地址，不要暴露公网**；代理 URL 为 `http://`，Basic 凭据明文经内网一跳。CA 生成与失败拒绝启动见下文「Agent 透明代理（HTTPS 前向代理）」。 |
+| `-debug-addr` | `AIGATE_DEBUG_ADDR` | （空） | pprof 调试 HTTP 服务监听地址；为空（默认）时关闭。非空仅接受回环 IP 字面量（`127.0.0.0/8` 或 `::1`）加端口 `0`..`65535`（端口 `0` 表示随机分配），如 `127.0.0.1:6060`；拒绝 `:6060`、`0.0.0.0`、`[::]`、`localhost` 及域名。使用独立 `http.ServeMux` 只暴露 `/debug/pprof/*`（不含 `/healthz` 与业务路由），随网关优雅停机。 |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | 取值 `sqlite`、`mysql`、`postgres`、`kingbase` 或 `opengauss`。 |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite 文件路径、MySQL DSN 或 PostgreSQL DSN（`postgres`、`kingbase`、`opengauss`），不能为空。 |
 | `-dev` | `AIGATE_DEV` | `false` | 开发模式。只放宽两项默认值：允许缺主密钥（明文存储 + 启动告警），`-allow-private-upstreams` 默认 `true`；其余一律严格，显式 flag/环境变量仍优先。不要用于生产。 |
@@ -218,6 +224,8 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | `7` | `response_states` 记录的保留天数（`0` = 永久保留）；网关启动时清理一次、此后每小时清理过期记录；须 >= 0 且 <= 36500。 |
 | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | `30m` | `background:true` 任务的总时长上限；超时或进程重启遗留的行被置为 `failed`；须为正数。 |
 | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | `200` | 数据面（`/v1/*`）请求体上限（MiB，1–1024）。默认 200 MiB 已覆盖 Codex 等每轮携带完整历史与截图的 Agent 客户端；管理面与用户面固定 1 MiB。 |
+| `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | `32` | 共享上游 HTTP Transport 连接池的单主机最大空闲连接数（1–1024）。启动时首次上游调用前生效。 |
+| `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | `false` | 共享上游 Transport 是否对 HTTPS 上游启用 HTTP/2；须为布尔值，默认 `false` 保持 HTTP/1.1。 |
 | `-quota-exceeded-status` | `AIGATE_QUOTA_EXCEEDED_STATUS` | `429` | 仅支持 `429` 或 `403`；配额校验拒绝请求时使用的状态码。 |
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | 配额预占基础设施失败（如数据库错误）时默认 fail-closed 返回 `503`；置 `true` 时仅告警并放行请求（不保留预占）。配额超限仍照常拒绝。须为布尔值。 |
 | `-redis-url` | `AIGATE_REDIS_URL` | （空） | 限流与路由运行态（在途、延迟、健康冷却）共用的 Redis 连接串：`redis://` 或 `rediss://`（如 `redis://user:pass@host:6379/0`）。为空则用进程内限流器且路由指标仅在单实例生效，**只对单实例有效**；生产多副本**必须**配置 Redis，否则各副本各算各的、各自按本实例状态路由。非法 URL 拒绝启动（`invalid redis-url: ...`）；启动时 Ping 失败只告警。见「限流」与「路由运行态指标」。 |
@@ -225,8 +233,8 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false`（`-dev` 下 `true`） | 是否放行私网/回环上游。未传 `-dev` 时默认 `false`（拒绝）；显式写 `true` 或使用 `-dev` 才放行。显式 flag/环境变量/YAML 键始终优先于模式默认。见「上游 SSRF 策略」。 |
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | 加密算法提供者：`international`（AES-256-GCM / SHA-256 / HMAC-SHA256）或 `gm`（SM4-GCM / SM3 / HMAC-SM3）；同时作用于落盘加密与 webhook 签名。其它取值拒绝启动。见「密钥加密」。 |
 | `-master-key` | `AIGATE_MASTER_KEY` | （空） | 加密主密钥（算法按 `-crypto-provider` 选择：`international` 为 AES-256-GCM，`gm` 为 SM4-GCM）：64 位 hex 或 base64（解码后 32 字节）；`gm` 下 16 字节 SM4 密钥由同一把主密钥经 HKDF-SM3 派生。**未传 `-dev` 时为必填**：两者皆无时进程拒绝启动。`-dev` 下为空则禁用加密（明文存储 + 启动告警）。敏感值建议用环境变量或 `-master-key` 传入。见「密钥加密」。 |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换八列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
-| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖八列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | （空） | 轮换窗口期的旧主密钥。需同时配置 `-master-key` 且必须与之不同。设置后启动即后台轮换六列密文为当前主密钥与当前算法；清完旧 tokenvault 条目后才能移除。仅切换 `crypto-provider` 而主密钥不变时不会自动轮换，需执行 `-migrate-encrypt`。见「密钥加密」。 |
+| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | 一次性启动开关：把存量明文与旧密钥/旧算法密文（`enc:v1:`、旧密钥 `enc:v2:`、与当前算法不符的密文）转换/重加密为当前主密钥与当前算法的目标密文（覆盖六列）后退出（不起服务）；`failed > 0` 时以失败退出。需同时配置 `-master-key`。见「密钥加密」。 |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | 请求日志实现：`none`（默认，关闭）、`sqlite`、`postgres`、`mysql`、`es` 或 `cls`；未知名字在启动阶段拒绝。启用后注册 `GET /admin/request-logs` 与 `GET /admin/request-logs/{id}`。 |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | （空） | 内联 JSON 对象，原样交给请求日志插件；非空时必须是合法 JSON 对象。 |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | （空） | JSON 配置文件路径，优先于 `-request-log-config`；**后端凭据（ES 或 CLS）请放这里**，不要放内联 flag 或命令行。 |
@@ -250,6 +258,7 @@ AIGATE_E2E_DB_TYPE=opengauss AIGATE_E2E_DSN='postgres://...' bash test/e2e/run.s
 | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | 单个日志文件的内置轮转大小上限（MiB）：`0` = 关闭内置轮转（单文件无限追加，交给外部 logrotate；此时 `log-max-backups` 与 `log-max-age-days` 不生效），否则 `1`..`10240`；负值或越界拒绝启动。启用时磁盘占用上限 ≈ `(log-max-backups + 1) × log-max-size-mb`（默认 ≈ 400 MiB）；仅在配置了 `log-file` 时生效。 |
 | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | 轮转保留的旧日志份数：`0`..`100`，`0` = 轮转时丢弃旧文件、不保留备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
 | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | 旧日志备份按天清理阈值：`0` = 不按时间清理，`1`..`3650` = 启动与每次轮转后按 mtime 删除超过该天数的备份；越界拒绝启动。仅在 `log-file` 非空且 `log-max-size-mb` > 0（内置轮转开启）时有意义。 |
+| `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | `200` | GORM 慢 SQL 日志阈值（毫秒）：执行耗时超过该值的 SQL 以 WARN 记录（参数不回填，SQL 执行错误始终记录）；`0` = 关闭慢 SQL 日志；负值拒绝启动。 |
 
 请求日志插件**默认关闭**；核心存储 schema 未变，启用**不需要 SQL 迁移**。实现专属配置
 （含 ES/CLS 凭据）放在 `-request-log-config-file` 指向的 JSON 里，避免凭据出现在进程命令行，
@@ -291,12 +300,12 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 ### YAML 配置文件
 
 `-config <path>`（或 `AIGATE_CONFIG`）可指定一份 YAML 总配置文件；不指定时不读取任何文件，
-也不隐式查找 `aigate.yaml` 等。YAML 配置按 9 个主题嵌套分组：`server`、`database`、`logging`、
-`limits`、`retention`、`security`、`integrations`、`cluster`、`mcp`（最多三层，如
+也不隐式查找 `aigate.yaml` 等。YAML 配置按 11 个主题嵌套分组：`server`、`database`、`logging`、
+`limits`、`retention`、`security`、`integrations`、`cluster`、`mcp`、`oidc`、`email`（最多三层，如
 `security.crypto.provider`）；键名不再等于 flag 名，命令行 flag 与环境变量名保持不变。规则：
 
 - **键名**：YAML 键使用点号嵌套路径，例如 `database.dsn` ↔ `-db-dsn` ↔ `AIGATE_DB_DSN`；
-  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 48 项的完整映射见下表。
+  环境变量仍为 `AIGATE_` + 原键名（flag 名去掉 `-`）大写、`-` 换 `_`。全部 64 项的完整映射见下表。
 - **优先级**：命令行 flag > 环境变量 > YAML 配置文件 > 内置默认值，每个配置项独立按此解析。
 - **严格校验**：未知节、未知键（含值为 `null` 的未知节/未知键）、已知节或键的值为 `null`、
   节写成非映射（如字符串、列表）、类型不符（整数必须为 YAML 整数、布尔必须为 YAML 布尔、
@@ -311,17 +320,19 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 - **环境变量覆盖**：被显式命令行 flag 覆盖的非法环境变量不再参与取值与校验；未被覆盖的非空
   非法环境变量仍会拒绝启动（空环境变量按未设置处理）。
 - **敏感值**：`security.crypto.master-key` / `security.crypto.previous-master-key` /
-  `security.init-admin-token` 等允许写在 YAML 中，但更建议用环境变量或命令行传入；配置文件
-  权限建议限制为 `0600`。
+  `security.init-admin-token` / `oidc.client-secret` / `email.password` 等允许写在 YAML 中，
+  但更建议用环境变量或命令行传入；配置文件权限建议限制为 `0600`。
 
-完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，48 项）：
+完整映射表（新 YAML 路径 ↔ 不变的 flag / 环境变量，64 项）：
 
 | YAML 路径 | Flag | 环境变量 | 类型 |
 | --- | --- | --- | --- |
 | `server.addr` | `-addr` | `AIGATE_ADDR` | string |
 | `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.debug-addr` | `-debug-addr` | `AIGATE_DEBUG_ADDR` | string |
 | `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
 | `server.dev` | `-dev` | `AIGATE_DEV` | bool |
+| `server.public-base-url` | `-public-base-url` | `AIGATE_PUBLIC_BASE_URL` | string |
 | `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |
 | `database.dsn` | `-db-dsn` | `AIGATE_DB_DSN` | string |
 | `logging.level` | `-log-level` | `AIGATE_LOG_LEVEL` | string |
@@ -332,6 +343,7 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
 | `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
 | `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `logging.slow-sql-threshold-ms` | `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | int |
 | `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
 | `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
 | `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |
@@ -339,6 +351,8 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | `limits.quota-fail-open` | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | bool |
 | `limits.allow-response-storage` | `-allow-response-storage` | `AIGATE_ALLOW_RESPONSE_STORAGE` | bool |
 | `limits.response-background-timeout` | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | duration |
+| `limits.upstream-max-idle-conns-per-host` | `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | int |
+| `limits.upstream-http2` | `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | bool |
 | `retention.webhook-delivery-days` | `-webhook-delivery-retention-days` | `AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS` | int |
 | `retention.response-days` | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | int |
 | `retention.mcp-call-days` | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | int |
@@ -366,6 +380,17 @@ Core 调用。启用 `-memory=core` 后，网关在推理前读取记忆、在�
 | `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
 | `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
 | `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
+| `oidc.enabled` | `-oidc-enabled` | `AIGATE_OIDC_ENABLED` | bool |
+| `oidc.issuer-url` | `-oidc-issuer-url` | `AIGATE_OIDC_ISSUER_URL` | string |
+| `oidc.client-id` | `-oidc-client-id` | `AIGATE_OIDC_CLIENT_ID` | string |
+| `oidc.client-secret` | `-oidc-client-secret` | `AIGATE_OIDC_CLIENT_SECRET` | string |
+| `oidc.display-name` | `-oidc-display-name` | `AIGATE_OIDC_DISPLAY_NAME` | string |
+| `email.host` | `-smtp-host` | `AIGATE_SMTP_HOST` | string |
+| `email.port` | `-smtp-port` | `AIGATE_SMTP_PORT` | int |
+| `email.username` | `-smtp-username` | `AIGATE_SMTP_USERNAME` | string |
+| `email.password` | `-smtp-password` | `AIGATE_SMTP_PASSWORD` | string |
+| `email.from` | `-smtp-from` | `AIGATE_SMTP_FROM` | string |
+| `email.security` | `-smtp-security` | `AIGATE_SMTP_SECURITY` | string |
 
 示例文件见 [`docs/aigate.example.yaml`](aigate.example.yaml)（简版）与 `etc/aigate.example.yaml`
 （带注释的全量模板）。启动：
@@ -397,13 +422,13 @@ Skill 注入与归档不会工作。
 | `TDAI_GATEWAY_API_KEY` | 强随机 token。与 AIGate 凭据（`credential_id`）保存为同一个值，请求时以 `Authorization: Bearer <token>` 发送；禁止写入 AIGate 的记忆配置 JSON。 |
 | `TDAI_SKILL_ENABLED=true`（或配置文件 `skill.enabled: true`） | 启用 Skill 模块。Core 默认关闭；关闭期间 `/v3/skill/*` 返回 `404`，Skill 列表读取与 Skill 会话写入全部失效。 |
 | `V3_STRICT_ISOLATION=1` | 对 L0–L3 的 `/v3` 数据面接口强制 team/agent/user 隔离；缺少 `team_id`、`agent_id` 或 `user_id` 的请求返回 `422`。建议所有部署开启。 |
-| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | 供 L1→L3 抽取与 Skill 抽取使用的 LLM。未配置可用 LLM 时，记忆虽被写入但不会被真正提取。 |
+| `MEMORY_LLM_API_KEY` / `MEMORY_LLM_BASE_URL` / `MEMORY_LLM_MODEL` | 供 L1→L3 抽取与 Skill 抽取使用的 LLM。由部署脚本 `start-memory-core.sh` 启动时，生成的 yaml 只读 **`MEMORY_LLM_*`**——改 `TDAI_LLM_*` 无效，因为容器 `-e` 白名单不会透传它。未配置可用 LLM 时，记忆虽被写入但不会被真正提取。`MEMORY_LLM_BASE_URL` 指向网关的 `/v1` 地址（如 `http://172.27.0.1:8080/v1`；容器网络未配 `extra_hosts` 时解析不到 `host.docker.internal`），并保证生成的 yaml 中 `llm.timeoutMs` 为 **`240000`** 而非 `300000`——否则 Core 非流式超时与 AIGate 上游 5 分钟超时同值竞争，Core 已中止而网关触发 fallback 重发。 |
 | `x-tdai-service-id` | AIGate 每个请求都会携带；值必须等于 AIGate 的 `service_id`（例如 `aigate`），standalone 部署下同样必填。 |
 | 部署模式 | `standalone`（SQLite/文件存储，默认端口 `8420`）。 |
 
 例如，可在 Core 自身进程环境中设置 `TDAI_GATEWAY_HOST=0.0.0.0`、`TDAI_GATEWAY_PORT=8420`、
 `TDAI_GATEWAY_API_KEY=<token>`、`TDAI_SKILL_ENABLED=true`、`V3_STRICT_ISOLATION=1` 与
-`TDAI_LLM_*`。这些说明不修改任何 Core 源文件。
+`MEMORY_LLM_*`（不是 `TDAI_LLM_*`）。这些说明不修改任何 Core 源文件。
 
 **验收命令**（把主机与 token 换成你的实际值）：
 
@@ -444,8 +469,12 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
 | `cache_ttl_seconds` | `300` | 读侧缓存 TTL，`0`–`86400`；`0` 表示禁用读侧缓存。 |
 | `inject` | `true` | 读侧注入开关；设为 `false` 时只回写记忆。 |
 | `extract` | `true` | 写侧抽取/回写开关；设为 `false` 时只注入记忆。 |
+| `admin_user_key_credential_id` | `0` | 保存 Core 该实例 `system_admin` 的 `user_key` 的凭据（取该凭据的**首条 header 密钥**，即首条 `location=header` 或为空位置的 SecretItem，其 value 即该 `user_key`；AIGate 以 `x-tdai-user-key` 发送）。`auto_provision` 开启时必填（非 0）；启动期用 `POST /v3/meta/auth/verify` 校验（`valid` 且 `user.user_type == "system_admin"`），运行时每次请求解析。关闭自动开通时保持 `0`。 |
+| `auto_provision` | 配置了 `admin_user_key_credential_id` 时默认 `true`，否则 `false` | 开启按属主用户自动映射：后台开通器为每个启用的 AIGate 用户/项目创建 Core 同名 meta 用户、个人 team 与 default agent（`memory_user_mappings` 保存映射与加密的 `default_user_key`），没有手工绑定的 Key 继承属主映射。显式 `auto_provision=true` 却未设 `admin_user_key_credential_id` 会拒绝启动。 |
+| `internal_api_key_ids` | 空 | 额外的内部专用 LLM Key ID 列表：这些 Key 的请求既不注入也不回流（最高优先级，不能被 `memory_bindings` 覆盖）。网关每次快照刷新还会自动按名识别 admin 名下名为 `memory-core-llm` 的 Key；该列表作为显式兜底。 |
+| `meta_timeout_ms` | `5000` | Core 元数据（`/v3/meta/*`）请求的单次超时，`500`–`30000`。 |
 
-配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用 `credential_id`）：
+配置示例 `/etc/aigate/memory.json`（不含明文 token，只引用凭据 ID；开启按用户自动映射并配置 Core 管理员 `user_key` 凭据）：
 
 ```json
 {
@@ -456,7 +485,11 @@ Core，再重试验收。若 `x-tdai-service-id` 与 AIGate 的 `service_id` 不
   "char_budget": 6000,
   "cache_ttl_seconds": 300,
   "inject": true,
-  "extract": true
+  "extract": true,
+  "admin_user_key_credential_id": 8,
+  "auto_provision": true,
+  "internal_api_key_ids": [42],
+  "meta_timeout_ms": 5000
 }
 ```
 
@@ -479,6 +512,28 @@ bin/aigatectl credentials create --data @/tmp/memory-credential.json
 配置主密钥后 token 以密文落库，任何接口都不会回显明文。把返回的 `id` 填入 `credential_id`。
 token 不得写进记忆配置文件，也不得出现在进程命令行参数中。
 
+**1b. 创建 Core 管理员 `user_key` 凭据（按用户自动映射用）。** 开通器调用 `/v3/meta/*` 时用 Core
+`system_admin` 的 `user_key` 作为 `x-tdai-user-key`。另建一条**独立**凭据，只放这一条 `header`
+SecretItem（`key` 为 `x-tdai-user-key`，value 为该 `user_key`），绝不复用保存 `TDAI_GATEWAY_API_KEY`
+Bearer token 的 `credential_id`：
+
+```bash
+cat > /tmp/memory-admin-user-key-credential.json <<'JSON'
+{
+  "name": "memory-core-admin-user-key",
+  "secrets": [
+    {"key": "x-tdai-user-key", "value": "<system_admin_user_key>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-admin-user-key-credential.json
+```
+
+在 Core 侧（同一个 `service_id` 下）取该实例 `system_admin` 的 `user_key`（例如用实例 `system_admin`
+key 调 `POST /v3/meta/user-key/create`，带 Layer 1 Bearer + `x-tdai-service-id`）。`user_key` 不是网关
+API Key，**绝不能分发给普通用户**。把返回的凭据 `id` 填入 `admin_user_key_credential_id`；启动期会用
+`POST /v3/meta/auth/verify` 校验它确为 `system_admin`，运行时每次请求实时解析。
+
 **2. 启用集成并启动 AIGate。**
 
 ```bash
@@ -491,9 +546,16 @@ bin/aigate -db-type mysql -db-dsn '<dsn>' \
 
 仅当 Core 使用公网可达地址时才能省略 `-allow-private-upstreams=true`；见下文「网络与安全」。
 
-**3. 在 MemoryPanel 预置身份并添加绑定。** 先在 TencentDB Agent Memory 的 MemoryPanel 中创建好
-user、team、agent 与可选的 task（Core 会校验这些隔离 ID），再用 `aigatectl` 把一把 AIGate
-`sk-ag-` API Key 映射到它们：
+**3. 按用户自动映射与可选绑定。** 开启 `auto_provision: true` 后，启动存量扫描会为已有且启用的
+AIGate 用户/项目逐个开通，新用户创建时也会异步开通：网关为每位创建一个 Core 同名 meta 用户
+（`auth_provider: "aigate"`、`external_id: "aigate:<users.id>"`）、个人 team 与 `default` agent，把映射
+（以及加密的 `default_user_key`）写入 `memory_user_mappings` 并立即刷新进程内快照。**没有**
+`memory_bindings` 行的 Key 都会使用属主用户的映射；三元组按 `users.id` 锚定，用户改名不丢记忆空间，
+禁用或软删后不再自动映射。无需手工同步成员：数据面首次未命中时也会投递后台开通，并让该次请求 fail-open。
+
+`memory_bindings` 仅作例外覆盖，解析优先级为：`内部专用 Key 排除 > enabled=false（关闭记忆）> enabled=true（覆盖）> 属主用户自动映射`。
+**删除绑定会恢复默认按用户映射；如需关闭某个 Key 的记忆请用 `enabled=false`。** 只覆盖单个 Key 为
+指定身份（例如沿用旧共享空间）时再创建绑定：
 
 ```bash
 cat > /tmp/memory-binding.json <<'JSON'
@@ -513,6 +575,23 @@ bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
 `memory_user_id`、`team_id`、`agent_id` 必填，且不得包含空白字符或 `|`；`task_id` 可选。每个 API Key
 同时只能有一条生效绑定；可用 `aigatectl memory-binding list`、`update --id <id> --data @file` 与
 `delete --id <id>` 管理。修改绑定（例如换到另一个 agent）后，下一次请求即按新绑定执行。
+
+**4. Core 抽取 LLM 走 AIGate 专用 Key（防自我循环）。** Core 的 L1→L3 与 Skill 抽取调用必须走
+`admin` 名下的一把专用 API Key：
+
+- `name`：**`memory-core-llm`**（网关每次快照刷新都会自动识别 admin 名下该名称并把它排除在记忆
+  注入与回流之外；可再在 `internal_api_key_ids` 写它的 key ID 作显式兜底）；`max_tokens: 0`
+  （`0` 表示不限制；若非 0 必须 ≥ 32000：Core 抽取请求带 `maxTokens: 32000`，较小的 key 上限会截断 JSON）；
+  `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0`（不限）且不过期；绑定抽取模型（如
+  `hai/deepseek-flash`）。
+- Core `.env`（`deploy/global-images/.env`）需设置 **`MEMORY_LLM_BASE_URL`**、**`MEMORY_LLM_API_KEY`**
+  （专用 `sk-ag-…`）与 **`MEMORY_LLM_MODEL`**；改 `TDAI_LLM_*` 对脚本启动的容器无效。固定当前 Core 镜像
+  tag 后重跑 `./start-memory-core.sh` 重建容器（数据保存在 named volume 不丢）。
+- 用户较多前先调大 Core 实例配额：用 Layer 1 Bearer + `x-tdai-service-id` + `x-tdai-user-key: <system_admin user_key>`
+  调 `POST /v3/meta/config/instance/set`，请求体为
+  `{"module":"quota","param_name":"max_teams_per_instance","param_value":"2000"}`（`max_users_per_instance` 同理）；
+  Core 默认值为 100 / 500。
+- 必须**先**上线并重启启用排除规则的 AIGate，**再**把 Core 的 `MEMORY_LLM_*` 指向网关，避免抽取提示词被回流进记忆空间。
 
 **网关行为。** 在转发 `/v1/chat/completions`、`/v1/messages` 与 `/v1/responses` 之前，网关并发读取
 `/v3/core/read`、`/v3/scenario/ls` 与 `/v3/skill/listing`，把 `<aigate_memory_context>` 块追加到
@@ -571,7 +650,7 @@ Lua 脚本刻意**不调用** Redis `TIME`，因此不存在多实例时钟漂�
 其配置的上限为 `0`（`0` 只关闭拒绝，不关闭计数），因此 `usage-based` 与策略限额预过滤能读到
 真实用量。
 
-**Redis 与 fail-open。** `-redis-url` 为空时使用进程内限流器，并记告警
+**Redis 与 fail-open。** `-redis-url` 为空时使用进程内限流器，并记 INFO 日志
 `redis is not configured; rate limits are enforced per instance only`；多副本部署必须配置
 `redis://` / `rediss://` 才能共享计数与路由运行态。非法 URL 拒绝启动（`invalid redis-url: ...`），启动时
 Ping 失败只产生告警。运行期 Redis 命令出错按 fail-open 处理：记 `slog.Warn` 并放行本次请求，
@@ -754,17 +833,20 @@ aigate -alert-config-file empty-rules.json   # {"rules":[]}
 配置了 SMTP 时，同一条通知还会镜像发到收件人的账号邮箱；邮件投递异步且带重试，发送失败
 不影响站内通知。未配置 SMTP 时站内通知照常工作，只是不发邮件。
 
-SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /admin/settings`，见
-`docs/API.zh-CN.md` §3.7）。配置存于数据库 settings 行，所以修改**无需重启**即对后续邮件
-生效——每次发送都会读取最新配置。`POST /admin/settings/test-email` 会用当前已保存配置立即
-发送一封测试邮件。
+SMTP 配置在 YAML 的 `email` 节（或 `-smtp-*` flag / `AIGATE_SMTP_*` 环境变量）提供，见
+「YAML 配置文件」；属于启动配置，修改后需重启生效，不再存于数据库 settings 行。
 
-- 字段：`smtp_host`、`smtp_port`、`smtp_username`、`smtp_password`（只写，落库加密）、
-  `smtp_from`、`smtp_security`（`none` / `starttls` / `tls`，默认 `starttls`，始终校验证书）、
-  `public_base_url`（站点源地址、不含路径：邮件绝对链接追加 `/ui/...` 等 UI 路径，OIDC 回调地址
-  `<public_base_url>/api/auth/oidc/callback` 也由它派生）。
-- 保存时对「当前配置 + 本次字段」合并后的生效配置整体校验；非法值返回 `400` 且不写库。
-  `smtp_host` 为空表示停用邮件通道。
+- 字段：`email.host`（`-smtp-host`）、`email.port`（`-smtp-port`）、`email.username`
+  （`-smtp-username`）、`email.password`（`-smtp-password`，建议用环境变量或 `0600` 文件权限）、
+  `email.from`（`-smtp-from`）、`email.security`（`-smtp-security`，`none` / `starttls` /
+  `tls`，默认 `starttls`，始终校验证书）；邮件绝对链接的站点源地址由
+  `server.public-base-url`（`-public-base-url` / `AIGATE_PUBLIC_BASE_URL`）提供，OIDC 回调地址
+  `<public_base_url>/api/auth/oidc/callback` 也由它派生（通知邮件追加 `/ui/...` 等 UI 路径）。
+  该值非空时须为绝对 `http`/`https` URL 且不含查询/片段；启用 OIDC 时须为不带路径的站点源地址。
+- 启动时按当前配置整体校验（`email.security` 三值、密码长度上限、`email.port` 范围、
+  `email.from` 邮箱格式、用户名与 `none` 仅限 loopback、有用户名须有密码等），非法值直接拒绝
+  启动；`email.host` 为空表示停用邮件通道。
+- `POST /admin/settings/test-email` 保留，使用启动时配置的 SMTP 立即发送一封测试邮件。
 - **SMTP 同样受 SSRF 策略约束。** SMTP 连接与其他出站请求一致走 SSRF 防护拨号。私网/回环
   SMTP 中继默认被拒绝；显式 `-allow-private-upstreams=true`（或 `-dev` 下的默认 `true`）才
   放行。未放开时私网/回环 SMTP 主机在拨号时被拒绝：邮件记录为失败，站内通知不受影响。
@@ -772,49 +854,47 @@ SMTP 在管理后台 **设置 → 邮件通知** 中配置（或通过 `PUT /adm
 
 ## OIDC 单点登录（SSO）
 
-OIDC 单点登录为可选能力，默认关闭。在管理后台 **设置 → 单点登录（OIDC）** 中配置（或通过
-`PUT /admin/settings`，见 `docs/API.zh-CN.md` §3.7）：`oidc_issuer_url`、`oidc_client_id`、
-`oidc_client_secret`（只写，落库加密）、`oidc_display_name`（登录按钮文案）与 `oidc_enabled`
-开关。保存后对新的登录立即生效、无需重启；密码登录与既有访问 token 不受影响。
+OIDC 单点登录为可选能力，默认关闭。配置在 YAML 的 `oidc` 节（或 `-oidc-*` flag /
+`AIGATE_OIDC_*` 环境变量）提供，属于启动配置，修改后需重启；不落库、不加密、日志与错误
+不回显。字段：`oidc.enabled`、`oidc.issuer-url`、`oidc.client-id`、`oidc.client-secret`
+（建议用环境变量或 `0600` 文件权限）、`oidc.display-name`（登录按钮文案）。密码登录与既有
+访问 token 不受影响。
 
-- **回调地址由 `public_base_url` 计算**，不单独存储：
-  `<public_base_url>/api/auth/oidc/callback`（先去掉 `public_base_url` 末尾 `/`）。`public_base_url`
-  必须是外部可访问、能到达网关 `/api/auth/*` 路由的站点源地址（不带路径，例如
-  `https://aigate.example.com`）；使用站点源地址时，通知邮件追加 `/ui/...` 等 UI 路径，OIDC 回调
-  地址追加 `/api/auth/oidc/callback`。设置页以只读 **回调地址** 展示该值；请在身份提供方登记完全
-  相同的值。
-- **升级说明：** 存量 `public_base_url` 若带路径（例如旧示例中的 `/ui`，即
-  `https://aigate.example.com/ui`），在未启用 OIDC 时仍可接受，但必须在启用 OIDC 前改为站点源地址；
-  否则启用时返回 `400 public_base_url must not contain a path when oidc is enabled`。
-- 启用需要 issuer URL、client ID、已保存或本次提交的客户端密钥，以及非空 `public_base_url`。
-  `oidc_issuer_url` 必须为 `https` URL（仅 `localhost` / `127.0.0.1` 允许 `http`），且不含
-  userinfo、查询或片段；须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配校验。
+- **回调地址由 `server.public-base-url` 计算**，不单独存储：
+  `<server.public-base-url>/api/auth/oidc/callback`（先去末尾 `/`）。该值必须是外部可访问、
+  能到达网关 `/api/auth/*` 路由且不带路径的站点源地址（例如 `https://aigate.example.com`）；
+  请在身份提供方登记完全相同的值。启用 OIDC 时若该值为空或带路径，登录发起失败并跳
+  `/ui/login?sso_error=1`。
+- 启用需要 `oidc.issuer-url`、`oidc.client-id`、`oidc.client-secret` 均非空。
+  `oidc.issuer-url` 必须为 `https` URL（仅 `localhost` / `127.0.0.1` 允许 `http`），且不含
+  userinfo、查询或片段；须与 IdP 的 `issuer` 值逐字节一致（含末尾 `/`），discovery 按精确匹配
+  校验。
 - **OIDC 同样受 SSRF 策略约束。** issuer discovery、token 端点与 JWKS 都走与上游请求相同的
   SSRF 防护出站路径。私网/回环 IdP 默认被拒绝；需显式 `-allow-private-upstreams=true`（或
   `-dev` 下的默认 `true`）才放行。未放开时登录在 discovery 阶段失败，浏览器被重定向到
   `/ui/login?sso_error=1`。
-- **MySQL 升级：** 存量实例需执行 `sql/20261229-oidc-sso.sql`（`settings` 五个 OIDC 列 +
-  `oidc_login_states` 表）；用 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本；
-  SQLite 由启动时 AutoMigrate 补齐。
+- **MySQL 升级：** 存量实例需执行 `sql/20261231-remove-config-columns.sql` 删除 `settings`
+  的 12 列（SMTP 6 列、`public_base_url` 与 OIDC 5 列）；`oidc_login_states` 表保留。升级前请
+  先把原设置页里的 OIDC / SMTP / `public_base_url` 配置迁到 YAML 的 `oidc` / `email` 节与
+  `server.public-base-url`，否则会随删列丢失。
 
 ## 密钥加密
 
-有八种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
-`credential_id` 引用一个）、`webhooks.secret`、`settings.smtp_password`（SMTP 密码，只写，
-接口永不回显）、`settings.oidc_client_secret`（OIDC 客户端密钥，只写，接口永不回显）、
+有六种加密列：`credentials.secrets_json`（上游凭据，每个上游 `ai_model` 行以
+`credential_id` 引用一个）、`webhooks.secret`、
 `assistant_config.internal_key_enc`（管理助手内部专用 API Key，只写，接口永不回显）、
 `assistant_approvals.arguments_enc`（审批待执行参数密文，审批进入终态后清空）、
 `oidc_login_states.code_verifier`（OIDC 登录的 PKCE code verifier，随 OIDC 登录创建，
 缓存消费或过期后机会式清理，可能长期留存）与 `settings.proxy_ca_key`（Agent HTTPS 代理
 根 CA 私钥，只写、接口永不回显，随 CA 生成写入；`-dev` 未配主密钥时明文落库，直至执行
 一次性迁移）。
-模型行本身不带密钥。八列在写入时按同一策略加密。
+模型行本身不带密钥。六列在写入时按同一策略加密。SMTP 密码与 OIDC 客户端密钥已随配置迁到
+YAML（`email.password` / `oidc.client-secret`），不再落库、不参与加密与轮换。
 
 **覆盖范围说明。** `-previous-master-key` 轮换、`-migrate-encrypt` 与启动安全自检扫描全部
-八列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
+六列（`credentials.secrets_json`、`webhooks.secret`、`assistant_config.internal_key_enc`、
 `assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
-`settings.proxy_ca_key`），包括 OIDC 客户端密钥、PKCE verifier 与代理 CA 私钥。
+`settings.proxy_ca_key`），包括管理助手内部密钥、审批参数密文、PKCE verifier 与代理 CA 私钥。
 
 | 状态 | 行为 |
 |------|------|
@@ -855,7 +935,7 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 - `failed` —— 加解密失败或更新失败的行数；迁移不会因单行失败而中断，请查看日志；`failed > 0`
   时命令以失败退出。
 
-迁移是**幂等**的：重复执行会跳过已是目标格式与当前密钥的密文，不会二次加密。它覆盖全部八列
+迁移是**幂等**的：重复执行会跳过已是目标格式与当前密钥的密文，不会二次加密。它覆盖全部六列
 （含 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`），要求已配置主密钥；未配置时会报错退出：
 `-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`。未配置
 `-previous-master-key` 时无法解密旧密钥封存的密文，这些行计入 `failed`；同时换钥与换算法请
@@ -864,10 +944,9 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
 **在线换钥。** 把新密钥配为 `-master-key`，旧密钥配为 `-previous-master-key`（或
 `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`）。旧密钥要求同时有当前密钥且必须与
 当前密钥不同（格式相同）；非法或相同的一对会拒绝启动。两者都配置后，启动即在后台对全部
-八列（`credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
-`settings.proxy_ca_key`）执行轮换；每个
+六列（`credentials.secrets_json`、`webhooks.secret`、
+`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
+`oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`）执行轮换；每个
 副本都会跑。行从 `enc:v1:`、旧密钥密文或旧算法密文通过条件更新改写为当前主密钥与当前算法的
 目标密文（`international` 为 `enc:v2:`，`gm` 为 `enc:v3:sm4gcm:`），不会覆盖并发写入，多副本
 并发安全。结果计数：
@@ -925,7 +1004,7 @@ DB 轮换范围内。使用 Redis 时位于 `aigate:pii:` 前缀下；未使用 
    `enc:v3:sm4gcm:`；启动自检会报告 `encryption.provider=gm`，并在发现残留 `enc:v1:`/`enc:v2:`
    AES 密文时告警、给出 `action: run -migrate-encrypt`。
 3. 以同一份配置执行一次一次性迁移：`aigate -config <file> -migrate-encrypt`（或设置
-   `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部八列（含 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`）
+   `AIGATE_CRYPTO_PROVIDER=gm` 并传入主密钥）。它把全部六列（含 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`）
    中的明文与 `enc:v1:`/`enc:v2:` AES 密文转换为 `enc:v3:sm4gcm:`，输出
    `migrated`/`skipped`/`failed`；`failed > 0` 时命令以失败退出。迁移幂等，可重复执行。
 4. 清理 Redis 中 `aigate:pii:*` 旧 tokenvault 条目（或等待其 TTL 过期；未使用 Redis 时重启即
@@ -976,11 +1055,10 @@ mysql -u... -p dbname < sql/20261228-admin-assistant.sql
 实时模型行。滚动升级期间不要在旧副本上编辑含实时协议的供应商模型；先升级全部副本（或只把实时流量
 与管理面模型编辑路由到已升级副本），升级完成后复核协议集合。保留实时模型行时回滚也同理。
 
-**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部八列，包括
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-`assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
-`settings.proxy_ca_key`。双密钥窗口内新旧密钥密文（含 OIDC 客户端密钥、PKCE verifier、
-助手内部密钥、审批参数密文与代理 CA 私钥）均可读；若移除旧密钥后这些列出现 `unrecoverable`，
+**主密钥轮换。** 轮换、`-migrate-encrypt` 与启动安全自检现覆盖全部六列，包括
+`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
+`oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`。双密钥窗口内新旧密钥密文
+（含 PKCE verifier、助手内部密钥、审批参数密文与代理 CA 私钥）均可读；若移除旧密钥后这些列出现 `unrecoverable`，
 助手配置会显示 `ready=false`（重新保存配置以重建内部密钥），参数密文无法解密的审批无法执行
 （拒绝或等待过期），`settings.proxy_ca_key` 不可恢复会使代理启动失败，需找回封存密钥或清理
 CA 两列并重新分发 CA。移除 `-previous-master-key` 前仍须清理旧 tokenvault 条目。
@@ -1156,8 +1234,8 @@ admin audit log。CA 分发与 `HTTPS_PROXY` 配置示例见 [docs/agent-proxy.z
 | `secret_rows` | `table`、`column`、`plaintext`、`current_key`、`legacy_v1`、`unknown_key`（逐列一条；存在明文行，或 `gm` 下存在 `legacy_v1`/`unknown_key` 行时另有 `action`: `run -migrate-encrypt`） | 存在明文、历史 `enc:v1:` 或 `unknown_key` 行（任何非当前密钥且非当前算法目标格式的密文，含轮换窗口内的旧密钥行、`gm` 下残留的 `enc:v2:` AES 密文与跨算法密文）；或加密未启用却存在密文；扫描失败则输出一条带 `error` 的告警 |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-扫描的八列是 `credentials.secrets_json`、`webhooks.secret`、`settings.smtp_password`、
-`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
+扫描的六列是 `credentials.secrets_json`、`webhooks.secret`、
+`assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
 `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`。`encryption` 的 `provider` 报告当前 `crypto-provider`；
 `key_id`/`previous_key_id` 是主密钥在当前 provider 对应算法下的指纹（`international` 为 SHA-256
 前 8 字节 hex，`gm` 为 SM3 前 8 字节 hex）。生产中的明文行只告警、不阻断启动：执行
@@ -1306,9 +1384,8 @@ schema 迁移仍以 `CHANGELOG.md` 的 0.4.0 Breaking 段与下方「仅 MySQL�
    密钥 B 重新封存的行。必须先让全部旧环副本退出服务，再让新环副本开始提供服务；不得逐个
    滚动切换密钥环。不要只给部分副本配旧密钥。
 2. 网关会在后台轮换 `credentials.secrets_json`、`webhooks.secret`、
-   `settings.smtp_password`、`settings.oidc_client_secret`、`assistant_config.internal_key_enc`、
-   `assistant_approvals.arguments_enc`、`oidc_login_states.code_verifier` 与
-   `settings.proxy_ca_key`；更新是条件更新，
+   `assistant_config.internal_key_enc`、`assistant_approvals.arguments_enc`、
+   `oidc_login_states.code_verifier` 与 `settings.proxy_ca_key`；更新是条件更新，
    多副本并发安全。在每个副本上等待
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`。
    `migrated` 与 `skipped` 属正常。若 `unrecoverable > 0`，这些行会记日志并永久跳过：找回
@@ -1592,8 +1669,9 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications 表 + set
 
 脚本的 `CREATE TABLE IF NOT EXISTS` 可安全重复执行，但 `ALTER TABLE ... ADD COLUMN` 不可重复
 执行（第二次会以 `Duplicate column name` 失败，这是刻意的）。SQLite 由 AutoMigrate 在启动时
-补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。通过管理后台
-配置的 SMTP 设置无需重启即生效（见「邮件通知（SMTP）」）。
+补齐表与列；用更新后的 `sql/init.sql` 全新安装的实例已包含它们，不得执行该脚本。SMTP 配置
+已迁至 YAML `email` 节（见「邮件通知（SMTP）」），`sql/20261231-remove-config-columns.sql`
+删除的 12 列中包含 SMTP 6 列与 `public_base_url`（另 5 列为 OIDC 列）。
 
 ### Agent 识别规则与图标 schema 升级（仅 MySQL）
 
@@ -1612,9 +1690,10 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 与新表（滚动升级与回滚时结构可保留），但升级窗口内仍须遵循先执行 SQL 脚本再升级二进制的顺序。
 
 新二进制启动时若 `agent_identify_rules` 仍为空串，识别引擎会在启动阶段执行一次性 CAS 种子/迁移写入：
-旧 `agent_ua_rules` 列也为空串时写入 11 条默认识别规则（含 OpenClaw/Hermes 预置系统提示词规则）；旧列
+旧 `agent_ua_rules` 列也为空串时写入 12 条默认识别规则（含 Vercel AI SDK `ai-sdk` 规则与 OpenClaw/Hermes 预置系统提示词规则）；旧列
 非空时解析旧规则并在默认 User-Agent 兜底规则前插入尚未存在的内置提示词规则（旧列为 `[]` 时仅插入这两条
-提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖。
+提示词规则，不恢复 UA 规则）。管理员显式写入新列的 `[]` 重启不会被覆盖；若库中规则与旧版未改动的
+11 条默认种子语义等价，启动时也会经 CAS 自动升级为 12 条新默认。
 
 ### 其它 0.4.0 schema 升级脚本（仅 MySQL）
 
@@ -1628,15 +1707,20 @@ mysql -u... -p dbname < sql/20261229-agent-identification.sql # settings.agent_i
 `sql/20261228-admin-assistant.sql` 使用不带 `IF NOT EXISTS` 的 `CREATE TABLE`，同样仅用于升级、
 只能执行一次，是启用助手的存量 MySQL 实例所需脚本，见「管理助手」。
 OIDC 单点登录同样属于 Unreleased 特性、不属于 0.4.0；其 `sql/20261229-oidc-sso.sql` 增加五个
-OIDC `settings` 列并创建 `oidc_login_states` 表，仅用于升级、只能执行一次，是启用 OIDC 的存量
-MySQL 实例所需脚本，见「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
+OIDC `settings` 列并创建 `oidc_login_states` 表；配置迁到 YAML 后，
+`sql/20261231-remove-config-columns.sql` 删除 `settings` 的 12 列（OIDC 5 列、SMTP 6 列与
+`public_base_url`）而保留 `oidc_login_states` 表——两个脚本均仅用于升级、只能执行一次，见
+「OIDC 单点登录（SSO）」。用量页会话同样是 Unreleased 特性，不属于 0.4.0；
 其 `sql/20261229-usage-sessions.sql` 仅用于升级，见下方列表与说明。
-下方列表末尾按日期顺序附上以下七个 Unreleased 脚本：`sql/20261229-oidc-sso.sql`、
+下方列表末尾按日期顺序附上以下八个 Unreleased 脚本：`sql/20261229-oidc-sso.sql`、
 `sql/20261229-agent-identification.sql`、`sql/20261229-usage-sessions.sql`、
 `sql/20261230-agent-workdir.sql`、`sql/20261230-session-identify.sql`、
-`sql/20261230-turns.sql` 与 `sql/20261230-custom-api-passthrough.sql`（分别见对应专节说明）；
-`agent-workdir` 必须先于 `session-identify`，`turns` 与 `custom-api-passthrough` 无顺序依赖
-（可在升级前任意时点执行），均须在启动新二进制前执行。
+`sql/20261230-turns.sql`、`sql/20261230-custom-api-passthrough.sql` 与
+`sql/20261231-remove-config-columns.sql`（分别见对应专节说明）；
+`agent-workdir` 必须先于 `session-identify`；`turns` 与 `custom-api-passthrough` 无顺序依赖
+（可在升级前任意时点执行）。`20261231-remove-config-columns.sql` 必须在 `20261225-notifications.sql`
+与 `20261229-oidc-sso.sql`（建出它要删的列）之后、把旧配置迁到 YAML 后、启动新二进制前执行；
+所有脚本均须在启动新二进制前执行。
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # 用户/分组/全站限制 + quota_soft_alerts
@@ -1658,6 +1742,7 @@ mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules 列 + sessions 表（迁移旧会话后删除 session_workdirs；Unreleased，含 ALTER TABLE 不可重复执行）
 mysql -u... -p dbname < sql/20261230-turns.sql                 # turns 表（Unreleased；可重复执行；无顺序依赖）
 mysql -u... -p dbname < sql/20261230-custom-api-passthrough.sql # ai_model_prices 自定义计价列 + llm_usage_logs.usage_quantity（Unreleased，含 ALTER TABLE 不可重复执行，无顺序依赖）
+mysql -u... -p dbname < sql/20261231-remove-config-columns.sql # 删除 settings 的 12 个配置列（Unreleased，不可重复执行；先迁移旧配置到 YAML）
 ```
 
 `20261230` 脚本中 `agent-workdir` 必须先执行（建立旧工作目录表），再由 `session-identify` 迁移并删除旧表；

@@ -36,13 +36,29 @@ import (
 type Option func(*registerOptions)
 
 type registerOptions struct {
-	agentIcons func() []agentua.Profile
+	agentIcons    func() []agentua.Profile
+	oidc          OIDCConfig
+	onUserCreated func(uint)
 }
 
 // WithAgentIconsProvider 注入 Agent 图标内存快照读取函数；未设置时回读数据库。
 func WithAgentIconsProvider(fn func() []agentua.Profile) Option {
 	return func(o *registerOptions) {
 		o.agentIcons = fn
+	}
+}
+
+// WithUserCreatedHook 注入用户登录/建号成功后的回调（生产传 Provisioner.Enqueue）。
+func WithUserCreatedHook(fn func(uint)) Option {
+	return func(o *registerOptions) {
+		o.onUserCreated = fn
+	}
+}
+
+// WithOIDC 注入启动配置中的 OIDC 单点登录配置；未注入时视为未启用。
+func WithOIDC(cfg OIDCConfig) Option {
+	return func(o *registerOptions) {
+		o.oidc = cfg
 	}
 }
 
@@ -88,9 +104,9 @@ func Register(mux *http.ServeMux, store *model.Store, limiter ratelimit.Limiter,
 	// 登录/退出不进 RequireUser：退出时由 handler 自行校验会话与 CSRF。
 	mux.HandleFunc("POST /api/auth/login", handleLogin(store, limiter))
 	mux.HandleFunc("POST /api/auth/logout", handleLogout(store))
-	mux.HandleFunc("GET /api/auth/providers", handleOIDCProviders(store))
-	mux.HandleFunc("GET /api/auth/oidc/start", handleOIDCStart(store, limiter))
-	mux.HandleFunc("GET /api/auth/oidc/callback", handleOIDCCallback(store))
+	mux.HandleFunc("GET /api/auth/providers", handleOIDCProviders(cfg.oidc))
+	mux.HandleFunc("GET /api/auth/oidc/start", handleOIDCStart(store, limiter, cfg.oidc))
+	mux.HandleFunc("GET /api/auth/oidc/callback", handleOIDCCallback(store, cfg.oidc, cfg.onUserCreated))
 	mux.Handle("/api/user/", auth.RequireUser(store, m))
 }
 

@@ -32,7 +32,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -364,11 +363,11 @@ func (p *ForwardProxy) serveForwardTunnel(w http.ResponseWriter, r *http.Request
 	errc := make(chan error, 2)
 	go func() {
 		// 先消费 hijack 的 bufio.Reader 已缓冲字节，避免丢弃客户端提前发送的数据。
-		_, copyErr := io.Copy(upstream, bufrw.Reader)
+		_, copyErr := copyWithPooledBuffer(upstream, bufrw.Reader)
 		errc <- copyErr
 	}()
 	go func() {
-		_, copyErr := io.Copy(clientConn, upstream)
+		_, copyErr := copyWithPooledBuffer(clientConn, upstream)
 		errc <- copyErr
 	}()
 	<-errc

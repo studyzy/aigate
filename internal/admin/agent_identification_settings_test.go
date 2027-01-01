@@ -64,11 +64,11 @@ func TestSettingsIdentifyRulesRoundTripAndUASubsetShape(t *testing.T) {
 	if !ok {
 		t.Fatalf("agent_identify_rules is not an array: %T", initial["agent_identify_rules"])
 	}
-	if len(identifyRaw) != 11 {
-		t.Fatalf("initial agent_identify_rules length = %d, want 11", len(identifyRaw))
+	if len(identifyRaw) != 12 {
+		t.Fatalf("initial agent_identify_rules length = %d, want 12", len(identifyRaw))
 	}
-	if ua := uaSubsetOf(initial); len(ua) != 9 {
-		t.Fatalf("initial agent_ua_rules length = %d, want 9", len(ua))
+	if ua := uaSubsetOf(initial); len(ua) != 10 {
+		t.Fatalf("initial agent_ua_rules length = %d, want 10", len(ua))
 	}
 
 	extra := map[string]any{
@@ -98,15 +98,15 @@ func TestSettingsIdentifyRulesRoundTripAndUASubsetShape(t *testing.T) {
 
 	after := getMap()
 	afterIdentify, ok := after["agent_identify_rules"].([]any)
-	if !ok || len(afterIdentify) != 12 {
+	if !ok || len(afterIdentify) != 13 {
 		t.Fatalf("after PUT agent_identify_rules length mismatch: %+v", after["agent_identify_rules"])
 	}
 	firstRule, _ := afterIdentify[0].(map[string]any)
 	if firstRule["name"] != "abc-agent" || firstRule["header"] != "X-Agent" {
 		t.Errorf("first agent_identify_rules rule = %+v, want name=abc-agent header=X-Agent", firstRule)
 	}
-	if ua := uaSubsetOf(after); len(ua) != 9 {
-		t.Errorf("agent_ua_rules length after X-Agent header rule insert = %d, want 9", len(ua))
+	if ua := uaSubsetOf(after); len(ua) != 10 {
+		t.Errorf("agent_ua_rules length after X-Agent header rule insert = %d, want 10", len(ua))
 	}
 }
 
@@ -119,8 +119,8 @@ func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
 		assertStatus(t, status, http.StatusOK, body)
 		before := mustDecode[map[string]any](t, body)
 		uaBefore := before["agent_ua_rules"]
-		if identifyBefore, ok := before["agent_identify_rules"].([]any); !ok || len(identifyBefore) != 11 {
-			t.Fatalf("precondition: initial agent_identify_rules want 11 items, got %+v", before["agent_identify_rules"])
+		if identifyBefore, ok := before["agent_identify_rules"].([]any); !ok || len(identifyBefore) != 12 {
+			t.Fatalf("precondition: initial agent_identify_rules want 12 items, got %+v", before["agent_identify_rules"])
 		}
 
 		status, body = doRequest(t, srv, http.MethodPut, "/admin/settings", token, map[string]any{
@@ -159,8 +159,8 @@ func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
 		assertStatus(t, status, http.StatusOK, body)
 		after := mustDecode[map[string]any](t, body)
 		identify := after["agent_identify_rules"].([]any)
-		if len(identify) != 11 {
-			t.Fatalf("agent_identify_rules length = %d, want 11", len(identify))
+		if len(identify) != 12 {
+			t.Fatalf("agent_identify_rules length = %d, want 12", len(identify))
 		}
 		first := identify[0].(map[string]any)
 		if first["pattern"] != "^customcodex" || first["name"] != "customcodex" {
@@ -240,7 +240,7 @@ func TestSettingsLegacyUARulesCompatibility(t *testing.T) {
 		status, body := doRequest(t, srv, http.MethodGet, "/admin/settings", token, nil)
 		assertStatus(t, status, http.StatusOK, body)
 		got := mustDecode[map[string]any](t, body)
-		if identify := got["agent_identify_rules"].([]any); len(identify) != 11 {
+		if identify := got["agent_identify_rules"].([]any); len(identify) != 12 {
 			t.Errorf("rejected updates must not persist, got %d identify rules", len(identify))
 		}
 	})

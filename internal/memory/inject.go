@@ -413,9 +413,14 @@ func NewInjector(c *Client, eng *BindingEngine, cfg Config) *Injector {
 	return &Injector{client: c, eng: eng, cfg: cfg}
 }
 
-// Apply 按 route 把绑定对应的记忆上下文追加到 body：未装配/开关关闭/未绑定/无内容/
-// 结构不支持或读取失败时返回 false 且不改写 body；成功追加返回 true。
+// Apply 按 route 把绑定对应的记忆上下文追加到 body（按 ownerUserID=0 解析，不触发用户自动映射）。
 func (i *Injector) Apply(route string, body map[string]any, apiKeyID uint, sessionID string) bool {
+	return i.ApplyForUser(route, body, apiKeyID, 0, sessionID)
+}
+
+// ApplyForUser 按 route 与属主用户解析绑定，把记忆上下文追加到 body：未装配/开关关闭/未绑定/无内容/
+// 结构不支持或读取失败时返回 false 且不改写 body；成功追加返回 true。
+func (i *Injector) ApplyForUser(route string, body map[string]any, apiKeyID, ownerUserID uint, sessionID string) bool {
 	if i == nil || body == nil || i.client == nil || i.eng == nil || !i.cfg.Inject {
 		return false
 	}
@@ -424,19 +429,12 @@ func (i *Injector) Apply(route string, body map[string]any, apiKeyID uint, sessi
 	default:
 		return false
 	}
-	binding, ok := i.eng.Resolve(apiKeyID)
+	ids, ok := i.eng.IdentityFor(apiKeyID, ownerUserID, sessionID)
 	if !ok {
 		i.warnUnboundOnce(apiKeyID)
 		return false
 	}
-	ids := Identity{
-		TeamID:    binding.TeamID,
-		UserID:    binding.MemoryUserID,
-		AgentID:   binding.AgentID,
-		SessionID: sessionID,
-		TaskID:    binding.TaskID,
-		SpaceID:   i.cfg.ServiceID,
-	}
+	ids.SpaceID = i.cfg.ServiceID
 	text, err := i.loadContext(apiKeyID, ids)
 	if err != nil {
 		logger.Warn("memory: read memory context failed",

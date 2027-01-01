@@ -38,6 +38,9 @@ const (
 	maxCharBudget          = 64000
 	minCacheTTLSeconds     = 0
 	maxCacheTTLSeconds     = 86400
+	defaultMetaTimeoutMS   = 5000
+	minMetaTimeoutMS       = 500
+	maxMetaTimeoutMS       = 30000
 	serviceIDMaxLen        = 32
 )
 
@@ -52,18 +55,30 @@ type Config struct {
 	CacheTTLSeconds int
 	Inject          bool
 	Extract         bool
+	// AdminUserKeyCredentialID 是开通用户 user_key 所用管理员 user_key 的凭据 ID。
+	AdminUserKeyCredentialID uint
+	// AutoProvision 控制是否为下游用户自动开通 user_key；显式开启时必须配置管理员凭据。
+	AutoProvision bool
+	// InternalAPIKeyIDs 是网关内部管理调用关联的 API Key ID 列表（元素必须 > 0）。
+	InternalAPIKeyIDs []uint
+	// MetaTimeoutMS 是元数据（用户/团队/agent/user_key 管理）请求的单次超时毫秒数。
+	MetaTimeoutMS int
 }
 
 // rawConfig 是 ParseConfig 的 JSON 解码中间结构：指针字段用于区分「未写」与显式零值/ false。
 type rawConfig struct {
-	Endpoint        string `json:"endpoint"`
-	CredentialID    uint   `json:"credential_id"`
-	ServiceID       string `json:"service_id"`
-	TimeoutMS       *int   `json:"timeout_ms"`
-	CharBudget      *int   `json:"char_budget"`
-	CacheTTLSeconds *int   `json:"cache_ttl_seconds"`
-	Inject          *bool  `json:"inject"`
-	Extract         *bool  `json:"extract"`
+	Endpoint                 string `json:"endpoint"`
+	CredentialID             uint   `json:"credential_id"`
+	ServiceID                string `json:"service_id"`
+	TimeoutMS                *int   `json:"timeout_ms"`
+	CharBudget               *int   `json:"char_budget"`
+	CacheTTLSeconds          *int   `json:"cache_ttl_seconds"`
+	Inject                   *bool  `json:"inject"`
+	Extract                  *bool  `json:"extract"`
+	AdminUserKeyCredentialID uint   `json:"admin_user_key_credential_id"`
+	AutoProvision            *bool  `json:"auto_provision"`
+	InternalAPIKeyIDs        []uint `json:"internal_api_key_ids"`
+	MetaTimeoutMS            *int   `json:"meta_timeout_ms"`
 }
 
 // ParseConfig 严格解析 Core 配置 JSON：拒绝未知字段、尾随内容与非法取值，
@@ -94,6 +109,29 @@ func ParseConfig(raw json.RawMessage) (Config, error) {
 		CacheTTLSeconds: defaultCacheTTLSeconds,
 		Inject:          true,
 		Extract:         true,
+		AutoProvision:   rc.AdminUserKeyCredentialID != 0,
+		MetaTimeoutMS:   defaultMetaTimeoutMS,
+	}
+	if rc.AutoProvision != nil {
+		cfg.AutoProvision = *rc.AutoProvision
+	}
+	if cfg.AutoProvision && rc.AdminUserKeyCredentialID == 0 {
+		return Config{}, errors.New("memory admin_user_key_credential_id is required when auto_provision is enabled")
+	}
+	cfg.AdminUserKeyCredentialID = rc.AdminUserKeyCredentialID
+	for _, id := range rc.InternalAPIKeyIDs {
+		if id == 0 {
+			return Config{}, errors.New("memory internal_api_key_ids elements must be greater than 0")
+		}
+	}
+	if len(rc.InternalAPIKeyIDs) > 0 {
+		cfg.InternalAPIKeyIDs = append([]uint(nil), rc.InternalAPIKeyIDs...)
+	}
+	if rc.MetaTimeoutMS != nil {
+		if *rc.MetaTimeoutMS < minMetaTimeoutMS || *rc.MetaTimeoutMS > maxMetaTimeoutMS {
+			return Config{}, fmt.Errorf("memory meta_timeout_ms %d must be between %d and %d", *rc.MetaTimeoutMS, minMetaTimeoutMS, maxMetaTimeoutMS)
+		}
+		cfg.MetaTimeoutMS = *rc.MetaTimeoutMS
 	}
 	if cfg.ServiceID == "" {
 		cfg.ServiceID = defaultServiceID

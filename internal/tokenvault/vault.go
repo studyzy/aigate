@@ -97,7 +97,7 @@ var ErrInvalidScope = errors.New("tokenvault: invalid scope")
 //
 // 返回 nil 的两种情况（调用方必须把 nil 当作「可逆令牌化整体禁用」）：
 //   - 未配置主密钥：映射值无法加密，去重索引也无法用 HMAC，禁用比降级更安全；
-//   - 传入的 client 为 nil 时**不会**返回 nil，而是回退到内存实现并告警
+//   - 传入的 client 为 nil 时**不会**返回 nil，而是回退到内存实现并记录 Info 日志（预期单实例形态）
 //     （单实例语义，进程重启即丢）。
 func NewWithClient(c *redis.Client) Store {
 	if !crypto.Enabled() {
@@ -105,7 +105,7 @@ func NewWithClient(c *redis.Client) Store {
 		return nil
 	}
 	if c == nil {
-		logger.Warn("redis is not configured; reversible tokenization mappings are shared within this instance only")
+		logger.Info("redis is not configured; reversible tokenization mappings are shared within this instance only")
 		return newMemoryStore()
 	}
 	return newRedisStore(c)

@@ -88,7 +88,7 @@ func (p *Plugin) deliverOne(ctx context.Context, e callback.Event) {
 		logger.Warn("memory: skip event without session id or request id", "path", e.Path)
 		return
 	}
-	ids, ok := p.eng.Identity(e.APIKeyID, sessionID)
+	ids, ok := p.eng.IdentityFor(e.APIKeyID, e.UserID, sessionID)
 	if !ok {
 		p.warnUnboundOnce(e.APIKeyID)
 		return

@@ -17,8 +17,8 @@ package admin
 // 路由策略目录与策略预览。
 //
 // 策略是数据面的概念（internal/proxy），本包不 import 它——那样管理面就会依赖数据面的
-// 内部结构。策略能力由装配方（cmd/aigate）经 SetServiceModelStrategies /
-// SetServiceModelPreviewer 注入；未注入时策略相关端点返回 503，其余 CRUD 照常可用。
+// 内部结构。策略能力由装配方（cmd/aigate）经 RegisterOption（WithRouterStrategies /
+// WithRouterPreviewer）注入；未注入时策略相关端点返回 503，其余 CRUD 照常可用。
 //
 // 校验分工：
 //   - 本包负责「结构性」校验：名字、能力声明取值、策略名存在、配置是合法 JSON；
@@ -66,17 +66,6 @@ type RouterPreviewer interface {
 	// Preview 对指定下游模型执行其策略；返回选定的上游模型与该策略给出的原因。
 	Preview(ctx context.Context, serviceModelID uint, keyID uint, reqBody map[string]any) (dto.RouterPreviewResult, error)
 }
-
-var (
-	routerStrategies RouterStrategies
-	routerPreviewer  RouterPreviewer
-)
-
-// SetServiceModelStrategies 装配策略能力（由 cmd/aigate 在 Register 之前调用）。
-func SetServiceModelStrategies(s RouterStrategies) { routerStrategies = s }
-
-// SetServiceModelPreviewer 装配路由预览能力（由 cmd/aigate 在 Register 之前调用）。
-func SetServiceModelPreviewer(p RouterPreviewer) { routerPreviewer = p }
 
 // serviceModelResponse 是下游模型的对外表示。
 //
@@ -280,7 +269,7 @@ func handleGetServiceModel(store *model.Store) http.HandlerFunc {
 }
 
 // handleCreateServiceModel 实现 POST /admin/service-models。
-func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
+func handleCreateServiceModel(store *model.Store, strategies RouterStrategies) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var req serviceModelCreateRequest
 		if err := httpx.DecodeJSON(r, &req); err != nil {
@@ -321,11 +310,11 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 			m.EffortLevels = model.JoinEffortLevels(*req.EffortLevels)
 		}
 		m.Aliases = model.EncodeServiceModelAliases(req.Aliases)
-		if !validateServiceModelFields(w, r, m) {
+		if !validateServiceModelFields(w, r, strategies, m) {
 			return
 		}
 		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
-			r.Context(), store, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
+			r.Context(), store, strategies, 0, m.RoutingStrategy, m.RoutingStrategyArgs)
 		if err != nil {
 			writeInternalError(w, err)
 			return
@@ -370,7 +359,7 @@ func handleCreateServiceModel(store *model.Store) http.HandlerFunc {
 }
 
 // handleUpdateServiceModel 实现 PUT /admin/service-models/{id}。
-func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
+func handleUpdateServiceModel(store *model.Store, strategies RouterStrategies) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := parseServiceModelID(w, r)
 		if !ok {
@@ -440,11 +429,11 @@ func handleUpdateServiceModel(store *model.Store) http.HandlerFunc {
 		if req.Aliases != nil {
 			merged.Aliases = model.EncodeServiceModelAliases(*req.Aliases)
 		}
-		if !validateServiceModelFields(w, r, &merged) {
+		if !validateServiceModelFields(w, r, strategies, &merged) {
 			return
 		}
 		derivedIDs, derived, deriveMsg, err := deriveStrategyTargets(
-			r.Context(), store, id, merged.RoutingStrategy, merged.RoutingStrategyArgs)
+			r.Context(), store, strategies, id, merged.RoutingStrategy, merged.RoutingStrategyArgs)
 		if err != nil {
 			writeInternalError(w, err)
 			return
@@ -527,21 +516,21 @@ func handleDeleteServiceModel(store *model.Store, eng *guardrail.Engine) http.Ha
 
 // handleListRouterStrategies 实现 GET /admin/service-models/strategies：
 // 返回可用策略及其配置字段，供前端渲染表单。
-func handleListRouterStrategies() http.HandlerFunc {
+func handleListRouterStrategies(strategies RouterStrategies) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if routerStrategies == nil {
+		if strategies == nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "routing strategies are not available")
 			return
 		}
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"strategies": routerStrategies.List()})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"strategies": strategies.List()})
 	}
 }
 
 // handlePreviewServiceModel 实现 POST /admin/service-models/{id}/preview：
 // 对一个真实密钥与一段请求体跑一次策略判断，不发出转发请求。
-func handlePreviewServiceModel(store *model.Store) http.HandlerFunc {
+func handlePreviewServiceModel(store *model.Store, previewer RouterPreviewer) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if routerPreviewer == nil {
+		if previewer == nil {
 			httpx.WriteError(w, http.StatusServiceUnavailable, "service model preview is not available")
 			return
 		}
@@ -568,7 +557,7 @@ func handlePreviewServiceModel(store *model.Store) http.HandlerFunc {
 		if req.Request == nil {
 			req.Request = map[string]any{}
 		}
-		result, err := routerPreviewer.Preview(r.Context(), id, req.APIKeyID, req.Request)
+		result, err := previewer.Preview(r.Context(), id, req.APIKeyID, req.Request)
 		if err != nil {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
@@ -950,12 +939,12 @@ func validateDecisionRouteTargets(
 // deriveStrategyTargets 返回策略配置派生的有序候选上游 ID。
 // 第二个返回值表示该策略是否属于派生策略；msg 为英文校验错误文案，空串表示通过。
 func deriveStrategyTargets(
-	ctx context.Context, store *model.Store, routerID uint, strategy, args string,
+	ctx context.Context, store *model.Store, strategies RouterStrategies, routerID uint, strategy, args string,
 ) (ids []uint, derived bool, msg string, err error) {
-	if routerStrategies == nil {
+	if strategies == nil {
 		return nil, false, "", nil
 	}
-	ids, derived, err = routerStrategies.DeriveTargets(ctx, strategy, args)
+	ids, derived, err = strategies.DeriveTargets(ctx, strategy, args)
 	if err != nil {
 		return nil, false, "", fmt.Errorf("derive strategy targets: %w", err)
 	}
@@ -977,8 +966,8 @@ func deriveStrategyTargets(
 }
 
 // validateServiceModelFields 做结构性校验并调用策略的语义校验；失败时已写出 400。
-func validateServiceModelFields(w http.ResponseWriter, r *http.Request, m *model.AIModel) bool {
-	if msg := applyServiceModelValidation(r.Context(), m); msg != "" {
+func validateServiceModelFields(w http.ResponseWriter, r *http.Request, strategies RouterStrategies, m *model.AIModel) bool {
+	if msg := applyServiceModelValidation(r.Context(), strategies, m); msg != "" {
 		httpx.WriteError(w, http.StatusBadRequest, msg)
 		return false
 	}
@@ -988,7 +977,7 @@ func validateServiceModelFields(w http.ResponseWriter, r *http.Request, m *model
 // applyServiceModelValidation 校验下游模型字段并就地规范化策略配置（不写 HTTP 响应），
 // 返回英文错误文案，空串表示通过。管理面端点与导入（POST /admin/import）共用本函数，
 // 避免两条写路径的校验口径漂移。
-func applyServiceModelValidation(ctx context.Context, m *model.AIModel) string {
+func applyServiceModelValidation(ctx context.Context, strategies RouterStrategies, m *model.AIModel) string {
 	// 别名统一在写路径入口规范化：管理面 POST/PUT 与导入共用本函数，避免口径漂移。
 	aliases, err := model.NormalizeServiceModelAliases(model.ParseServiceModelAliases(m.Aliases))
 	if err != nil {
@@ -1018,14 +1007,14 @@ func applyServiceModelValidation(ctx context.Context, m *model.AIModel) string {
 	if m.MaxOutputTokens < 0 {
 		return "max_output_tokens must not be negative"
 	}
-	if routerStrategies == nil {
+	if strategies == nil {
 		// 未装配策略能力（仅测试环境可能）：只校验 JSON 合法。
 		if m.RoutingStrategyArgs != "" && !json.Valid([]byte(m.RoutingStrategyArgs)) {
 			return "routing_strategy_args must be valid json"
 		}
 		return ""
 	}
-	normalized, err := routerStrategies.ValidateConfig(ctx, m.RoutingStrategy, m.RoutingStrategyArgs)
+	normalized, err := strategies.ValidateConfig(ctx, m.RoutingStrategy, m.RoutingStrategyArgs)
 	if err != nil {
 		// 未知策略与非法配置都是调用方的输入问题，一律 400；这里显式区分出
 		// 共享哨兵 dto.ErrUnknownStrategy（经 ErrUnknownStrategy 别名），保证装配方

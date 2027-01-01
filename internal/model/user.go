@@ -70,13 +70,17 @@ func (s *Store) CreateUser(ctx context.Context, u *User) error {
 	return nil
 }
 
-// GetUserByID 按 ID 查询用户。
+// GetUserByID 按 ID 查询用户；上下文挂载 WithRequestConfigCache 时在单次请求内去重。
 func (s *Store) GetUserByID(ctx context.Context, id uint) (*User, error) {
+	if u, ok := lookupRequestCachedUser(ctx, s, id); ok {
+		return u, nil
+	}
 	var u User
 	if err := s.db.WithContext(ctx).First(&u, id).Error; err != nil {
 		return nil, err
 	}
-	return &u, nil
+	storeRequestCachedUser(ctx, s, &u)
+	return cloneCachedUser(&u), nil
 }
 
 // GetUserByTokenHash 按 token 哈希查询用户（鉴权入口）。

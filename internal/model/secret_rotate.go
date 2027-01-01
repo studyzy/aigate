@@ -37,10 +37,9 @@ type SecretColumnCounts struct {
 	Plaintext, CurrentKey, LegacyV1, UnknownKey int
 }
 
-// RotateSecrets 把 credentials.secrets_json、webhooks.secret、settings.smtp_password、
-// settings.oidc_client_secret、assistant_config.internal_key_enc、
-// assistant_approvals.arguments_enc、oidc_login_states.code_verifier 与
-// settings.proxy_ca_key 中旧密钥或旧算法
+// RotateSecrets 把 credentials.secrets_json、webhooks.secret、
+// assistant_config.internal_key_enc、assistant_approvals.arguments_enc、
+// oidc_login_states.code_verifier 与 settings.proxy_ca_key 中旧密钥或旧算法
 // 加密的密文就地重加密为当前 provider（international=v2，gm=v3:sm4gcm）与当前密钥的密文。
 //
 // 仅扫描非空值：明文与已是当前 provider 目标格式且 key-id 匹配当前密钥的密文计入 Skipped
@@ -63,18 +62,6 @@ func RotateSecrets(ctx context.Context, store *Store) (RotateResult, error) {
 	if err := rotateSecretColumn(ctx, store, "webhooks", "secret",
 		func(t *Webhook) uint { return t.ID },
 		func(t *Webhook) string { return t.Secret },
-		&result); err != nil {
-		return result, err
-	}
-	if err := rotateSecretColumn(ctx, store, "settings", "smtp_password",
-		func(t *Setting) uint { return t.ID },
-		func(t *Setting) string { return t.SMTPPassword },
-		&result); err != nil {
-		return result, err
-	}
-	if err := rotateSecretColumn(ctx, store, "settings", "oidc_client_secret",
-		func(t *Setting) uint { return t.ID },
-		func(t *Setting) string { return t.OIDCClientSecret },
 		&result); err != nil {
 		return result, err
 	}
@@ -178,23 +165,20 @@ func updateSecretIfUnchanged(
 	return res.RowsAffected > 0, nil
 }
 
-// CountSecretRows 按固定顺序（credentials、webhooks、settings.smtp_password、
-// assistant_config、assistant_approvals、settings.oidc_client_secret、oidc_login_states、
-// settings.proxy_ca_key）统计八列非空密文的分类计数；assistant_config 为单行配置表，
-// settings.oidc_client_secret 位于索引 5，oidc_login_states.code_verifier 位于索引 6，
-// settings.proxy_ca_key 追加在末尾（索引 7）。
+// CountSecretRows 按固定顺序（credentials、webhooks、assistant_config、assistant_approvals、
+// oidc_login_states、settings.proxy_ca_key）统计六列非空密文的分类计数；assistant_config 为单行配置表，
+// assistant_config.internal_key_enc 位于索引 2，assistant_approvals.arguments_enc 位于索引 3，
+// oidc_login_states.code_verifier 位于索引 4，settings.proxy_ca_key 位于索引 5。
 // 空值忽略；非密文计入 Plaintext；enc:v1 恒计入 LegacyV1；启用加密且符合当前 provider
 // 目标格式与算法且 key-id 匹配当前密钥的 v2/v3 密文（crypto.IsTargetCiphertext）计入
 // CurrentKey；其余（跨算法密文，如国际模式下的 v3 SM4 或 gm 模式下的 v2 AES、旧密钥密文、
-// 未知算法或未知 key-id、畸形密文与禁用加密时的全部 v2/v3）计入 UnknownKey。
+// 未知算法或未知 key-id、密文畸形与禁用加密时的全部 v2/v3）计入 UnknownKey。
 func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, error) {
 	counts := []SecretColumnCounts{
 		{Table: "credentials", Column: "secrets_json"},
 		{Table: "webhooks", Column: "secret"},
-		{Table: "settings", Column: "smtp_password"},
 		{Table: "assistant_config", Column: "internal_key_enc"},
 		{Table: "assistant_approvals", Column: "arguments_enc"},
-		{Table: "settings", Column: "oidc_client_secret"},
 		{Table: "oidc_login_states", Column: "code_verifier"},
 		{Table: "settings", Column: "proxy_ca_key"},
 	}
@@ -206,28 +190,20 @@ func CountSecretRows(ctx context.Context, store *Store) ([]SecretColumnCounts, e
 		func(t *Webhook) string { return t.Secret }, &counts[1]); err != nil {
 		return counts, err
 	}
-	if err := countSecretColumn(ctx, store, "settings", "smtp_password",
-		func(t *Setting) string { return t.SMTPPassword }, &counts[2]); err != nil {
-		return counts, err
-	}
 	if err := countSecretColumn(ctx, store, "assistant_config", "internal_key_enc",
-		func(t *AssistantConfig) string { return t.InternalKeyEnc }, &counts[3]); err != nil {
+		func(t *AssistantConfig) string { return t.InternalKeyEnc }, &counts[2]); err != nil {
 		return counts, err
 	}
 	if err := countSecretColumn(ctx, store, "assistant_approvals", "arguments_enc",
-		func(t *AssistantApproval) string { return t.ArgumentsEnc }, &counts[4]); err != nil {
-		return counts, err
-	}
-	if err := countSecretColumn(ctx, store, "settings", "oidc_client_secret",
-		func(t *Setting) string { return t.OIDCClientSecret }, &counts[5]); err != nil {
+		func(t *AssistantApproval) string { return t.ArgumentsEnc }, &counts[3]); err != nil {
 		return counts, err
 	}
 	if err := countSecretColumn(ctx, store, "oidc_login_states", "code_verifier",
-		func(t *OIDCLoginState) string { return t.CodeVerifier }, &counts[6]); err != nil {
+		func(t *OIDCLoginState) string { return t.CodeVerifier }, &counts[4]); err != nil {
 		return counts, err
 	}
 	if err := countSecretColumn(ctx, store, "settings", "proxy_ca_key",
-		func(t *Setting) string { return t.ProxyCAKey }, &counts[7]); err != nil {
+		func(t *Setting) string { return t.ProxyCAKey }, &counts[5]); err != nil {
 		return counts, err
 	}
 	return counts, nil

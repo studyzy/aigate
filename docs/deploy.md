@@ -150,6 +150,11 @@ columns (its `ALTER TABLE ... ADD COLUMN` statements are non-idempotent; fresh i
 `input_audio_seconds`; no `AFTER` clause on the high-traffic table). Its `ALTER TABLE ... ADD COLUMN`
 statements are non-idempotent; fresh installs from `sql/init.sql` already include them and must not run
 it (SQLite uses AutoMigrate).
+`sql/20261231-quota-sum-indexes.sql` adds four covering composite indexes on `llm_usage_logs` for quota
+window token sums (`idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model` on
+`(<scope_id>, count_toward_quota, created_at, total_tokens)`; no `AFTER` clause, existing single-column
+indexes kept). Its `ALTER TABLE ... ADD KEY` statements are non-idempotent; fresh installs from
+`sql/init.sql` already include them and must not run it (SQLite uses AutoMigrate).
 
 ## Production: Kingbase / openGauss
 
@@ -243,17 +248,17 @@ bad `timezone`, `usage-buffer < 1`, `webhook-buffer < 1`, a retention-days value
 outside `0`..`36500` (`webhook-delivery-retention-days`, `response-retention-days`,
 `mcp-call-retention-days`, `agent-call-retention-days`,
 `guardrail-run-retention-days` or `notification-retention-days`),
-`max-request-body-mb` outside `1`..`1024`, a non-positive
+`max-request-body-mb` outside `1`..`1024`, `upstream-max-idle-conns-per-host` outside `1`..`1024`, a non-positive
 `response-background-timeout`, a `quota-exceeded-status` other than 429 or 403, a
 non-boolean `quota-fail-open`, an invalid `redis-url`, empty `addr`/`db-dsn`, a proxy
-CA load/decrypt failure while `proxy-addr` is set, an empty `request-log`/`callback`
+CA load/decrypt failure while `proxy-addr` is set, an invalid `debug-addr` (non-loopback, hostname, wildcard or malformed port), an empty `request-log`/`callback`
 name or an invalid config object/path for either or
 for `-alert-config`, an unsupported `-memory` mode or an invalid memory config
 object/path, a malformed master key, a missing master key when `-dev` is not
 set, a `-previous-master-key` without `-master-key`, `-migrate-encrypt` without a
 master key, a `crypto-provider` other than `international`/`gm`, an invalid
 `log-level`/`log-format`, an out-of-range
-`log-max-size-mb`/`log-max-backups`/`log-max-age-days`, a blank or non-regular
+`log-max-size-mb`/`log-max-backups`/`log-max-age-days`, negative `log-slow-sql-threshold-ms`, a blank or non-regular
 `log-file`, `log-console=false` without `log-file`, a failure to open `log-file`, a YAML unknown
 key (including an unknown key whose value is `null`), a known key with a `null`
 value or a mismatched YAML type, or a missing/invalid YAML file)
@@ -268,6 +273,7 @@ overridden still refuses to start.
 | `-config` | `AIGATE_CONFIG` | (empty) | Path to the YAML configuration file; empty means no file is read (no implicit discovery of `aigate.yaml` etc.). A missing/unreadable file, YAML syntax error, unknown key (including an unknown key with value `null`), known key with a `null` value, or type mismatch refuses to start; `config` cannot be written in YAML. See "YAML configuration file". |
 | `-addr` | `AIGATE_ADDR` | `:8080` | Listen address. Must not be empty. |
 | `-proxy-addr` | `AIGATE_PROXY_ADDR` | (empty) | Agent HTTPS forward-proxy listen address. Empty (the default) disables the proxy: no listener, no CA generation, no extra startup dependency. Non-empty starts an independent proxy listener that serves only proxy semantics (`CONNECT host:443`) and exposes no `/admin/*`, `/v1/*` or WebUI routes; startup logs `agent proxy listening` with `addr`. **Bind it to a trusted internal address only; never expose it publicly.** The proxy URL is plain `http://` (the Basic credential crosses the internal hop in plaintext); issue dedicated revocable keys for the proxy. CA generation and startup refusal are described under "Agent HTTPS forward proxy" and in [docs/agent-proxy.zh-CN.md](agent-proxy.zh-CN.md). |
+| `-debug-addr` | `AIGATE_DEBUG_ADDR` | (empty) | Loopback-only pprof debug HTTP server listen address. Empty (the default) disables it. Non-empty must be a loopback IP literal (`127.0.0.0/8` or `::1`) with port `0`..`65535` (port `0` picks a free port), e.g. `127.0.0.1:6060`; `:6060`, `0.0.0.0`, `[::]`, `localhost` and DNS names are rejected. Uses a dedicated `http.ServeMux` exposing only `/debug/pprof/*` (never `/healthz` or business routes) and shuts down gracefully with the gateway. |
 | `-db-type` | `AIGATE_DB_TYPE` | `sqlite` | `sqlite`, `mysql`, `postgres`, `kingbase` or `opengauss`. |
 | `-db-dsn` | `AIGATE_DB_DSN` | `aigate.db` | SQLite file path, MySQL DSN, or PostgreSQL DSN (`postgres`, `kingbase`, `opengauss`). Must not be empty. |
 | `-dev` | `AIGATE_DEV` | `false` | Development mode. Relaxes exactly two defaults: a missing master key is allowed (plaintext storage plus a startup warning), and `-allow-private-upstreams` defaults to `true`. Everything else stays strict, and an explicit flag or env value still overrides. Do not use in production. |
@@ -279,6 +285,8 @@ overridden still refuses to start.
 | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | `7` | Days to retain `response_states` rows (`0` = keep forever). The gateway prunes at startup and then hourly; must be >= 0 and <= 36500. |
 | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | `30m` | Maximum run time of a `background:true` Responses job; rows that time out or are left behind by a restart are marked `failed`. Must be positive. |
 | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | `200` | Data-plane (`/v1/*`) request body limit in MiB (1–1024). The 200 MiB default covers agent clients such as Codex, which resend the full history plus screenshots on every turn. Admin and user planes stay at 1 MiB. |
+| `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | `32` | Maximum idle upstream connections kept per host in the shared HTTP transport pool (1–1024). Applies to the shared SSRF-safe transport before first use. |
+| `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | `false` | Enable HTTP/2 for upstream HTTPS connections on the shared SSRF-safe transport. Must be a boolean; default `false` keeps HTTP/1.1. |
 | `-quota-exceeded-status` | `AIGATE_QUOTA_EXCEEDED_STATUS` | `429` | `429` or `403` only. Status code used when a quota check rejects a request. |
 | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | `false` | When quota reservation infrastructure fails (e.g. a database error), fail closed with `503` by default; set `true` to warn and admit the request without a reservation. Quota-limit rejections stay enforced either way. Must be a boolean. |
 | `-redis-url` | `AIGATE_REDIS_URL` | (empty) | Redis URL shared by rate limiting **and** routing runtime state (inflight, latency, health cooldown): `redis://` or `rediss://` (e.g. `redis://user:pass@host:6379/0`). Empty = in-process limiter and per-instance routing metrics, **per instance only** (correct for a single replica); a production multi-replica deployment **must** set Redis or each replica counts and routes on its own state. An invalid URL rejects startup (`invalid redis-url: ...`); a failed startup Ping only warns. See "Rate limiting" and "Routing runtime metrics". |
@@ -286,8 +294,8 @@ overridden still refuses to start.
 | `-allow-private-upstreams` | `AIGATE_ALLOW_PRIVATE_UPSTREAMS` | `false` (`true` with `-dev`) | Allow private/loopback upstreams. Without `-dev` the default `false` denies them; opt in explicitly with `true` (or run with `-dev`). An explicit flag, env value or YAML key always wins over the mode default. See "Upstream SSRF policy". |
 | `-crypto-provider` | `AIGATE_CRYPTO_PROVIDER` | `international` | Crypto algorithm provider: `international` (AES-256-GCM / SHA-256 / HMAC-SHA256) or `gm` (SM4-GCM / SM3 / HMAC-SM3); applies to both encryption at rest and webhook signatures. Any other value refuses to start. See "Secret encryption". |
 | `-master-key` | `AIGATE_MASTER_KEY` | (empty) | Encryption master key (algorithm selected by `-crypto-provider`: AES-256-GCM for `international`, SM4-GCM for `gm`): 64 hex characters or base64 decoding to 32 bytes; under `gm` the 16-byte SM4 key is derived from the same master key via HKDF-SM3. **Required unless `-dev` is set**: without either the process refuses to start. With `-dev`, empty disables encryption (plaintext storage plus a startup warning). Prefer passing sensitive values via the environment or `-master-key`. See "Secret encryption". |
-| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all eight encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
-| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all eight columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
+| `-previous-master-key` | `AIGATE_PREVIOUS_MASTER_KEY` | (empty) | Old master key for an online rotation window. Requires `-master-key` and must differ from it. When set, startup launches background rotation of all six encrypted columns to the current master key and current algorithm. Remove it only after clearing old tokenvault entries. Switching only `crypto-provider` without changing the master key does not start rotation; run `-migrate-encrypt` instead. See "Secret encryption". |
+| `-migrate-encrypt` | `AIGATE_MIGRATE_ENCRYPT` | `false` | One-off start-up switch: migrate existing plaintext and legacy ciphertext rows (`enc:v1:`, old-key `enc:v2:`, and ciphertexts of another algorithm) to the current master key and current algorithm target across all six columns, then exit without serving; exits non-zero when `failed > 0`. Requires `-master-key`. See "Secret encryption". |
 | `-request-log` | `AIGATE_REQUEST_LOG` | `none` | Request-log implementation: `none` (default, off), `sqlite`, `postgres`, `mysql`, `es` or `cls`. An unknown name is rejected at startup. Enabling it registers `GET /admin/request-logs` and `GET /admin/request-logs/{id}`. |
 | `-request-log-config` | `AIGATE_REQUEST_LOG_CONFIG` | (empty) | Inline JSON object handed verbatim to the request-log plugin; a non-empty value must be a valid JSON object. |
 | `-request-log-config-file` | `AIGATE_REQUEST_LOG_CONFIG_FILE` | (empty) | Path to a JSON config file; takes precedence over `-request-log-config`. **Put backend credentials (ES or CLS) here**, not in the inline flag or argv. |
@@ -314,6 +322,7 @@ overridden still refuses to start.
 | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | `100` | Built-in rotation size limit per log file in MiB: `0` disables built-in rotation (one file growing without bound, handed to an external logrotate; `log-max-backups` and `log-max-age-days` then have no effect), otherwise `1`..`10240`; negative or out-of-range values refuse to start. When enabled, disk usage is capped at roughly `(log-max-backups + 1) × log-max-size-mb` (about 400 MiB by default); only takes effect when `log-file` is set. |
 | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | `3` | Number of rotated log backups to keep: `0`..`100`, where `0` discards old files on rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
 | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | `0` | Age threshold for pruning backups: `0` = no time-based pruning, `1`..`3650` = prune backups older than that many days by mtime at startup and after every rotation; out-of-range values refuse to start. Only meaningful when `log-file` is non-empty and `log-max-size-mb` > 0 (built-in rotation enabled). |
+| `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | `200` | GORM slow SQL log threshold in milliseconds: SQL taking longer than this logs at WARN (parameters not interpolated; SQL errors always log); `0` disables slow SQL logging; negative values refuse to start. |
 
 The request-log plugin is **off by default**; the core storage schema is unchanged, so
 enabling it needs **no SQL migration**. Implementation-specific configuration (and ES
@@ -365,15 +374,15 @@ How the fields are filled:
 ### YAML configuration file
 
 `-config <path>` (or `AIGATE_CONFIG`) selects a YAML configuration file; when unset no
-file is read and no `aigate.yaml` is discovered implicitly. YAML keys are grouped under nine
+file is read and no `aigate.yaml` is discovered implicitly. YAML keys are grouped under eleven
 topic sections — `server`, `database`, `logging`, `limits`, `retention`, `security`,
-`integrations`, `cluster` and `mcp` (at most three levels deep, e.g.
+`integrations`, `cluster`, `mcp`, `oidc` and `email` (at most three levels deep, e.g.
 `security.crypto.provider`); keys no longer equal flag names, while command-line flag and
 environment variable names are unchanged. Rules:
 
 - **Names**: YAML keys are dotted nested paths, e.g. `database.dsn` ↔ `-db-dsn` ↔
   `AIGATE_DB_DSN`; the environment variable remains `AIGATE_` + upper-case original key (the
-  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 48 options is
+  flag name without `-`) with `-` replaced by `_`. The complete mapping for all 64 options is
   in the table below.
 - **Precedence**: command-line flag > environment variable > YAML file > built-in
   default, resolved independently per option.
@@ -393,18 +402,20 @@ environment variable names are unchanged. Rules:
   command-line flag is ignored for value selection and validation; an unoverridden
   non-empty invalid environment variable still refuses startup (an empty environment
   variable is treated as unset).
-- **Sensitive values**: `security.crypto.master-key`, `security.crypto.previous-master-key`
-  and `security.init-admin-token` may be written in YAML, but prefer environment variables
-  or command-line flags; restrict the file to mode `0600`.
+- **Sensitive values**: `security.crypto.master-key`, `security.crypto.previous-master-key`,
+  `security.init-admin-token`, `oidc.client-secret` and `email.password` may be written in YAML,
+  but prefer environment variables or command-line flags; restrict the file to mode `0600`.
 
-Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 options):
+Complete mapping (new YAML path ↔ unchanged flag / environment variable, 64 options):
 
 | YAML path | Flag | Environment variable | Type |
 | --- | --- | --- | --- |
 | `server.addr` | `-addr` | `AIGATE_ADDR` | string |
 | `server.proxy-addr` | `-proxy-addr` | `AIGATE_PROXY_ADDR` | string |
+| `server.debug-addr` | `-debug-addr` | `AIGATE_DEBUG_ADDR` | string |
 | `server.timezone` | `-timezone` | `AIGATE_TIMEZONE` | string |
 | `server.dev` | `-dev` | `AIGATE_DEV` | bool |
+| `server.public-base-url` | `-public-base-url` | `AIGATE_PUBLIC_BASE_URL` | string |
 | `database.type` | `-db-type` | `AIGATE_DB_TYPE` | string |
 | `database.dsn` | `-db-dsn` | `AIGATE_DB_DSN` | string |
 | `logging.level` | `-log-level` | `AIGATE_LOG_LEVEL` | string |
@@ -415,6 +426,7 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 op
 | `logging.max-size-mb` | `-log-max-size-mb` | `AIGATE_LOG_MAX_SIZE_MB` | int |
 | `logging.max-backups` | `-log-max-backups` | `AIGATE_LOG_MAX_BACKUPS` | int |
 | `logging.max-age-days` | `-log-max-age-days` | `AIGATE_LOG_MAX_AGE_DAYS` | int |
+| `logging.slow-sql-threshold-ms` | `-log-slow-sql-threshold-ms` | `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS` | int |
 | `limits.max-request-body-mb` | `-max-request-body-mb` | `AIGATE_MAX_REQUEST_BODY_MB` | int |
 | `limits.usage-buffer` | `-usage-buffer` | `AIGATE_USAGE_BUFFER` | int |
 | `limits.webhook-buffer` | `-webhook-buffer` | `AIGATE_WEBHOOK_BUFFER` | int |
@@ -422,6 +434,8 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 op
 | `limits.quota-fail-open` | `-quota-fail-open` | `AIGATE_QUOTA_FAIL_OPEN` | bool |
 | `limits.allow-response-storage` | `-allow-response-storage` | `AIGATE_ALLOW_RESPONSE_STORAGE` | bool |
 | `limits.response-background-timeout` | `-response-background-timeout` | `AIGATE_RESPONSE_BACKGROUND_TIMEOUT` | duration |
+| `limits.upstream-max-idle-conns-per-host` | `-upstream-max-idle-conns-per-host` | `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST` | int |
+| `limits.upstream-http2` | `-upstream-http2` | `AIGATE_UPSTREAM_HTTP2` | bool |
 | `retention.webhook-delivery-days` | `-webhook-delivery-retention-days` | `AIGATE_WEBHOOK_DELIVERY_RETENTION_DAYS` | int |
 | `retention.response-days` | `-response-retention-days` | `AIGATE_RESPONSE_RETENTION_DAYS` | int |
 | `retention.mcp-call-days` | `-mcp-call-retention-days` | `AIGATE_MCP_CALL_RETENTION_DAYS` | int |
@@ -449,6 +463,17 @@ Complete mapping (new YAML path ↔ unchanged flag / environment variable, 48 op
 | `cluster.alerts.config-file` | `-alert-config-file` | `AIGATE_ALERT_CONFIG_FILE` | string |
 | `mcp.openapi-manifest` | `-mcp-openapi-manifest` | `AIGATE_MCP_OPENAPI_MANIFEST` | string |
 | `mcp.openapi-spec-root` | `-mcp-openapi-spec-root` | `AIGATE_MCP_OPENAPI_SPEC_ROOT` | string |
+| `oidc.enabled` | `-oidc-enabled` | `AIGATE_OIDC_ENABLED` | bool |
+| `oidc.issuer-url` | `-oidc-issuer-url` | `AIGATE_OIDC_ISSUER_URL` | string |
+| `oidc.client-id` | `-oidc-client-id` | `AIGATE_OIDC_CLIENT_ID` | string |
+| `oidc.client-secret` | `-oidc-client-secret` | `AIGATE_OIDC_CLIENT_SECRET` | string |
+| `oidc.display-name` | `-oidc-display-name` | `AIGATE_OIDC_DISPLAY_NAME` | string |
+| `email.host` | `-smtp-host` | `AIGATE_SMTP_HOST` | string |
+| `email.port` | `-smtp-port` | `AIGATE_SMTP_PORT` | int |
+| `email.username` | `-smtp-username` | `AIGATE_SMTP_USERNAME` | string |
+| `email.password` | `-smtp-password` | `AIGATE_SMTP_PASSWORD` | string |
+| `email.from` | `-smtp-from` | `AIGATE_SMTP_FROM` | string |
+| `email.security` | `-smtp-security` | `AIGATE_SMTP_SECURITY` | string |
 
 See [`docs/aigate.example.yaml`](aigate.example.yaml) (short example) and
 `etc/aigate.example.yaml` (fully commented template). Start with:
@@ -483,13 +508,13 @@ skill injection and archival are inactive.
 | `TDAI_GATEWAY_API_KEY` | Strong random token. Save the same value as an AIGate credential (`credential_id`) and send it as `Authorization: Bearer <token>`; never write it into the AIGate memory config JSON. |
 | `TDAI_SKILL_ENABLED=true` (or config file `skill.enabled: true`) | Enables the skill module. Core disables it by default; `/v3/skill/*` returns `404` while it is disabled, so skill listing and skill conversation writes do not work. |
 | `V3_STRICT_ISOLATION=1` | Enforce team/agent/user isolation on the L0–L3 `/v3` data-plane endpoints; requests missing `team_id`, `agent_id` or `user_id` are rejected with `422`. Recommended for all deployments. |
-| `TDAI_LLM_API_KEY` / `TDAI_LLM_BASE_URL` / `TDAI_LLM_MODEL` | LLM used by L1→L3 extraction and skill extraction. Without a working LLM configuration, memory is accepted but not actually extracted. |
+| `MEMORY_LLM_API_KEY` / `MEMORY_LLM_BASE_URL` / `MEMORY_LLM_MODEL` | LLM used by L1→L3 extraction and skill extraction. When Core is started from the deploy script (`start-memory-core.sh`), the generated yaml reads **`MEMORY_LLM_*`** — editing `TDAI_LLM_*` has no effect because the container `-e` whitelist does not pass it through. Without a working LLM configuration, memory is accepted but not actually extracted. Point `MEMORY_LLM_BASE_URL` at the gateway's `/v1` address (e.g. `http://172.27.0.1:8080/v1` — the container network does not resolve `host.docker.internal` unless you add an `extra_hosts` entry), and make sure the generated yaml's `llm.timeoutMs` is **`240000`** instead of `300000`: Core's non-streaming timeout otherwise races AIGate's 5-minute upstream timeout and triggers fallback retries while Core has already aborted. |
 | `x-tdai-service-id` | Sent by AIGate on every request; must equal AIGate's `service_id` (for example `aigate`). Required in standalone deployments too. |
 | Deployment mode | `standalone` (SQLite/file store, default port `8420`). |
 
 For example, Core can be started with `TDAI_GATEWAY_HOST=0.0.0.0`,
 `TDAI_GATEWAY_PORT=8420`, `TDAI_GATEWAY_API_KEY=<token>`, `TDAI_SKILL_ENABLED=true`,
-`V3_STRICT_ISOLATION=1` and the `TDAI_LLM_*` settings in its own process environment. No Core
+`V3_STRICT_ISOLATION=1` and the `MEMORY_LLM_*` settings (`MEMORY_LLM_BASE_URL` / `MEMORY_LLM_API_KEY` / `MEMORY_LLM_MODEL`) in its own process environment. No Core
 source files are modified by these instructions.
 
 **Acceptance checks** (replace the host and token with your own values):
@@ -532,8 +557,12 @@ JSON object; unknown fields, trailing content and out-of-range values reject sta
 | `cache_ttl_seconds` | `300` | Read-side cache TTL, `0`–`86400`; `0` disables read caching. |
 | `inject` | `true` | Read-side injection switch. Set `false` to only write memory back. |
 | `extract` | `true` | Write-side extraction switch. Set `false` to only inject memory. |
+| `admin_user_key_credential_id` | `0` | Credential holding the Core `system_admin` `user_key` (its **first header secret item** — `location=header` (or empty) — holds that `user_key`; AIGate sends it as `x-tdai-user-key`). Required (non-zero) when `auto_provision` is enabled; validated at startup with `POST /v3/meta/auth/verify` (`valid` and `user.user_type == "system_admin"`) and resolved on every request. Leave `0` when auto-provisioning is off. |
+| `auto_provision` | `true` when `admin_user_key_credential_id` is set, else `false` | Enables automatic per-owner-user mapping: the gateway creates a same-name Core meta user + personal team + default agent for every enabled AIGate user/project (background provisioner, `memory_user_mappings` stores the mapping and the encrypted `default_user_key`), and keys without their own binding inherit the owner's mapping. Explicit `auto_provision=true` without `admin_user_key_credential_id` rejects startup. |
+| `internal_api_key_ids` | empty | Extra AIGate API key IDs whose requests are excluded from memory injection and write-back (highest priority, cannot be overridden by `memory_bindings`). The gateway additionally auto-discovers the admin-owned key named `memory-core-llm` on every snapshot reload; list exists as an explicit safety net. |
+| `meta_timeout_ms` | `5000` | Per-request timeout for Core meta (`/v3/meta/*`) calls, `500`–`30000`. |
 
-Example `/etc/aigate/memory.json` (no plaintext token — only `credential_id`):
+Example `/etc/aigate/memory.json` (no plaintext token — only credential ids; per-user auto mapping with a dedicated Core admin `user_key` credential):
 
 ```json
 {
@@ -544,7 +573,11 @@ Example `/etc/aigate/memory.json` (no plaintext token — only `credential_id`):
   "char_budget": 6000,
   "cache_ttl_seconds": 300,
   "inject": true,
-  "extract": true
+  "extract": true,
+  "admin_user_key_credential_id": 8,
+  "auto_provision": true,
+  "internal_api_key_ids": [42],
+  "meta_timeout_ms": 5000
 }
 ```
 
@@ -568,6 +601,30 @@ The token is encrypted at rest when a master key is configured and is never echo
 Use the returned `id` as `credential_id`. Keep the token out of the memory config file and out of
 the process command line.
 
+**1b. Create the Core admin `user_key` credential (for per-user auto mapping).** The provisioner
+calls `/v3/meta/*` with a Core `system_admin` `user_key` sent as `x-tdai-user-key`. Create a
+**separate** credential that holds only that `user_key` as its single `header` secret, keyed
+`x-tdai-user-key` (never reuse `credential_id`, which carries the `TDAI_GATEWAY_API_KEY` Bearer
+token):
+
+```bash
+cat > /tmp/memory-admin-user-key-credential.json <<'JSON'
+{
+  "name": "memory-core-admin-user-key",
+  "secrets": [
+    {"key": "x-tdai-user-key", "value": "<system_admin_user_key>", "location": "header"}
+  ]
+}
+JSON
+bin/aigatectl credentials create --data @/tmp/memory-admin-user-key-credential.json
+```
+
+In Core, obtain the `system_admin` `user_key` for the same `service_id` (for example via
+`POST /v3/meta/user-key/create` with an instance `system_admin` key and the Layer 1 Bearer + `x-tdai-service-id`).
+A `user_key` is not a gateway API key and must never be handed to ordinary users. Use the returned
+credential `id` as `admin_user_key_credential_id`. The gateway validates it at startup with
+`POST /v3/meta/auth/verify` (must be `system_admin`) and resolves it on every request.
+
 **2. Start AIGate with the integration enabled.**
 
 ```bash
@@ -581,9 +638,20 @@ bin/aigate -db-type mysql -db-dsn '<dsn>' \
 Omit `-allow-private-upstreams=true` only when Core is reachable at a public address; see
 "Network and security" below.
 
-**3. Pre-create the identity in MemoryPanel and add the binding.** In TencentDB Agent Memory's
-MemoryPanel, create the user, team, agent and (optional) task first; Core validates the isolation
-IDs. Then map one AIGate `sk-ag-` API key to them with `aigatectl`:
+**3. Per-user auto mapping and optional bindings.** With `auto_provision: true`, existing enabled
+AIGate users/projects are provisioned by a startup scan and new users when they are created: for
+each, the gateway creates a same-name Core meta user (`auth_provider: "aigate"`, `external_id:
+"aigate:<users.id>"`), a personal team and a `default` agent, stores the mapping (and the encrypted
+`default_user_key`) in `memory_user_mappings`, and immediately reloads its in-process snapshot.
+Every key **without** its own `memory_bindings` row then uses its owner user's mapping; because the
+triple is keyed by `users.id`, renaming a user keeps the memory space, and a disabled/deleted user
+loses automatic mapping. No manual member sync is needed — the data plane also enqueues an
+auto-provisioning request on the first miss and fails open for that request.
+
+`memory_bindings` rows are exceptions only and resolve as: `internal keys (excluded) > enabled=false
+(memory off) > enabled=true (override) > automatic owner-user mapping`. **Deleting a binding
+restores the default per-user mapping; use `enabled=false` to turn memory off for a key.** To
+override one key with an explicit identity (for example a shared legacy space), create a binding:
 
 ```bash
 cat > /tmp/memory-binding.json <<'JSON'
@@ -604,6 +672,27 @@ bin/aigatectl memory-binding create --data @/tmp/memory-binding.json
 `task_id` is optional. There is one active binding per API key; use
 `aigatectl memory-binding list`, `update --id <id> --data @file`, and `delete --id <id>` to manage
 it. Changing the binding (for example to another agent) takes effect on the next request.
+
+**4. Core-side LLM through a dedicated gateway key (prevents a self-loop).** Core's L1→L3 and
+skill extraction calls must go through a dedicated AIGate API key owned by `admin`:
+
+- `name`: **`memory-core-llm`** (the gateway auto-discovers this name under `admin` on every
+  snapshot reload and excludes it from memory injection and write-back; list its key id in
+  `internal_api_key_ids` as an explicit safety net); `max_tokens: 0` (unlimited; if non-zero it must be >= 32000 —
+  Core extraction requests ask for `maxTokens: 32000` and a smaller key cap truncates the JSON);
+  `rpm_limit` / `tpm_limit` / `max_parallel_requests: 0` (unlimited) and no expiry; bind the
+  extraction model (for example `hai/deepseek-flash`).
+- Core `.env` (`deploy/global-images/.env`) must set **`MEMORY_LLM_BASE_URL`**,
+  **`MEMORY_LLM_API_KEY`** (the dedicated `sk-ag-…`) and **`MEMORY_LLM_MODEL`**; editing
+  `TDAI_LLM_*` has no effect on the script-started container. Keep the core image tag pinned and
+  rerun `./start-memory-core.sh` to recreate the container (data stays in the named volume).
+- Raise Core's per-instance quota before onboarding many users: call
+  `POST /v3/meta/config/instance/set` with the Layer 1 Bearer + `x-tdai-service-id` +
+  `x-tdai-user-key: <system_admin user_key>` and body
+  `{"module":"quota","param_name":"max_teams_per_instance","param_value":"2000"}` (and
+  `max_users_per_instance` likewise); the Core defaults are 100 / 500.
+- Enable the exclusion and restart AIGate **before** pointing Core's `MEMORY_LLM_*` at the gateway,
+  so no extraction prompt is ever written back into a memory space.
 
 **What the gateway does.** Before forwarding `/v1/chat/completions`, `/v1/messages` and
 `/v1/responses`, the gateway concurrently reads `/v3/core/read`, `/v3/scenario/ls` and
@@ -680,7 +769,7 @@ rejection, not counting), so `usage-based` and the strategy limit pre-filter can
 real usage.
 
 **Redis and fail-open.** With `-redis-url` empty the gateway uses an in-process limiter
-and logs `redis is not configured; rate limits are enforced per instance only`; a
+and logs at INFO `redis is not configured; rate limits are enforced per instance only`; a
 multi-replica deployment must configure `redis://` / `rediss://` to share counters and routing
 runtime state.
 An invalid URL refuses to start (`invalid redis-url: ...`); a failed startup Ping only
@@ -922,20 +1011,25 @@ also mirrored to the recipient's account email; email delivery is asynchronous a
 failure never affects the in-site notification. With no SMTP configuration, in-site notifications
 still work and no email is sent.
 
-SMTP is configured in the admin console under **Settings → Email notifications** (or via
-`PUT /admin/settings`; see `docs/API.md` §3.7). The configuration lives in the database settings
-row, so changes apply to subsequent emails **without restarting** the gateway — each send reads
-the latest settings. `POST /admin/settings/test-email` sends a test email immediately using the
-saved configuration.
+SMTP is configured in the YAML `email` section (or `-smtp-*` flags / `AIGATE_SMTP_*`
+environment variables), see "YAML configuration file"; it is startup configuration, so changes take
+effect after a restart and are no longer stored in the database settings row.
 
-- Fields: `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password` (write-only, encrypted at
-  rest), `smtp_from`, `smtp_security` (`none` / `starttls` / `tls`; default `starttls`,
-  certificates always verified), and `public_base_url` (bare site origin, no path, from which UI
-  paths for email links such as `/ui/...` and the OIDC redirect URI
-  `<public_base_url>/api/auth/oidc/callback` are derived).
-- Saving validates the merged effective configuration (current saved values + submitted fields);
-  invalid values return `400` and nothing is stored. An empty `smtp_host` disables the email
-  channel.
+- Fields: `email.host` (`-smtp-host`), `email.port` (`-smtp-port`), `email.username`
+  (`-smtp-username`), `email.password` (`-smtp-password`; prefer an environment variable or a
+  `0600` file), `email.from` (`-smtp-from`), `email.security` (`-smtp-security`; `none` /
+  `starttls` / `tls`, default `starttls`, certificates always verified); the bare site origin is
+  `server.public-base-url` (`-public-base-url` / `AIGATE_PUBLIC_BASE_URL`), from which UI paths
+  for email links such as `/ui/...` and the OIDC redirect URI
+  `<public_base_url>/api/auth/oidc/callback` are derived. When non-empty it must be an absolute
+  `http`/`https` URL without query or fragment; enabling OIDC additionally requires it to be a
+  bare origin with no path.
+- The effective configuration is validated at startup (the `email.security` three values,
+  password length limit, `email.port` range, `email.from` mailbox format, username with `none`
+  only on loopback, username requires password, and so on); invalid values refuse startup. An
+  empty `email.host` disables the email channel.
+- `POST /admin/settings/test-email` remains and sends a test email immediately using the SMTP
+  configuration provided at startup.
 - **The SSRF policy applies to SMTP too.** SMTP connections are dialed through the same outbound
   SSRF protection as upstream requests. Private and loopback SMTP relays are denied by default;
   opt in with `-allow-private-upstreams=true` (or run with `-dev`, whose default for the switch is
@@ -945,42 +1039,39 @@ saved configuration.
 
 ## OIDC single sign-on (SSO)
 
-OIDC SSO is optional and disabled by default. Configure it in the admin console under
-**Settings → Single sign-on (OIDC)** (or via `PUT /admin/settings`; see `docs/API.md` §3.7):
-`oidc_issuer_url`, `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest),
-`oidc_display_name` (login button label) and the `oidc_enabled` switch. Changes apply to new logins
-immediately without restarting the gateway; password login and existing access tokens keep working.
+OIDC SSO is optional and disabled by default. Configure it in the YAML `oidc` section (or
+`-oidc-*` flags / `AIGATE_OIDC_*` environment variables); it is startup configuration, so changes
+take effect after a restart. It is not stored in the database, not encrypted, and never echoed in
+logs or errors. Fields: `oidc.enabled`, `oidc.issuer-url`, `oidc.client-id`,
+`oidc.client-secret` (prefer an environment variable or a `0600` file), `oidc.display-name`
+(login button label). Password login and existing access tokens keep working.
 
-- **The redirect URI is derived from `public_base_url`**, not stored separately:
-  `<public_base_url>/api/auth/oidc/callback` (a trailing `/` on `public_base_url` is trimmed first).
-  `public_base_url` must be the bare externally reachable origin that serves the gateway's
-  `/api/auth/*` routes (no path, for example `https://aigate.example.com`); with a bare origin,
-  notification emails append UI paths such as `/ui/...` while the OIDC redirect URI appends
-  `/api/auth/oidc/callback`. The settings page shows it read-only as **Redirect URI**; register
-  exactly that value in the identity provider.
-- **Upgrade note:** an existing `public_base_url` that contains a path (for example the legacy `/ui`
-  example, `https://aigate.example.com/ui`) is still accepted while OIDC is disabled, but must be
-  changed to the bare origin before enabling OIDC. Enabling rejects a path with
-  `400 public_base_url must not contain a path when oidc is enabled`.
-- Enabling requires the issuer URL, client ID, a saved (or submitted) client secret and a non-empty
-  `public_base_url`. `oidc_issuer_url` must be an `https` URL (only `localhost` / `127.0.0.1` may
-  use `http`) without userinfo, query or fragment, and must exactly match the IdP's `issuer` value
+- **The redirect URI is derived from `server.public-base-url`**, not stored separately:
+  `<server.public-base-url>/api/auth/oidc/callback` (a trailing `/` is trimmed first). It must be
+  the bare externally reachable origin that serves the gateway's `/api/auth/*` routes (no path,
+  for example `https://aigate.example.com`); register exactly that value in the identity
+  provider. With a bare origin, notification emails append UI paths such as `/ui/...` while the
+  OIDC redirect URI appends `/api/auth/oidc/callback`. When OIDC is enabled, an empty or
+  path-bearing value makes the login start fail and redirect to `/ui/login?sso_error=1`.
+- Enabling requires non-empty `oidc.issuer-url`, `oidc.client-id` and `oidc.client-secret`.
+  `oidc.issuer-url` must be an `https` URL (only `localhost` / `127.0.0.1` may use `http`)
+  without userinfo, query or fragment, and must exactly match the IdP's `issuer` value
   byte-for-byte, including any trailing slash, because discovery requires exact equality.
 - **The SSRF policy applies to OIDC too.** The issuer discovery, token endpoint and JWKS are fetched
-  through the same SSRF-protected outbound path as upstream requests. A private or loopback IdP is
+  through the SSRF-protected outbound path as upstream requests. A private or loopback IdP is
   denied by default; opt in with `-allow-private-upstreams=true` (or run with `-dev`, whose default
   for the switch is `true`). Without the opt-in, login fails at discovery and the browser is
   redirected to `/ui/login?sso_error=1`.
-- **MySQL upgrade:** existing instances need `sql/20261229-oidc-sso.sql` (five OIDC `settings`
-  columns plus the `oidc_login_states` table); fresh installs from `sql/init.sql` already include
-  them and must not run the script. SQLite picks them up through AutoMigrate at startup.
+- **MySQL upgrade:** existing instances need `sql/20261231-remove-config-columns.sql` to drop the
+  12 `settings` columns (SMTP 6, `public_base_url` and OIDC 5); the `oidc_login_states` table is
+  kept. Before upgrading, copy the old settings-page OIDC / SMTP / `public_base_url` values into
+  the YAML `oidc` / `email` sections and `server.public-base-url`, or they are lost with the
+  dropped columns.
 
 ## Secret encryption
 
-Eight columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
+Six columns hold secrets: `credentials.secrets_json` (the upstream credentials; every
 upstream `ai_model` row references one by `credential_id`), `webhooks.secret`,
-`settings.smtp_password` (the SMTP password, write-only and never returned by the API),
-`settings.oidc_client_secret` (the OIDC client secret, write-only and never returned by the API),
 `assistant_config.internal_key_enc` (the management assistant's internal API key, write-only
 and never returned by the API), `assistant_approvals.arguments_enc` (sealed approval
 arguments, cleared to empty when the approval reaches a terminal state),
@@ -989,14 +1080,15 @@ login state and opportunistically cleared on callback consumption or expiry, so 
 for a while), and `settings.proxy_ca_key` (the agent HTTPS forward-proxy root CA private key,
 write-only and never returned by the API, stored when the CA is generated; under `-dev`
 without a master key it stays plaintext until the one-off migration runs). Model rows carry
-no key of their own. The eight columns are encrypted on write under the same policy.
+no key of their own. The six columns are encrypted on write under the same policy. The SMTP
+password and OIDC client secret have moved to YAML (`email.password`, `oidc.client-secret`):
+they are no longer stored in the database and take no part in encryption or rotation.
 
 **Coverage note.** `-previous-master-key` rotation, `-migrate-encrypt` and the startup security
-self-check scan all eight columns (`credentials.secrets_json`, `webhooks.secret`,
-`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and
-`settings.proxy_ca_key`), including the OIDC client secret, PKCE verifier and the proxy CA
-private key.
+self-check scan all six columns (`credentials.secrets_json`, `webhooks.secret`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+`oidc_login_states.code_verifier` and `settings.proxy_ca_key`), including the assistant
+internal key, sealed approval arguments, the PKCE verifier and the proxy CA private key.
 
 | State | Behaviour |
 |-------|-----------|
@@ -1058,7 +1150,7 @@ encryption migration finished: migrated=<n> skipped=<n> failed=<n>
   `failed > 0`.
 
 The migration is **idempotent**: re-running it skips ciphertext already in the target format
-and under the current key, and does not double-encrypt. It covers all eight columns
+and under the current key, and does not double-encrypt. It covers all six columns
 (including `oidc_login_states.code_verifier` and `settings.proxy_ca_key`) and requires a master key; run without one it
 exits with `-migrate-encrypt requires a master key (-master-key or AIGATE_MASTER_KEY)`.
 Without `-previous-master-key`, ciphertexts sealed by an old key cannot be decrypted and are
@@ -1069,9 +1161,8 @@ run the migration or background rotation.
 `-previous-master-key` (or `AIGATE_MASTER_KEY` / `AIGATE_PREVIOUS_MASTER_KEY`).
 The previous key requires a current key and must differ from it (same format);
 an invalid or identical pair refuses startup. When both are configured, startup
-launches a background rotation over all eight columns (`credentials.secrets_json`,
-`webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
-`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+launches a background rotation over all six columns (`credentials.secrets_json`,
+`webhooks.secret`, `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
 `oidc_login_states.code_verifier` and `settings.proxy_ca_key`) on every replica. Rows are rewritten from `enc:v1:`,
 old-key ciphertext or ciphertext of another algorithm to the current master key and
 current algorithm target (`enc:v2:` for `international`, `enc:v3:sm4gcm:` for `gm`)
@@ -1157,7 +1248,7 @@ Recommended switch (move every replica to `gm` first, then migrate the stored da
    ciphertexts are found.
 3. Run the one-off migration with the same configuration: `aigate -config <file> -migrate-encrypt`
    (or set `AIGATE_CRYPTO_PROVIDER=gm` and provide the master key). It converts plaintext and
-   `enc:v1:`/`enc:v2:` AES ciphertexts in all eight columns (including
+   `enc:v1:`/`enc:v2:` AES ciphertexts in all six columns (including
    `oidc_login_states.code_verifier` and `settings.proxy_ca_key`) to `enc:v3:sm4gcm:`, reporting `migrated`/`skipped`/`failed`
    and exiting non-zero when `failed > 0`. The migration is idempotent and can be re-run.
 4. Clear the old tokenvault entries under `aigate:pii:*` in Redis (or wait for their TTL;
@@ -1225,10 +1316,10 @@ replicas first (or route realtime traffic and admin model edits only to upgraded
 verify the protocol set after the rollout. The same applies to a rollback with realtime rows present.
 
 **Master key rotation.** The rotation, `-migrate-encrypt` and the startup security self-check now
-cover all eight columns, including `settings.oidc_client_secret`,
-`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
-`oidc_login_states.code_verifier` and `settings.proxy_ca_key`. During the dual-key window both the old and new ciphertexts
-remain readable, including the OIDC client secret, the PKCE verifier, the assistant's internal key,
+cover all six columns, including `assistant_config.internal_key_enc`,
+`assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and
+`settings.proxy_ca_key`. During the dual-key window both the old and new ciphertexts
+remain readable, including the PKCE verifier, the assistant's internal key,
 sealed pending approval arguments and the proxy CA private key. If these columns are `unrecoverable`
 after removing the previous key, the assistant config reports `ready=false` (re-save it to rebuild
 the internal key), an approval whose sealed arguments cannot be decrypted cannot be executed
@@ -1457,9 +1548,9 @@ never prints key material or tokens. Each finding is one structured slog line
 | `secret_rows` | `table`, `column`, `plaintext`, `current_key`, `legacy_v1`, `unknown_key` (one line per column; plus `action`: `run -migrate-encrypt` when plaintext rows exist, or when in `gm` mode `legacy_v1`/`unknown_key` rows exist) | any plaintext, legacy `enc:v1:`, or `unknown_key` row (any ciphertext not sealed by the current key and current algorithm target, including old-key rows during a rotation window, residual `enc:v2:` AES rows under `gm`, and cross-algorithm ciphertexts); or ciphertext rows while encryption is disabled; a failed scan is one line with `error` |
 | `risky_flags` | `metrics_public` | `-metrics-public=true` |
 
-The eight scanned columns are `credentials.secrets_json`, `webhooks.secret`,
-`settings.smtp_password`, `settings.oidc_client_secret`, `assistant_config.internal_key_enc`,
-`assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and `settings.proxy_ca_key`. The `encryption`
+The six scanned columns are `credentials.secrets_json`, `webhooks.secret`,
+`assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
+`oidc_login_states.code_verifier` and `settings.proxy_ca_key`. The `encryption`
 `provider` field reports the current `crypto-provider`; `key_id`/`previous_key_id` are the master
 key's fingerprint for the provider's algorithm (first 8 bytes of SHA-256 as hex under
 `international`, of SM3 as hex under `gm`). Plaintext rows in production are only warned about
@@ -1650,9 +1741,9 @@ Every replica must run 0.4.0, and the key ring must switch on all replicas toget
    requests; never roll the key-ring change replica by replica. Do not configure
    the previous key on only some replicas.
 2. The gateway starts background rotation of `credentials.secrets_json`,
-   `webhooks.secret`, `settings.smtp_password`, `settings.oidc_client_secret`,
-   `assistant_config.internal_key_enc`, `assistant_approvals.arguments_enc`,
-   `oidc_login_states.code_verifier` and `settings.proxy_ca_key`; concurrent replicas are safe
+   `webhooks.secret`, `assistant_config.internal_key_enc`,
+   `assistant_approvals.arguments_enc`, `oidc_login_states.code_verifier` and
+   `settings.proxy_ca_key`; concurrent replicas are safe
    because updates are conditional. On every replica wait for
    `master key rotation finished: remove -previous-master-key only after clearing old tokenvault entries (see docs/deploy)`.
    `migrated` and `skipped` are normal. If `unrecoverable > 0`, those rows are
@@ -1979,8 +2070,10 @@ mysql -u... -p dbname < sql/20261225-notifications.sql # notifications table + s
 `CREATE TABLE IF NOT EXISTS` is safe to re-run, but the `ALTER TABLE ... ADD COLUMN` statement
 is not (a second run fails with `Duplicate column name`, deliberately). SQLite picks up the table
 and columns through AutoMigrate at startup. Fresh installs from the updated `sql/init.sql` already
-include them and must not run the script. SMTP settings configured through the admin console take
-effect without a restart (see "Email notifications (SMTP)").
+include them and must not run the script. SMTP configuration has moved to the YAML `email` section
+(see "Email notifications (SMTP)"); the 12 `settings` columns dropped by
+`sql/20261231-remove-config-columns.sql` include the six SMTP columns and `public_base_url`
+(plus the five OIDC columns).
 
 ### Agent identification and icon schema upgrade (MySQL only)
 
@@ -2003,11 +2096,12 @@ applied before starting the new binary.
 
 On startup, if `agent_identify_rules` is still the empty string, the identification engine performs a
 one-time compare-and-swap seed/migration write: when legacy `agent_ua_rules` is also empty it writes the
-11 default rules (including the preset OpenClaw/Hermes system-prompt rules); when legacy `agent_ua_rules`
+12 default rules (including the Vercel AI SDK `ai-sdk` rule and the preset OpenClaw/Hermes system-prompt rules); when legacy `agent_ua_rules`
 is non-empty it parses those rules and inserts the two built-in prompt rules that are not yet present before
 the default User-Agent catch-all (if legacy `agent_ua_rules` is `[]`, only the two prompt rules are
 inserted and no UA rules are restored). An explicit `[]` saved into `agent_identify_rules` by an
-administrator is never overwritten on restart.
+administrator is never overwritten on restart. On startup, if `agent_identify_rules` is semantically equal to the
+previous unmodified 11-rule default seed, it is also replaced via CAS with the 12-rule default seed.
 
 ### Additional 0.4.0 schema upgrade scripts (MySQL only)
 
@@ -2024,17 +2118,21 @@ deliberately. (The management assistant is an Unreleased feature, not part of 0.
 is also upgrade-only, and is required on existing MySQL instances that enable the assistant —
 see "Management assistant". OIDC SSO is likewise an Unreleased feature, not part of 0.4.0; its
 `sql/20261229-oidc-sso.sql` script adds the five OIDC `settings` columns and creates
-`oidc_login_states`, is upgrade-only, and is required on existing MySQL instances before enabling
-OIDC — see "OIDC single sign-on (SSO)". The usage page sessions is likewise an Unreleased feature,
-not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and is listed below — run
-it for the sessions feature. The last lines of the block below also append the Unreleased
-`sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
+`oidc_login_states`. After the migration to YAML,
+`sql/20261231-remove-config-columns.sql` drops the 12 `settings` columns (OIDC 5, SMTP 6 and
+`public_base_url`) while keeping the `oidc_login_states` table — both are upgrade-only and required
+on existing MySQL instances, see "OIDC single sign-on (SSO)". The usage page sessions is likewise
+an Unreleased feature, not part of 0.4.0; its `sql/20261229-usage-sessions.sql` is upgrade-only and
+is listed below — run it for the sessions feature. The last lines of the block below also append the
+Unreleased `sql/20261229-oidc-sso.sql`, `sql/20261229-agent-identification.sql` and
 `sql/20261229-usage-sessions.sql` scripts plus the Unreleased `sql/20261230-agent-workdir.sql`,
-`sql/20261230-session-identify.sql`, `sql/20261230-turns.sql` and
-`sql/20261230-custom-api-passthrough.sql` scripts in date order (see their dedicated sections);
-`agent-workdir` must run before `session-identify`, while `turns` and `custom-api-passthrough` have no
-ordering dependency and may be applied at any time before the upgrade, and all must be applied before
-starting the new binary.)
+`sql/20261230-session-identify.sql`, `sql/20261230-turns.sql`,
+`sql/20261230-custom-api-passthrough.sql` and `sql/20261231-remove-config-columns.sql` scripts in
+date order (see their dedicated sections); `agent-workdir` must run before `session-identify`; `turns` and `custom-api-passthrough` have no
+ordering dependency with the others and may be applied before the upgrade. `remove-config-columns`
+must run after `20261225-notifications.sql` and `20261229-oidc-sso.sql` (which create the columns it
+drops) and after copying the old configuration to YAML; all scripts must be applied before starting
+the new binary.)
 
 ```bash
 mysql -u... -p dbname < sql/20261222-tenant-hierarchy-quota.sql # user/group/site limits + quota_soft_alerts
@@ -2056,6 +2154,7 @@ mysql -u... -p dbname < sql/20261230-agent-workdir.sql         # llm_usage_logs.
 mysql -u... -p dbname < sql/20261230-session-identify.sql      # settings.session_identify_rules column + sessions table (migrates and drops session_workdirs; Unreleased; non-idempotent ALTER TABLE)
 mysql -u... -p dbname < sql/20261230-turns.sql                 # turns table (Unreleased; safe to re-run; no ordering dependency)
 mysql -u... -p dbname < sql/20261230-custom-api-passthrough.sql # ai_model_prices custom-pricing columns + llm_usage_logs.usage_quantity (Unreleased; non-idempotent ALTER TABLE; no ordering dependency)
+mysql -u... -p dbname < sql/20261231-remove-config-columns.sql # drop the 12 settings config columns (Unreleased; non-idempotent; migrate old config to YAML first)
 ```
 
 The `20261230` scripts have one ordering requirement: `agent-workdir` creates the old workdir table

@@ -8,6 +8,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Memory per-owner-user auto mapping.** New `memory_user_mappings` table (per-user Core identity + lease-based provisioning state, incremental DDL `sql/20261231-memory-user-mappings*.sql`) plus an idempotent background provisioner: for every enabled AIGate user/project (startup scan, admin/userapi create hooks, OIDC user creation, and the data plane's unmapped-owner hook) the gateway creates a same-name Core meta user (`auth_provider: "aigate"`, `external_id: "aigate:<users.id>"`), personal team and default agent, persists the triple and encrypted `default_user_key` (reused on resume; one-off temp `aigate-provision-tmp` user keys only as a fallback and revoked afterwards), and enqueues periodic retry scans for pending/failed rows. New `memory.json` fields: `admin_user_key_credential_id` (first header secret item holding the Core `system_admin` `user_key`, validated at startup via `/v3/meta/auth/verify`), `auto_provision` (defaults to on when the admin credential is set), `internal_api_key_ids`, `meta_timeout_ms` (`500`–`30000`, default `5000`), served by an isolated `MetaClient` that sends `x-tdai-user-key` and never injects identity into meta bodies. The binding engine now resolves `internal keys > enabled=false > enabled=true > owner-user mapping`, with the unmapped case failing open and enqueuing provisioning; keys owned by `admin` named `memory-core-llm` are auto-discovered on every reload and never inject or write back memory (prevents a Core LLM self-loop).
+- **Quota window SUM covering indexes on `llm_usage_logs`.** Adds four composite covering indexes
+  `idx_llm_usage_quota_api_key` / `_user` / `_group` / `_provider_model` on
+  `(<scope_id>, count_toward_quota, created_at, total_tokens)` so quota token-sum window queries
+  (including `SumProviderModelTokensInWindow`, which previously had no `provider_model_id` index)
+  can be served from the index without row lookups. Fresh MySQL installs get them from `sql/init.sql`
+  (PostgreSQL-family installs from `sql/init-postgres.sql`); existing MySQL instances must run
+  `sql/20261231-quota-sum-indexes.sql` once before starting the new binary (upgrade-only, non-idempotent,
+  no `AFTER` clause, existing single-column indexes are kept). SQLite dev databases add them via AutoMigrate.
+- **Upstream HTTP transport pool tuning.** New `limits.upstream-max-idle-conns-per-host` (`-upstream-max-idle-conns-per-host` / `AIGATE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST`, default `32`, range `1`..`1024`) and `limits.upstream-http2` (`-upstream-http2` / `AIGATE_UPSTREAM_HTTP2`, default `false`) configure idle connection reuse and optional HTTP/2 on the shared SSRF-safe upstream transport.
+- **Loopback-only pprof debug server.** New `server.debug-addr` (`-debug-addr` / `AIGATE_DEBUG_ADDR`, default empty = disabled) starts a dedicated `http.ServeMux` serving only `/debug/pprof/*` on a loopback IP literal (`127.0.0.0/8` or `::1`, port `0`..`65535`); wildcards (`:6060`, `0.0.0.0`, `[::]`) and hostnames (`localhost`) are rejected at startup.
+- **Configurable slow SQL log threshold.** New `logging.slow-sql-threshold-ms` (`-log-slow-sql-threshold-ms` / `AIGATE_LOG_SLOW_SQL_THRESHOLD_MS`, default `200` ms, `0` disables slow SQL logging) controls GORM's slow-query threshold; SQL errors are unaffected.
+- **DeepSeek Tools API proxy.** Adds four data-plane routes: `POST /v1/tools/search`,
+  `POST /v1/tools/fetch` and their `/{provider}` mirrors (canonical paths default to provider
+  `deepseek`; an invalid prefix segment falls through to 404). These are non-model endpoints:
+  `sk-ag-` Bearer auth only, with no key model-binding or allowed-model allowlist checks and no
+  model routing, request logs, callbacks, guardrails or agent context. The upstream is the first
+  enabled `custom-passthrough` row of the provider by id; the target is
+  `NormalizeChatBaseURL(ai_model.url)` + `/tools/search` or `/tools/fetch`, with the client
+  query appended verbatim. Request bodies stream through raw (not subject to
+  `-max-request-body-mb`), credential headers are injected literally (client `Authorization`,
+  `x-api-key`, `Cookie`, `Host`, hop-by-hop headers and `Accept-Encoding` are stripped),
+  outbound requests are SSRF-protected without following redirects, and upstream status codes,
+  headers and bodies pass through verbatim. Billing is per call: only HTTP 200 with a JSON
+  `Content-Type` and a non-empty search `results` array / non-whitespace fetch `content`
+  records `usage_quantity=1` and costs `unit_price_nanos` (0.005 CNY per call at `5000000`);
+  non-200 and non-billable responses still record one 0-cost usage row attributed to the key
+  owner. Requires an admin-configured `custom-passthrough` upstream row (`url`,
+  `currency: "CNY"`, and a credential whose header value is the complete
+  `Authorization: Bearer <DeepSeek API Key>`, such as
+  `{"key":"Authorization","value":"Bearer <DeepSeek API Key>","location":"header"}`) plus a
+  currently effective `per_call` price (append `{"pricing_mode":"per_call","unit_price_nanos":"5000000"}`
+  via `POST /admin/provider-models/{id}/prices`); a missing or non-`per_call` price returns 503
+  `tools pricing is not configured` and forwards nothing. The row also keeps its existing
+  auto-created `/custom` service model. Quota and key rate-limit admission reuse the existing
+  pipeline (`ServiceModelID=0`), and the built-in OpenAPI MCP server exposes 4 new data-plane
+  tools under key-level tool grants. No schema, flag or CLI changes.
 - WebUI: default agent icons for `qwencode` (Qwen Code, reusing the Qwen mark) and `charm-crush` (Charm Crush official pixel heart mark, also selectable as built-in icon `builtin:charm-crush`).
 - **Speech synthesis and transcription endpoints (OpenAI-compatible passthrough only).** Adds two upstream
   protocol families `openai-speech` and `openai-transcriptions` (model `mode` values `speech` /
@@ -318,13 +355,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reconciled. Guardrails, request-log plugins, log callbacks, agent-context and memory injection do
   not run on realtime frames.
 
-- **OIDC single sign-on (SSO).** Administrators configure `oidc_enabled`, `oidc_issuer_url`,
-  `oidc_client_id`, `oidc_client_secret` (write-only, encrypted at rest, never returned; audit logs
-  record only `***`) and `oidc_display_name` via `GET/PUT /admin/settings` or the Settings page; the
-  callback URI is derived from `public_base_url` as `<public_base_url>/api/auth/oidc/callback`, and
-  enabling requires issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client
-  ID, secret and `public_base_url` (a bare origin with no path; a legacy value containing a path such
-  as `/ui` must be changed first). Three public endpoints are
+- **OIDC single sign-on (SSO).** Configured through the startup YAML `oidc` section
+  (`oidc.enabled`, `oidc.issuer-url`, `oidc.client-id`, `oidc.client-secret`,
+  `oidc.display-name`) — or the matching `-oidc-*` flags / `AIGATE_OIDC_*` environment variables —
+  and no longer through the admin settings API, the database or the Settings page; the OIDC
+  `settings` columns and the related admin API/WebUI fields are removed. The callback URI is derived
+  from `server.public-base-url` as `<public_base_url>/api/auth/oidc/callback`, and enabling requires
+  issuer (which must exactly match the IdP's `issuer` value byte-for-byte), client ID, secret and
+  `server.public-base-url` (a bare origin with no path). Three public endpoints are
   added: `GET /api/auth/providers` (login-page SSO entry info only), `GET /api/auth/oidc/start`
   (authorization code + PKCE S256 with one-time `state`/nonce/verifier rows in the new
   `oidc_login_states` table, browser binding cookie `aigate_oidc_state`, 60/min/IP limit) and
@@ -333,19 +371,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `role=user` account with no password, no access token and no stored `sub`; an email change is a
   new account; disabled accounts and project principals are rejected). Discovery/state/verifier/
   login-state failures on `/api/auth/oidc/start` and every callback failure redirect to
-  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled and 500 on a
-  settings-read failure); password login and access tokens remain
-  unchanged, and administrators can set a password on an email-only account with
-  `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when `/api/auth/providers`
-  reports it enabled) and the Settings page edits the OIDC configuration; the admin assistant tool
-  catalog excludes the three new login endpoints. MySQL upgrades need
-  `sql/20261229-oidc-sso.sql` (OIDC `settings` columns + `oidc_login_states` table), and
-  `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`, `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`,
-  `docs/er-diagram.md` and `CHANGELOG.md` are updated. Auto-provisioned usernames (the email local
-  part) are capped at the 128-byte `users.username` limit even when a `-N` collision suffix is
-  appended. `settings.oidc_client_secret` is sealed on write and is covered by
-  `-previous-master-key` rotation, `-migrate-encrypt` and the startup security self-check like the
-  other five sealed columns.
+  `/ui/login?sso_error=1` without exposing details (start returns 404 when disabled); password
+  login and access tokens remain unchanged, and administrators can set a password on an email-only
+  account with `PUT /admin/users/{id}`. The WebUI login page shows the SSO button (only when
+  `/api/auth/providers` reports it enabled); the admin assistant tool catalog excludes the three
+  new login endpoints. MySQL upgrades need `sql/20261229-oidc-sso.sql` (OIDC `settings` columns +
+  `oidc_login_states` table); the subsequent migration to YAML drops those columns via
+  `sql/20261231-remove-config-columns.sql` (12 columns: OIDC 5, SMTP 6 and `public_base_url`;
+  `oidc_login_states` is kept). `docs/openapi.yaml`, `docs/API*.md`, `docs/CLI*.md`,
+  `docs/deploy*.md`, `docs/WEBUI.zh-CN.md`, `docs/er-diagram.md` and `CHANGELOG.md` are updated.
+  Auto-provisioned usernames (the email local part) are capped at the 128-byte `users.username`
+  limit even when a `-N` collision suffix is appended.
+- **SMTP and `public_base_url` migrated to YAML.** The six SMTP settings
+  (`smtp_host`, `smtp_port`, `smtp_username`, `smtp_password`, `smtp_from` and
+  `smtp_security`) move to the new `email` section (keys `email.host`, `email.port`,
+  `email.username`, `email.password`, `email.from`, `email.security`; the `-smtp-*` flags and
+  `AIGATE_SMTP_*` environment variables are added), and `public_base_url` becomes
+  `server.public-base-url` (`-public-base-url` / `AIGATE_PUBLIC_BASE_URL`); values are validated at
+  startup. The 12 `settings` columns, the corresponding `GET/PUT /admin/settings` request/response
+  fields and the WebUI Settings «Email notifications» / «Single sign-on (OIDC)» tabs are removed;
+  `POST /admin/settings/test-email` remains and uses the SMTP configuration from startup. Existing
+  MySQL instances must copy the old settings-page values to YAML first (the old configuration is not
+  auto-migrated), then run `sql/20261231-remove-config-columns.sql` once (non-idempotent; drops the
+  12 columns); `sql/init.sql` and `sql/init-postgres.sql` already omit the columns, and the SMTP
+  password / OIDC client secret are no longer among the encrypted columns (six sealed columns
+  remain).
 - **Decision models as the management assistant reviewer.** `PUT /admin/assistant/config` now also accepts an enabled `mode=decisions` service model with a single decision protocol (`openai-decisions` or `systemone`) for `reviewer_service_model_id`, in addition to `mode=chat` models using `openai-completions`; the WebUI settings drawer lists both kinds in separate groups. In `auto_review` mode the decision model's predicate probability `p` maps to `risk_score = round(p*100)` (0–100) and the existing `risk_threshold` applies (a score ≥ threshold denies); any anomaly — missing or out-of-range probability, refusal, non-200 response, malformed body, transport error or timeout — fails closed and denies the approval. LLM reviewer behaviour, the three approval modes, the internal key, audit logging and the "heuristic, not a security guarantee" warnings are unchanged; no schema, CLI command, config flag or environment variable changes (docs: `docs/API*.md` §3.21, `docs/openapi.yaml`, `docs/WEBUI.zh-CN.md`, `docs/deploy*`).
 - **Request-log rows for internal model calls.** When a request-log plugin is enabled, every
   auto-routing judge call (`decision` / `llm`) and guardrail model call (`decision_model` /
@@ -398,13 +448,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Configurable workdir rules and `/my` workdir usage dashboard.** `settings.agent_workdir_rules` holds up to 100 ordered `{agent, pattern}` rules (each `pattern` a Go RE2 regex of at most 512 bytes with exactly one capture group, each `agent` a canonical Agent name); the default seed covers `codex`, `kilo-code` and `dsh`, is written once on startup when the column is still empty, and an explicit `[]` saved by an administrator is never re-seeded. `GET` and `PUT /admin/settings` add `agent_workdir_rules` (always an array; `null` or invalid rules return `400` with an `agent_workdir_rules` prefix; `[]` clears it; omitted keeps the current value; only the `agent_workdir_rules` column is written; saving reloads the rule snapshot immediately on the writing instance and other instances converge within 30 seconds; `settings` audit records the before/after rule text only). On the three chat ingresses (`/v1/chat/completions`, `/v1/messages`, `/v1/responses`) the gateway extracts a candidate working directory from the pre-rewrite raw request body (system prompt and user text up to 16 KiB, never assistant/tool output or prompt text stored), after the Agent is resolved and before Agent context prompt rewriting/injection and Responses history merging. The first successfully extracted directory is fixed per API-Key-scoped session in the new `session_workdirs` table (earlier empty `work_dir` rows of that session are backfilled once); sessionless requests only record the candidate on their own row; extraction or session-table failures only log warnings and never block or alter requests. Every usage row gains `work_dir` (empty when unknown or non-chat). `GET /api/user/usage/dashboard` adds `group_by=work_dir` (rows carry `work_dir`, empty string = unknown directory) and the `/my` dashboard adds a 「工作目录使用汇总」 / Working directory usage tab; this dimension serves only the `/my` personal dashboard with the existing isolation and does not appear in admin dashboards, exports, usage logs or... (line truncated to 2000 chars)
 
 ### Changed
-
-- **Breaking: YAML master configuration is grouped into topic sections.** All 48 YAML keys
+- **Memory bindings are now exceptions to default per-user mapping.** A key without a `memory_bindings` row resolves through its owner user's active `memory_user_mappings` triple instead of being unbound; `enabled=true` still overrides, `enabled=false` still turns memory off, and **deleting a binding now restores the default per-user mapping rather than disabling memory** (use `enabled=false` to disable). `MemoryCore` deployment docs updated: `memory-core-llm` dedicated key spec (`max_tokens: 0`, no rate limits, bound to the extraction model), Core LLM env is `MEMORY_LLM_*` (not `TDAI_LLM_*`), `llm.timeoutMs` `240000`, `max_teams_per_instance` / `max_users_per_instance` raising via `POST /v3/meta/config/instance/set`, member manual sync no longer needed; WebUI memory hint and API docs (`API*.md`) describe the resolution order and delete semantics.
+- **Missing Redis fallback logs at INFO, not WARN.** When Redis is not configured, rate limiting and reversible tokenization falling back to per-instance in-memory storage are expected single-instance modes; their startup log lines moved from WARN to INFO (`ratelimit.New("")` and startup wiring).
+- **Breaking: YAML master configuration is grouped into topic sections.** All 49 YAML keys
   moved from flat keys named after flags to nested paths under nine topics — `server`,
   `database`, `logging`, `limits`, `retention`, `security`, `integrations`, `cluster` and `mcp`
   (e.g. `db-dsn` → `database.dsn`, `log-level` → `logging.level`, `crypto-provider` →
   `security.crypto.provider`, `webhook-delivery-retention-days` →
-  `retention.webhook-delivery-days`); the full 48-key mapping table is in `docs/deploy.md` /
+  `retention.webhook-delivery-days`); the full 49-key mapping table is in `docs/deploy.md` /
   `docs/deploy.zh-CN.md`. Old flat keys are no longer accepted and refuse startup with an error
   naming the path (e.g. `addr` → `server.addr`). Command-line flags, `AIGATE_*` environment
   variables, precedence (flag > env > YAML > built-in default) and strict validation semantics
@@ -530,6 +581,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Vercel AI SDK requests misidentified as agent `ai`.** The Vercel AI SDK sends `User-Agent` values such as
+  `ai/6.0.356 ai-sdk/provider-utils/4.0.69 runtime/node.js/26`; with no specific rule the first-token catch-all
+  recorded the agent as `ai`. Both default rule sets now include `(?i)^(?:ai|ai-sdk)(?:[/;(\s]|$)` mapped to the
+  fixed name `ai-sdk` before the OpenClaw/Hermes prompt rules (12 default rules, 10 in the `agent_ua_rules` UA
+  subset). On startup the engine replaces an unmodified legacy 11-rule default `agent_identify_rules` with the
+  new 12-rule seed via compare-and-swap; custom, edited, or explicitly emptied (`[]`) configurations are untouched.
 - **SQLite upgrades rebuild a legacy 5-column `uk_daily_usage` unique index.** GORM `AutoMigrate` does not alter an existing same-name index, so SQLite databases created before `group_id` joined `uk_daily_usage` rejected every quota-counted `UpsertDailyUsage` (`ON CONFLICT clause does not match any PRIMARY KEY or UNIQUE constraint`) and retried usage outbox rows until dead-lettering. `AutoMigrate` now rebuilds a subset-shaped `uk_daily_usage` transactionally into the 6-column key (idempotent; MySQL upgrades continue to use `sql/20261228-daily-usage-group-key.sql`).
 - **Derived sessions and turns stay separated per Agent.** Without an explicit session identifier,
   the derived `aigate-auto:` session and inferred turn keys hashed only the API key and the first

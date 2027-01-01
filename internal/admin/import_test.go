@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 )
 
@@ -721,8 +722,7 @@ func TestImportDryRunAcceptsDistinctServiceModelBindings(t *testing.T) {
 // TestImportServiceModelValidation 验证导入与 POST /admin/service-models 共用同一校验口径：
 // 缺策略名、缺 name、未知策略与非法策略配置都逐条报错且不落库。
 func TestImportServiceModelValidation(t *testing.T) {
-	withStrategies(t)
-	srv, store, adminToken := newAdminServer(t)
+	srv, store, adminToken := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 	ctx := context.Background()
 
 	payload := map[string]any{

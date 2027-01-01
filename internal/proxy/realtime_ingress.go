@@ -200,8 +200,8 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	// 会话 ctx 脱离 r.Context() 的取消（Upgrade 后 handler 返回即取消），但保留全部请求级值。
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
 	ctx := withQuotaState(withRateLimitState(context.WithoutCancel(r.Context()), rst), qst)
-	defer qst.refundUnsettled()
-	defer rst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer rst.refundUnsettled(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindRealtime); f != nil {
 		writeRealtimeHTTPError(w, r, f)
 		return
@@ -234,7 +234,7 @@ func (h *Handler) handleRealtime(w http.ResponseWriter, r *http.Request) {
 	}
 	// 兜底：任何提前返回仍写唯一一行用量；正常退出由共享会话循环先按归类状态码结算。
 	defer h.settleRealtimeSession(sess, http.StatusOK)
-	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
+	upstream, err := provider.DialRealtime(sessionCtx, &provider.Target{URL: resolved.URL, ModelID: resolved.ModelID, APIKey: resolved.APIKey, CustomHTTPHeaders: resolved.CustomHTTPHeaders}, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
 		logger.Warn("realtime upstream dial failed",
@@ -410,8 +410,8 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// 两个准入 state 必须先挂到 ctx 再占上游桶，否则上游模型桶占用会静默 fail-open。
 	ctx := withQuotaState(withRateLimitState(baseCtx, rst), qst)
-	defer qst.refundUnsettled()
-	defer rst.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer rst.refundUnsettled(r.Context())
 	if f := h.reserveRealtimeUpstream(ctx, key, resolved, KindGeminiLive); f != nil {
 		geminiLiveReject(conn, f)
 		return
@@ -443,7 +443,7 @@ func (h *Handler) handleGeminiLive(w http.ResponseWriter, r *http.Request) {
 		h.settleRealtimeSession(sess, http.StatusInternalServerError)
 		return
 	}
-	upstream, err := provider.DialRealtime(sessionCtx, resolved, resolved.ModelType)
+	upstream, err := provider.DialRealtime(sessionCtx, &provider.Target{URL: resolved.URL, ModelID: resolved.ModelID, APIKey: resolved.APIKey, CustomHTTPHeaders: resolved.CustomHTTPHeaders}, resolved.ModelType)
 	if err != nil {
 		f := realtimeUpstreamDialFailure(err)
 		logger.Warn("gemini live upstream dial failed",

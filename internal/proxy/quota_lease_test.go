@@ -94,7 +94,7 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 			t.Fatalf("allReservations = %d, want 1", got)
 		}
 
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationReleased {
 			t.Fatalf("status after refund = %q, want released", got)
 		}
@@ -103,8 +103,8 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 		}
 
 		// 重复调用无副作用。
-		st.refundUnsettled()
-		st.refundUnsettledForce()
+		st.refundUnsettled(context.Background())
+		st.refundUnsettledForce(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationReleased {
 			t.Fatalf("status after repeated refund = %q, want released", got)
 		}
@@ -117,8 +117,8 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 		st.addReservation(res)
 
 		st.markSettled()
-		st.refundUnsettled()
-		st.refundUnsettledForce()
+		st.refundUnsettled(context.Background())
+		st.refundUnsettledForce(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationActive {
 			t.Fatalf("status after settled refund = %q, want active", got)
 		}
@@ -131,17 +131,17 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 		st.addReservation(res)
 
 		st.transfer()
-		st.refundUnsettled()
+		st.refundUnsettled(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationActive {
 			t.Fatalf("status after transferred refund = %q, want active", got)
 		}
 
-		st.refundUnsettledForce()
+		st.refundUnsettledForce(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationReleased {
 			t.Fatalf("status after forced refund = %q, want released", got)
 		}
 		// 重复强制兜底无副作用。
-		st.refundUnsettledForce()
+		st.refundUnsettledForce(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationReleased {
 			t.Fatalf("status after repeated forced refund = %q, want released", got)
 		}
@@ -154,7 +154,7 @@ func TestQuotaStateRefundAndTransfer(t *testing.T) {
 		st.addReservation(res)
 		st.markSettled()
 		st.transfer()
-		st.refundUnsettledForce()
+		st.refundUnsettledForce(context.Background())
 		if got := quotaReservationStatus(t, store, res.ID); got != model.QuotaReservationActive {
 			t.Fatalf("status after settled forced refund = %q, want active", got)
 		}
@@ -170,7 +170,7 @@ func TestQuotaStateHeartbeatStopsOnRelease(t *testing.T) {
 	st := &quotaState{store: store}
 	st.addReservation(newActiveQuotaReservation(t, store, 11))
 	st.startHeartbeat()
-	st.refundUnsettled()
+	st.refundUnsettled(context.Background())
 
 	stop := st.stop
 	if stop == nil {

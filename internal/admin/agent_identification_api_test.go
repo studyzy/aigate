@@ -326,8 +326,8 @@ func TestAgentIdentifyTestEndpointDraftVsSnapshotAndAudit(t *testing.T) {
 		}
 	}
 	got := mustDecode[agentIdentifyTestResp](t, body)
-	if !got.Matched || got.Agent != "openclaw" || got.Source != "system_prompt" || got.RuleCount != 11 {
-		t.Fatalf("snapshot identify = %+v, want openclaw via system_prompt with rule_count 11", got)
+	if !got.Matched || got.Agent != "openclaw" || got.Source != "system_prompt" || got.RuleCount != 12 {
+		t.Fatalf("snapshot identify = %+v, want openclaw via system_prompt with rule_count 12", got)
 	}
 
 	// header 规则经小写键命中。
@@ -368,7 +368,7 @@ func TestAgentIdentifyTestEndpointDraftVsSnapshotAndAudit(t *testing.T) {
 	status, body = doRequest(t, srv, http.MethodPost, "/admin/settings/agent-identify-test", token, liveInput)
 	assertStatus(t, status, http.StatusOK, body)
 	got = mustDecode[agentIdentifyTestResp](t, body)
-	if got.Agent == "draft-only-agent" || got.Agent != "draftbot" || got.RuleCount != 11 {
+	if got.Agent == "draft-only-agent" || got.Agent != "draftbot" || got.RuleCount != 12 {
 		t.Fatalf("live snapshot polluted by draft: %+v", got)
 	}
 
@@ -388,8 +388,8 @@ func TestAgentIdentifyTestEndpointDraftVsSnapshotAndAudit(t *testing.T) {
 	})
 	assertStatus(t, status, http.StatusOK, body)
 	got = mustDecode[agentIdentifyTestResp](t, body)
-	if got.Matched || got.MatchedRuleIndex != -1 || got.RuleCount != 11 {
-		t.Fatalf("unmatched snapshot result = %+v, want unmatched rule_count 11", got)
+	if got.Matched || got.MatchedRuleIndex != -1 || got.RuleCount != 12 {
+		t.Fatalf("unmatched snapshot result = %+v, want unmatched rule_count 12", got)
 	}
 
 	// 非法草稿（凭据头 Authorization）返回 400 且错误前缀为 agent_identify_rules。

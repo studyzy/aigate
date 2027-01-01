@@ -217,13 +217,13 @@ func (h *Handler) SetMemoryInjector(inj *memory.Injector) {
 
 // applyMemoryInjection 从原始请求头与已解析 body 解析会话标识（与 callback 共用完整来源链），
 // 按入口路由执行读侧注入；未装配、未绑定、无内容或 Core 失败时返回 false 且不改写 body。
-func (h *Handler) applyMemoryInjection(r *http.Request, route string, body map[string]any, apiKeyID uint) bool {
+func (h *Handler) applyMemoryInjection(r *http.Request, route string, body map[string]any, apiKeyID, ownerUserID uint) bool {
 	if h.memoryInjector == nil {
 		return false
 	}
 	metadataSessionID, promptCacheKey := httpx.SessionIDFields(body)
 	sessionID := httpx.SessionID(r.Header, metadataSessionID, promptCacheKey, true)
-	return h.memoryInjector.Apply(route, body, apiKeyID, sessionID)
+	return h.memoryInjector.ApplyForUser(route, body, apiKeyID, ownerUserID, sessionID)
 }
 
 // SetMaxRequestBodyBytes 设置数据面请求体上限（字节）；n <= 0 时恢复默认 httpx.MaxBodyBytes。
@@ -410,6 +410,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	// 不走 chat 解析与 Agent 识别），由 handler 自己完成鉴权、路由、准入、透传与记账。
 	mux.HandleFunc("/custom/{name}", h.withGroupTreeCache(h.handleCustomPassthrough))
 	mux.HandleFunc("/custom/{name}/{rest...}", h.withGroupTreeCache(h.handleCustomPassthrough))
+	// Tools API 代理：只注册 2 条规范模式，只挂请求级组树缓存；供应商前缀形式由根兜底
+	// HandleToolsPrefixed 分派（首段通配与 /admin/ 等子树模式互斥，无法同 mux 注册）。
+	mux.HandleFunc("POST /v1/tools/search", h.withGroupTreeCache(h.handleToolsSearch))
+	mux.HandleFunc("POST /v1/tools/fetch", h.withGroupTreeCache(h.handleToolsFetch))
 }
 
 // RegisterBatchProviderAliases 把供应商前缀的批处理别名注册到独立 mux：首段通配的
@@ -422,11 +426,13 @@ func (h *Handler) RegisterBatchProviderAliases(mux *http.ServeMux) {
 	mux.HandleFunc("POST /{provider}/v1/batches/{batch_id}/cancel", h.handleCancelBatch)
 }
 
-// withGroupTreeCache 挂载请求级组树懒加载缓存，使配额检查与限流共享同一次组树加载；
-// 加载失败由使用方告警并按无组继承继续，不阻断请求。
+// withGroupTreeCache 挂载请求级组树懒加载缓存（使配额检查与限流共享同一次组树加载，
+// 加载失败由使用方告警并按无组继承继续，不阻断请求）以及 settings/user 请求内去重缓存。
 func (h *Handler) withGroupTreeCache(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		next(w, r.WithContext(model.WithGroupTreeCache(r.Context(), h.store)))
+		ctx := model.WithGroupTreeCache(r.Context(), h.store)
+		ctx = model.WithRequestConfigCache(ctx, h.store)
+		next(w, r.WithContext(ctx))
 	}
 }
 
@@ -476,7 +482,7 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	// Memory 读侧注入：Agent 上下文之后、prepareForward 之前；不注入则 body 保持原样。
-	h.applyMemoryInjection(r, string(agentcontext.RouteChat), reqBody, key.ID)
+	h.applyMemoryInjection(r, string(agentcontext.RouteChat), reqBody, key.ID, key.UserID)
 
 	// 3. 模型解析 → max_tokens 强制 → body 重写（与 /v1/messages 共用）。
 	resolved, modifiedBody, ok := h.prepareForward(w, r, key, reqBody, KindChat, model.ModelTypeOpenAI)
@@ -485,23 +491,13 @@ func (h *Handler) handleChatCompletions(w http.ResponseWriter, r *http.Request) 
 	}
 	isStreaming, _ := reqBody["stream"].(bool)
 
-	// 配额准入（预占）：body 收敛之后、密钥限流准入与护栏 pre_call 之前。
-	// 成功后把预占句柄挂到请求 ctx 供记账结算；未结算的预占由 defer 全额释放。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindChat)
+	// 配额与限流准入：配额预占与密钥限流依次执行，句柄挂 ctx 供记账结算，未结算由 defer 兜底退回
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
-
-	// 密钥限流准入（设计 §5.4a）：用 prepareForward 收敛后的 reqBody 计算 TPM 预留，
-	// 排在护栏 pre_call 之前；超限已写出 429，直接返回。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer st.refundUnsettled(r.Context())
 
 	// 4. 护栏 pre_call（设计 §数据面调用顺序 第 4 步）：引擎为 nil 时原样返回，
 	//    后续路径与未接入护栏时完全一致。
@@ -624,7 +620,7 @@ func (h *Handler) forwardChatWithFallback(
 					"model", target.ModelID, "status", outcome.failure.status,
 					"error", outcome.failure.err, "attempt", attempt)
 				if st != nil {
-					st.refundUpstream()
+					st.refundUpstream(r.Context())
 				}
 				continue
 			}
@@ -654,7 +650,7 @@ func (h *Handler) forwardChatWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}
@@ -1562,7 +1558,7 @@ func (h *Handler) logUsageWithGate(
 		if usage != nil {
 			actual = int64(usage.PromptTokens + usage.CompletionTokens)
 		}
-		st.settle(resolved.ProviderModelID, actual)
+		st.settle(ctx, resolved.ProviderModelID, actual)
 	}
 
 	// 下游对外名与 event.TypeRequestCompleted 的回显口径一致；空则回退上游 model_id。

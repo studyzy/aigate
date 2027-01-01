@@ -82,21 +82,13 @@ func (h *Handler) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 配额准入（预占）：body 定型之后、限流准入之前。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindEmbedding)
+	// 配额与限流准入：body 定型之后依次准入，句柄挂 ctx 供记账结算
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindEmbedding)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
-
-	// 6. 限流准入。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindEmbedding)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer st.refundUnsettled(r.Context())
 
 	// 7. 上游转发（fallback + 熔断 + 上游桶）。
 	h.forwardEmbeddings(w, r, key, resolved, reqBody, modifiedBody, start, model.ModelTypeEmbeddings)
@@ -171,7 +163,7 @@ func (h *Handler) forwardEmbeddings(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}

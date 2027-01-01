@@ -66,7 +66,7 @@ type projectUpdateRequest struct {
 	CostSpikeMinAmount  json.RawMessage `json:"cost_spike_min_amount"`
 }
 
-func handleCreateProject(store *model.Store) http.HandlerFunc {
+func handleCreateProject(store *model.Store, onUserCreated func(uint)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		scope, ok := requestScope(w, r)
 		if !ok {
@@ -154,6 +154,9 @@ func handleCreateProject(store *model.Store) http.HandlerFunc {
 			u = updated
 		}
 		setAudit(r, auditActionCreate, auditResourceProject, u.ID, u.Username, userCreateAuditChanges(u)...)
+		if onUserCreated != nil && u.Enabled {
+			onUserCreated(u.ID)
+		}
 		httpx.WriteJSON(w, http.StatusCreated, toProjectResponse(u, nil))
 	}
 }

@@ -26,6 +26,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tencentcloud/aigate/internal/admin"
 	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/provider"
 )
@@ -185,8 +186,7 @@ func TestValidModelType_OpenAIImages(t *testing.T) {
 // 早前用它手写旧绑定表的绑定行，恰好让「按密钥绑定数判断」的错误判据通过，
 // 掩盖了该守卫在生产上恒为 0 的事实。
 func TestUpdateModel_CrossFamilyRejectedWhenReferenced(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	upstreamID := createModel(t, srv, token, "jev-crossfamily", model.ModelTypeSystemOne)
 	svc := createServiceModel(t, srv, token, "Cross-Family", upstreamID)
@@ -238,8 +238,7 @@ func TestUpdateModel_CrossFamilyRejectedWhenReferenced(t *testing.T) {
 
 // 自动候选边（auto_created=true）不阻塞跨族改 model_type；只有管理员手工建立的候选边才阻塞。
 func TestUpdateModel_CrossFamilyAllowedWhenOnlyAutoEdgeExists(t *testing.T) {
-	withStrategies(t)
-	srv, store, token := newAdminServer(t)
+	srv, store, token := newAdminServerWithOpts(t, admin.WithRouterStrategies(stubStrategies{}))
 
 	upstreamID := createModel(t, srv, token, "jev-auto-only", model.ModelTypeOpenAI)
 	autoSvc, err := store.GetServiceModelByNameKey(context.Background(), "mock-jev-auto-only")

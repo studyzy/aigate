@@ -157,6 +157,7 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&parsed.ConfigFile, "config", os.Getenv("AIGATE_CONFIG"), "path to YAML config file")
 	fs.StringVar(&parsed.Addr, "addr", ":8080", "listen address")
 	fs.StringVar(&parsed.ProxyAddr, "proxy-addr", "", "agent HTTPS proxy listen address (empty = disabled)")
+	fs.StringVar(&parsed.DebugAddr, "debug-addr", "", "loopback IP address for pprof debug HTTP server (empty = disabled)")
 	fs.StringVar(&parsed.DBType, "db-type", DBTypeSQLite, "database type: sqlite | mysql | postgres | kingbase | opengauss")
 	fs.StringVar(&parsed.DBDSN, "db-dsn", "aigate.db", "SQLite file path, MySQL DSN or PostgreSQL-family DSN")
 	fs.BoolVar(
@@ -239,6 +240,18 @@ func Load(args []string) (*Config, error) {
 		false,
 		"allow requests when quota reservation infrastructure fails (default false = fail-closed)",
 	)
+	fs.IntVar(
+		&parsed.UpstreamMaxIdleConnsPerHost,
+		"upstream-max-idle-conns-per-host",
+		32,
+		"max idle upstream connections per host (1..1024, default 32)",
+	)
+	fs.BoolVar(
+		&parsed.UpstreamHTTP2,
+		"upstream-http2",
+		false,
+		"enable HTTP/2 for upstream HTTPS connections (default false)",
+	)
 	fs.StringVar(
 		&parsed.InitAdminToken,
 		"init-admin-token",
@@ -283,6 +296,7 @@ func Load(args []string) (*Config, error) {
 	fs.IntVar(&parsed.LogMaxSizeMB, "log-max-size-mb", 100, "max log file size in MiB before rotation (0 = disable rotation, 1..10240)")
 	fs.IntVar(&parsed.LogMaxBackups, "log-max-backups", 3, "number of old log files to keep (0..100; 0 = discard old files)")
 	fs.IntVar(&parsed.LogMaxAgeDays, "log-max-age-days", 0, "days to keep old log files (0 = keep forever, 1..3650)")
+	fs.IntVar(&parsed.LogSlowSQLThresholdMS, "log-slow-sql-threshold-ms", 200, "slow SQL log threshold in milliseconds (0 = disable slow SQL logging)")
 	fs.StringVar(
 		&parsed.RequestLog,
 		"request-log",
@@ -313,6 +327,18 @@ func Load(args []string) (*Config, error) {
 	fs.StringVar(&parsed.AlertConfigFile, "alert-config-file", "", "path to alert rules config file (JSON object)")
 	fs.StringVar(&parsed.MCPOpenAPIManifest, "mcp-openapi-manifest", "", "path to the startup OpenAPI manifest file (empty = no startup sync)")
 	fs.StringVar(&parsed.MCPOpenAPISpecRoot, "mcp-openapi-spec-root", "", "trusted absolute root for local OpenAPI specs (empty = URL-only)")
+	fs.BoolVar(&parsed.OIDCEnabled, "oidc-enabled", false, "enable OIDC single sign-on (default false)")
+	fs.StringVar(&parsed.OIDCIssuerURL, "oidc-issuer-url", "", "OIDC issuer URL (https; http allowed only for localhost/127.0.0.1)")
+	fs.StringVar(&parsed.OIDCClientID, "oidc-client-id", "", "OIDC client ID")
+	fs.StringVar(&parsed.OIDCClientSecret, "oidc-client-secret", "", "OIDC client secret (sensitive)")
+	fs.StringVar(&parsed.OIDCDisplayName, "oidc-display-name", "", "OIDC display name shown on the login page")
+	fs.StringVar(&parsed.SMTPHost, "smtp-host", "", "SMTP host for notification email (empty = disabled)")
+	fs.IntVar(&parsed.SMTPPort, "smtp-port", 0, "SMTP port (1..65535 when smtp-host is set)")
+	fs.StringVar(&parsed.SMTPUsername, "smtp-username", "", "SMTP auth username")
+	fs.StringVar(&parsed.SMTPPassword, "smtp-password", "", "SMTP auth password (sensitive)")
+	fs.StringVar(&parsed.SMTPFrom, "smtp-from", "", "SMTP sender address")
+	fs.StringVar(&parsed.SMTPSecurity, "smtp-security", "starttls", "SMTP transport security: none | starttls | tls")
+	fs.StringVar(&parsed.PublicBaseURL, "public-base-url", "", "public base URL of the site (used in email links and OIDC callbacks)")
 	if err := fs.Parse(args); err != nil {
 		// -h/--help：把用法与 flag 列表打印到 stdout，交给调用方以成功退出。
 		if errors.Is(err, flag.ErrHelp) {
@@ -375,6 +401,15 @@ func Load(args []string) (*Config, error) {
 		return nil, fmt.Errorf("load config: %w", err)
 	}
 	cfg.ConfigFile = configPath
+	// 站点公开地址与旧管理端保存语义一致：去首尾空白与尾部斜杠，避免邮件链接/回调地址出现双斜杠。
+	cfg.PublicBaseURL = strings.TrimRight(strings.TrimSpace(cfg.PublicBaseURL), "/")
+	cfg.OIDCIssuerURL = strings.TrimSpace(cfg.OIDCIssuerURL)
+	cfg.OIDCClientID = strings.TrimSpace(cfg.OIDCClientID)
+	cfg.OIDCDisplayName = strings.TrimSpace(cfg.OIDCDisplayName)
+	cfg.SMTPHost = strings.TrimSpace(cfg.SMTPHost)
+	cfg.SMTPUsername = strings.TrimSpace(cfg.SMTPUsername)
+	cfg.SMTPFrom = strings.TrimSpace(cfg.SMTPFrom)
+	cfg.SMTPSecurity = strings.TrimSpace(cfg.SMTPSecurity)
 	// allow-private-upstreams 的生效值与来源：flag > 非空 env > YAML 键存在 > 模式默认（Dev）。
 	// 来源必须按「是否显式设置」判定，不能从解析后的布尔值回推（显式 false 与缺省 false 语义不同）。
 	switch {

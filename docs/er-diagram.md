@@ -1,6 +1,6 @@
 # AIGate 数据库 ER 图
 
-> 事实源：`sql/init.sql`（60 张表，与 `internal/model` 的 GORM 模型一一对应）。
+> 事实源：`sql/init.sql`（61 张表，与 `internal/model` 的 GORM 模型一一对应）。
 > 说明：表间仅通过逻辑外键（`*_id` 列）关联，**未建立物理 FOREIGN KEY 约束**；下表用中文注释标注字段含义。
 > 软删除：18 张配置实体表带 `deleted_at` 列，零值哨兵 `1970-01-01 00:00:00.000` 表示「未删除」；其中带唯一键的表多数把 `deleted_at` 纳入唯一键，使软删后可同名重建（`user_groups`、`credentials`、`webhooks` 没有唯一键）。`users.active_username_key` 与 `ai_model.active_name_key` 为生成列唯一键，仅活跃普通用户（用户名非空）/ 活跃 down 行分别取小写用户名 / 归一化模型名，其余行为 `NULL`，同样不阻塞软删后重建。
 > 日汇总：`daily_usage_summaries` 的唯一键 `uk_daily_usage` 为（date, user_id, api_key_id, provider_id, service_model_id, group_id），与 GORM `Model` 和 upsert 的 ON CONFLICT 列一致；当天换组后新用量另起一行，分组报表与账目不会错记到原分组。
@@ -30,6 +30,7 @@ erDiagram
     api_keys ||--o{ api_key_agents : "授权Agent"
     api_keys ||--o{ api_key_model_rate_limits : "模型级限流"
     api_keys ||--o| memory_bindings : "Memory身份绑定"
+    users ||--o| memory_user_mappings : "按用户Memory映射与开通租约"
 
     user_groups {
         bigint id "主键"
@@ -191,6 +192,24 @@ erDiagram
         datetime created_at "创建时间"
         datetime updated_at "更新时间"
     }
+
+    memory_user_mappings {
+        bigint id "主键"
+        bigint user_id "AIGate用户ID(users.id，与deleted_at联合唯一)"
+        varchar memory_user_id "Core user_id(pending占位可为空，不加唯一索引)"
+        varchar team_id "Core team_id"
+        varchar agent_id "Core agent_id"
+        text user_key_enc "加密的default_user_key(AES-GCM密文)"
+        varchar status "状态(pending/active/failed，普通索引)"
+        datetime lease_until "租约到期时间(可空)"
+        varchar lease_token "租约持有者令牌(fencing)"
+        datetime next_retry_at "下次允许重试时间(可空)"
+        varchar last_error "最近失败原因"
+        int retry_count "退避计数"
+        datetime deleted_at "软删除时间(哨兵=未删除)"
+        datetime created_at "创建时间"
+        datetime updated_at "更新时间"
+    }
 ```
 
 ## 模型与路由
@@ -309,10 +328,10 @@ erDiagram
     llm_usage_logs {
         bigint id "主键"
         varchar usage_id "记账幂等键(64位十六进制，历史行NULL)"
-        bigint api_key_id "密钥ID"
-        bigint user_id "用户ID"
-        bigint group_id "分组ID"
-        bigint provider_model_id "上游模型ID"
+        bigint api_key_id "密钥ID(配额覆盖索引idx_llm_usage_quota_api_key首列)"
+        bigint user_id "用户ID(配额覆盖索引idx_llm_usage_quota_user首列)"
+        bigint group_id "分组ID(配额覆盖索引idx_llm_usage_quota_group首列)"
+        bigint provider_model_id "上游模型ID(配额覆盖索引idx_llm_usage_quota_provider_model首列)"
         bigint service_model_id "下游服务模型ID"
         varchar model "模型名"
         varchar provider "供应商"
@@ -327,7 +346,7 @@ erDiagram
         varchar session_id "原始会话标识"
         bigint prompt_tokens "输入Token数"
         bigint completion_tokens "输出Token数"
-        bigint total_tokens "总Token数"
+        bigint total_tokens "总Token数(配额覆盖索引末列)"
         bigint prompt_cache_read_tokens "缓存读取Token数"
         bigint prompt_cache_write_tokens "缓存写入Token数"
         bigint status_code "响应状态码"
@@ -338,13 +357,13 @@ erDiagram
         varchar pricing_period "计价时段(peak/offpeak)"
         varchar pricing_source "计价来源"
         bigint fx_rate_micros "记账汇率(微率)"
-        boolean count_toward_quota "是否计入配额"
+        boolean count_toward_quota "是否计入配额(配额覆盖索引第2列)"
         bigint usage_quantity "自定义计价数量(per_call=1/field=提取值；token计价为0)"
         int input_characters "输入字符数"
         int prompt_audio_tokens "输入音频Token数"
         int completion_audio_tokens "输出音频Token数"
         double input_audio_seconds "输入音频时长(秒)"
-        datetime created_at "创建时间"
+        datetime created_at "创建时间(配额覆盖索引第3列)"
     }
 
     sessions {
@@ -1004,22 +1023,10 @@ erDiagram
         text agent_identify_rules "Agent识别规则(JSON；空串=未初始化，[]=显式清空)"
         text agent_workdir_rules "工作目录规则(JSON；空串=未初始化，[]=显式清空)"
         boolean auto_service_model_backfill_v1 "服务模型回填开关"
-        varchar smtp_host "SMTP主机(空=未配置)"
-        int smtp_port "SMTP端口"
-        varchar smtp_username "SMTP用户名"
-        varchar smtp_password "SMTP密码(密文，只写)"
-        varchar smtp_from "发件人地址"
-        varchar smtp_security "SMTP加密方式(none/starttls/tls)"
-        varchar public_base_url "站点访问地址(邮件链接与OIDC回调前缀)"
         boolean cost_alert_enabled "成本告警开关"
         int cost_burn_threshold_percent "成本燃烧率阈值百分比"
         double cost_spike_multiplier "成本突增倍率"
         bigint cost_spike_min_amount "成本突增最小触发金额(整货币单位)"
-        boolean oidc_enabled "OIDC单点登录开关"
-        varchar oidc_issuer_url "OIDC issuer URL"
-        varchar oidc_client_id "OIDC客户端ID"
-        varchar oidc_client_secret "OIDC客户端密钥(密文，只写)"
-        varchar oidc_display_name "登录按钮显示名"
         text proxy_hosts "代理主机规则(JSON，inspect/tunnel)"
         text proxy_ca_cert "代理根CA公钥证书(PEM)"
         text proxy_ca_key "代理根CA私钥(密文，只写)"

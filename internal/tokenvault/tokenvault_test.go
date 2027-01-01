@@ -14,11 +14,13 @@
 package tokenvault_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"regexp"
 	"strings"
 	"testing"
@@ -69,8 +71,20 @@ func TestNewWithClientRequiresMasterKey(t *testing.T) {
 
 func TestNewWithClientFallsBackToMemory(t *testing.T) {
 	configure(t)
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
 	if got := tokenvault.NewWithClient(nil); got == nil {
 		t.Fatal("配置主密钥但无 Redis 时应返回内存实现")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "level=INFO") || !strings.Contains(out, "reversible tokenization mappings") {
+		t.Fatalf("NewWithClient(nil) logs = %q, want INFO fallback message", out)
+	}
+	if strings.Contains(out, "level=WARN") {
+		t.Fatalf("NewWithClient(nil) logs = %q, want no WARN for in-memory fallback", out)
 	}
 }
 

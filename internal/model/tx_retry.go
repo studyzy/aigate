@@ -16,7 +16,9 @@ package model
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -41,6 +43,17 @@ func (s *Store) WithTxRetry(ctx context.Context, attempts int, fn func(tx *Store
 		lastErr = err
 		if attempt == attempts-1 || ctx.Err() != nil {
 			break
+		}
+		// 指数退避（2ms 起步、封顶 20ms）叠加半幅随机抖动，避免并发事务同步重试再次撞锁。
+		base := 2 * time.Millisecond * time.Duration(1<<uint(attempt))
+		if base > 20*time.Millisecond || base <= 0 {
+			base = 20 * time.Millisecond
+		}
+		d := base + time.Duration(rand.Int64N(int64(base)/2+1))
+		select {
+		case <-ctx.Done():
+			return lastErr
+		case <-time.After(d):
 		}
 	}
 	return lastErr

@@ -46,12 +46,10 @@ func newRealProxyAdminServerWithStore(t *testing.T) (*httptest.Server, *model.St
 	usage := accounting.NewRecorder(store, nil)
 	handler := proxy.NewHandler(store, usage, http.StatusTooManyRequests)
 	handler.SetAutoPriceSource(billing.NewStoreSource(store))
-	// 与 cmd/aigate 一致：策略目录/校验由数据面实现，经 SetServiceModelStrategies 注入。
-	admin.SetServiceModelStrategies(handler)
-	t.Cleanup(func() { admin.SetServiceModelStrategies(nil) })
+	// 与 cmd/aigate 一致：策略目录/校验由数据面实现，经 RegisterOption 注入。
 
 	mux := http.NewServeMux()
-	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, nil)
+	admin.Register(mux, store, billing.NewStoreSource(store), nil, nil, nil, nil, nil, nil, admin.WithRouterStrategies(handler))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	_, token := seedAdmin(t, store)

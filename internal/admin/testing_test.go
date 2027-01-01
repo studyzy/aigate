@@ -80,6 +80,19 @@ func newAdminServer(t *testing.T) (*httptest.Server, *model.Store, string) {
 	return srv, store, token
 }
 
+// newAdminServerWithOpts 与 newAdminServer 相同，但允许传入额外 RegisterOption。
+func newAdminServerWithOpts(t *testing.T, opts ...admin.RegisterOption) (*httptest.Server, *model.Store, string) {
+	t.Helper()
+	store := newTestStore(t)
+	src := billing.NewStoreSource(store)
+	mux := http.NewServeMux()
+	admin.Register(mux, store, src, nil, nil, nil, nil, nil, nil, opts...)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	_, token := seedAdmin(t, store)
+	return srv, store, token
+}
+
 // newAgentAdminServer 装配带 Agent 网关的管理面服务（Agent 管理路由需要 agw 非 nil），
 // 并预置一个管理员用户。
 func newAgentAdminServer(t *testing.T) (*httptest.Server, *model.Store, string) {
@@ -308,13 +321,6 @@ type settingsResp struct {
 	GlobalTPMLimit            int            `json:"global_tpm_limit"`
 	GlobalMaxParallelRequests int            `json:"global_max_parallel_requests"`
 	AgentUARules              []agentua.Rule `json:"agent_ua_rules"`
-	SMTPHost                  string         `json:"smtp_host"`
-	SMTPPort                  int            `json:"smtp_port"`
-	SMTPUsername              string         `json:"smtp_username"`
-	SMTPPasswordSet           bool           `json:"smtp_password_set"`
-	SMTPFrom                  string         `json:"smtp_from"`
-	SMTPSecurity              string         `json:"smtp_security"`
-	PublicBaseURL             string         `json:"public_base_url"`
 }
 
 type groupResp struct {

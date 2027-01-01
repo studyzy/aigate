@@ -28,7 +28,6 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/tencentcloud/aigate/internal/model"
 	"github.com/tencentcloud/aigate/internal/protocol"
 )
 
@@ -74,8 +73,8 @@ func startRealtimeWSServer(t *testing.T, handshakes chan<- realtimeHandshake, on
 }
 
 // realtimeResolved 构造实时拨号所需的最小路由结果。
-func realtimeResolved(baseURL, modelID, apiKey string, custom map[string]string) *model.Resolved {
-	return &model.Resolved{URL: baseURL, ModelID: modelID, APIKey: apiKey, CustomHTTPHeaders: custom}
+func realtimeResolved(baseURL, modelID, apiKey string, custom map[string]string) *Target {
+	return &Target{URL: baseURL, ModelID: modelID, APIKey: apiKey, CustomHTTPHeaders: custom}
 }
 
 // TestDialRealtime_AuthHeaders 校验两种上游协议的鉴权载体、自定义头优先级与密钥不入 URL。

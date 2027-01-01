@@ -18,6 +18,33 @@ import (
 	"strings"
 )
 
+// legacyDefaultIdentifyRules 是新增 Vercel AI SDK 规则前默认识别规则（11 条）的解码结果，仅用于启动迁移的语义等价比较。
+var legacyDefaultIdentifyRules = mustDecodeLegacyDefaultIdentifyRules()
+
+// mustDecodeLegacyDefaultIdentifyRules 解码内嵌旧默认识别规则；资产非法属于构建缺陷。
+func mustDecodeLegacyDefaultIdentifyRules() []Rule {
+	rules, err := DecodeIdentifyRules(legacyDefaultIdentifyRulesJSON)
+	if err != nil {
+		panic("agentua: invalid legacy_default_identify_rules.json: " + err.Error())
+	}
+	return rules
+}
+
+// isLegacyDefaultIdentifyRules 判断原始配置解析后是否与旧默认识别规则逐元素完全等价；
+// 仅迁移未被管理员改过的默认种子，保留自定义或显式 [] 配置。
+func isLegacyDefaultIdentifyRules(raw string) bool {
+	rules, err := DecodeIdentifyRules([]byte(raw))
+	if err != nil || len(rules) != len(legacyDefaultIdentifyRules) {
+		return false
+	}
+	for i := range rules {
+		if rules[i] != legacyDefaultIdentifyRules[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // builtinPromptRules 返回内置的 system_prompt 预置规则。
 // Pattern 使用无反斜杠的纯文本前缀，不含捕获组，配合固定 Name 直接命中。
 func builtinPromptRules() []Rule {

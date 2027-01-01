@@ -157,7 +157,7 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	h.agentContext.ApplyPrompt(agent, agentcontext.RouteResponses, reqBody)
 	// Memory 读侧注入：top-level instructions，在 prepareResponsesState 历史合并之前写入；
 	// 注入只发往上游，响应/SSE/落库由 newResponsesMeta 经 memory.StripContext 剔除。
-	h.applyMemoryInjection(r, string(agentcontext.RouteResponses), reqBody, key.ID)
+	h.applyMemoryInjection(r, string(agentcontext.RouteResponses), reqBody, key.ID, key.UserID)
 
 	// 3. 有状态前置：站点开关取舍 → 两者互斥 → 取父行/会话并校验归属 → 历史前置于 input。
 	//    必须早于第 4 步（见 responses_state.go 顶部注释）：拼接只动 input，不动
@@ -212,22 +212,13 @@ func (h *Handler) handleResponses(w http.ResponseWriter, r *http.Request) {
 	if resolved.ModelType == model.ModelTypeResponses {
 		cleanPassthroughHistory(reqBody, resolved.Compat)
 	}
-	// 配额准入（预占）：排在 body 定型（兼容选项与密钥上限）之后、密钥限流准入与护栏 pre_call 之前。
-	qst, ok := h.admitQuota(w, r, key, resolved, reqBody, KindChat)
+	// 配额与限流准入：排在 body 定型之后、护栏 pre_call 与 background 分支之前；句柄挂 ctx 供记账结算
+	r, qst, st, ok := h.admitAndBind(w, r, key, resolved, reqBody, KindChat)
 	if !ok {
 		return
 	}
-	r = r.WithContext(withQuotaState(r.Context(), qst))
-	defer qst.refundUnsettled()
-
-	// 密钥限流准入（设计 §5.4a）：排在 body 定型（兼容选项与密钥上限）之后、护栏 pre_call 与 background 分支
-	// 之前，background 请求同样必经；超限已写出 429，直接返回。
-	st, ok := h.admitKeyRateLimit(w, r, key, resolved, reqBody, KindChat)
-	if !ok {
-		return
-	}
-	r = r.WithContext(withRateLimitState(r.Context(), st))
-	defer st.refundUnsettled()
+	defer qst.refundUnsettled(r.Context())
+	defer st.refundUnsettled(r.Context())
 
 	// 护栏 pre_call（设计 §5.3）：必须在 background 分支**之前**，且排在
 	//    prepareResponsesState 之后（扫描的 input 已含拼好的历史）。mask 只原地改写 reqBody，
@@ -498,7 +489,7 @@ func (h *Handler) forwardResponsesWithFallback(
 				"model", target.ModelID, "status", outcome.failure.status,
 				"error", outcome.failure.err, "attempt", attempt)
 			if st != nil {
-				st.refundUpstream()
+				st.refundUpstream(r.Context())
 			}
 			continue
 		}
