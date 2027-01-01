@@ -1,8 +1,10 @@
 import clsx from "clsx";
 import { useState } from "react";
 
-import { ConfirmDialog } from "@/components/ui/Overlay";
-import { Badge, Button } from "@/components/ui/primitives";
+import { Button, Input } from "tdesign-react";
+
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { AssistantMode, AssistantSession } from "@/lib/assistantApi";
@@ -86,7 +88,7 @@ export function SessionList({
         {hideTitle ? null : (
           <h2 className="text-sm font-semibold text-slate-900">{t("assistant.sessions")}</h2>
         )}
-        <Button size="sm" className="ml-auto min-h-10 px-3" onClick={() => void onCreate()} disabled={creating}>
+        <Button size="small" theme="primary" className="ml-auto min-h-10 px-3" onClick={() => void onCreate()} disabled={creating} tag="button">
           <PlusIcon className="h-4 w-4 shrink-0" />
           {t("assistant.newSession")}
         </Button>
@@ -113,28 +115,31 @@ export function SessionList({
               >
                 {editing ? (
                   <div className="space-y-2 p-2.5">
-                    <input
-                      aria-label={t("assistant.rename")}
-                      value={editingTitle}
-                      autoFocus
-                      onChange={(event) => setEditingTitle(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          void saveRename(session);
-                        } else if (event.key === "Escape") {
-                          setEditingId(null);
-                        }
-                      }}
-                      className="min-h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm text-slate-900 outline-none focus:border-blue-500"
-                    />
+                    <label className="block">
+                      <span className="sr-only">{t("assistant.rename")}</span>
+                      <Input
+                        value={editingTitle}
+                        autofocus
+                        onChange={(value) => setEditingTitle(value)}
+                        onKeydown={(_value, context) => {
+                          const event = context.e;
+                          if (event.key === "Enter") {
+                            event.preventDefault();
+                            void saveRename(session);
+                          } else if (event.key === "Escape") {
+                            setEditingId(null);
+                          }
+                        }}
+                      />
+                    </label>
                     <div className="flex gap-2">
-                      <Button size="sm" className="min-h-11 flex-1" onClick={() => void saveRename(session)}>
+                      <Button size="small" theme="primary" className="min-h-11 flex-1" onClick={() => void saveRename(session)}>
                         {t("assistant.save")}
                       </Button>
                       <Button
-                        size="sm"
-                        variant="secondary"
+                        size="small"
+                        theme="default"
+                        variant="outline"
                         className="min-h-11 flex-1"
                         onClick={() => setEditingId(null)}
                       >
@@ -221,10 +226,12 @@ export function SessionList({
       {hasMore && onLoadMore ? (
         <div className="shrink-0 border-t border-line p-2">
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
             className="min-h-11 w-full"
             onClick={() => void onLoadMore()}
             disabled={loadingMore}
+            tag="button"
           >
             {t("assistant.sessions.loadMore")}
           </Button>

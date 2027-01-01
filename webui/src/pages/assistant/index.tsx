@@ -1,9 +1,11 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Button, Select, Textarea } from "tdesign-react";
 
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Badge, Button, Select } from "@/components/ui/primitives";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { setDocumentTitleBadge } from "@/hooks/useDocumentTitle";
@@ -85,13 +87,15 @@ function ToolbarIconButton({
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      theme={primary ? "primary" : "default"}
+      variant={primary ? "base" : "text"}
       aria-label={label}
       title={label}
       aria-controls={controls}
       aria-expanded={expanded}
       disabled={disabled}
+      tag="button"
       onClick={onClick}
       className={clsx(
         "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500 disabled:cursor-not-allowed disabled:opacity-50",
@@ -102,7 +106,7 @@ function ToolbarIconButton({
       )}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -152,8 +156,7 @@ export function AssistantPage({
   const queryClient = useQueryClient();
   const tRef = useRef(t);
   tRef.current = t;
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-  const composingRef = useRef(false);
+  const composerRef = useRef<ComponentRef<typeof Textarea>>(null);
   const autoSelectedRef = useRef(false);
   const sendingRef = useRef(false);
   const cursorRef = useRef(0);
@@ -749,7 +752,7 @@ export function AssistantPage({
       void queryClient.invalidateQueries({ queryKey: ["assistant-session", sessionId] });
       throw err;
     } finally {
-      composerRef.current?.focus();
+      composerRef.current?.textareaElement?.focus();
     }
   }
 
@@ -824,7 +827,7 @@ export function AssistantPage({
     if (!sessionId) sessionId = await createSession();
     if (!sessionId) return;
     setDraftBySession((prev) => ({ ...prev, [sessionId as string]: sample }));
-    composerRef.current?.focus();
+    composerRef.current?.textareaElement?.focus();
   }
 
   function download(file: FileCardData) {
@@ -1047,13 +1050,14 @@ export function AssistantPage({
               <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 {t("assistant.err.network")}{" "}
-                <button
-                  type="button"
+                <Button
+                  theme="default"
+                  variant="text"
                   className="inline-flex min-h-9 items-center font-medium underline"
                   onClick={() => void sessionsQuery.refetch()}
                 >
                   {t("assistant.settings.retry")}
-                </button>
+                </Button>
               </span>
             </p>
           ) : null}
@@ -1076,13 +1080,14 @@ export function AssistantPage({
           {configQuery.isError ? (
             <div className="mx-3 mt-3 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               <p role="alert">{t("assistant.settings.loadFailed")}</p>
-              <button
-                type="button"
+              <Button
+                theme="default"
+                variant="text"
                 className="mt-1 inline-flex min-h-9 items-center font-medium underline"
                 onClick={() => void configQuery.refetch()}
               >
                 {t("assistant.settings.retry")}
-              </button>
+              </Button>
             </div>
           ) : null}
 
@@ -1097,7 +1102,7 @@ export function AssistantPage({
                 <li>{t("assistant.guide.step4")}</li>
               </ol>
               <div className="mt-2 flex flex-wrap gap-2">
-                <Button size="sm" className="min-h-11" onClick={() => setSettingsOpen(true)}>
+                <Button size="small" theme="primary" className="min-h-11" onClick={() => setSettingsOpen(true)}>
                   {t("assistant.guide.openSettings")}
                 </Button>
                 <a
@@ -1198,13 +1203,14 @@ export function AssistantPage({
           ) : detailQuery.isError && !detail ? (
             <div className="flex-1 p-4 text-sm text-red-700">
               <p role="alert">{t("assistant.err.notFound")}</p>
-              <button
-                type="button"
+              <Button
+                theme="default"
+                variant="text"
                 className="mt-2 inline-flex min-h-11 items-center font-medium underline"
                 onClick={() => void detailQuery.refetch()}
               >
                 {t("assistant.settings.retry")}
-              </button>
+              </Button>
             </div>
           ) : (
             <TimelineList
@@ -1257,53 +1263,46 @@ export function AssistantPage({
                 <p className="mb-2 text-xs text-amber-700">{t("assistant.composer.notReady")}</p>
               ) : null}
               <div className="rounded-xl border border-line bg-surface shadow-sm transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20">
-                <textarea
+                <Textarea
                   ref={composerRef}
                   aria-label={t("assistant.composer.placeholder")}
                   placeholder={t("assistant.composer.placeholder")}
                   value={composerValue}
                   rows={2}
                   disabled={!selectedId}
-                  onChange={(event) => {
+                  onChange={(value) => {
                     if (!selectedId) return;
-                    const value = event.target.value;
-                    setDraftBySession((prev) => ({ ...prev, [selectedId]: value }));
+                    setDraftBySession((prev) => ({ ...prev, [selectedId]: String(value) }));
                   }}
-                  onCompositionStart={() => {
-                    composingRef.current = true;
-                  }}
-                  onCompositionEnd={() => {
-                    composingRef.current = false;
-                  }}
-                  onKeyDown={(event) => {
+                  onKeydown={(_value, context) => {
+                    const event = context.e;
                     if (event.key !== "Enter" || event.shiftKey) return;
-                    if (composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                     event.preventDefault();
                     if (!isActiveRun && ready && !sending && composerValue.trim()) void sendMessage();
                   }}
-                  className="block min-h-[56px] w-full resize-none rounded-t-xl bg-transparent px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="[&_textarea]:min-h-[56px] [&_textarea]:w-full [&_textarea]:resize-none [&_textarea]:rounded-none [&_textarea]:border-0 [&_textarea]:bg-transparent [&_textarea]:px-3 [&_textarea]:py-2.5 [&_textarea]:text-sm [&_textarea]:text-slate-900 [&_textarea]:placeholder:text-slate-400 [&_textarea]:outline-none [&_textarea]:shadow-none [&_textarea]:ring-0 disabled:cursor-not-allowed disabled:opacity-60"
                 />
                 <div className="flex items-center gap-2 border-t border-line/70 px-2 py-1.5">
                   <label className="flex shrink-0 items-center gap-1.5 text-xs text-slate-500">
-                    <span className="hidden shrink-0 min-[420px]:inline">{t("assistant.mode.label")}</span>
-                    <Select
-                      aria-label={t("assistant.mode.label")}
+                    <span className="sr-only shrink-0 min-[420px]:not-sr-only min-[420px]:inline">{t("assistant.mode.label")}</span>
+                    <div
+                      className="h-9 w-auto max-w-[8.5rem] rounded-lg border-line bg-surface-muted/40 px-2 py-0 text-xs [&_input]:text-xs"
+                      data-testid="assistant-mode-select"
                       title={
                         currentMode === "manual"
                           ? t("assistant.mode.manualHint")
                           : t(MODE_KEYS[currentMode])
                       }
-                      className="h-9 w-auto max-w-[8.5rem] rounded-lg border-line bg-surface-muted/40 px-2 py-0 text-xs"
-                      value={currentMode}
-                      disabled={!selectedId || updatingMode}
-                      onChange={(event) => handleModeChange(event.target.value as AssistantMode)}
                     >
-                      {ASSISTANT_MODES.map((mode) => (
-                        <option key={mode} value={mode}>
-                          {t(MODE_KEYS[mode])}
-                        </option>
-                      ))}
-                    </Select>
+                      <Select
+                        popupProps={{ destroyOnClose: true }}
+                        value={currentMode}
+                        disabled={!selectedId || updatingMode}
+                        onChange={(value) => handleModeChange(value as AssistantMode)}
+                        options={ASSISTANT_MODES.map((model) => ({ value: model, label: t(MODE_KEYS[model]) }))}
+                      />
+                    </div>
                   </label>
                   <span
                     className="min-w-0 flex-1 truncate text-[11px] text-slate-500"
@@ -1314,21 +1313,25 @@ export function AssistantPage({
                   <div className="flex shrink-0 items-center gap-1.5">
                     {isActiveRun ? (
                       <Button
-                        variant="secondary"
-                        size="none"
+                        theme="default"
+                        variant="outline"
+                        size="small"
                         className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                         onClick={() => void stopRun()}
                         disabled={stopping}
+                        tag="button"
                       >
                         <StopIcon className="h-4 w-4 shrink-0" />
                         <span>{t("assistant.composer.stop")}</span>
                       </Button>
                     ) : null}
                     <Button
-                      size="none"
+                      theme="primary"
+                      size="small"
                       className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
                       onClick={() => void sendMessage()}
                       disabled={!selectedId || isActiveRun || sending || !ready || composerValue.trim() === ""}
+                      tag="button"
                     >
                       <SendIcon className="h-4 w-4 shrink-0" />
                       <span>{t("assistant.composer.send")}</span>

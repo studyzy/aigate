@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import clsx from "clsx";
 
-import { Button } from "@/components/ui/primitives";
+import { Button } from "tdesign-react";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import type { ApprovalDecisionInput, TimelineItem } from "@/lib/assistantApi";
@@ -59,7 +59,7 @@ export function FileCardRow({
             {file.query ? "?" + file.query : ""}
           </div>
         </div>
-        <Button className="min-h-11 px-4" onClick={() => onDownload(file)}>
+        <Button theme="primary" className="min-h-11 px-4" onClick={() => onDownload(file)}>
           {t("assistant.file.download")}
         </Button>
       </div>
@@ -125,8 +125,9 @@ export function SecretOnceCard({
               ) : null}
               <div className="mt-1 flex justify-end">
                 <Button
-                  size="sm"
-                  variant="secondary"
+                  size="small"
+                  theme="default"
+                  variant="outline"
                   className="min-h-11"
                   onClick={() => void copySecret(field, value)}
                 >
@@ -140,7 +141,7 @@ export function SecretOnceCard({
         })}
       </div>
       <div className="mt-3 flex justify-end">
-        <Button className="min-h-11 px-4" onClick={() => onCloseSecret(secretCard.key)}>
+        <Button theme="primary" className="min-h-11 px-4" onClick={() => onCloseSecret(secretCard.key)}>
           {t("assistant.secret.close")}
         </Button>
       </div>

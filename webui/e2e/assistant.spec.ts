@@ -2,6 +2,8 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 
 import {
   ADMIN_TOKEN,
+  chooseSelect,
+  clickCheckbox,
   enableAssistantViaAPI,
   login,
   seedAssistantServiceModel,
@@ -132,8 +134,8 @@ test("enables the assistant, approves a write through the card and audits it", a
   const drawer = page.getByRole("dialog", { name: "Assistant settings" });
   await expect(drawer).toBeVisible();
 
-  await drawer.getByLabel("Assistant model").selectOption(String(serviceModelID));
-  await drawer.getByRole("checkbox", { name: "Enable assistant" }).check();
+  await chooseSelect(page, { testId: "assistant-settings-model" }, new RegExp("#" + serviceModelID + "\\)$"));
+  await clickCheckbox(drawer, "Enable assistant");
   await drawer.getByRole("button", { name: "Save settings", exact: true }).click();
   await expect(drawer.getByRole("status")).toContainText("Settings saved");
 

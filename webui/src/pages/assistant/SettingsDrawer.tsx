@@ -1,10 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Button, Checkbox, DatePicker, Input, Select } from "tdesign-react";
 
 import type { ApiKey, ServiceModel } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
-import { Badge, Button, Field, Input, Select, Switch } from "@/components/ui/primitives";
+import { CheckboxField } from "@/components/td/CheckboxField";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
+import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import { api } from "@/lib/api";
@@ -115,6 +120,9 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
   const [errorText, setErrorText] = useState("");
   const [regenerateOpen, setRegenerateOpen] = useState(false);
   const [keyEditOpen, setKeyEditOpen] = useState(false);
+  const assistantModelRef = useRef<HTMLDivElement>(null);
+  const riskRef = useRef<HTMLDivElement>(null);
+  const timeoutRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -136,14 +144,14 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
   }, [open, config?.version, config?.updated_at]);
 
   useEffect(() => {
-    const targetId = fieldErrors.assistantModel
-      ? FIELD_IDS.assistantModel
+    const target = fieldErrors.assistantModel
+      ? assistantModelRef.current
       : fieldErrors.risk
-        ? FIELD_IDS.risk
+        ? riskRef.current
         : fieldErrors.timeout
-          ? FIELD_IDS.timeout
-          : "";
-    if (targetId) document.getElementById(targetId)?.focus();
+          ? timeoutRef.current
+          : null;
+    target?.querySelector<HTMLElement>("input")?.focus();
   }, [fieldErrors]);
 
   function updateForm(patch: Partial<FormState>, field?: keyof FieldErrorState) {
@@ -260,7 +268,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                 </p>
               ) : null}
             </div>
-            <Button className="min-h-11 px-4" onClick={() => saveForm()} disabled={configMutation.isPending}>
+            <Button theme="primary" className="min-h-11 px-4" onClick={() => saveForm()} disabled={configMutation.isPending} tag="button">
               {t("assistant.settings.save")}
             </Button>
           </div>
@@ -278,7 +286,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
           <p role="alert" className="text-sm text-red-600">
             {t("assistant.settings.loadFailed")}
           </p>
-          <Button variant="secondary" className="min-h-11" onClick={() => void configQuery.refetch()}>
+          <Button theme="default" variant="outline" className="min-h-11" onClick={() => void configQuery.refetch()}>
             {t("assistant.settings.retry")}
           </Button>
         </div>
@@ -350,7 +358,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             {modelsQuery.isError ? (
               <div className="space-y-1.5 text-xs text-red-700">
                 <p role="alert">{t("assistant.settings.modelsLoadFailed")}</p>
-                <Button variant="secondary" className="min-h-11" onClick={() => void modelsQuery.refetch()}>
+                <Button theme="default" variant="outline" className="min-h-11" onClick={() => void modelsQuery.refetch()}>
                   {t("assistant.settings.retry")}
                 </Button>
               </div>
@@ -360,26 +368,26 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
               hint={t("assistant.settings.assistantModelHint")}
               error={fieldErrors.assistantModel}
             >
-              <Select
-                id={FIELD_IDS.assistantModel}
-                className="h-11"
-                aria-label={t("assistant.settings.assistantModel")}
-                aria-invalid={Boolean(fieldErrors.assistantModel)}
-                value={form.service_model_id}
-                onChange={(event) => updateForm({ service_model_id: Number(event.target.value) }, "assistantModel")}
-              >
-                <option value={0}>{t("common.select")}</option>
-                {form.service_model_id > 0 && !chatModels.some((model) => model.id === form.service_model_id) ? (
-                  <option value={form.service_model_id} disabled>
-                    {serviceName} ({t("assistant.top.notReady")})
-                  </option>
-                ) : null}
-                {chatModels.map((model) => (
-                  <option key={model.id} value={model.id}>
-                    {modelLabel(model)}
-                  </option>
-                ))}
-              </Select>
+              <div ref={assistantModelRef} data-testid={FIELD_IDS.assistantModel} className="h-11">
+                <Select
+                  popupProps={{ destroyOnClose: true }}
+                  value={form.service_model_id}
+                  onChange={(value) => updateForm({ service_model_id: Number(value) }, "assistantModel")}
+                  options={[
+                    { value: 0, label: t("common.select") },
+                    ...(form.service_model_id > 0 && !chatModels.some((model) => model.id === form.service_model_id)
+                      ? [
+                          {
+                            value: form.service_model_id,
+                            label: `${serviceName} (${t("assistant.top.notReady")})`,
+                            disabled: true,
+                          },
+                        ]
+                      : []),
+                    ...chatModels.map((model) => ({ value: model.id, label: modelLabel(model) })),
+                  ]}
+                />
+              </div>
             </Field>
             {!config.service_model_valid && (config.service_model_name || config.service_model_id) ? (
               <p className="text-xs font-medium text-red-600">
@@ -388,34 +396,34 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             ) : null}
 
             <Field label={t("assistant.settings.reviewerModel")} hint={t("assistant.settings.reviewerProtocolNote")}>
-              <Select
-                className="h-11"
-                aria-label={t("assistant.settings.reviewerModel")}
-                value={form.reviewer_service_model_id}
-                onChange={(event) => updateForm({ reviewer_service_model_id: Number(event.target.value) })}
-              >
-                <option value={0}>{t("assistant.settings.reviewerSame")}</option>
-                {form.reviewer_service_model_id > 0 &&
-                !reviewerCandidates.some((model) => model.id === form.reviewer_service_model_id) ? (
-                  <option value={form.reviewer_service_model_id} disabled>
-                    {reviewerName} ({t("assistant.top.notReady")})
-                  </option>
-                ) : null}
-                <optgroup label={t("assistant.settings.reviewerGroupLLM")}>
-                  {reviewerModels.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {modelLabel(model)}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={t("assistant.settings.reviewerGroupDecision")}>
-                  {decisionModels.map((model) => (
-                    <option key={model.id} value={model.id}>
-                      {modelLabel(model)}
-                    </option>
-                  ))}
-                </optgroup>
-              </Select>
+              <div data-testid="assistant-settings-reviewer" className="h-11">
+                <Select
+                  popupProps={{ destroyOnClose: true }}
+                  value={form.reviewer_service_model_id}
+                  onChange={(value) => updateForm({ reviewer_service_model_id: Number(value) })}
+                  options={[
+                    { value: 0, label: t("assistant.settings.reviewerSame") },
+                    ...(form.reviewer_service_model_id > 0 &&
+                    !reviewerCandidates.some((model) => model.id === form.reviewer_service_model_id)
+                      ? [
+                          {
+                            value: form.reviewer_service_model_id,
+                            label: `${reviewerName} (${t("assistant.top.notReady")})`,
+                            disabled: true,
+                          },
+                        ]
+                      : []),
+                    {
+                      group: t("assistant.settings.reviewerGroupLLM"),
+                      children: reviewerModels.map((model) => ({ value: model.id, label: modelLabel(model) })),
+                    },
+                    {
+                      group: t("assistant.settings.reviewerGroupDecision"),
+                      children: decisionModels.map((model) => ({ value: model.id, label: modelLabel(model) })),
+                    },
+                  ]}
+                />
+              </div>
             </Field>
             {form.reviewer_service_model_id === 0 ? (
               <>
@@ -442,53 +450,40 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                 hint={t("assistant.settings.riskThresholdHint")}
                 error={fieldErrors.risk}
               >
-                <Input
-                  id={FIELD_IDS.risk}
-                  className="h-11"
-                  type="number"
-                  min={0}
-                  max={100}
-                  aria-label={t("assistant.settings.riskThreshold")}
-                  aria-invalid={Boolean(fieldErrors.risk)}
-                  value={form.risk_threshold}
-                  onChange={(event) => updateForm({ risk_threshold: Number(event.target.value) }, "risk")}
-                />
+                <div ref={riskRef} data-testid={FIELD_IDS.risk}>
+                  <Input
+                    className="h-11"
+                    type="number"
+                    value={String(form.risk_threshold)}
+                    onChange={(value) => updateForm({ risk_threshold: Number(value) }, "risk")}
+                  />
+                </div>
               </Field>
               <Field
                 label={t("assistant.settings.approvalTimeout")}
                 hint={t("assistant.settings.approvalTimeoutHint")}
                 error={fieldErrors.timeout}
               >
-                <Input
-                  id={FIELD_IDS.timeout}
-                  className="h-11"
-                  type="number"
-                  min={30}
-                  max={1800}
-                  aria-label={t("assistant.settings.approvalTimeout")}
-                  aria-invalid={Boolean(fieldErrors.timeout)}
-                  value={form.approval_timeout_seconds}
-                  onChange={(event) => updateForm({ approval_timeout_seconds: Number(event.target.value) }, "timeout")}
-                />
+                <div ref={timeoutRef} data-testid={FIELD_IDS.timeout}>
+                  <Input
+                    className="h-11"
+                    type="number"
+                    value={String(form.approval_timeout_seconds)}
+                    onChange={(value) => updateForm({ approval_timeout_seconds: Number(value) }, "timeout")}
+                  />
+                </div>
               </Field>
             </div>
 
-            <label className="flex min-h-11 items-start gap-3 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm">
-              <Switch
-                className="mt-0.5 h-5 w-5 shrink-0"
-                aria-label={t("assistant.settings.enabled")}
-                checked={form.enabled}
-                onChange={(event) =>
-                  setForm((current) => (current ? { ...current, enabled: event.target.checked } : current))
-                }
-              />
-              <span className="min-w-0">
-                <span className="block font-medium leading-6 text-slate-800">{t("assistant.settings.enabled")}</span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-slate-500">
-                  {t("assistant.settings.enabledHint")}
-                </span>
-              </span>
-            </label>
+            <CheckboxField
+              className="min-h-11 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm"
+              label={<span className="font-medium leading-6 text-slate-800">{t("assistant.settings.enabled")}</span>}
+              hint={t("assistant.settings.enabledHint")}
+              checked={form.enabled}
+              onChange={(checked) =>
+                setForm((current) => (current ? { ...current, enabled: checked } : current))
+              }
+            />
           </section>
 
           <section className="space-y-3 rounded-xl border border-line bg-surface p-4 shadow-sm">
@@ -503,7 +498,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
             {key && key.id > 0 && keyQuery.isError ? (
               <div className="space-y-1.5 text-xs text-red-700">
                 <p role="alert">{t("assistant.settings.keyLoadFailed")}</p>
-                <Button variant="secondary" className="min-h-11" onClick={() => void keyQuery.refetch()}>
+                <Button theme="default" variant="outline" className="min-h-11" onClick={() => void keyQuery.refetch()}>
                   {t("assistant.settings.retry")}
                 </Button>
               </div>
@@ -613,24 +608,27 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                   </span>
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="secondary" size="sm" className="min-h-11" onClick={() => setKeyEditOpen(true)}>
+                  <Button theme="default" variant="outline" size="small" className="min-h-11" onClick={() => setKeyEditOpen(true)}>
                     <PencilIcon className="h-4 w-4 shrink-0" />
                     {t("assistant.settings.keyEdit")}
                   </Button>
                   <Button
-                    variant="secondary"
-                    size="sm"
+                    theme="default"
+                    variant="outline"
+                    size="small"
                     className="min-h-11"
                     onClick={() => setRegenerateOpen(true)}
                     disabled={configMutation.isPending}
+                    tag="button"
                   >
                     <RefreshIcon className="h-4 w-4 shrink-0" />
                     {t("assistant.settings.keyRegenerate")}
                   </Button>
                   {bindingIssue ? (
                     <Button
-                      variant="secondary"
-                      size="sm"
+                      theme="default"
+                      variant="outline"
+                      size="small"
                       className="min-h-11"
                       onClick={() =>
                         configMutation.mutate({
@@ -639,6 +637,7 @@ export function SettingsDrawer({ open, onClose, onConfigChanged }: SettingsDrawe
                         })
                       }
                       disabled={configMutation.isPending}
+                      tag="button"
                     >
                       {t("assistant.settings.keyFixBinding")}
                     </Button>
@@ -772,10 +771,10 @@ function KeyEditDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" className="min-h-11" onClick={onClose}>
+          <Button theme="default" variant="outline" className="min-h-11" onClick={onClose}>
             {t("assistant.cancel")}
           </Button>
-          <Button className="min-h-11" onClick={submit} disabled={save.isPending}>
+          <Button theme="primary" className="min-h-11" onClick={submit} disabled={save.isPending} tag="button">
             {t("assistant.settings.keyEditorSave")}
           </Button>
         </>
@@ -783,29 +782,26 @@ function KeyEditDrawer({
     >
       <div className="space-y-4">
         <Field label={t("key.name")}>
-          <Input
-            className="h-11"
-            aria-label={t("key.name")}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
+          <Input className="h-11" value={name} onChange={(value) => setName(value)} />
         </Field>
-        <label className="flex min-h-11 items-center gap-3 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm">
-          <Switch
-            className="h-5 w-5 shrink-0"
-            aria-label={t("assistant.settings.keyEnabled")}
-            checked={enabled}
-            onChange={(event) => setEnabled(event.target.checked)}
-          />
-          <span className="font-medium text-slate-800">{t("assistant.settings.keyEnabled")}</span>
-        </label>
+        <CheckboxField
+          className="min-h-11 rounded-xl border border-line bg-surface-muted/40 p-3 text-sm"
+          label={<span className="font-medium text-slate-800">{t("assistant.settings.keyEnabled")}</span>}
+          checked={enabled}
+          onChange={(checked) => setEnabled(checked)}
+        />
         <Field label={t("key.expiresAt")}>
-          <Input
-            className="h-11"
-            type="date"
-            aria-label={t("key.expiresAt")}
-            value={expiresAt ? expiresAt.slice(0, 10) : ""}
-            onChange={(event) => setExpiresAt(event.target.value ? event.target.value + "T00:00:00Z" : null)}
+          <DatePicker
+            mode="date"
+            allowInput
+            needConfirm={false}
+            clearable
+            format="YYYY-MM-DD"
+            value={toPickerText("date", expiresAt)}
+            onChange={(value) => {
+              const date = fromPickerValue("date", value);
+              setExpiresAt(date ? date + "T00:00:00Z" : null);
+            }}
           />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
@@ -813,40 +809,32 @@ function KeyEditDrawer({
             <Input
               className="h-11"
               type="number"
-              min={0}
-              aria-label={t("key.rpm")}
-              value={rpm}
-              onChange={(event) => setRpm(Number(event.target.value))}
+              value={String(rpm)}
+              onChange={(value) => setRpm(Number(value))}
             />
           </Field>
           <Field label={t("key.tpm")}>
             <Input
               className="h-11"
               type="number"
-              min={0}
-              aria-label={t("key.tpm")}
-              value={tpm}
-              onChange={(event) => setTpm(Number(event.target.value))}
+              value={String(tpm)}
+              onChange={(value) => setTpm(Number(value))}
             />
           </Field>
           <Field label={t("assistant.settings.keyMaxParallel")}>
             <Input
               className="h-11"
               type="number"
-              min={0}
-              aria-label={t("assistant.settings.keyMaxParallel")}
-              value={maxParallel}
-              onChange={(event) => setMaxParallel(Number(event.target.value))}
+              value={String(maxParallel)}
+              onChange={(value) => setMaxParallel(Number(value))}
             />
           </Field>
           <Field label={t("assistant.settings.keyMaxTokens")}>
             <Input
               className="h-11"
               type="number"
-              min={0}
-              aria-label={t("assistant.settings.keyMaxTokens")}
-              value={maxTokens}
-              onChange={(event) => setMaxTokens(Number(event.target.value))}
+              value={String(maxTokens)}
+              onChange={(value) => setMaxTokens(Number(value))}
             />
           </Field>
         </div>
@@ -857,35 +845,30 @@ function KeyEditDrawer({
         <div className="space-y-2 rounded-xl border border-line bg-surface-muted/30 p-3.5">
           <div className="text-sm font-medium text-slate-800">{t("assistant.settings.keyBindings")}</div>
           <p className="text-xs leading-relaxed text-slate-500">{t("assistant.settings.keyBindingsRequiredNote")}</p>
-          <label className="flex min-h-11 items-center gap-2.5 text-sm">
-            <input
-              className="h-5 w-5 shrink-0 accent-blue-600"
-              type="checkbox"
-              aria-label={t("assistant.settings.keyAllModels")}
-              checked={allModels}
-              onChange={() => toggleBinding(0)}
-            />
-            <span>{t("assistant.settings.keyAllModels")}</span>
-          </label>
+          <Checkbox
+            checked={allModels}
+            onChange={() => toggleBinding(0)}
+            label={t("assistant.settings.keyAllModels")}
+          />
           {(apiKey.bindings ?? []).length === 0 && (bindingIds.length === 0) ? (
             <p className="text-xs text-slate-500">{t("key.noModels")}</p>
           ) : null}
           <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-line bg-surface p-2">
             {models.map((model) => (
-              <label key={model.id} className="flex min-h-11 items-center gap-2.5 text-sm">
-                <input
-                  className="h-5 w-5 shrink-0 accent-blue-600"
-                  type="checkbox"
-                  aria-label={model.name}
-                  checked={bindingIds.includes(model.id)}
-                  disabled={allModels}
-                  onChange={() => toggleBinding(model.id)}
-                />
-                <span>{model.name}</span>
-                {model.enabled === false ? (
-                  <span className="text-xs text-slate-500">{t("common.disabled")}</span>
-                ) : null}
-              </label>
+              <Checkbox
+                key={model.id}
+                checked={bindingIds.includes(model.id)}
+                disabled={allModels}
+                onChange={() => toggleBinding(model.id)}
+                label={
+                  <span>
+                    {model.name}
+                    {model.enabled === false ? (
+                      <span className="ml-2 text-xs text-slate-500">{t("common.disabled")}</span>
+                    ) : null}
+                  </span>
+                }
+              />
             ))}
           </div>
         </div>

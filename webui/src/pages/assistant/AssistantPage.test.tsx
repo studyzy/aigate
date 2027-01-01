@@ -29,6 +29,7 @@ import type {
   TimelineItem,
 } from "@/lib/assistantApi";
 import { UnauthorizedError } from "@/lib/errors";
+import { changeInput, selectOptionIn } from "@/test/tdesign";
 
 import { AssistantPage } from "./index";
 
@@ -386,11 +387,18 @@ async function waitForTextarea() {
   return (await screen.findByPlaceholderText("Never paste keys or passwords")) as HTMLTextAreaElement;
 }
 
+function approvalModeInput(): HTMLInputElement {
+  return screen.getByLabelText("Approval mode") as HTMLInputElement;
+}
+
+async function selectApprovalMode(mode: "Manual confirmation" | "Automatic review" | "Fully automatic") {
+  await selectOptionIn(approvalModeInput(), mode);
+}
+
 async function waitForReadyPage() {
   await screen.findByText("chat-a (#1)");
   await waitFor(() => {
-    const select = screen.getByRole("combobox", { name: "Approval mode" }) as HTMLSelectElement;
-    expect(select.disabled).toBe(false);
+    expect(approvalModeInput().disabled).toBe(false);
   });
 }
 
@@ -434,7 +442,7 @@ describe("AssistantPage", () => {
     const renameButtons = screen.getAllByRole("button", { name: "Rename" });
     fireEvent.click(renameButtons[0]);
     const input = screen.getByLabelText("Rename");
-    fireEvent.change(input, { target: { value: "Renamed conversation" } });
+    await changeInput(input, "Renamed conversation");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions/s2", "PUT")).toBeTruthy());
     const putInit = apiCall("/admin/assistant/sessions/s2", "PUT")?.[1] as RequestInit;
@@ -466,7 +474,7 @@ describe("AssistantPage", () => {
     renderPage();
     expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "hello" } });
+    await changeInput(textarea, "hello");
     const send = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
     expect(send.disabled).toBe(true);
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/stream"))).toBe(true));
@@ -495,13 +503,12 @@ describe("AssistantPage", () => {
   it("confirms switching to full auto and shows persistent banners", async () => {
     renderPage();
     await waitForReadyPage();
-    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "full_auto" } });
+    await selectApprovalMode("Fully automatic");
     const dialog = await screen.findByRole("alertdialog", { name: "Switch to fully automatic?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(apiCall("/admin/assistant/sessions/s1", "PUT")).toBeUndefined();
 
-    fireEvent.change(mode, { target: { value: "full_auto" } });
+    await selectApprovalMode("Fully automatic");
     const confirmDialog = await screen.findByRole("alertdialog", { name: "Switch to fully automatic?" });
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "Switch to fully automatic" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1", "PUT")).toBeTruthy());
@@ -509,7 +516,7 @@ describe("AssistantPage", () => {
     expect(JSON.parse(String(putInit.body))).toEqual({ mode: "full_auto" });
     expect(await screen.findByText(/Fully automatic mode is on/)).toBeTruthy();
 
-    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await selectApprovalMode("Automatic review");
     await waitFor(() =>
       expect(
         state.api.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "PUT").length,
@@ -525,8 +532,7 @@ describe("AssistantPage", () => {
     };
     renderPage();
     expect(await screen.findByRole("button", { name: "Stop" })).toBeTruthy();
-    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await selectApprovalMode("Automatic review");
     const notice = await screen.findByText(/This reply still uses "Manual confirmation"; the change takes effect on the next message\./);
     expect(notice).toBeTruthy();
   });
@@ -659,7 +665,7 @@ describe("AssistantPage", () => {
     renderPage();
     await waitForReadyPage();
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "keep me" } });
+    await changeInput(textarea, "keep me");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const alert = await screen.findByText("Your session has expired; sign in again.");
     expect(alert).toBeTruthy();
@@ -986,7 +992,7 @@ describe("AssistantPage", () => {
     renderPage();
     await waitForReadyPage();
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "hello once" } });
+    await changeInput(textarea, "hello once");
     let releaseSend!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseSend = resolve;
@@ -1013,7 +1019,7 @@ describe("AssistantPage", () => {
     renderPage();
     await waitForReadyPage();
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "hello once" } });
+    await changeInput(textarea, "hello once");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() =>
       expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy(),
@@ -1084,8 +1090,7 @@ describe("AssistantPage", () => {
       timeline: baseTimeline,
     };
     const before = sessionGetCount();
-    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await selectApprovalMode("Automatic review");
     await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
     expect(await screen.findByText("old broadcast")).toBeTruthy();
   });
@@ -1152,8 +1157,7 @@ describe("AssistantPage", () => {
         timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "oldx" }),
       ],
     };
-    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await selectApprovalMode("Automatic review");
     await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
     await waitFor(() => expect(screen.getAllByText("oldx")).toHaveLength(1));
 
@@ -1350,7 +1354,7 @@ describe("AssistantPage", () => {
 
     streamQueue.push({ frames: [], hold: true });
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "again" } });
+    await changeInput(textarea, "again");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
     await waitFor(() => expect(screen.queryByText("partial")).toBeNull());
@@ -1369,7 +1373,7 @@ describe("AssistantPage", () => {
     renderPage();
     await waitForReadyPage();
     const textarea = await waitForTextarea();
-    fireEvent.change(textarea, { target: { value: "hi" } });
+    await changeInput(textarea, "hi");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(apiCall("/admin/assistant/sessions/s1/messages", "POST")).toBeTruthy());
     const log = await screen.findByRole("log");
@@ -1385,8 +1389,7 @@ describe("AssistantPage", () => {
         timelineItem({ id: "run:run-1:text:1", kind: "assistant_text", run_id: "run-1", content: "answer" }),
       ],
     };
-    const mode = (await screen.findByRole("combobox", { name: "Approval mode" })) as HTMLSelectElement;
-    fireEvent.change(mode, { target: { value: "auto_review" } });
+    await selectApprovalMode("Automatic review");
     await waitFor(() => expect(sessionGetCount()).toBeGreaterThan(before));
     await waitFor(() => expect(within(log).getAllByText("hi")).toHaveLength(1));
   });

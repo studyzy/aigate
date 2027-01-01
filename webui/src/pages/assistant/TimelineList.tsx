@@ -1,7 +1,9 @@
 import { Fragment, memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import clsx from "clsx";
 
-import { Badge, Button } from "@/components/ui/primitives";
+import { Button } from "tdesign-react";
+
+import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import {
   classifyRunError,
@@ -300,7 +302,7 @@ export function TimelineList({
                 </Badge>
               ) : null}
               {info.retryable && onRetryLast ? (
-                <Button size="sm" className="min-h-11" onClick={retryLast}>
+                <Button size="small" theme="primary" className="min-h-11" onClick={retryLast}>
                   {t("assistant.error.retryLast")}
                 </Button>
               ) : null}

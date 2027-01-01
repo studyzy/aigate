@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Button } from "tdesign-react";
 
 import { NavIcon } from "@/components/NavIcon";
-import { useModalA11y } from "@/components/ui/useModalA11y";
+import { useFullscreenEsc } from "@/components/useFullscreenEsc";
 import { useI18n } from "@/i18n";
 
 import { FullscreenIcon, MinimizeIcon } from "./icons";
@@ -22,7 +23,8 @@ export function AssistantWidget() {
   const [activated, setActivated] = useState(false);
   const launcherRef = useRef<HTMLButtonElement>(null);
   const wasOpenRef = useRef(false);
-  const panelRef = useModalA11y<HTMLDivElement>(fullscreen, () => setFullscreen(false));
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFullscreenEsc(fullscreen, () => setFullscreen(false));
 
   useEffect(() => {
     if (open) panelRef.current?.focus();
@@ -68,17 +70,19 @@ export function AssistantWidget() {
             <span className="truncate text-sm font-semibold text-slate-900">{t("nav.assistant")}</span>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
+            <Button
+              theme="default"
+              variant="text"
               aria-label={t("assistant.widget.minimize")}
               title={t("assistant.widget.minimize")}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-hover hover:text-slate-900"
               onClick={minimize}
             >
               <MinimizeIcon />
-            </button>
-            <button
-              type="button"
+            </Button>
+            <Button
+              theme="default"
+              variant="text"
               aria-label={
                 fullscreen
                   ? t("assistant.widget.exitFullscreen")
@@ -89,11 +93,11 @@ export function AssistantWidget() {
                   ? t("assistant.widget.exitFullscreen")
                   : t("assistant.widget.fullscreen")
               }
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-surface-hover hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-surface-hover hover:text-slate-900"
               onClick={() => setFullscreen((value) => !value)}
             >
               <FullscreenIcon restore={fullscreen} />
-            </button>
+            </Button>
           </div>
         </header>
         <div className="flex min-h-0 flex-1 flex-col">

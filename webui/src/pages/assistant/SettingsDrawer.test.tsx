@@ -20,6 +20,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import type { ApiKey, ServiceModel } from "@/api/types";
 import { setLang } from "@/i18n";
+import { changeInput, clickCheckbox, selectOptionDisabled, selectOptionIn, selectOptionTexts } from "@/test/tdesign";
 import type { AssistantConfig, AssistantConfigInput } from "@/lib/assistantApi";
 import { ApiError } from "@/lib/errors";
 
@@ -210,9 +211,23 @@ function renderDrawer() {
   );
 }
 
+function inputIn(root: HTMLElement): HTMLInputElement {
+  const input = root.matches("input, textarea") ? root : root.querySelector("input, textarea");
+  if (!input) throw new Error("input not found");
+  return input as HTMLInputElement;
+}
+
+function modelSelect(): HTMLInputElement {
+  return inputIn(screen.getByTestId("assistant-settings-model"));
+}
+
+function reviewerSelect(): HTMLInputElement {
+  return inputIn(screen.getByTestId("assistant-settings-reviewer"));
+}
+
 async function openSettings() {
   const dialog = await screen.findByRole("dialog", { name: "Assistant settings" });
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "Assistant model" })).toBeTruthy());
+  await waitFor(() => expect(modelSelect()).toBeTruthy());
   return dialog;
 }
 
@@ -226,23 +241,19 @@ function reviewerGroupModels() {
   ];
 }
 
-function optionTexts(parent: HTMLSelectElement | HTMLOptGroupElement): string[] {
-  return Array.from(parent.querySelectorAll("option")).map((option) => option.textContent ?? "");
-}
+
 
 describe("SettingsDrawer", () => {
   it("lists only enabled chat models and warns about using the same reviewer model", async () => {
     renderDrawer();
     await openSettings();
-    const assistant = screen.getByRole("combobox", { name: "Assistant model" }) as HTMLSelectElement;
-    const assistantOptions = Array.from(assistant.options).map((option) => option.textContent ?? "");
+    const assistantOptions = await selectOptionTexts(modelSelect());
     expect(assistantOptions).toContain("chat-a (#1)");
     expect(assistantOptions).toContain("chat-b (#2)");
     expect(assistantOptions).toContain("chat-incompat (#5)");
     expect(assistantOptions.some((text) => text.includes("embed-a"))).toBe(false);
     expect(assistantOptions.some((text) => text.includes("chat-disabled"))).toBe(false);
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
-    const reviewerOptions = Array.from(reviewer.options).map((option) => option.textContent ?? "");
+    const reviewerOptions = await selectOptionTexts(reviewerSelect());
     expect(reviewerOptions.some((text) => text.includes("Same as assistant model"))).toBe(true);
     expect(reviewerOptions).toContain("chat-a (#1)");
     expect(reviewerOptions).toContain("chat-b (#2)");
@@ -295,9 +306,9 @@ describe("SettingsDrawer", () => {
     expect(screen.getByText("sk-ag-abc")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit key" }));
     const edit = await screen.findByRole("dialog", { name: "Edit dedicated key" });
-    fireEvent.change(within(edit).getByLabelText("Name"), { target: { value: "renamed-key" } });
-    fireEvent.change(within(edit).getByLabelText("RPM"), { target: { value: "25" } });
-    fireEvent.click(within(edit).getByRole("checkbox", { name: "Key enabled" }));
+    await changeInput(within(edit).getByLabelText("Name") as HTMLElement, "renamed-key");
+    await changeInput(within(edit).getByLabelText("RPM") as HTMLElement, "25");
+    await clickCheckbox("Key enabled");
     fireEvent.click(within(edit).getByRole("button", { name: "Save key" }));
     await waitFor(() => expect(putKeyCalls).toHaveLength(1));
     const call = putKeyCalls[0];
@@ -366,9 +377,9 @@ describe("SettingsDrawer", () => {
     renderDrawer();
     await openSettings();
     expect(screen.getByText(/On first enable, a dedicated API key is created under the acting administrator/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Enable assistant" }));
-    fireEvent.change(screen.getByLabelText("Risk threshold"), { target: { value: "90" } });
-    fireEvent.change(screen.getByLabelText("Approval timeout (seconds)"), { target: { value: "900" } });
+    await clickCheckbox("Enable assistant");
+    await changeInput(screen.getByLabelText(/Risk threshold/) as HTMLElement, "90");
+    await changeInput(screen.getByLabelText(/Approval timeout/) as HTMLElement, "900");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(putConfigBodies).toHaveLength(1));
     expect(putConfigBodies[0]).toEqual({
@@ -439,15 +450,15 @@ describe("SettingsDrawer", () => {
   it("shows inline field errors and focuses the first invalid field on save", async () => {
     renderDrawer();
     await openSettings();
-    fireEvent.change(screen.getByRole("combobox", { name: "Assistant model" }), { target: { value: "0" } });
-    fireEvent.change(screen.getByLabelText("Risk threshold"), { target: { value: "150" } });
+    await selectOptionIn(modelSelect(), "Select");
+    await changeInput(screen.getByLabelText(/Risk threshold/) as HTMLElement, "150");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(putConfigBodies).toHaveLength(0);
     expect(await screen.findByText("Select an assistant model.")).toBeTruthy();
     expect(screen.getByText("Enter a whole number from 0 to 100.")).toBeTruthy();
     expect(screen.getByText("Check the highlighted fields.")).toBeTruthy();
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("combobox", { name: "Assistant model" })),
+      expect(document.activeElement).toBe(modelSelect()),
     );
   });
 
@@ -461,7 +472,7 @@ describe("SettingsDrawer", () => {
     failModelsQuery = false;
     failKeyQuery = false;
     fireEvent.click(within(modelsAlert).getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(screen.getAllByRole("option", { name: "chat-a (#1)" }).length).toBeGreaterThan(0));
+    await waitFor(async () => expect(await selectOptionTexts(modelSelect())).toContain("chat-a (#1)"));
     fireEvent.click(within(keyAlert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/RPM 10/)).toBeTruthy();
   });
@@ -470,16 +481,18 @@ describe("SettingsDrawer", () => {
     reviewerGroupModels();
     renderDrawer();
     await openSettings();
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
-    const groups = Array.from(reviewer.querySelectorAll("optgroup"));
-    expect(groups.map((group) => group.getAttribute("label"))).toEqual(["LLM", "Decision models"]);
-    expect(optionTexts(groups[0])).toEqual(["chat-a (#1)"]);
-    expect(optionTexts(groups[1])).toEqual(["decision-a (#6)"]);
-    const grouped = new Set(groups.flatMap((group) => Array.from(group.querySelectorAll("option"))));
-    const ungrouped = Array.from(reviewer.options).filter((option) => !grouped.has(option));
-    expect(ungrouped.map((option) => option.value)).toEqual(["0"]);
-    expect(ungrouped[0].textContent).toContain("Same as assistant model");
-    expect(reviewer.value).toBe("0");
+    const reviewer = reviewerSelect();
+    const opening = selectOptionTexts(reviewer);
+    const groupHeaders: string[] = [];
+    await waitFor(() => {
+      groupHeaders.length = 0;
+      document.querySelectorAll(".t-select-option-group__header").forEach((el) => {
+        groupHeaders.push((el.textContent ?? "").trim());
+      });
+      expect(groupHeaders).toEqual(["LLM", "Decision models"]);
+    });
+    expect(await opening).toEqual(["Same as assistant model", "chat-a (#1)", "decision-a (#6)"]);
+    await waitFor(() => expect(reviewer).toHaveValue("Same as assistant model"));
     expect(screen.getAllByText(/Not recommended: review and execution use the same model/).length).toBeGreaterThan(0);
     expect(screen.getByText(/decision-mode service models/)).toBeTruthy();
   });
@@ -488,9 +501,9 @@ describe("SettingsDrawer", () => {
     reviewerGroupModels();
     renderDrawer();
     await openSettings();
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
-    fireEvent.change(reviewer, { target: { value: "6" } });
-    expect(reviewer.value).toBe("6");
+    const reviewer = reviewerSelect();
+    await selectOptionIn(reviewer, "decision-a (#6)");
+    await waitFor(() => expect(reviewer).toHaveValue("decision-a (#6)"));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(putConfigBodies).toHaveLength(1));
     expect(putConfigBodies[0].reviewer_service_model_id).toBe(6);
@@ -507,11 +520,9 @@ describe("SettingsDrawer", () => {
     });
     renderDrawer();
     await openSettings();
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
-    expect(reviewer.value).toBe("99");
-    const placeholder = Array.from(reviewer.options).find((option) => option.value === "99");
-    expect(placeholder?.disabled).toBe(true);
-    expect(placeholder?.textContent).toContain("ghost-reviewer (Not ready)");
+    const reviewer = reviewerSelect();
+    await waitFor(() => expect(reviewer).toHaveValue("ghost-reviewer (Not ready)"));
+    expect(await selectOptionDisabled(reviewer, "ghost-reviewer (Not ready)")).toBe(true);
     expect(screen.getByText("Reviewer model: reviewer service model is disabled")).toBeTruthy();
   });
 
@@ -520,9 +531,9 @@ describe("SettingsDrawer", () => {
     configData = makeConfig({ service_model_id: 2, service_model_name: "chat-incompat" });
     renderDrawer();
     await openSettings();
-    const reviewer = screen.getByRole("combobox", { name: "Reviewer model" }) as HTMLSelectElement;
-    expect(reviewer.value).toBe("0");
-    expect(Array.from(reviewer.options).some((option) => option.value === "0")).toBe(true);
+    const reviewer = reviewerSelect();
+    await waitFor(() => expect(reviewer).toHaveValue("Same as assistant model"));
+    expect(await selectOptionTexts(reviewer)).toContain("Same as assistant model");
     expect(
       screen.getByText("The assistant model does not support the reviewer protocol; choose a separate reviewer model."),
     ).toBeTruthy();

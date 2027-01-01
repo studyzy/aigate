@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 
 import { setLang } from "@/i18n";
 import type { ApprovalCardData, ApprovalView } from "@/lib/assistantApi";
+import { changeInput } from "@/test/tdesign";
 import { ApiError } from "@/lib/errors";
 
 import { ApprovalCard } from "./ApprovalCard";
@@ -125,7 +126,7 @@ describe("ApprovalCard", () => {
     const input = screen.getByLabelText(/password/i) as HTMLInputElement;
     expect(input.getAttribute("type")).toBe("password");
     expect(input.getAttribute("autocomplete")).toBe("off");
-    fireEvent.change(input, { target: { value: "s3cret" } });
+    await changeInput(input, "s3cret");
     expect(approve.disabled).toBe(false);
     fireEvent.click(approve);
     await waitFor(() =>
@@ -154,7 +155,7 @@ describe("ApprovalCard", () => {
     );
     const approve = screen.getByRole("button", { name: "Approve and run" }) as HTMLButtonElement;
     expect(approve.disabled).toBe(false);
-    fireEvent.change(screen.getByLabelText(/^smtp_password$/), { target: { value: "optional-secret" } });
+    await changeInput(screen.getByLabelText(/^smtp_password$/), "optional-secret");
     fireEvent.click(approve);
     await waitFor(() =>
       expect(onDecision).toHaveBeenCalledWith("appr-1", { approve: true, secrets: { smtp_password: "optional-secret" } }),

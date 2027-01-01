@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Badge, Button } from "@/components/ui/primitives";
-import { useModalA11y } from "@/components/ui/useModalA11y";
+import { Button, Input, Textarea } from "tdesign-react";
+
+import { Dialog } from "@/components/td/Dialog";
+import { Badge } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
 import {
@@ -125,7 +127,6 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
   const [denyOpen, setDenyOpen] = useState(false);
   const [denyReason, setDenyReason] = useState("");
   const notifyExpired = useRef(false);
-  const denyRef = useModalA11y<HTMLDivElement>(denyOpen, () => setDenyOpen(false));
 
   useEffect(() => {
     if (baseStatus !== "pending") return;
@@ -366,13 +367,12 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
                       {field}
                       {required ? <span className="ml-1 text-red-600">{t("assistant.approval.required")}</span> : null}
                     </span>
-                    <input
+                    <Input
                       type="password"
-                      autoComplete="off"
+                      autocomplete="off"
                       value={secrets[field] ?? ""}
-                      onChange={(event) => setSecrets((current) => ({ ...current, [field]: event.target.value }))}
+                      onChange={(value) => setSecrets((current) => ({ ...current, [field]: value }))}
                       placeholder={t("assistant.approval.secretPlaceholder")}
-                      className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
                     />
                   </label>
                 );
@@ -449,77 +449,78 @@ export function ApprovalCard({ card, approval, resolved, now, onDecision, onExpi
 
       {status === "pending" && !expired ? (
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button className="min-h-11 px-4" onClick={() => void submitDecision(true)} disabled={!canApprove}>
+          <Button theme="primary" className="min-h-11 px-4" onClick={() => void submitDecision(true)} disabled={!canApprove} tag="button">
             {t("assistant.approval.approve")}
           </Button>
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
             className="min-h-11 px-4"
             onClick={() => setDenyOpen(true)}
             disabled={!canAct}
+            tag="button"
           >
             {t("assistant.approval.deny")}
           </Button>
         </div>
       ) : null}
 
-      {denyOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/35 p-4 backdrop-blur-[2px]">
-          <div
-            ref={denyRef}
-            role="alertdialog"
-            aria-modal="true"
-            aria-label={t("assistant.approval.denyTitle")}
-            tabIndex={-1}
-            className="w-full max-w-sm rounded-2xl border border-line bg-surface p-6 shadow-pop outline-none"
-          >
-            <h2 className="text-base font-semibold text-slate-900">{t("assistant.approval.denyTitle")}</h2>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {quickReasons.map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={denyReason === option}
-                  className={
-                    "min-h-11 rounded-lg border px-3 text-xs font-medium transition-colors " +
-                    (denyReason === option
-                      ? "border-blue-500 bg-blue-50 text-blue-700"
-                      : "border-line bg-surface text-slate-700 hover:bg-surface-hover")
-                  }
-                  onClick={() => setDenyReason(option)}
-                >
-                  {option}
-                </button>
-              ))}
-            </div>
-            <label className="mt-3 block text-xs">
-              <span className="mb-1 block font-medium text-slate-700">
-                {t("assistant.approval.denyReasonLabel")}
-              </span>
-              <textarea
-                value={denyReason}
-                onChange={(event) => setDenyReason(event.target.value)}
-                rows={2}
-                placeholder={t("assistant.approval.denyReasonPlaceholder")}
-                className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20"
-              />
-            </label>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="secondary" className="min-h-11" onClick={() => setDenyOpen(false)} disabled={busy}>
-                {t("assistant.approval.cancel")}
-              </Button>
-              <Button
-                variant="danger"
-                className="min-h-11"
-                onClick={() => void submitDecision(false, denyReason)}
-                disabled={busy}
-              >
-                {t("assistant.approval.denyConfirm")}
-              </Button>
-            </div>
-          </div>
+      <Dialog
+        open={denyOpen}
+        onClose={() => setDenyOpen(false)}
+        role="alertdialog"
+        ariaLabel={t("assistant.approval.denyTitle")}
+        title={t("assistant.approval.denyTitle")}
+        width={384}
+        closeOnOverlayClick={false}
+        closeBtn={false}
+        footer={
+          <>
+            <Button theme="default" variant="outline" className="min-h-11" onClick={() => setDenyOpen(false)} disabled={busy} tag="button">
+              {t("assistant.approval.cancel")}
+            </Button>
+            <Button
+              theme="danger"
+              className="min-h-11"
+              onClick={() => void submitDecision(false, denyReason)}
+              disabled={busy}
+              tag="button"
+            >
+              {t("assistant.approval.denyConfirm")}
+            </Button>
+          </>
+        }
+      >
+        <div className="mt-3 flex flex-wrap gap-2">
+          {quickReasons.map((option) => (
+            <button
+              key={option}
+              type="button"
+              aria-pressed={denyReason === option}
+              className={
+                "min-h-11 rounded-lg border px-3 text-xs font-medium transition-colors " +
+                (denyReason === option
+                  ? "border-blue-500 bg-blue-50 text-blue-700"
+                  : "border-line bg-surface text-slate-700 hover:bg-surface-hover")
+              }
+              onClick={() => setDenyReason(option)}
+            >
+              {option}
+            </button>
+          ))}
         </div>
-      ) : null}
+        <label className="mt-3 block text-xs">
+          <span className="mb-1 block font-medium text-slate-700">
+            {t("assistant.approval.denyReasonLabel")}
+          </span>
+          <Textarea
+            value={denyReason}
+            onChange={(value) => setDenyReason(String(value))}
+            rows={2}
+            placeholder={t("assistant.approval.denyReasonPlaceholder")}
+          />
+        </label>
+      </Dialog>
     </section>
   );
 }
