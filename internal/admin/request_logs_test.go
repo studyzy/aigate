@@ -554,3 +554,27 @@ func TestRequestLogs_DetailEnrichesUsage(t *testing.T) {
 		t.Fatalf("detail = %+v, want usage fields by request_id", detail.requestLogRowResp)
 	}
 }
+
+// TestRequestLogs_DetailEnrichesKeyAndUser 验证详情与列表一致地按 api_key_hash 补齐密钥名与用户名。
+func TestRequestLogs_DetailEnrichesKeyAndUser(t *testing.T) {
+	t.Parallel()
+
+	srv, store, token, fake := newRequestLogServer(t)
+	ownerID, _ := seedUser(t, store, "alice", model.RoleUser, true)
+	key := &model.APIKey{Name: "prod-key", UserID: ownerID, ProxyTokenHash: "hash-detail"}
+	if err := store.CreateAPIKeyWithServiceModels(context.Background(), key, nil); err != nil {
+		t.Fatalf("create api key: %v", err)
+	}
+	fake.entry = &requestlog.Entry{
+		ID: "req-detail-user", CreatedAt: time.Date(2026, 12, 28, 10, 11, 17, 0, time.UTC),
+		Method: "POST", Path: "/v1/chat/completions", Model: "glm-5.3-flash",
+		APIKeyHash: "hash-detail", StatusCode: 200, LatencyMS: 42,
+	}
+
+	status, body := doRequest(t, srv, http.MethodGet, "/admin/request-logs/req-detail-user", token, nil)
+	assertStatus(t, status, http.StatusOK, body)
+	detail := mustDecode[requestLogDetailResp](t, body)
+	if detail.KeyName != "prod-key" || detail.Username != "alice" {
+		t.Fatalf("detail = %+v, want key name prod-key and username alice", detail.requestLogRowResp)
+	}
+}
