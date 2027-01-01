@@ -34,7 +34,7 @@ async function sendAssistantMessage(page: Page, content: string) {
   await assistantDialog(page)
     .getByRole("button", { name: "New conversation", exact: true })
     .click();
-  const composer = page.getByPlaceholder("Never paste keys or passwords");
+  const composer = page.getByRole("textbox", { name: "Never paste keys or passwords" });
   await expect(composer).toBeEnabled();
   await composer.fill(content);
   await page.getByRole("button", { name: "Send", exact: true }).click();
@@ -361,4 +361,83 @@ test("keeps a pending approval across a page reload and completes it", async ({ 
   await expect(reloadedCard).toContainText("Executed (HTTP status 201)");
   await expect(page.getByRole("log")).toContainText("User " + username + " processed.");
   expect((await findUser(request, username))?.email).toBe(username + "@example.com");
+});
+
+test("renders user bubble and assistant markdown through TDesign ChatMessage", async ({ page, request }) => {
+  const suffix = compactSuffix();
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  await assistantDialog(page)
+    .getByRole("button", { name: "New conversation", exact: true })
+    .click();
+  const composer = page.getByRole("textbox", { name: "Never paste keys or passwords" });
+  await expect(composer).toBeEnabled();
+  await composer.fill("markdown e2e " + suffix);
+  await composer.press("Enter");
+
+  const userBubble = page.locator(".assistant-msg-user").last();
+  await expect(userBubble.locator("t-chat-item")).toBeVisible();
+  await expect
+    .poll(() =>
+      userBubble
+        .locator("t-chat-item")
+        .evaluate((host) => host.shadowRoot?.textContent ?? ""),
+    )
+    .toContain("markdown e2e " + suffix);
+
+  const assistantBubble = page.locator(".assistant-msg-assistant").last();
+  await expect(assistantBubble.locator('[slot="markdown-0"] strong')).toHaveText("bold answer");
+});
+
+test("does not stop an active run when pressing Enter in the composer", async ({ page, request }) => {
+  const suffix = compactSuffix();
+  const username = "enter-" + suffix;
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  await sendAssistantMessage(page, "create assistant user " + username);
+  const card = approvalCard(page);
+  await expect(card).toBeVisible();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeVisible();
+
+  const composer = page.getByRole("textbox", { name: "Never paste keys or passwords" });
+  await composer.fill("keep draft");
+  await composer.press("Enter");
+
+  await expect(stop).toBeVisible();
+  await expect(card).toBeVisible();
+  await expect(composer).toHaveValue("keep draft");
+  await expect(page.getByRole("log").getByText("Stopped", { exact: true })).toHaveCount(0);
+});
+
+test("dark theme user bubble keeps the brand background color", async ({ page, request }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  const suffix = compactSuffix();
+  const { serviceModelID } = await seedAssistantServiceModel(request, suffix);
+  await enableAssistantViaAPI(request, serviceModelID);
+
+  await openAssistant(page);
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await assistantDialog(page)
+    .getByRole("button", { name: "New conversation", exact: true })
+    .click();
+  const composer = page.getByRole("textbox", { name: "Never paste keys or passwords" });
+  await expect(composer).toBeEnabled();
+  await composer.fill("markdown dark " + suffix);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+
+  const userBubble = page.locator(".assistant-msg-user").last();
+  await expect(userBubble.locator("t-chat-item")).toBeVisible();
+  await expect
+    .poll(() =>
+      userBubble.locator("t-chat-item").evaluate((host) => {
+        const el = host.shadowRoot?.querySelector(".t-chat__text--user");
+        return el ? getComputedStyle(el).backgroundColor : "";
+      }),
+    )
+    .toBe("rgb(37, 99, 235)");
 });

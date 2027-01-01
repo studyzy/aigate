@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import type { ComponentRef, RefObject } from "react";
+import { useEffect, useRef, type ComponentRef, RefObject } from "react";
 import { Button, Select } from "tdesign-react";
 import { ChatSender } from "@tdesign-react/chat";
 import { SendIcon, StopCircleIcon } from "tdesign-icons-react";
@@ -52,6 +52,24 @@ export function AssistantComposer({
 }: AssistantComposerProps) {
   const { t } = useI18n();
   const sendDisabled = !selectedId || isActiveRun || sending || !ready || composerValue.trim() === "";
+  const sendRef = useRef<HTMLElement>(null);
+  const stopRef = useRef<HTMLElement>(null);
+  // ChatSender 的 actions 插槽内容位于其 shadow DOM 之外，浏览器不会把点击事件继续冒泡到 React 根容器；
+  // 这里直接在按钮元素上绑定原生 click 监听，避免 React 合成事件收不到点击。
+  const handlersRef = useRef({ onSend, onStop });
+  handlersRef.current = { onSend, onStop };
+  useEffect(() => {
+    const sendEl = sendRef.current;
+    const stopEl = stopRef.current;
+    const handleSend = () => void handlersRef.current.onSend();
+    const handleStop = () => void handlersRef.current.onStop();
+    sendEl?.addEventListener("click", handleSend);
+    stopEl?.addEventListener("click", handleStop);
+    return () => {
+      sendEl?.removeEventListener("click", handleSend);
+      stopEl?.removeEventListener("click", handleStop);
+    };
+  }, [isActiveRun]);
   return (
     <div className={clsx("shrink-0 border-t border-line bg-surface", compact ? "px-3 py-2.5" : "px-4 py-3")}>
       <div className={compact ? undefined : "mx-auto w-full max-w-3xl"}>
@@ -111,13 +129,13 @@ export function AssistantComposer({
             <div slot="actions" className="flex shrink-0 items-center gap-1.5">
               {isActiveRun ? (
                 <Button
+                  ref={stopRef}
                   theme="default"
                   variant="outline"
                   size="small"
                   className="inline-flex min-h-9 items-center gap-1.5 rounded-lg font-medium"
                   aria-label={t("assistant.composer.stop")}
                   title={t("assistant.composer.stop")}
-                  onClick={() => void onStop()}
                   disabled={stopping}
                   tag="button"
                 >
@@ -125,12 +143,12 @@ export function AssistantComposer({
                 </Button>
               ) : null}
               <Button
+                ref={sendRef}
                 theme="primary"
                 size="small"
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-lg font-medium"
                 aria-label={t("assistant.composer.send")}
                 title={t("assistant.composer.send")}
-                onClick={() => void onSend()}
                 disabled={sendDisabled}
                 tag="button"
               >

@@ -36,6 +36,7 @@ function assistantToolFlow(body) {
   const match = /user\s+([A-Za-z0-9_.-]+)/i.exec(userText);
   return {
     username: match ? match[1] : "alice",
+    userText,
     toolCount: toolMessages.length,
     toolTexts: toolMessages.map((message) => contentText(message.content)),
   };
@@ -63,11 +64,19 @@ function writeSSE(res, chunks) {
 // ≥2 个工具结果 → 最终文本（被拒绝时明确说明未处理）。
 function writeAssistantToolFlow(res, body) {
   const model = typeof body.model === "string" ? body.model : "mock-model";
-  const { username, toolCount, toolTexts } = assistantToolFlow(body);
+  const { username, userText, toolCount, toolTexts } = assistantToolFlow(body);
   // 同一次响应的所有 SSE 分片共享同一个 id/created（OpenAI 流式约定）。
   const responseId = "chatcmpl-" + (++toolCallSequence);
   const created = Math.floor(Date.now() / 1000);
   const chunk = (delta, finishReason) => chatChunk(responseId, created, model, delta, finishReason);
+  // 含 markdown 的提示词返回粗体文本，供 e2e 验证聊天 Markdown 渲染。
+  if (/\bmarkdown\b/i.test(userText)) {
+    writeSSE(res, [
+      chunk({ role: "assistant", content: "**bold answer**" }, null),
+      chunk({}, "stop"),
+    ]);
+    return;
+  }
   const toolChunks = (toolCallID, toolName, args) => [
     chunk(
       {
