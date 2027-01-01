@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Button, DatePicker, Select, Table, type TableProps } from "tdesign-react";
 
 import type {
   ApiKey,
@@ -14,9 +15,9 @@ import type {
   UserUsageLogsResponse,
 } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Button, EmptyState, PageHeader, Select, Spinner } from "@/components/ui/primitives";
+import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { AgentIconsContext } from "@/lib/agentIcons";
@@ -222,13 +223,15 @@ export function MyDashboardPage() {
   const sortDir = (key: SortKey): "ascending" | "descending" | "none" =>
     sort.key !== key ? "none" : sort.dir === "asc" ? "ascending" : "descending";
   const sortHeader = (label: string, key: SortKey) => (
-    <button
-      type="button"
-      onClick={() => toggleSort(key)}
+    <Button
+      theme="default"
+      variant="text"
+      size="small"
       className={
-        "inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide hover:text-slate-900 " +
-        (sort.key === key ? "text-slate-900" : "")
+        "inline-flex items-center gap-1 font-medium px-0 " +
+        (sort.key === key ? "text-slate-900" : "text-slate-500")
       }
+      onClick={() => toggleSort(key)}
     >
       {label}
       {sort.key === key ? (
@@ -240,7 +243,7 @@ export function MyDashboardPage() {
           />
         </svg>
       ) : null}
-    </button>
+    </Button>
   );
   const dimensionHeader =
     tab === "agent"
@@ -252,55 +255,62 @@ export function MyDashboardPage() {
           : t("my.dashboard.col.model");
 
   const groupRows = breakdown.data?.rows ?? [];
-  const sortedGroupRows = sortRows(groupRows, sort);
-  const groupColumns: Column<UserUsageDashboardRow>[] = [
-    {
-      key: "dimension",
-      header: dimensionHeader,
-      render: (row) => (tab === "agent" ? renderAgentCell(row.agent) : dimensionLabel(row)),
-    },
-    {
-      key: "requests",
-      header: sortHeader(t("my.dashboard.col.requests"), "requests"),
-      render: (row) => formatNumber(row.request_count),
-      className: "tabular-nums",
-      ariaSort: sortDir("requests"),
-    },
-    {
-      key: "input",
-      header: sortHeader(t("my.dashboard.col.input"), "input"),
-      render: (row) => formatNumber(row.prompt_tokens),
-      className: "tabular-nums",
-      ariaSort: sortDir("input"),
-    },
-    {
-      key: "output",
-      header: sortHeader(t("my.dashboard.col.output"), "output"),
-      render: (row) => formatNumber(row.completion_tokens),
-      className: "tabular-nums",
-      ariaSort: sortDir("output"),
-    },
-    {
-      key: "total",
-      header: sortHeader(t("my.dashboard.col.total"), "total"),
-      render: (row) => formatNumber(row.total_tokens),
-      className: "tabular-nums",
-      ariaSort: sortDir("total"),
-    },
-    {
-      key: "cost",
-      header: sortHeader(t("my.dashboard.col.cost"), "cost"),
-      render: (row) => formatNanosCompact(row.cost_platform_nanos, currency),
-      className: "tabular-nums",
-      ariaSort: sortDir("cost"),
-    },
-  ];
   const groupRowKey = (row: UserUsageDashboardRow): string => {
     if (tab === "agent") return "agent:" + (row.agent ?? "");
     if (tab === "key") return "key:" + (row.api_key_id ?? 0);
     if (tab === "work_dir") return "work_dir:" + (row.work_dir ?? "");
     return "model:" + (row.service_model_id ?? 0);
   };
+  const sortedGroupRows = useMemo(
+    () => sortRows(groupRows, sort).map((row) => ({ ...row, __rowKey: groupRowKey(row) })),
+    [groupRows, sort, tab],
+  );
+  type GroupColumn = NonNullable<TableProps<UserUsageDashboardRow & { __rowKey: string }>["columns"]>[number];
+  const sortAttr = (field: SortKey): GroupColumn["attrs"] => (params) => ({
+    ...(params.type === "th" ? { "aria-sort": sortDir(field) } : {}),
+  });
+  const groupColumns: TableProps<UserUsageDashboardRow & { __rowKey: string }>["columns"] = [
+    {
+      colKey: "dimension",
+      title: dimensionHeader,
+      cell: ({ row }) => (tab === "agent" ? renderAgentCell(row.agent) : dimensionLabel(row)),
+    },
+    {
+      colKey: "requests",
+      title: sortHeader(t("my.dashboard.col.requests"), "requests"),
+      cell: ({ row }) => formatNumber(row.request_count),
+      className: "tabular-nums",
+      attrs: sortAttr("requests"),
+    },
+    {
+      colKey: "input",
+      title: sortHeader(t("my.dashboard.col.input"), "input"),
+      cell: ({ row }) => formatNumber(row.prompt_tokens),
+      className: "tabular-nums",
+      attrs: sortAttr("input"),
+    },
+    {
+      colKey: "output",
+      title: sortHeader(t("my.dashboard.col.output"), "output"),
+      cell: ({ row }) => formatNumber(row.completion_tokens),
+      className: "tabular-nums",
+      attrs: sortAttr("output"),
+    },
+    {
+      colKey: "total",
+      title: sortHeader(t("my.dashboard.col.total"), "total"),
+      cell: ({ row }) => formatNumber(row.total_tokens),
+      className: "tabular-nums",
+      attrs: sortAttr("total"),
+    },
+    {
+      colKey: "cost",
+      title: sortHeader(t("my.dashboard.col.cost"), "cost"),
+      cell: ({ row }) => formatNanosCompact(row.cost_platform_nanos, currency),
+      className: "tabular-nums",
+      attrs: sortAttr("cost"),
+    },
+  ];
 
   const trends = (daily.data?.rows ?? []).map((row) => ({
     date: row.date?.slice(0, 10) ?? "",
@@ -314,45 +324,45 @@ export function MyDashboardPage() {
         : null
       : breakdown.data?.totals ?? null;
 
-  const logColumns: Column<UserUsageLogRow>[] = [
+  const logColumns: TableProps<UserUsageLogRow>["columns"] = [
     {
-      key: "time",
-      header: t("my.dashboard.col.time"),
-      render: (row) => formatDateTime(row.created_at),
+      colKey: "time",
+      title: t("my.dashboard.col.time"),
+      cell: ({ row }) => formatDateTime(row.created_at),
     },
     {
-      key: "agent",
-      header: t("my.dashboard.col.agent"),
-      render: (row) => renderAgentCell(row.agent),
+      colKey: "agent",
+      title: t("my.dashboard.col.agent"),
+      cell: ({ row }) => renderAgentCell(row.agent),
     },
     {
-      key: "model",
-      header: t("my.dashboard.col.model"),
-      render: (row) =>
+      colKey: "model",
+      title: t("my.dashboard.col.model"),
+      cell: ({ row }) =>
         row.service_model_name ||
         ((row.service_model_id ?? 0) > 0 ? "#" + row.service_model_id : "—"),
     },
     {
-      key: "key",
-      header: t("my.dashboard.col.key"),
-      render: (row) => keyLabel(row.api_key_id),
+      colKey: "key",
+      title: t("my.dashboard.col.key"),
+      cell: ({ row }) => keyLabel(row.api_key_id),
     },
     {
-      key: "status",
-      header: t("my.dashboard.col.status"),
-      render: (row) => row.status_code,
+      colKey: "status",
+      title: t("my.dashboard.col.status"),
+      cell: ({ row }) => row.status_code,
       className: "tabular-nums",
     },
     {
-      key: "tokens",
-      header: t("my.dashboard.col.total"),
-      render: (row) => formatNumber(row.total_tokens),
+      colKey: "tokens",
+      title: t("my.dashboard.col.total"),
+      cell: ({ row }) => formatNumber(row.total_tokens),
       className: "tabular-nums",
     },
     {
-      key: "cost",
-      header: t("my.dashboard.col.cost"),
-      render: (row) =>
+      colKey: "cost",
+      title: t("my.dashboard.col.cost"),
+      cell: ({ row }) =>
         formatNanosCompact(row.cost_platform_nanos ?? "0", row.currency || currency),
       className: "tabular-nums",
     },
@@ -380,7 +390,7 @@ export function MyDashboardPage() {
       <PageHeader
         title={t("my.dashboard.title")}
         actions={
-          <Button variant="secondary" size="sm" onClick={refresh}>
+          <Button theme="default" variant="outline" size="small" onClick={refresh}>
             {t("my.dashboard.refresh")}
           </Button>
         }
@@ -395,16 +405,18 @@ export function MyDashboardPage() {
             {PRESET_BUTTONS.map((item) => (
               <Button
                 key={item.preset}
-                variant={preset === item.preset ? "primary" : "secondary"}
-                size="sm"
+                theme={preset === item.preset ? "primary" : "default"}
+                variant={preset === item.preset ? "base" : "outline"}
+                size="small"
                 onClick={() => applyPreset(item.preset)}
               >
                 {t(item.label)}
               </Button>
             ))}
             <Button
-              variant={preset === "custom" ? "primary" : "secondary"}
-              size="sm"
+              theme={preset === "custom" ? "primary" : "default"}
+              variant={preset === "custom" ? "base" : "outline"}
+              size="small"
               onClick={() => setPreset("custom")}
             >
               {t("my.dashboard.range.custom")}
@@ -417,27 +429,31 @@ export function MyDashboardPage() {
               <span className="mb-1 block text-xs font-medium text-slate-600">
                 {t("my.dashboard.range.start")}
               </span>
-              <input
-                type="date"
-                aria-label={t("my.dashboard.range.start")}
-                value={customStart}
-                onChange={(event) => setCustomStart(event.target.value)}
-                className="h-9 rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm"
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", customStart)}
+                onChange={(value) => setCustomStart(fromPickerValue("date", value))}
               />
             </label>
             <label className="block">
               <span className="mb-1 block text-xs font-medium text-slate-600">
                 {t("my.dashboard.range.end")}
               </span>
-              <input
-                type="date"
-                aria-label={t("my.dashboard.range.end")}
-                value={customEnd}
-                onChange={(event) => setCustomEnd(event.target.value)}
-                className="h-9 rounded-lg border border-line bg-surface px-3 text-sm text-slate-900 shadow-sm"
+              <DatePicker
+                mode="date"
+                allowInput
+                needConfirm={false}
+                clearable
+                format="YYYY-MM-DD"
+                value={toPickerText("date", customEnd)}
+                onChange={(value) => setCustomEnd(fromPickerValue("date", value))}
               />
             </label>
-            <Button size="sm" disabled={!customValid} onClick={applyCustom}>
+            <Button size="small" disabled={!customValid} tag="button" onClick={() => applyCustom()}>
               {t("my.dashboard.range.apply")}
             </Button>
             {!customValid ? (
@@ -543,8 +559,9 @@ export function MyDashboardPage() {
             {TABS.map((item) => (
               <Button
                 key={item.key}
-                variant={tab === item.key ? "primary" : "secondary"}
-                size="sm"
+                theme={tab === item.key ? "primary" : "default"}
+                variant={tab === item.key ? "base" : "outline"}
+                size="small"
                 className="shrink-0"
                 onClick={() => setTab(item.key)}
               >
@@ -600,15 +617,17 @@ export function MyDashboardPage() {
             <div className="space-y-3">
               <div className="flex justify-end gap-1.5">
                 <Button
-                  size="sm"
-                  variant={trendMetric === "cost" ? "primary" : "secondary"}
+                  size="small"
+                  theme={trendMetric === "cost" ? "primary" : "default"}
+                  variant={trendMetric === "cost" ? "base" : "outline"}
                   onClick={() => setTrendMetric("cost")}
                 >
                   {t("my.dashboard.metric.cost")}
                 </Button>
                 <Button
-                  size="sm"
-                  variant={trendMetric === "tokens" ? "primary" : "secondary"}
+                  size="small"
+                  theme={trendMetric === "tokens" ? "primary" : "default"}
+                  variant={trendMetric === "tokens" ? "base" : "outline"}
                   onClick={() => setTrendMetric("tokens")}
                 >
                   {t("my.dashboard.metric.token")}
@@ -631,13 +650,12 @@ export function MyDashboardPage() {
           <QueryError error={breakdown.error} onRetry={() => void breakdown.refetch()} />
         ) : breakdown.isLoading ? (
           <Spinner label={t("common.loading")} />
+        ) : sortedGroupRows.length === 0 ? (
+          <EmptyState title={t("my.dashboard.empty")} />
         ) : (
-          <Table
-            columns={groupColumns}
-            rows={sortedGroupRows}
-            rowKey={groupRowKey}
-            empty={<EmptyState title={t("my.dashboard.empty")} />}
-          />
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={groupColumns} data={sortedGroupRows} rowKey="__rowKey" />
+          </div>
         )}
       </section>
 
@@ -654,12 +672,13 @@ export function MyDashboardPage() {
           <Spinner label={t("common.loading")} />
         ) : (
           <>
-            <Table
-              columns={logColumns}
-              rows={logs.data?.logs ?? []}
-              rowKey={(row) => row.id}
-              empty={<EmptyState title={t("my.dashboard.logsEmpty")} />}
-            />
+            {(logs.data?.logs ?? []).length === 0 ? (
+              <EmptyState title={t("my.dashboard.logsEmpty")} />
+            ) : (
+              <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+                <Table columns={logColumns} data={logs.data?.logs ?? []} rowKey="id" />
+              </div>
+            )}
             {logs.data ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
@@ -673,36 +692,36 @@ export function MyDashboardPage() {
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <label className="flex items-center gap-1.5 text-xs text-slate-500">
                     <span>{t("my.dashboard.perPage")}</span>
-                    <Select
-                      aria-label={t("my.dashboard.perPage")}
-                      className="h-8 w-20"
-                      value={pageSize}
-                      onChange={(event) => {
-                        setPageSize(Number(event.target.value));
-                        setPage(1);
-                      }}
-                    >
-                      {PAGE_SIZES.map((size) => (
-                        <option key={size} value={size}>
-                          {size}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
+                    <div className="w-20" data-testid="my-logs-per-page">
+                      <Select
+                        value={pageSize}
+                        popupProps={{ destroyOnClose: true }}
+                        options={PAGE_SIZES.map((size) => ({ value: size, label: String(size) }))}
+                        onChange={(value) => {
+                          setPageSize(Number(value));
+                          setPage(1);
+                        }}
+                      />
+                    </div>
+                  </label>
                   <Button
-                    variant="secondary"
-                    size="sm"
+                    theme="default"
+                    variant="outline"
+                    size="small"
                     disabled={page <= 1}
+                    tag="button"
                     onClick={() => setPage((current) => Math.max(1, current - 1))}
                   >
                     {t("my.dashboard.prevPage")}
                   </Button>
                   <Button
-                    variant="secondary"
-                    size="sm"
+                    theme="default"
+                    variant="outline"
+                    size="small"
                     disabled={page * pageSize >= logs.data.total}
+                    tag="button"
                     onClick={() => setPage((current) => current + 1)}
                   >
                     {t("my.dashboard.nextPage")}

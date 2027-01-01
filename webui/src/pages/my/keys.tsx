@@ -1,12 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button, Checkbox, Input, Table, type TableProps } from "tdesign-react";
 
 import type { ApiKey, BindingRequest, KeyServiceModelBinding } from "@/api/types";
 import { TokenDialog } from "@/components/TokenDialog";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import { Badge, Button, EmptyState, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -56,32 +58,33 @@ export function MyKeysPage({ projectId }: { projectId?: number }) {
     },
   });
 
-  const columns: Column<ApiKey>[] = [
-    { key: "name", header: t("key.name"), render: (k) => <span className="font-medium">{k.name}</span> },
-    { key: "prefix", header: t("key.prefix"), render: (k) => <span className="font-mono text-xs">{k.proxy_token_prefix}…</span> },
+  const keyRows = list.data?.keys ?? [];
+  const columns: TableProps<ApiKey>["columns"] = [
+    { colKey: "name", title: t("key.name"), cell: ({ row }) => <span className="font-medium">{row.name}</span> },
+    { colKey: "prefix", title: t("key.prefix"), cell: ({ row }) => <span className="font-mono text-xs">{row.proxy_token_prefix}…</span> },
     {
-      key: "models",
-      header: t("key.bindings"),
-      render: (k) => <BindingsCell bindings={k.bindings} onOpen={() => setViewingBindings(k)} />,
+      colKey: "models",
+      title: t("key.bindings"),
+      cell: ({ row }) => <BindingsCell bindings={row.bindings} onOpen={() => setViewingBindings(row)} />,
     },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (k) => (k.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) => (row.enabled ? <Badge tone="green">{t("common.enabled")}</Badge> : <Badge>{t("common.disabled")}</Badge>),
     },
-    { key: "expires", header: t("key.expiresAt"), render: (k) => (k.expires_at ? formatDateTime(k.expires_at) : t("common.never")) },
+    { colKey: "expires", title: t("key.expiresAt"), cell: ({ row }) => (row.expires_at ? formatDateTime(row.expires_at) : t("common.never")) },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (k) => (
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
         <div className="flex gap-1">
-          <Button variant="ghost" onClick={() => setEditing(k)}>
+          <Button theme="default" variant="text" onClick={() => setEditing(row)}>
             {t("common.edit")}
           </Button>
-          <Button variant="ghost" onClick={() => setRotating(k)}>
+          <Button theme="default" variant="text" onClick={() => setRotating(row)}>
             {t("key.rotate")}
           </Button>
-          <Button variant="danger-ghost" onClick={() => setDeleting(k)}>
+          <Button theme="danger" variant="text" onClick={() => setDeleting(row)}>
             {t("common.delete")}
           </Button>
         </div>
@@ -101,19 +104,16 @@ export function MyKeysPage({ projectId }: { projectId?: number }) {
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
-      ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.keys ?? []}
-          rowKey={(k) => k.id}
-          empty={
-            <EmptyState
-              title={t("key.emptyTitle")}
-              description={t("key.emptyHint")}
-              action={<Button onClick={() => setCreating(true)}>{t("key.new")}</Button>}
-            />
-          }
+      ) : keyRows.length === 0 ? (
+        <EmptyState
+          title={t("key.emptyTitle")}
+          description={t("key.emptyHint")}
+          action={<Button onClick={() => setCreating(true)}>{t("key.new")}</Button>}
         />
+      ) : (
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={keyRows} rowKey="id" />
+        </div>
       )}
 
       {creating || editing ? (
@@ -181,7 +181,7 @@ function BindingsCell({
   if (bindings.length === 0) return <>—</>;
   if (bindings.length === 1) return <>{bindingName(bindings[0], t)}</>;
   return (
-    <Button variant="ghost" size="none" aria-haspopup="dialog" onClick={onOpen}>
+    <Button theme="default" variant="text" size="small" aria-haspopup="dialog" onClick={onOpen}>
       {t("key.bindingsCount", { count: bindings.length })}
     </Button>
   );
@@ -272,10 +272,14 @@ function KeyDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={() => save.mutate()} disabled={save.isPending || form.name.trim() === ""}>
+          <Button
+            onClick={() => save.mutate()}
+            disabled={save.isPending || form.name.trim() === ""}
+            tag="button"
+          >
             {t("common.save")}
           </Button>
         </>
@@ -283,53 +287,47 @@ function KeyDrawer({
     >
       <div className="space-y-3">
         <Field label={t("key.name")}>
-          <Input value={form.name} onChange={(e) => set("name", e.target.value)} />
+          <Input value={form.name} onChange={(value) => set("name", value)} />
         </Field>
         <Field label={t("key.maxTokens")}>
           <Input
             type="number"
-            min={0}
-            value={form.max_tokens}
-            onChange={(e) => set("max_tokens", Number(e.target.value))}
+            value={String(form.max_tokens)}
+            onChange={(value) => set("max_tokens", Number(value))}
           />
         </Field>
         {apiKey ? (
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
+          <div className="flex items-center gap-2 text-sm">
+            <Checkbox
               checked={form.enabled}
-              onChange={(e) => set("enabled", e.target.checked)}
+              onChange={(checked) => set("enabled", checked)}
+              label={t("common.enabled")}
             />
-            <span>{t("common.enabled")}</span>
-          </label>
+          </div>
         ) : null}
         <div className="space-y-2">
           <div className="text-sm font-medium text-slate-700">{t("key.bindings")}</div>
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              aria-label={t("key.allModels")}
+          <div className="flex items-center gap-2 text-sm">
+            <Checkbox
               checked={allModels}
               onChange={() => toggleBinding(0)}
+              label={t("key.allModels")}
             />
-            <span>{t("key.allModels")}</span>
             <span className="text-xs text-slate-500">{t("key.allModelsHint")}</span>
-          </label>
+          </div>
           {modelsLoaded && options.length === 0 ? (
             <p className="text-xs text-slate-500">{t("key.noModels")}</p>
           ) : (
             <div className="space-y-1">
               {options.map((m) => (
-                <label key={m.id} className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    aria-label={m.name}
+                <div key={m.id} className="flex items-center gap-2 text-sm">
+                  <Checkbox
                     checked={form.bindings.some((b) => b.service_model_id === m.id)}
                     disabled={allModels}
                     onChange={() => toggleBinding(m.id)}
+                    label={m.name}
                   />
-                  <span>{m.name}</span>
-                </label>
+                </div>
               ))}
             </div>
           )}

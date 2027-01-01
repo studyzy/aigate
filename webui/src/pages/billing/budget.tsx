@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { Button, Input, Table, type TableProps } from "tdesign-react";
 
 import type {
   ApiKey,
@@ -11,10 +12,10 @@ import type {
   UserGroup,
 } from "@/api/types";
 import { QuotaRuleEditor } from "@/components/QuotaRuleEditor";
-import { Drawer } from "@/components/ui/Overlay";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
-import { Table, type Column } from "@/components/ui/Table";
+import { PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import type { MessageKey } from "@/i18n/en";
 import { useI18n } from "@/i18n";
@@ -227,29 +228,23 @@ function BudgetContent({
                 <Field label={t("user.summary.rpm")}>
                   <Input
                     type="number"
-                    min={0}
-                    step={1}
-                    value={globalForm.rpm}
-                    onChange={(e) => setGlobalForm((form) => (form ? { ...form, rpm: Number(e.target.value) } : form))}
+                    value={String(globalForm.rpm)}
+                    onChange={(value) => setGlobalForm((form) => (form ? { ...form, rpm: Number(value) } : form))}
                   />
                 </Field>
                 <Field label={t("user.summary.tpm")}>
                   <Input
                     type="number"
-                    min={0}
-                    step={1}
-                    value={globalForm.tpm}
-                    onChange={(e) => setGlobalForm((form) => (form ? { ...form, tpm: Number(e.target.value) } : form))}
+                    value={String(globalForm.tpm)}
+                    onChange={(value) => setGlobalForm((form) => (form ? { ...form, tpm: Number(value) } : form))}
                   />
                 </Field>
                 <Field label={t("user.summary.maxParallel")}>
                   <Input
                     type="number"
-                    min={0}
-                    step={1}
-                    value={globalForm.maxParallel}
-                    onChange={(e) =>
-                      setGlobalForm((form) => (form ? { ...form, maxParallel: Number(e.target.value) } : form))
+                    value={String(globalForm.maxParallel)}
+                    onChange={(value) =>
+                      setGlobalForm((form) => (form ? { ...form, maxParallel: Number(value) } : form))
                     }
                   />
                 </Field>
@@ -260,7 +255,7 @@ function BudgetContent({
                 </p>
               ) : null}
               <div className="mt-3 flex justify-end">
-                <Button onClick={() => globalSave.mutate(globalForm)} disabled={globalSave.isPending}>
+                <Button onClick={() => globalSave.mutate(globalForm)} disabled={globalSave.isPending} tag="button">
                   {t("common.save")}
                 </Button>
               </div>
@@ -353,31 +348,40 @@ function BudgetTable<T>({
   onEdit: (row: T) => void;
 }) {
   const { t } = useI18n();
-  const columns: Column<T>[] = [
-    { key: "name", header: headerName, render: (row) => <span className="font-medium">{renderName(row)}</span> },
-  ];
-  if (renderOwner) columns.push({ key: "owner", header: t("budget.owner"), render: renderOwner });
-  columns.push({ key: "rules", header: t("budget.rules"), render: renderRules });
-  if (renderMember) columns.push({ key: "member", header: t("budget.memberRules"), render: renderMember });
-  columns.push(
-    { key: "limits", header: t("group.limits"), className: "text-xs text-slate-600", render: renderLimits },
+  const keyedRows = useMemo(
+    () => rows.map((row) => ({ ...row, __rowKey: rowKey(row) })),
+    [rows, rowKey],
+  );
+  const columns: TableProps<(T & { __rowKey: string | number })>["columns"] = [
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (row) => (
-        <Button variant="ghost" onClick={() => onEdit(row)}>
+      colKey: "name",
+      title: headerName,
+      cell: ({ row }) => <span className="font-medium">{renderName(row)}</span>,
+    },
+  ];
+  if (renderOwner) columns.push({ colKey: "owner", title: t("budget.owner"), cell: ({ row }) => renderOwner(row) });
+  columns.push({ colKey: "rules", title: t("budget.rules"), cell: ({ row }) => renderRules(row) });
+  if (renderMember) {
+    columns.push({ colKey: "member", title: t("budget.memberRules"), cell: ({ row }) => renderMember(row) });
+  }
+  columns.push(
+    { colKey: "limits", title: t("group.limits"), className: "text-xs text-slate-600", cell: ({ row }) => renderLimits(row) },
+    {
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) => (
+        <Button theme="default" variant="text" size="small" onClick={() => onEdit(row)}>
           {t("budget.edit")}
         </Button>
       ),
     },
   );
-  return (
-    <Table
-      columns={columns}
-      rows={rows}
-      rowKey={rowKey}
-      empty={<p className="text-sm text-slate-500">{t("common.empty")}</p>}
-    />
+  return keyedRows.length === 0 ? (
+    <p className="text-sm text-slate-500">{t("common.empty")}</p>
+  ) : (
+    <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+      <Table columns={columns} data={keyedRows} rowKey="__rowKey" />
+    </div>
   );
 }
 
@@ -485,10 +489,10 @@ function EditBudgetDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={submit} disabled={save.isPending}>
+          <Button onClick={submit} disabled={save.isPending} tag="button">
             {t("common.save")}
           </Button>
         </>
@@ -509,18 +513,24 @@ function EditBudgetDrawer({
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={t("user.summary.rpm")}>
-            <Input type="number" min={0} step={1} value={rpm} onChange={(e) => setRpm(Number(e.target.value))} />
+            <Input
+              type="number"
+              value={String(rpm)}
+              onChange={(value) => setRpm(Number(value))}
+            />
           </Field>
           <Field label={t("user.summary.tpm")}>
-            <Input type="number" min={0} step={1} value={tpm} onChange={(e) => setTpm(Number(e.target.value))} />
+            <Input
+              type="number"
+              value={String(tpm)}
+              onChange={(value) => setTpm(Number(value))}
+            />
           </Field>
           <Field label={t("user.summary.maxParallel")}>
             <Input
               type="number"
-              min={0}
-              step={1}
-              value={maxParallel}
-              onChange={(e) => setMaxParallel(Number(e.target.value))}
+              value={String(maxParallel)}
+              onChange={(value) => setMaxParallel(Number(value))}
             />
           </Field>
         </div>

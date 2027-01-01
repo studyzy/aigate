@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { Table, type TableProps } from "tdesign-react";
 
 import type { ManagedProject } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
 import { Badge, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -16,30 +16,31 @@ export function MyProjectsPage() {
     queryFn: () => api<{ projects: ManagedProject[] }>("/api/user/projects"),
   });
 
-  const columns: Column<ManagedProject>[] = [
+  const rows = list.data?.projects ?? [];
+  const columns: TableProps<ManagedProject>["columns"] = [
     {
-      key: "name",
-      header: t("project.name"),
-      render: (p) => (
-        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/my/projects/" + p.id}>
-          {p.name}
+      colKey: "name",
+      title: t("project.name"),
+      cell: ({ row }) => (
+        <Link className="font-medium text-blue-600 dark:text-blue-300 hover:underline" to={"/my/projects/" + row.id}>
+          {row.name}
         </Link>
       ),
     },
-    { key: "group", header: t("project.group"), render: (p) => p.group_name || "—" },
-    { key: "quota", header: t("key.quota"), render: (p) => p.token_quota_rules || "—" },
-    { key: "rpm", header: t("key.rpm"), render: (p) => p.rpm_limit },
-    { key: "tpm", header: t("key.tpm"), render: (p) => p.tpm_limit },
+    { colKey: "group", title: t("project.group"), cell: ({ row }) => row.group_name || "—" },
+    { colKey: "quota", title: t("key.quota"), cell: ({ row }) => row.token_quota_rules || "—" },
+    { colKey: "rpm", title: t("key.rpm"), cell: ({ row }) => row.rpm_limit },
+    { colKey: "tpm", title: t("key.tpm"), cell: ({ row }) => row.tpm_limit },
     {
-      key: "maxParallel",
-      header: t("project.maxParallel"),
-      render: (p) => p.max_parallel_requests,
+      colKey: "maxParallel",
+      title: t("project.maxParallel"),
+      cell: ({ row }) => row.max_parallel_requests,
     },
     {
-      key: "status",
-      header: t("common.enabled"),
-      render: (p) =>
-        p.enabled ? (
+      colKey: "status",
+      title: t("common.enabled"),
+      cell: ({ row }) =>
+        row.enabled ? (
           <Badge tone="green">{t("common.enabled")}</Badge>
         ) : (
           <Badge>{t("common.disabled")}</Badge>
@@ -54,13 +55,12 @@ export function MyProjectsPage() {
         <QueryError error={list.error} onRetry={() => void list.refetch()} />
       ) : list.isLoading ? (
         <Spinner label={t("common.loading")} />
+      ) : rows.length === 0 ? (
+        <EmptyState title={t("myProjects.emptyTitle")} />
       ) : (
-        <Table
-          columns={columns}
-          rows={list.data?.projects ?? []}
-          rowKey={(p) => p.id}
-          empty={<EmptyState title={t("myProjects.emptyTitle")} />}
-        />
+        <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+          <Table columns={columns} data={rows} rowKey="id" />
+        </div>
       )}
     </section>
   );

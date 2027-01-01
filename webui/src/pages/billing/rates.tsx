@@ -1,18 +1,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { AutoComplete, Button, DatePicker, Input, Table, type TableProps } from "tdesign-react";
 
 import type { CurrencyRate, CurrencyRateInput } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
+import { fromPickerValue, toPickerText } from "@/components/td/dateValue";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Button, EmptyState, ErrorText, Field, Input, PageHeader, Spinner } from "@/components/ui/primitives";
+import { EmptyState, ErrorText, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatDateTime, toLocalInput } from "@/lib/format";
 import { inputToMicros, microsToInput } from "@/lib/micros";
 
 // 汇率以 rate_micros 的 1e-6 定点比率存储与编辑，与金额的纳元刻度（1e-9）不同。
-// CURRENCIES 是常见 ISO 4217 币种，下拉只是便利；两边都允许手输（服务端只校验三位大写）。
+// CURRENCIES 是常见 ISO 4217 币种，建议只是便利；两边都允许手输（服务端只校验三位大写）。
 const CURRENCIES = ["CNY", "USD", "HKD", "EUR", "GBP", "JPY", "SGD", "AUD", "CAD", "KRW"];
 
 /** CurrencyRatePage 维护「1 单位 from = rate 单位 to」的汇率快照，按币种对成对追加。 */
@@ -38,6 +42,49 @@ export function CurrencyRatePage() {
 
   const rates = query.data?.rates ?? [];
   const sameCurrency = from === to;
+  const columns: TableProps<CurrencyRate>["columns"] = [
+    {
+      colKey: "pair",
+      title: t("rates.pair"),
+      cell: ({ row }) => (
+        <span className="font-mono text-xs">
+          {row.from_currency} → {row.to_currency}
+        </span>
+      ),
+    },
+    {
+      colKey: "rate",
+      title: t("rates.rate"),
+      cell: ({ row }) => (
+        <span className="font-medium" data-testid="rate-value">
+          {microsToInput(row.rate_micros)}
+        </span>
+      ),
+    },
+    {
+      colKey: "effectiveAt",
+      title: t("rates.effectiveAt"),
+      cell: ({ row }) => (
+        <span className="text-xs text-slate-600">{formatDateTime(row.effective_at)}</span>
+      ),
+    },
+    {
+      colKey: "actions",
+      title: t("common.actions"),
+      align: "right",
+      cell: ({ row }) => (
+        <Button
+          theme="danger"
+          variant="text"
+          disabled={busy}
+          tag="button"
+          onClick={() => setDeleting(row)}
+        >
+          {t("common.delete")}
+        </Button>
+      ),
+    },
+  ];
 
   async function remove(rate: CurrencyRate) {
     setBusy(true);
@@ -58,7 +105,7 @@ export function CurrencyRatePage() {
       <PageHeader
         title={t("rates.title")}
         actions={
-          <Button onClick={() => setAdding(true)} disabled={sameCurrency}>
+          <Button onClick={() => setAdding(true)} disabled={sameCurrency} tag="button">
             {t("rates.new")}
           </Button>
         }
@@ -69,30 +116,27 @@ export function CurrencyRatePage() {
       <div className="mb-4 flex flex-wrap items-end gap-2">
         <div className="w-32">
           <Field label={t("rates.from")}>
-            <Input
-              value={from}
-              onChange={(e) => setFrom(e.target.value.trim().toUpperCase())}
-              list="rate-currencies"
-              data-testid="rate-from"
-            />
+            <div data-testid="rate-from">
+              <AutoComplete
+                value={from}
+                options={CURRENCIES}
+                onChange={(value) => setFrom(String(value).trim().toUpperCase())}
+              />
+            </div>
           </Field>
         </div>
         <span className="pb-2 text-slate-500">→</span>
         <div className="w-32">
           <Field label={t("rates.to")}>
-            <Input
-              value={to}
-              onChange={(e) => setTo(e.target.value.trim().toUpperCase())}
-              list="rate-currencies"
-              data-testid="rate-to"
-            />
+            <div data-testid="rate-to">
+              <AutoComplete
+                value={to}
+                options={CURRENCIES}
+                onChange={(value) => setTo(String(value).trim().toUpperCase())}
+              />
+            </div>
           </Field>
         </div>
-        <datalist id="rate-currencies">
-          {CURRENCIES.map((code) => (
-            <option key={code} value={code} />
-          ))}
-        </datalist>
       </div>
 
       {sameCurrency ? (
@@ -104,35 +148,11 @@ export function CurrencyRatePage() {
       ) : rates.length === 0 ? (
         <EmptyState title={t("rates.empty")} description={t("rates.emptyHint")} />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-line bg-surface shadow-card">
-          <table className="w-full text-sm">
-            <thead className="bg-surface-muted text-left text-xs font-medium text-slate-500">
-              <tr>
-                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.pair")}</th>
-                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.rate")}</th>
-                <th scope="col" className="px-4 py-2.5 text-left">{t("rates.effectiveAt")}</th>
-                <th scope="col" className="px-4 py-2.5 text-right">{t("common.actions")}</th>
-              </tr>
-            </thead>
-            <tbody data-testid="rate-list">
-              {rates.map((rate) => (
-                <tr key={rate.id} className="border-t border-line">
-                  <td className="px-4 py-2.5 font-mono text-xs">
-                    {rate.from_currency} → {rate.to_currency}
-                  </td>
-                  <td className="px-4 py-2.5 font-medium" data-testid="rate-value">
-                    {microsToInput(rate.rate_micros)}
-                  </td>
-                  <td className="px-4 py-2.5 text-xs text-slate-600">{formatDateTime(rate.effective_at)}</td>
-                  <td className="px-4 py-2.5 text-right">
-                    <Button variant="danger-ghost" onClick={() => setDeleting(rate)} disabled={busy}>
-                      {t("common.delete")}
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div
+          className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card"
+          data-testid="rate-list"
+        >
+          <Table columns={columns} data={rates} rowKey="id" />
         </div>
       )}
 
@@ -217,18 +237,28 @@ function RateDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy}>{t("common.save")}</Button>
+          <Button theme="default" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button onClick={() => void submit()} disabled={busy} tag="button">{t("common.save")}</Button>
         </>
       }
     >
       <div className="space-y-3">
         <p className="text-xs text-slate-500">{t("rates.formHint", { from, to })}</p>
         <Field label={t("rates.rate")} hint={t("rates.rateHint", { from, to })}>
-          <Input value={rate} onChange={(e) => setRate(e.target.value)} inputMode="decimal" placeholder="7.1" data-testid="rate-input" />
+          <div data-testid="rate-input">
+            <Input value={rate} onChange={(value) => setRate(value)} placeholder="7.1" />
+          </div>
         </Field>
         <Field label={t("rates.effectiveAt")}>
-          <Input type="datetime-local" value={effectiveAt} onChange={(e) => setEffectiveAt(e.target.value)} />
+          <DatePicker
+            enableTimePicker
+            allowInput
+            needConfirm={false}
+            clearable
+            format="YYYY-MM-DD HH:mm"
+            value={toPickerText("datetime-local", effectiveAt)}
+            onChange={(value) => setEffectiveAt(fromPickerValue("datetime-local", value))}
+          />
         </Field>
         {error ? <ErrorText>{error}</ErrorText> : null}
       </div>

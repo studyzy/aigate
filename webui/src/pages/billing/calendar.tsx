@@ -1,11 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { Button, Textarea } from "tdesign-react";
+
 import type { BillingCalendarDay, BillingCalendarInput } from "@/api/types";
-import { ConfirmDialog, Drawer } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Button, EmptyState, ErrorText, Field, PageHeader, Spinner } from "@/components/ui/primitives";
+import { EmptyState, ErrorText, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
 
@@ -118,13 +122,23 @@ export function BillingCalendarPage() {
         title={t("calendar.title")}
         actions={
           <>
-            <Button variant="secondary" onClick={() => setYear((y) => y - 1)} aria-label={t("calendar.prevYear")}>
+            <Button
+              theme="default"
+              variant="outline"
+              onClick={() => setYear((y) => y - 1)}
+              aria-label={t("calendar.prevYear")}
+            >
               ‹
             </Button>
             <span className="min-w-[5rem] text-center text-sm font-medium" data-testid="calendar-year">
               {year}
             </span>
-            <Button variant="secondary" onClick={() => setYear((y) => y + 1)} aria-label={t("calendar.nextYear")}>
+            <Button
+              theme="default"
+              variant="outline"
+              onClick={() => setYear((y) => y + 1)}
+              aria-label={t("calendar.nextYear")}
+            >
               ›
             </Button>
             <Button onClick={() => setImporting(true)}>{t("calendar.bulkImport")}</Button>
@@ -309,21 +323,21 @@ function ImportDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>{t("common.cancel")}</Button>
-          <Button onClick={() => void submit()} disabled={busy}>{t("calendar.import")}</Button>
+          <Button theme="default" variant="outline" onClick={onClose}>{t("common.cancel")}</Button>
+          <Button onClick={() => void submit()} disabled={busy} tag="button">{t("calendar.import")}</Button>
         </>
       }
     >
       <div className="space-y-3">
         <Field label={t("calendar.importLabel")} hint={t("calendar.importHint")}>
-          <textarea
-            className="h-40 w-full rounded-md border border-line-strong px-3 py-2 font-mono text-xs outline-none focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/40"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={"2026-10-01,0,国庆\n2026-10-10,1,调休上班"}
-            aria-label={t("calendar.importLabel")}
-            data-testid="calendar-import-text"
-          />
+          <div className="[&_textarea]:h-40 [&_textarea]:w-full [&_textarea]:font-mono [&_textarea]:text-xs">
+            <Textarea
+              value={text}
+              onChange={(value) => setText(String(value))}
+              placeholder={"2026-10-01,0,国庆\n2026-10-10,1,调休上班"}
+              data-testid="calendar-import-text"
+            />
+          </div>
         </Field>
         {text.trim() !== "" ? (
           <p className="text-xs text-slate-500">

@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
+import { Table, type TableProps } from "tdesign-react";
 
 import type {
   UsageSummary,
@@ -9,7 +10,6 @@ import type {
 } from "@/api/types";
 import { EntityIcon } from "@/components/EntityIcon";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
 import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -32,28 +32,36 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
   });
 
   const currency = summary.data?.platform_currency ?? "";
-  const summaryColumns: Column<UsageSummaryRow>[] = [
+  const summaryRows = useMemo(
+    () =>
+      (summary.data?.rows ?? []).map((row) => ({
+        ...row,
+        __rowKey: row.date ?? `${row.user_id ?? ""}-${row.service_model_id ?? ""}`,
+      })),
+    [summary.data],
+  );
+  const summaryColumns: TableProps<UsageSummaryRow>["columns"] = [
     {
-      key: "date",
-      header: t("user.summary.col.date"),
-      render: (row) => row.date?.slice(0, 10) ?? "—",
+      colKey: "date",
+      title: t("user.summary.col.date"),
+      cell: ({ row }) => row.date?.slice(0, 10) ?? "—",
     },
     {
-      key: "requests",
-      header: t("user.summary.requests"),
-      render: (row) => formatNumber(row.request_count),
+      colKey: "requests",
+      title: t("user.summary.requests"),
+      cell: ({ row }) => formatNumber(row.request_count),
       className: "tabular-nums",
     },
     {
-      key: "tokens",
-      header: t("user.summary.tokens"),
-      render: (row) => formatNumber(row.total_tokens),
+      colKey: "tokens",
+      title: t("user.summary.tokens"),
+      cell: ({ row }) => formatNumber(row.total_tokens),
       className: "tabular-nums",
     },
     {
-      key: "cost",
-      header: t("user.summary.spend"),
-      render: (row) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
+      colKey: "cost",
+      title: t("user.summary.spend"),
+      cell: ({ row }) => formatNanosCompact(row.cost_platform_nanos ?? "0", currency),
       className: "tabular-nums",
     },
   ];
@@ -66,35 +74,36 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
       </span>
     );
   };
-  const logColumns: Column<UserUsageLogRow>[] = [
-    { key: "time", header: t("usage.time"), render: (row) => formatDateTime(row.created_at) },
+  const logRows = logs.data?.logs ?? [];
+  const logColumns: TableProps<UserUsageLogRow>["columns"] = [
+    { colKey: "time", title: t("usage.time"), cell: ({ row }) => formatDateTime(row.created_at) },
     {
-      key: "agent",
-      header: t("usage.agent"),
-      render: (row) => renderAgentCell(row.agent),
+      colKey: "agent",
+      title: t("usage.agent"),
+      cell: ({ row }) => renderAgentCell(row.agent),
     },
     {
-      key: "model",
-      header: t("my.dashboard.col.model"),
-      render: (row) =>
+      colKey: "model",
+      title: t("my.dashboard.col.model"),
+      cell: ({ row }) =>
         row.service_model_name || (row.service_model_id > 0 ? "#" + row.service_model_id : "—"),
     },
     {
-      key: "status",
-      header: t("usage.status"),
-      render: (row) => row.status_code,
+      colKey: "status",
+      title: t("usage.status"),
+      cell: ({ row }) => row.status_code,
       className: "tabular-nums",
     },
     {
-      key: "tokens",
-      header: t("usage.total"),
-      render: (row) => formatNumber(row.total_tokens),
+      colKey: "tokens",
+      title: t("usage.total"),
+      cell: ({ row }) => formatNumber(row.total_tokens),
       className: "tabular-nums",
     },
     {
-      key: "cost",
-      header: t("usage.costSettlement"),
-      render: (row) => formatNanosCompact(row.cost_platform_nanos ?? "0", row.currency || currency),
+      colKey: "cost",
+      title: t("usage.costSettlement"),
+      cell: ({ row }) => formatNanosCompact(row.cost_platform_nanos ?? "0", row.currency || currency),
       className: "tabular-nums",
     },
   ];
@@ -109,13 +118,12 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
           <QueryError error={summary.error} onRetry={() => void summary.refetch()} />
         ) : summary.isLoading ? (
           <Spinner label={t("common.loading")} />
+        ) : summaryRows.length === 0 ? (
+          <EmptyState title={t("my.usage.empty")} />
         ) : (
-          <Table
-            columns={summaryColumns}
-            rows={summary.data?.rows ?? []}
-            rowKey={(row) => row.date ?? `${row.user_id ?? ""}-${row.service_model_id ?? ""}`}
-            empty={<EmptyState title={t("my.usage.empty")} />}
-          />
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={summaryColumns} data={summaryRows} rowKey="__rowKey" />
+          </div>
         )}
       </div>
 
@@ -125,13 +133,12 @@ export function MyUsagePage({ projectId }: { projectId?: number }) {
           <QueryError error={logs.error} onRetry={() => void logs.refetch()} />
         ) : logs.isLoading ? (
           <Spinner label={t("common.loading")} />
+        ) : logRows.length === 0 ? (
+          <EmptyState title={t("my.usage.logsEmpty")} />
         ) : (
-          <Table
-            columns={logColumns}
-            rows={logs.data?.logs ?? []}
-            rowKey={(row) => row.id}
-            empty={<EmptyState title={t("my.usage.logsEmpty")} />}
-          />
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={logColumns} data={logRows} rowKey="id" />
+          </div>
         )}
       </div>
     </section>

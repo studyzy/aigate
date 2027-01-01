@@ -28,6 +28,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { setLang } from "@/i18n";
 import { api } from "@/lib/api";
 import { AgentIconsContext, AgentIconsProvider } from "@/lib/agentIcons";
+import { changeDateTime, selectOptionIn } from "@/test/tdesign";
 
 import { MyDashboardPage } from "./dashboard";
 
@@ -613,9 +614,7 @@ describe("MyDashboardPage", () => {
       expect(within(logs).getByRole("button", { name: "Previous" })).toBeTruthy(),
     );
 
-    fireEvent.change(within(logs).getByLabelText("Rows per page"), {
-      target: { value: "50" },
-    });
+    await selectOptionIn(within(logs).getByLabelText("Rows per page") as HTMLElement, "50");
     await waitFor(() => expect(apiPaths()).toContain(logsPath(1, 50)));
   });
 
@@ -636,10 +635,8 @@ describe("MyDashboardPage", () => {
     await waitFor(() => expect(container.querySelectorAll("[data-date]")).toHaveLength(30));
 
     fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-    const startInput = screen.getByLabelText("Start date");
-    const endInput = screen.getByLabelText("End date");
-    fireEvent.change(startInput, { target: { value: "2026-01-01" } });
-    fireEvent.change(endInput, { target: { value: "2027-01-02" } });
+    await changeDateTime(screen.getByLabelText("Start date") as HTMLElement, "2026-01-01");
+    await changeDateTime(screen.getByLabelText("End date") as HTMLElement, "2027-01-02");
 
     const apply = screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement;
     expect(apply.disabled).toBe(true);
@@ -648,7 +645,7 @@ describe("MyDashboardPage", () => {
     ).toBeTruthy();
     expect(apiPaths().filter((path) => path.includes("start=2026-01-01"))).toEqual([]);
 
-    fireEvent.change(endInput, { target: { value: "2027-01-01" } });
+    await changeDateTime(screen.getByLabelText("End date") as HTMLElement, "2027-01-01");
     await waitFor(() => expect(apply.disabled).toBe(false));
     expect(screen.queryByText("Enter a valid date range of at most 366 days")).toBeNull();
 

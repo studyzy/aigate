@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Button, Input, Table, Textarea, type TableProps } from "tdesign-react";
+
 import type {
   QuotaRequest,
   QuotaRequestListResponse,
@@ -8,19 +10,10 @@ import type {
   QuotaUnit,
   QuotaUsageResponse,
 } from "@/api/types";
-import { Drawer } from "@/components/ui/Overlay";
+import { Drawer } from "@/components/td/Drawer";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Table, type Column } from "@/components/ui/Table";
-import {
-  Badge,
-  Button,
-  EmptyState,
-  ErrorText,
-  Field,
-  Input,
-  PageHeader,
-  Spinner,
-} from "@/components/ui/primitives";
+import { Badge, EmptyState, ErrorText, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import type { MessageKey } from "@/i18n/en";
@@ -79,50 +72,60 @@ export function MyQuotaPage({ projectId }: { projectId?: number }) {
     }),
   );
 
-  const columns: Column<QuotaRequest>[] = [
+  const requestRows = requests.data?.requests ?? [];
+  const columns: TableProps<QuotaRequest>["columns"] = [
     {
-      key: "month",
-      header: t("quotaRequest.month"),
-      render: (r) => <span className="tabular-nums">{r.month}</span>,
+      colKey: "month",
+      title: t("quotaRequest.month"),
+      cell: ({ row }) => <span className="tabular-nums">{row.month}</span>,
     },
     {
-      key: "amount",
-      header: t("quotaRequest.addAmount"),
-      render: (r) => (
-        <span className="tabular-nums">{formatRequestAmount(r.amount, r.unit, currency)}</span>
+      colKey: "amount",
+      title: t("quotaRequest.addAmount"),
+      cell: ({ row }) => (
+        <span className="tabular-nums">{formatRequestAmount(row.amount, row.unit, currency)}</span>
       ),
     },
     {
-      key: "reason",
-      header: t("quotaRequest.reason"),
-      render: (r) => <span className="text-slate-700">{r.reason}</span>,
+      colKey: "reason",
+      title: t("quotaRequest.reason"),
+      cell: ({ row }) => <span className="text-slate-700">{row.reason}</span>,
     },
     {
-      key: "status",
-      header: t("quotaRequest.status"),
-      render: (r) => <Badge tone={STATUS_TONES[r.status]}>{t(STATUS_KEYS[r.status])}</Badge>,
+      colKey: "status",
+      title: t("quotaRequest.status"),
+      cell: ({ row }) => (
+        <Badge tone={STATUS_TONES[row.status]}>{t(STATUS_KEYS[row.status])}</Badge>
+      ),
     },
     {
-      key: "approver",
-      header: t("quotaRequest.approver"),
-      render: (r) => r.approver_name || "—",
+      colKey: "approver",
+      title: t("quotaRequest.approver"),
+      cell: ({ row }) => row.approver_name || "—",
     },
     {
-      key: "approverNote",
-      header: t("quotaRequest.approverNote"),
-      render: (r) => r.approver_note || "—",
+      colKey: "approverNote",
+      title: t("quotaRequest.approverNote"),
+      cell: ({ row }) => row.approver_note || "—",
     },
     {
-      key: "submittedAt",
-      header: t("quotaRequest.submittedAt"),
-      render: (r) => formatDateTime(r.created_at),
+      colKey: "submittedAt",
+      title: t("quotaRequest.submittedAt"),
+      cell: ({ row }) => formatDateTime(row.created_at),
     },
     {
-      key: "actions",
-      header: t("common.actions"),
-      render: (r) =>
-        r.status === "pending" ? (
-          <Button variant="ghost" disabled={withdraw.isPending} onClick={() => withdraw.mutate(r.id)}>
+      colKey: "actions",
+      title: t("common.actions"),
+      cell: ({ row }) =>
+        row.status === "pending" ? (
+          <Button
+            theme="default"
+            variant="text"
+            size="small"
+            disabled={withdraw.isPending}
+            tag="button"
+            onClick={() => withdraw.mutate(row.id)}
+          >
             {t("quotaRequest.withdraw")}
           </Button>
         ) : null,
@@ -169,13 +172,12 @@ export function MyQuotaPage({ projectId }: { projectId?: number }) {
           <QueryError error={requests.error} onRetry={() => void requests.refetch()} />
         ) : requests.isLoading ? (
           <Spinner label={t("common.loading")} />
+        ) : requestRows.length === 0 ? (
+          <EmptyState title={t("quotaRequest.empty")} />
         ) : (
-          <Table
-            columns={columns}
-            rows={requests.data?.requests ?? []}
-            rowKey={(r) => r.id}
-            empty={<EmptyState title={t("quotaRequest.empty")} />}
-          />
+          <div className="aigate-table overflow-hidden rounded-2xl border border-line bg-surface shadow-card">
+            <Table columns={columns} data={requestRows} rowKey="id" />
+          </div>
         )}
       </div>
 
@@ -233,10 +235,10 @@ function RequestDrawer({
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button theme="default" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button onClick={handleSubmit} disabled={submit.isPending}>
+          <Button onClick={handleSubmit} disabled={submit.isPending} tag="button">
             {t("quotaRequest.submit")}
           </Button>
         </>
@@ -246,19 +248,18 @@ function RequestDrawer({
         <Field label={t("quotaRequest.addAmount")}>
           <Input
             type="number"
-            min={1}
-            step={1}
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onChange={(value) => setAmount(value)}
           />
         </Field>
         <Field label={t("quotaRequest.reason")}>
-          <textarea
-            className="min-h-24 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-slate-900 shadow-sm outline-none placeholder:text-slate-500 hover:border-line-strong focus-visible:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-500/20"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder={t("quotaRequest.reasonPlaceholder")}
-          />
+          <div className="[&_textarea]:min-h-24 [&_textarea]:w-full">
+            <Textarea
+              value={reason}
+              onChange={(value) => setReason(String(value))}
+              placeholder={t("quotaRequest.reasonPlaceholder")}
+            />
+          </div>
         </Field>
         {error ? <ErrorText>{error}</ErrorText> : null}
       </div>

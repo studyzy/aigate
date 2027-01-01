@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { Button, Input } from "tdesign-react";
 
 import { TokenDialog } from "@/components/TokenDialog";
-import { ConfirmDialog } from "@/components/ui/Overlay";
+import { ConfirmDialog } from "@/components/td/ConfirmDialog";
+import { Field } from "@/components/td/Field";
 import { QueryError } from "@/components/ui/QueryError";
-import { Button, Field, Input, PageHeader } from "@/components/ui/primitives";
+import { PageHeader } from "@/components/ui/primitives";
 import { useToast } from "@/components/ui/Toast";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
@@ -100,6 +102,7 @@ export function MyProfilePage() {
         <Button
           onClick={() => (hasToken ? setRegenerating(true) : generate.mutate())}
           disabled={!tokenQuery.isSuccess || generate.isPending}
+          tag="button"
         >
           {hasToken ? t("profile.regenerateToken") : t("profile.generateToken")}
         </Button>
@@ -126,17 +129,17 @@ export function MyProfilePage() {
         <Field label={t("profile.currentPassword")}>
           <Input
             type="password"
-            autoComplete="current-password"
+            autocomplete="current-password"
             value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
+            onChange={(value) => setCurrentPassword(value)}
           />
         </Field>
         <Field label={t("profile.newPassword")} hint={t("profile.passwordHint")}>
           <Input
             type="password"
-            autoComplete="new-password"
+            autocomplete="new-password"
             value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
+            onChange={(value) => setNewPassword(value)}
           />
         </Field>
         {error ? (
@@ -144,7 +147,7 @@ export function MyProfilePage() {
             {error}
           </p>
         ) : null}
-        <Button type="submit" disabled={busy || currentPassword === "" || newPassword === ""}>
+        <Button type="submit" disabled={busy || currentPassword === "" || newPassword === ""} tag="button">
           {t("profile.submit")}
         </Button>
       </form>

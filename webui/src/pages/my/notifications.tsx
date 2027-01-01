@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Button } from "tdesign-react";
 
 import type { NotificationItem, NotificationList } from "@/api/types";
 import { QueryError } from "@/components/ui/QueryError";
 import { useToast } from "@/components/ui/Toast";
-import { Button, EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
+import { EmptyState, PageHeader, Spinner } from "@/components/ui/primitives";
 import { useApiMutation } from "@/hooks/useApiMutation";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/api";
@@ -66,9 +67,11 @@ export function MyNotificationsPage() {
         title={t("nav.myNotifications")}
         actions={
           <Button
-            variant="secondary"
+            theme="default"
+            variant="outline"
             onClick={() => markAllRead.mutate()}
             disabled={unread === 0 || markAllRead.isPending}
+            tag="button"
           >
             {t("notification.markAllRead")}
           </Button>
@@ -76,16 +79,18 @@ export function MyNotificationsPage() {
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Button
-          size="sm"
-          variant={tab === "all" ? "primary" : "secondary"}
+          size="small"
+          theme={tab === "all" ? "primary" : "default"}
+          variant={tab === "all" ? "base" : "outline"}
           aria-pressed={tab === "all"}
           onClick={() => selectTab("all")}
         >
           {t("notification.all")}
         </Button>
         <Button
-          size="sm"
-          variant={tab === "unread" ? "primary" : "secondary"}
+          size="small"
+          theme={tab === "unread" ? "primary" : "default"}
+          variant={tab === "unread" ? "base" : "outline"}
           aria-pressed={tab === "unread"}
           onClick={() => selectTab("unread")}
         >
@@ -139,8 +144,9 @@ export function MyNotificationsPage() {
                   </div>
                   {item.link ? (
                     <Button
-                      variant="secondary"
-                      size="sm"
+                      theme="default"
+                      variant="outline"
+                      size="small"
                       className="self-start"
                       onClick={(event) => {
                         event.stopPropagation();
@@ -156,17 +162,21 @@ export function MyNotificationsPage() {
           </ul>
           <div className="mt-4 flex items-center justify-end gap-2">
             <Button
-              variant="secondary"
-              size="sm"
+              theme="default"
+              variant="outline"
+              size="small"
               disabled={page <= 1}
+              tag="button"
               onClick={() => setPage((current) => Math.max(1, current - 1))}
             >
               {t("notification.prev")}
             </Button>
             <Button
-              variant="secondary"
-              size="sm"
+              theme="default"
+              variant="outline"
+              size="small"
               disabled={page * PAGE_SIZE >= total}
+              tag="button"
               onClick={() => setPage((current) => current + 1)}
             >
               {t("notification.next")}
