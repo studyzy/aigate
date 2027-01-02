@@ -372,9 +372,9 @@ describe("MCPSummaryPage", () => {
     expect(within(tools).getByText("create_pet")).toBeTruthy();
     expect(within(tools).getByText("Skipped operations: 1")).toBeTruthy();
     // allowed 决定色调：放行操作为绿，名单裁剪掉的操作为默认灰。
-    expect(within(tools).getByText("list_pets").className).toContain("bg-emerald-50");
-    expect(within(tools).getByText("create_pet").className).toContain("bg-slate-100");
-    expect(within(tools).getByText("create_pet").className).not.toContain("bg-emerald-50");
+    expect(within(tools).getByText("list_pets").closest(".t-tag")?.className).toContain("t-tag--success");
+    expect(within(tools).getByText("create_pet").closest(".t-tag")?.className).toContain("t-tag--default");
+    expect(within(tools).getByText("create_pet").closest(".t-tag")?.className).not.toContain("t-tag--success");
   });
 
   it("opens the server drawer without spec_path/base_url fields and never submits them", async () => {

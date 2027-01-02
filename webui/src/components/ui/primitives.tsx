@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import { Alert, Card as TdCard, Empty, Loading, Tag } from "tdesign-react";
 
 const cardTones = {
   blue: "bg-blue-50 text-blue-700 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20",
@@ -28,31 +29,39 @@ export function Card({
   className?: string;
 }) {
   return (
-    <div className={clsx("h-full min-w-0 rounded-2xl border border-line bg-surface p-4 shadow-card sm:p-5", className)}>
-      <div className="flex min-h-8 items-start justify-between gap-2">
-        <div className="min-w-0 text-xs font-semibold leading-tight tracking-wide text-slate-500">{title}</div>
-        {icon ? (
+    <TdCard
+      className={clsx("h-full min-w-0", className)}
+      shadow
+      title={<span className="text-xs font-semibold leading-tight tracking-wide text-slate-500">{title}</span>}
+      actions={
+        icon ? (
           <span className={clsx("flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ring-1", cardTones[tone])}>
             {icon}
           </span>
-        ) : null}
-      </div>
-      <div className="mt-2 break-words text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl lg:text-2xl" data-testid={valueTestId}>
+        ) : undefined
+      }
+    >
+      <div className="break-words text-lg font-semibold tabular-nums tracking-tight text-slate-900 sm:text-xl lg:text-2xl" data-testid={valueTestId}>
         {value}
       </div>
       {hint ? <div className="mt-1.5 text-xs leading-relaxed text-slate-500">{hint}</div> : null}
-    </div>
+    </TdCard>
   );
 }
 
+const badgeThemes = {
+  slate: "default",
+  green: "success",
+  red: "danger",
+  amber: "warning",
+} as const;
+
 export function Badge({ tone = "slate", children }: { tone?: "slate" | "green" | "red" | "amber"; children: ReactNode }) {
-  const tones = {
-    slate: "bg-slate-100 text-slate-600 ring-slate-200/70",
-    green: "bg-emerald-50 text-emerald-700 ring-emerald-200/70",
-    red: "bg-red-50 text-red-700 ring-red-200/70",
-    amber: "bg-amber-50 text-amber-700 ring-amber-200/70",
-  }[tone];
-  return <span className={clsx("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", tones)}>{children}</span>;
+  return (
+    <Tag theme={badgeThemes[tone]} variant="light" shape="round" size="small">
+      {children}
+    </Tag>
+  );
 }
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
@@ -68,24 +77,25 @@ export function PageHeader({ title, description, actions }: { title: string; des
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
-  return <p className="text-sm text-red-600 dark:text-red-400">{children}</p>;
+  return (
+    <div role="alert">
+      <Alert theme="error" message={children} className="text-sm" />
+    </div>
+  );
 }
 
 export function Spinner({ label }: { label: string }) {
-  return <p role="status" className="py-10 text-center text-sm text-slate-500">{label}</p>;
+  return (
+    <div role="status" aria-live="polite" className="py-10 text-center text-sm text-slate-500">
+      <Loading text={label} />
+    </div>
+  );
 }
 
 export function EmptyState({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return (
-    <div className="rounded-2xl border border-dashed border-line-strong bg-surface-muted/40 px-6 py-12 text-center">
-      <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-blue-50 text-blue-500 ring-1 ring-blue-100 dark:bg-blue-500/10 dark:text-blue-300 dark:ring-blue-500/20">
-        <svg viewBox="0 0 20 20" aria-hidden="true" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <path d="M3.5 6.5h13M3.5 10h9M3.5 13.5h5.5" strokeLinecap="round" />
-        </svg>
-      </div>
-      <p className="text-sm font-medium text-slate-800">{title}</p>
-      {description ? <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">{description}</p> : null}
-      {action ? <div className="mt-4 flex justify-center">{action}</div> : null}
+    <div className="rounded-2xl border border-dashed border-line-strong bg-surface-muted/40 px-6 py-12">
+      <Empty title={title} description={description} action={action ? <>{action}</> : undefined} />
     </div>
   );
 }

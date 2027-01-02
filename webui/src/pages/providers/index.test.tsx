@@ -707,7 +707,7 @@ describe("ProvidersPage", () => {
     // 未选择凭据时拒绝拉取并显示必选错误。
     fireEvent.click(within(drawer).getByRole("button", { name: "Fetch models" }));
     await waitFor(() => {
-      const errors = [...drawer.querySelectorAll("p.text-red-600")].map((el) => el.textContent);
+      const errors = [...drawer.querySelectorAll(".t-alert")].map((el) => el.textContent);
       expect(errors).toContain("Select at least one credential (or No credential)");
     });
     expect(apiCalls("/admin/provider-models/discover", "POST")).toHaveLength(0);

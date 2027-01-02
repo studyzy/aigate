@@ -328,12 +328,12 @@ describe("MCPPage", () => {
     expect(within(preview).getByTestId("mcp-skipped-3").textContent).toContain("docs");
     expect(within(preview).getByTestId("mcp-skipped-4").textContent).toContain("billing");
     // allowed 决定色调：放行的 operation 为绿色，名单裁剪掉的为默认灰色。
-    const allowed = within(preview).getByText("list_pets");
-    const blocked = within(preview).getByText("create_pet");
-    expect(allowed.className).toContain("bg-emerald-50");
-    expect(blocked.className).not.toContain("bg-emerald-50");
-    expect(blocked.className).toContain("bg-slate-100");
-    expect(blocked.className).not.toBe(allowed.className);
+    const allowed = within(preview).getByText("list_pets").closest(".t-tag");
+    const blocked = within(preview).getByText("create_pet").closest(".t-tag");
+    expect(allowed?.className).toContain("t-tag--success");
+    expect(blocked?.className).not.toContain("t-tag--success");
+    expect(blocked?.className).toContain("t-tag--default");
+    expect(blocked?.className).not.toBe(allowed?.className);
   });
 
   it("does not submit spec_path/base_url when editing an OpenAPI server", async () => {
