@@ -42,6 +42,7 @@ test("manages credentials on the standalone page", async ({ page, request }) => 
   await expect(renamedRow).not.toContainText("sk**********et");
 
   // 未引用的凭据可以成功删除，列表与 API 都不再返回它。
+  await renamedRow.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await renamedRow.getByRole("button", { name: "Delete", exact: true }).click();
   const deleted = page.waitForResponse(
     (res) => res.request().method() === "DELETE" && res.url().includes("/admin/credentials/") && res.ok(),
@@ -65,6 +66,7 @@ test("manages credentials on the standalone page", async ({ page, request }) => 
   await page.reload();
   const refRow = page.getByTestId("credential-row-page-ref-" + suffix);
   await expect(refRow).toContainText("1 model(s)");
+  await refRow.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await refRow.getByRole("button", { name: "Delete", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Confirm" }).click();
   await expect(page.getByText(/referenced by 1 model/i).first()).toBeVisible();

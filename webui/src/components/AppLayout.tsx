@@ -344,7 +344,7 @@ export function AppLayout() {
           </div>
         </header>
         <main className="min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-[1680px] p-4 sm:p-6 lg:p-8">
+          <div className="mx-auto w-full max-w-[1680px] p-4 pb-24 sm:p-6 sm:pb-28 lg:p-8 lg:pb-28">
             <ErrorBoundary resetKey={pathname}>
               <Outlet />
             </ErrorBoundary>
