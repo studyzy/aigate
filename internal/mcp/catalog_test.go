@@ -74,13 +74,13 @@ func startCatalogUpstream(t *testing.T, sdkServer *mcp.Server, delay time.Durati
 					break
 				}
 			}
-		if delay > 0 {
-			time.Sleep(delay)
+			if delay > 0 {
+				time.Sleep(delay)
+			}
+			// 在进入 SDK handler 前扣减：SSE 响应会在 handler 返回前 flush，客户端收到响应后
+			// 即可释放并发槽并发起下一请求，若把 handler 收尾时间计入会在高负载下虚高并发数。
+			up.inFlight.Add(-1)
 		}
-		// 在进入 SDK handler 前扣减：SSE 响应会在 handler 返回前 flush，客户端收到响应后
-		// 即可释放并发槽并发起下一请求，若把 handler 收尾时间计入会在高负载下虚高并发数。
-		up.inFlight.Add(-1)
-	}
 		handler.ServeHTTP(w, r)
 	})
 	srv := httptest.NewServer(wrapped)
